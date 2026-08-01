@@ -286,8 +286,8 @@ export default function Home() {
         </div>
         <div className="pilot-status">
           <span>STATUS</span>
-          <strong>Navigator alpha działa</strong>
-          <a href="/navigator?issue=money">Rozpocznij sprawdzenie →</a>
+          <strong>Generator dokumentów działa</strong>
+          <a href="/sprawa/pieniadze">Przygotuj pisma →</a>
         </div>
       </section>
 
