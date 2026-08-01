@@ -176,3 +176,80 @@ test("renders the general Polish letter generator", async () => {
   assert.match(html, /Nie używaj tego formularza zamiast odwołania/i);
   assert.match(html, /Wpisane dane pozostają w pamięci tej strony/i);
 });
+
+test("keeps the account portal closed on the public Worker host", async () => {
+  const workerUrl = new URL("../dist/server/index.js", import.meta.url);
+  workerUrl.searchParams.set("account-closed-test", `${process.pid}-${Date.now()}`);
+  const { default: worker } = await import(workerUrl.href);
+  const response = await worker.fetch(
+    new Request("http://localhost/konto", {
+      headers: {
+        accept: "text/html",
+        "oai-authenticated-user-email": "attacker@example.org",
+        "x-forwarded-host": "azylgo-landing.example.chatgpt.site",
+      },
+    }),
+    { ASSETS: { fetch: async () => new Response("Not found", { status: 404 }) } },
+    { waitUntil() {}, passThroughOnException() {} },
+  );
+  assert.equal(response.status, 200);
+  const html = await response.text();
+  assert.match(html, /Konto AzylGo jest w zamkniętej wersji pilotażowej/i);
+  assert.doesNotMatch(html, /attacker@example\.org/i);
+});
+
+test("rejects unauthenticated account API access before touching D1", async () => {
+  const workerUrl = new URL("../dist/server/index.js", import.meta.url);
+  workerUrl.searchParams.set("account-api-test", `${process.pid}-${Date.now()}`);
+  const { default: worker } = await import(workerUrl.href);
+  const response = await worker.fetch(
+    new Request("http://localhost/api/portal", {
+      headers: {
+        "oai-authenticated-user-email": "attacker@example.org",
+        "x-forwarded-host": "azylgo-landing.example.chatgpt.site",
+      },
+    }),
+    { ASSETS: { fetch: async () => new Response("Not found", { status: 404 }) } },
+    { waitUntil() {}, passThroughOnException() {} },
+  );
+  assert.equal(response.status, 401);
+  assert.deepEqual(await response.json(), { error: "Zaloguj się w bezpiecznej wersji pilotażowej." });
+});
+
+test("rejects cross-origin account mutations", async () => {
+  const workerUrl = new URL("../dist/server/index.js", import.meta.url);
+  workerUrl.searchParams.set("account-csrf-test", `${process.pid}-${Date.now()}`);
+  const { default: worker } = await import(workerUrl.href);
+  const response = await worker.fetch(
+    new Request("http://localhost/api/portal", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        origin: "https://evil.example",
+        "sec-fetch-site": "cross-site",
+      },
+      body: JSON.stringify({ action: "rotate_code" }),
+    }),
+    { ASSETS: { fetch: async () => new Response("Not found", { status: 404 }) } },
+    { waitUntil() {}, passThroughOnException() {} },
+  );
+  assert.equal(response.status, 403);
+  assert.deepEqual(await response.json(), { error: "Odrzucono żądanie spoza AzylGo." });
+});
+
+test("requires authentication before parsing authorization uploads", async () => {
+  const workerUrl = new URL("../dist/server/index.js", import.meta.url);
+  workerUrl.searchParams.set("authorization-api-test", `${process.pid}-${Date.now()}`);
+  const { default: worker } = await import(workerUrl.href);
+  const response = await worker.fetch(
+    new Request("http://localhost/api/portal/authorization", {
+      method: "POST",
+      headers: { origin: "http://localhost", "sec-fetch-site": "same-origin" },
+      body: new FormData(),
+    }),
+    { ASSETS: { fetch: async () => new Response("Not found", { status: 404 }) } },
+    { waitUntil() {}, passThroughOnException() {} },
+  );
+  assert.equal(response.status, 401);
+  assert.deepEqual(await response.json(), { error: "Zaloguj się w bezpiecznej wersji pilotażowej." });
+});
