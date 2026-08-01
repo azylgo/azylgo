@@ -1036,6 +1036,11 @@ export default function NavigatorPage() {
                     {t.prepareAppeal} <span aria-hidden="true">→</span>
                   </Link>
                 )}
+                {issue === "detention" && (
+                  <Link className="result-prepare result-prepare-urgent" href="/sprawa/detencja">
+                    Sprawdź pilne działania <span aria-hidden="true">→</span>
+                  </Link>
+                )}
                 <button type="button" className="result-copy" onClick={copySummary}>
                   {copyStatus === "copied" ? t.copied : copyStatus === "failed" ? t.copyFailed : t.copy}
                 </button>
