@@ -4,7 +4,8 @@ set -euo pipefail
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 if [[ "${SITES_ENV_READY:-}" != "1" ]]; then
-exec bash "${script_dir}/sites-env.sh" -- bash "$0" "$@"fi
+  exec bash "${script_dir}/sites-env.sh" -- bash "$0" "$@"
+fi
 
 command -v timeout >/dev/null || {
   echo "build-verified.sh requires GNU timeout." >&2
