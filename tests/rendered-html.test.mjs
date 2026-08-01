@@ -128,3 +128,51 @@ test("renders the urgent negative-decision module", async () => {
   assert.match(html, /Dane nie opuszczają tej strony/i);
   assert.match(html, /Termin może już biec/i);
 });
+
+test("renders the full complex-situation dispatcher", async () => {
+  const workerUrl = new URL("../dist/server/index.js", import.meta.url);
+  workerUrl.searchParams.set("complex-test", `${process.pid}-${Date.now()}`);
+  const { default: worker } = await import(workerUrl.href);
+  const response = await worker.fetch(
+    new Request("http://localhost/sprawa/kompleksowa"),
+    { ASSETS: { fetch: async () => new Response("Not found", { status: 404 }) } },
+    { waitUntil() {}, passThroughOnException() {} },
+  );
+  assert.equal(response.status, 200);
+  const html = await response.text();
+  assert.match(html, /Mam kilka problemów naraz/i);
+  assert.match(html, /Dane zostają w tej przeglądarce/i);
+  assert.match(html, /plan według pilności/i);
+});
+
+test("renders the Polish practical-help hub", async () => {
+  const workerUrl = new URL("../dist/server/index.js", import.meta.url);
+  workerUrl.searchParams.set("help-test", `${process.pid}-${Date.now()}`);
+  const { default: worker } = await import(workerUrl.href);
+  const response = await worker.fetch(
+    new Request("http://localhost/pomoc"),
+    { ASSETS: { fetch: async () => new Response("Not found", { status: 404 }) } },
+    { waitUntil() {}, passThroughOnException() {} },
+  );
+  assert.equal(response.status, 200);
+  const html = await response.text();
+  assert.match(html, /POMOC PRAKTYCZNA/i);
+  assert.match(html, /Nie mam gdzie spać dzisiaj/i);
+  assert.match(html, /Muszę wysłać pismo/i);
+});
+
+test("renders the general Polish letter generator", async () => {
+  const workerUrl = new URL("../dist/server/index.js", import.meta.url);
+  workerUrl.searchParams.set("letter-test", `${process.pid}-${Date.now()}`);
+  const { default: worker } = await import(workerUrl.href);
+  const response = await worker.fetch(
+    new Request("http://localhost/sprawa/pismo-ogolne"),
+    { ASSETS: { fetch: async () => new Response("Not found", { status: 404 }) } },
+    { waitUntil() {}, passThroughOnException() {} },
+  );
+  assert.equal(response.status, 200);
+  const html = await response.text();
+  assert.match(html, /Przygotuj proste pismo do organu/i);
+  assert.match(html, /Nie używaj tego formularza zamiast odwołania/i);
+  assert.match(html, /Wpisane dane pozostają w pamięci tej strony/i);
+});
