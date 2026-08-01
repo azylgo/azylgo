@@ -30,6 +30,15 @@ const issueOptions = [
     text: "Czy grozi Ci deportacja, potrzebujesz lekarza albo nie możesz skontaktować się z bliskimi lub prawnikiem?",
     action: "Odpowiedz na pilne pytania",
   },
+  {
+    id: "complex",
+    label: "Mam kilka problemów naraz",
+    eyebrow: "PLAN DZIAŁANIA",
+    tone: "progress",
+    title: "Ustalimy, co trzeba zrobić najpierw.",
+    text: "Sprawdzimy nocleg, środki do życia, dokumenty, pisma i biegnące terminy.",
+    action: "Ułóż mój plan",
+  },
 ] as const;
 
 export default function Home() {
@@ -48,7 +57,7 @@ export default function Home() {
           <a href="#bezpieczenstwo">Bezpieczeństwo</a>
         </nav>
         <div className="header-actions">
-          <span className="build-badge">MVP w budowie</span>
+          <span className="build-badge">Navigator alpha</span>
           <button className="language-button" type="button" aria-label="Język strony: polski">
             PL
           </button>
@@ -68,8 +77,8 @@ export default function Home() {
             w języku, który naprawdę rozumiesz.
           </p>
           <div className="hero-actions">
-            <a className="button button-primary" href="#demo">
-              Pokaż następny krok <span aria-hidden="true">→</span>
+            <a className="button button-primary" href="/navigator">
+              Uruchom Navigator <span aria-hidden="true">→</span>
             </a>
             <a className="text-link" href="#jak-dziala">
               Jak to działa
@@ -82,7 +91,7 @@ export default function Home() {
 
         <div className="demo-shell" id="demo">
           <div className="demo-topline">
-            <span>DEMONSTRACJA</span>
+            <span>NAVIGATOR ALPHA</span>
             <span>PL</span>
           </div>
           <h2>Co się stało?</h2>
@@ -105,11 +114,11 @@ export default function Home() {
             <p className="answer-eyebrow">{issue.eyebrow}</p>
             <h3>{issue.title}</h3>
             <p>{issue.text}</p>
-            <button type="button" className="answer-action">
+            <a className="answer-action" href={`/navigator?issue=${issue.id}`}>
               {issue.action} <span aria-hidden="true">→</span>
-            </button>
+            </a>
           </div>
-          <p className="demo-disclaimer">To demonstracja sposobu działania, nie porada prawna.</p>
+          <p className="demo-disclaimer">Odpowiedzi nie są zapisywane ani wysyłane do AzylGo.</p>
         </div>
       </section>
 
@@ -277,8 +286,8 @@ export default function Home() {
         </div>
         <div className="pilot-status">
           <span>STATUS</span>
-          <strong>MVP w budowie</strong>
-          <a href="#demo">Zobacz demonstrację →</a>
+          <strong>Navigator alpha działa</strong>
+          <a href="/navigator?issue=money">Rozpocznij sprawdzenie →</a>
         </div>
       </section>
 
