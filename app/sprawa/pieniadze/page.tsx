@@ -31,12 +31,6 @@ type CaseData = {
   email: string;
 };
 
-const languages: Array<{ id: Language; label: string }> = [
-  { id: "pl", label: "Polski" },
-  { id: "en", label: "English" },
-  { id: "ru", label: "Русский" },
-];
-
 const copy = {
   pl: {
     status: "Generator dokumentów alpha",
@@ -166,7 +160,7 @@ function identifierLine(data: CaseData) {
 }
 
 export default function MoneyCasePage() {
-  const [language, setLanguage] = useState<Language>("pl");
+  const language: Language = "pl";
   const [screen, setScreen] = useState<Screen>("start");
   const [data, setData] = useState<CaseData>(initialData);
   const [error, setError] = useState("");
@@ -259,11 +253,7 @@ export default function MoneyCasePage() {
         <Link href="/" className="navigator-brand" aria-label="AzylGo"><img src="/azylgo-logo.svg" alt="AzylGo" /></Link>
         <div className="navigator-header-meta">
           <span>{t.status}</span>
-          <label className="language-select"><span className="sr-only">Language</span>
-            <select value={language} onChange={(event) => setLanguage(event.target.value as Language)}>
-              {languages.map((item) => <option value={item.id} key={item.id}>{item.label}</option>)}
-            </select>
-          </label>
+          <span className="language-static">PL</span>
         </div>
       </header>
 
