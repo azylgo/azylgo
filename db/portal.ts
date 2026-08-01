@@ -31,7 +31,33 @@ export type PortalProfile = {
   accessRole: "creator" | "owner" | "helper" | "representative";
   emailAccess: Array<{ id: string; email: string; role: string; status: string }>;
   representativeAccess: Array<{ id: string; displayName: string; status: string; codeSuffix: string }>;
+  cases: PortalCaseSummary[];
 };
+
+export type PortalCaseSummary = {
+  id: string;
+  profileId: string;
+  caseType: string;
+  title: string;
+  status: string;
+  priority: string;
+  deadlineDate: string | null;
+  deadlineBasis: string | null;
+  institution: string | null;
+  caseNumber: string | null;
+  summary: string;
+  assignedToName: string | null;
+  openTaskCount: number;
+  taskCount: number;
+  updatedAt: string;
+};
+
+export type PortalCaseDetail = PortalCaseSummary & {
+  profile: Pick<PortalProfile, "id" | "fullName" | "birthDate" | "nationality" | "identifierKind" | "identifierValue" | "procedureStage" | "accessRole">;
+  tasks: Array<{ id: string; title: string; status: "open" | "done"; dueDate: string | null; assignedToName: string | null; createdAt: string }>;
+};
+
+export type PortalWorkItem = PortalCaseSummary & { profileName: string; daysLeft: number | null };
 
 export type PendingGrant = {
   id: string;
@@ -47,6 +73,7 @@ export type PortalDashboard = {
   representative: { id: string; accountCode: string };
   profiles: PortalProfile[];
   pendingGrants: PendingGrant[];
+  workQueue: PortalWorkItem[];
 };
 
 type AccountRow = {
@@ -104,6 +131,41 @@ const SCHEMA_STATEMENTS = [
     updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
     deleted_at TEXT,
     FOREIGN KEY (created_by_account_id) REFERENCES accounts(id)
+  )`,
+  `CREATE TABLE IF NOT EXISTS portal_cases (
+    id TEXT PRIMARY KEY,
+    profile_id TEXT NOT NULL,
+    case_type TEXT NOT NULL,
+    title TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'new' CHECK (status IN ('new', 'active', 'waiting_person', 'waiting_authority', 'needs_lawyer', 'completed', 'archived')),
+    priority TEXT NOT NULL DEFAULT 'normal' CHECK (priority IN ('critical', 'urgent', 'normal', 'low')),
+    deadline_date TEXT,
+    deadline_basis TEXT,
+    institution TEXT,
+    case_number TEXT,
+    summary TEXT NOT NULL DEFAULT '',
+    created_by_account_id TEXT NOT NULL,
+    assigned_to_account_id TEXT,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    closed_at TEXT,
+    FOREIGN KEY (profile_id) REFERENCES person_profiles(id),
+    FOREIGN KEY (created_by_account_id) REFERENCES accounts(id),
+    FOREIGN KEY (assigned_to_account_id) REFERENCES accounts(id)
+  )`,
+  `CREATE TABLE IF NOT EXISTS case_tasks (
+    id TEXT PRIMARY KEY,
+    case_id TEXT NOT NULL,
+    title TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'done')),
+    due_date TEXT,
+    created_by_account_id TEXT NOT NULL,
+    assigned_to_account_id TEXT,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    completed_at TEXT,
+    FOREIGN KEY (case_id) REFERENCES portal_cases(id),
+    FOREIGN KEY (created_by_account_id) REFERENCES accounts(id),
+    FOREIGN KEY (assigned_to_account_id) REFERENCES accounts(id)
   )`,
   `CREATE TABLE IF NOT EXISTS profile_email_access (
     id TEXT PRIMARY KEY,
@@ -166,6 +228,11 @@ const SCHEMA_STATEMENTS = [
     FOREIGN KEY (account_id) REFERENCES accounts(id)
   )`,
   "CREATE INDEX IF NOT EXISTS profile_creator_idx ON person_profiles(created_by_account_id, deleted_at)",
+  "CREATE INDEX IF NOT EXISTS case_profile_status_idx ON portal_cases(profile_id, status)",
+  "CREATE INDEX IF NOT EXISTS case_deadline_status_idx ON portal_cases(deadline_date, status)",
+  "CREATE INDEX IF NOT EXISTS case_assignee_idx ON portal_cases(assigned_to_account_id, status)",
+  "CREATE INDEX IF NOT EXISTS task_case_status_idx ON case_tasks(case_id, status)",
+  "CREATE INDEX IF NOT EXISTS task_due_status_idx ON case_tasks(due_date, status)",
   "CREATE INDEX IF NOT EXISTS profile_email_idx ON profile_email_access(email, status)",
   "CREATE INDEX IF NOT EXISTS grant_representative_idx ON profile_access_grants(representative_id, status)",
   "CREATE INDEX IF NOT EXISTS audit_profile_idx ON audit_events(profile_id, created_at)",
@@ -292,10 +359,52 @@ async function representativeAccessForProfile(db: D1Database, profileId: string)
   }));
 }
 
+async function casesForProfile(db: D1Database, profileId: string): Promise<PortalCaseSummary[]> {
+  const result = await db.prepare(
+    `SELECT c.id, c.profile_id, c.case_type, c.title, c.status, c.priority, c.deadline_date,
+      c.deadline_basis, c.institution, c.case_number, c.summary, c.updated_at,
+      a.display_name AS assigned_to_name,
+      COUNT(t.id) AS task_count,
+      SUM(CASE WHEN t.status = 'open' THEN 1 ELSE 0 END) AS open_task_count
+     FROM portal_cases c
+     LEFT JOIN accounts a ON a.id = c.assigned_to_account_id
+     LEFT JOIN case_tasks t ON t.case_id = c.id
+     WHERE c.profile_id = ? AND c.status != 'archived'
+     GROUP BY c.id
+     ORDER BY CASE c.priority WHEN 'critical' THEN 0 WHEN 'urgent' THEN 1 WHEN 'normal' THEN 2 ELSE 3 END,
+       CASE WHEN c.deadline_date IS NULL THEN 1 ELSE 0 END, c.deadline_date, c.updated_at DESC`,
+  ).bind(profileId).all<{
+    id: string; profile_id: string; case_type: string; title: string; status: string; priority: string;
+    deadline_date: string | null; deadline_basis: string | null; institution: string | null;
+    case_number: string | null; summary: string; assigned_to_name: string | null;
+    task_count: number; open_task_count: number | null; updated_at: string;
+  }>();
+  return result.results.map((row) => ({
+    id: row.id,
+    profileId: row.profile_id,
+    caseType: row.case_type,
+    title: row.title,
+    status: row.status,
+    priority: row.priority,
+    deadlineDate: row.deadline_date,
+    deadlineBasis: row.deadline_basis,
+    institution: row.institution,
+    caseNumber: row.case_number,
+    summary: row.summary,
+    assignedToName: row.assigned_to_name,
+    taskCount: Number(row.task_count ?? 0),
+    openTaskCount: Number(row.open_task_count ?? 0),
+    updatedAt: row.updated_at,
+  }));
+}
+
 async function hydrateProfile(db: D1Database, row: ProfileRow): Promise<PortalProfile> {
-  const [emailAccess, representativeAccess] = await Promise.all([
-    emailAccessForProfile(db, row.id),
-    representativeAccessForProfile(db, row.id),
+  const accessRole = row.access_role ?? "creator";
+  const canSeeAccessList = accessRole === "creator" || accessRole === "owner";
+  const [emailAccess, representativeAccess, cases] = await Promise.all([
+    canSeeAccessList ? emailAccessForProfile(db, row.id) : Promise.resolve([]),
+    canSeeAccessList ? representativeAccessForProfile(db, row.id) : Promise.resolve([]),
+    casesForProfile(db, row.id),
   ]);
   return {
     id: row.id,
@@ -306,10 +415,19 @@ async function hydrateProfile(db: D1Database, row: ProfileRow): Promise<PortalPr
     identifierValue: row.identifier_value,
     procedureStage: row.procedure_stage,
     createdAt: row.created_at,
-    accessRole: row.access_role ?? "creator",
+    accessRole,
     emailAccess,
     representativeAccess,
+    cases,
   };
+}
+
+function deadlineDays(value: string | null) {
+  if (!value) return null;
+  const today = new Date();
+  const todayUtc = Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate());
+  const deadline = Date.parse(`${value}T00:00:00Z`);
+  return Number.isNaN(deadline) ? null : Math.round((deadline - todayUtc) / 86_400_000);
 }
 
 export async function getDashboard(user: ChatGPTUser): Promise<PortalDashboard> {
@@ -375,7 +493,141 @@ export async function getDashboard(user: ChatGPTUser): Promise<PortalDashboard> 
       codeSuffix: row.account_code.slice(-5),
       status: row.status,
     })),
+    workQueue: profiles
+      .flatMap((profile) => profile.cases
+        .filter((portalCase) => portalCase.status !== "completed")
+        .map((portalCase) => ({ ...portalCase, profileName: profile.fullName, daysLeft: deadlineDays(portalCase.deadlineDate) })))
+      .sort((a, b) => {
+        const priority = { critical: 0, urgent: 1, normal: 2, low: 3 } as Record<string, number>;
+        return (priority[a.priority] ?? 4) - (priority[b.priority] ?? 4)
+          || (a.daysLeft ?? Number.MAX_SAFE_INTEGER) - (b.daysLeft ?? Number.MAX_SAFE_INTEGER)
+          || a.title.localeCompare(b.title, "pl");
+      })
+      .slice(0, 12),
   };
+}
+
+async function canAccessProfile(account: PortalAccount, representativeId: string, profileId: string) {
+  const row = await portalDb().prepare(
+    `SELECT p.id FROM person_profiles p
+     WHERE p.id = ? AND p.deleted_at IS NULL AND (
+       p.created_by_account_id = ?
+       OR EXISTS (SELECT 1 FROM profile_email_access e WHERE e.profile_id = p.id AND e.email = ? COLLATE NOCASE AND e.status = 'active')
+       OR EXISTS (SELECT 1 FROM profile_access_grants g WHERE g.profile_id = p.id AND g.representative_id = ? AND g.status = 'active')
+     ) LIMIT 1`,
+  ).bind(profileId, account.id, account.email, representativeId).first<{ id: string }>();
+  return Boolean(row);
+}
+
+export async function createPortalCase(
+  user: ChatGPTUser,
+  input: { profileId: string; caseType: string; title: string; priority: string; deadlineDate: string | null; deadlineBasis: string; institution: string; caseNumber: string; summary: string },
+) {
+  const { account, representative } = await ensureAccount(user);
+  if (!(await canAccessProfile(account, representative.id, input.profileId))) throw new PortalActionError("Nie masz dostępu do tego profilu.", 403);
+  const id = crypto.randomUUID();
+  const db = portalDb();
+  await db.prepare(
+    `INSERT INTO portal_cases
+      (id, profile_id, case_type, title, status, priority, deadline_date, deadline_basis, institution, case_number, summary, created_by_account_id, assigned_to_account_id)
+     VALUES (?, ?, ?, ?, 'new', ?, ?, ?, ?, ?, ?, ?, ?)`,
+  ).bind(id, input.profileId, input.caseType, input.title, input.priority, input.deadlineDate, input.deadlineBasis || null, input.institution || null, input.caseNumber || null, input.summary, account.id, account.id).run();
+  await audit(db, account.id, "case.created", input.profileId, id, { caseType: input.caseType, priority: input.priority });
+  return id;
+}
+
+export async function getPortalCase(user: ChatGPTUser, caseId: string): Promise<PortalCaseDetail> {
+  const { account, representative } = await ensureAccount(user);
+  const db = portalDb();
+  const row = await db.prepare(
+    `SELECT c.id, c.profile_id, c.case_type, c.title, c.status, c.priority, c.deadline_date,
+      c.deadline_basis, c.institution, c.case_number, c.summary, c.updated_at,
+      a.display_name AS assigned_to_name,
+      p.full_name, p.birth_date, p.nationality, p.identifier_kind, p.identifier_value, p.procedure_stage,
+      COUNT(t.id) AS task_count, SUM(CASE WHEN t.status = 'open' THEN 1 ELSE 0 END) AS open_task_count
+     FROM portal_cases c
+     JOIN person_profiles p ON p.id = c.profile_id
+     LEFT JOIN accounts a ON a.id = c.assigned_to_account_id
+     LEFT JOIN case_tasks t ON t.case_id = c.id
+     WHERE c.id = ? AND p.deleted_at IS NULL GROUP BY c.id`,
+  ).bind(caseId).first<{
+    id: string; profile_id: string; case_type: string; title: string; status: string; priority: string;
+    deadline_date: string | null; deadline_basis: string | null; institution: string | null; case_number: string | null;
+    summary: string; updated_at: string; assigned_to_name: string | null; task_count: number; open_task_count: number | null;
+    full_name: string; birth_date: string; nationality: string; identifier_kind: string; identifier_value: string; procedure_stage: string;
+  }>();
+  if (!row) throw new PortalActionError("Nie znaleziono sprawy.", 404);
+  if (!(await canAccessProfile(account, representative.id, row.profile_id))) throw new PortalActionError("Nie masz dostępu do tej sprawy.", 403);
+
+  let accessRole: PortalProfile["accessRole"] = "representative";
+  const manageable = await canManageProfile(account, row.profile_id);
+  if (row.profile_id && manageable) accessRole = "owner";
+  const creator = await db.prepare("SELECT id FROM person_profiles WHERE id = ? AND created_by_account_id = ?").bind(row.profile_id, account.id).first<{ id: string }>();
+  if (creator) accessRole = "creator";
+  if (!manageable && !creator) {
+    const email = await db.prepare("SELECT role FROM profile_email_access WHERE profile_id = ? AND email = ? COLLATE NOCASE AND status = 'active'").bind(row.profile_id, account.email).first<{ role: "owner" | "helper" }>();
+    if (email) accessRole = email.role;
+  }
+
+  const tasks = await db.prepare(
+    `SELECT t.id, t.title, t.status, t.due_date, t.created_at, a.display_name AS assigned_to_name
+     FROM case_tasks t LEFT JOIN accounts a ON a.id = t.assigned_to_account_id
+     WHERE t.case_id = ? ORDER BY CASE t.status WHEN 'open' THEN 0 ELSE 1 END, CASE WHEN t.due_date IS NULL THEN 1 ELSE 0 END, t.due_date, t.created_at`,
+  ).bind(caseId).all<{ id: string; title: string; status: "open" | "done"; due_date: string | null; assigned_to_name: string | null; created_at: string }>();
+
+  return {
+    id: row.id, profileId: row.profile_id, caseType: row.case_type, title: row.title, status: row.status,
+    priority: row.priority, deadlineDate: row.deadline_date, deadlineBasis: row.deadline_basis,
+    institution: row.institution, caseNumber: row.case_number, summary: row.summary,
+    assignedToName: row.assigned_to_name, taskCount: Number(row.task_count ?? 0), openTaskCount: Number(row.open_task_count ?? 0), updatedAt: row.updated_at,
+    profile: { id: row.profile_id, fullName: row.full_name, birthDate: row.birth_date, nationality: row.nationality, identifierKind: row.identifier_kind, identifierValue: row.identifier_value, procedureStage: row.procedure_stage, accessRole },
+    tasks: tasks.results.map((task) => ({ id: task.id, title: task.title, status: task.status, dueDate: task.due_date, assignedToName: task.assigned_to_name, createdAt: task.created_at })),
+  };
+}
+
+export async function updatePortalCase(
+  user: ChatGPTUser,
+  caseId: string,
+  input: { title: string; status: string; priority: string; deadlineDate: string | null; deadlineBasis: string; institution: string; caseNumber: string; summary: string },
+) {
+  const current = await getPortalCase(user, caseId);
+  const { account } = await ensureAccount(user);
+  const closedAt = input.status === "completed" || input.status === "archived" ? "CURRENT_TIMESTAMP" : "NULL";
+  const db = portalDb();
+  await db.prepare(
+    `UPDATE portal_cases SET title = ?, status = ?, priority = ?, deadline_date = ?, deadline_basis = ?, institution = ?,
+      case_number = ?, summary = ?, assigned_to_account_id = COALESCE(assigned_to_account_id, ?), updated_at = CURRENT_TIMESTAMP, closed_at = ${closedAt}
+     WHERE id = ?`,
+  ).bind(input.title, input.status, input.priority, input.deadlineDate, input.deadlineBasis || null, input.institution || null, input.caseNumber || null, input.summary, account.id, caseId).run();
+  await audit(db, account.id, "case.updated", current.profileId, caseId, { status: input.status, priority: input.priority });
+  return getPortalCase(user, caseId);
+}
+
+export async function addCaseTask(user: ChatGPTUser, caseId: string, title: string, dueDate: string | null) {
+  const current = await getPortalCase(user, caseId);
+  const { account } = await ensureAccount(user);
+  const id = crypto.randomUUID();
+  const db = portalDb();
+  await db.prepare(
+    "INSERT INTO case_tasks (id, case_id, title, due_date, created_by_account_id, assigned_to_account_id) VALUES (?, ?, ?, ?, ?, ?)",
+  ).bind(id, caseId, title, dueDate, account.id, account.id).run();
+  await db.prepare("UPDATE portal_cases SET updated_at = CURRENT_TIMESTAMP WHERE id = ?").bind(caseId).run();
+  await audit(db, account.id, "case.task_added", current.profileId, id);
+  return getPortalCase(user, caseId);
+}
+
+export async function setCaseTaskStatus(user: ChatGPTUser, caseId: string, taskId: string, status: "open" | "done") {
+  const current = await getPortalCase(user, caseId);
+  const { account } = await ensureAccount(user);
+  const db = portalDb();
+  const completedAt = status === "done" ? "CURRENT_TIMESTAMP" : "NULL";
+  const result = await db.prepare(
+    `UPDATE case_tasks SET status = ?, completed_at = ${completedAt} WHERE id = ? AND case_id = ?`,
+  ).bind(status, taskId, caseId).run();
+  if (!result.meta.changes) throw new PortalActionError("Nie znaleziono zadania.", 404);
+  await db.prepare("UPDATE portal_cases SET updated_at = CURRENT_TIMESTAMP WHERE id = ?").bind(caseId).run();
+  await audit(db, account.id, "case.task_status", current.profileId, taskId, { status });
+  return getPortalCase(user, caseId);
 }
 
 export async function canManageProfile(account: PortalAccount, profileId: string) {
