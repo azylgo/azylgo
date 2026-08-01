@@ -1,0 +1,557 @@
+import { env } from "cloudflare:workers";
+import type { ChatGPTUser } from "../app/chatgpt-auth";
+
+type RuntimeEnv = CloudflareEnv & { DB?: D1Database; BUCKET?: R2Bucket };
+
+export class PortalActionError extends Error {
+  readonly status: number;
+
+  constructor(message: string, status = 400) {
+    super(message);
+    this.name = "PortalActionError";
+    this.status = status;
+  }
+}
+
+export type PortalAccount = {
+  id: string;
+  email: string;
+  displayName: string;
+};
+
+export type PortalProfile = {
+  id: string;
+  fullName: string;
+  birthDate: string;
+  nationality: string;
+  identifierKind: string;
+  identifierValue: string;
+  procedureStage: string;
+  createdAt: string;
+  accessRole: "creator" | "owner" | "helper" | "representative";
+  emailAccess: Array<{ id: string; email: string; role: string; status: string }>;
+  representativeAccess: Array<{ id: string; displayName: string; status: string; codeSuffix: string }>;
+};
+
+export type PendingGrant = {
+  id: string;
+  profileId: string;
+  profileName: string;
+  representativeName: string;
+  codeSuffix: string;
+  status: string;
+};
+
+export type PortalDashboard = {
+  account: PortalAccount;
+  representative: { id: string; accountCode: string };
+  profiles: PortalProfile[];
+  pendingGrants: PendingGrant[];
+};
+
+type AccountRow = {
+  id: string;
+  email: string;
+  display_name: string;
+};
+
+type RepresentativeRow = {
+  id: string;
+  account_id: string;
+  account_code: string;
+  display_name?: string;
+};
+
+type ProfileRow = {
+  id: string;
+  full_name: string;
+  birth_date: string;
+  nationality: string;
+  identifier_kind: string;
+  identifier_value: string;
+  procedure_stage: string;
+  created_at: string;
+  access_role?: PortalProfile["accessRole"];
+};
+
+const SCHEMA_STATEMENTS = [
+  `CREATE TABLE IF NOT EXISTS accounts (
+    id TEXT PRIMARY KEY,
+    email TEXT NOT NULL UNIQUE COLLATE NOCASE,
+    display_name TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    last_seen_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+  )`,
+  `CREATE TABLE IF NOT EXISTS representative_profiles (
+    id TEXT PRIMARY KEY,
+    account_id TEXT NOT NULL UNIQUE,
+    account_code TEXT NOT NULL UNIQUE,
+    organization_name TEXT,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    code_rotated_at TEXT,
+    FOREIGN KEY (account_id) REFERENCES accounts(id)
+  )`,
+  `CREATE TABLE IF NOT EXISTS person_profiles (
+    id TEXT PRIMARY KEY,
+    full_name TEXT NOT NULL,
+    birth_date TEXT NOT NULL,
+    nationality TEXT NOT NULL,
+    identifier_kind TEXT NOT NULL,
+    identifier_value TEXT NOT NULL,
+    procedure_stage TEXT NOT NULL DEFAULT 'unknown',
+    created_by_account_id TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    deleted_at TEXT,
+    FOREIGN KEY (created_by_account_id) REFERENCES accounts(id)
+  )`,
+  `CREATE TABLE IF NOT EXISTS profile_email_access (
+    id TEXT PRIMARY KEY,
+    profile_id TEXT NOT NULL,
+    email TEXT NOT NULL COLLATE NOCASE,
+    role TEXT NOT NULL CHECK (role IN ('owner', 'helper')),
+    status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'revoked')),
+    invited_by_account_id TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    revoked_at TEXT,
+    UNIQUE (profile_id, email),
+    FOREIGN KEY (profile_id) REFERENCES person_profiles(id),
+    FOREIGN KEY (invited_by_account_id) REFERENCES accounts(id)
+  )`,
+  `CREATE TABLE IF NOT EXISTS profile_access_grants (
+    id TEXT PRIMARY KEY,
+    profile_id TEXT NOT NULL,
+    representative_id TEXT NOT NULL,
+    granted_by_account_id TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'pending_document' CHECK (status IN ('pending_document', 'active', 'revoked')),
+    authorization_document_id TEXT,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    activated_at TEXT,
+    revoked_at TEXT,
+    UNIQUE (profile_id, representative_id),
+    FOREIGN KEY (profile_id) REFERENCES person_profiles(id),
+    FOREIGN KEY (representative_id) REFERENCES representative_profiles(id),
+    FOREIGN KEY (granted_by_account_id) REFERENCES accounts(id)
+  )`,
+  `CREATE TABLE IF NOT EXISTS authorization_documents (
+    id TEXT PRIMARY KEY,
+    profile_id TEXT NOT NULL,
+    grant_id TEXT NOT NULL,
+    object_key TEXT NOT NULL UNIQUE,
+    original_filename TEXT NOT NULL,
+    content_type TEXT NOT NULL,
+    size_bytes INTEGER NOT NULL,
+    uploaded_by_account_id TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (profile_id) REFERENCES person_profiles(id),
+    FOREIGN KEY (grant_id) REFERENCES profile_access_grants(id),
+    FOREIGN KEY (uploaded_by_account_id) REFERENCES accounts(id)
+  )`,
+  `CREATE TABLE IF NOT EXISTS audit_events (
+    id TEXT PRIMARY KEY,
+    profile_id TEXT,
+    actor_account_id TEXT NOT NULL,
+    action TEXT NOT NULL,
+    target_id TEXT,
+    metadata_json TEXT NOT NULL DEFAULT '{}',
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (profile_id) REFERENCES person_profiles(id),
+    FOREIGN KEY (actor_account_id) REFERENCES accounts(id)
+  )`,
+  `CREATE TABLE IF NOT EXISTS code_lookup_attempts (
+    id TEXT PRIMARY KEY,
+    account_id TEXT NOT NULL,
+    success INTEGER NOT NULL DEFAULT 0,
+    attempted_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (account_id) REFERENCES accounts(id)
+  )`,
+  "CREATE INDEX IF NOT EXISTS profile_creator_idx ON person_profiles(created_by_account_id, deleted_at)",
+  "CREATE INDEX IF NOT EXISTS profile_email_idx ON profile_email_access(email, status)",
+  "CREATE INDEX IF NOT EXISTS grant_representative_idx ON profile_access_grants(representative_id, status)",
+  "CREATE INDEX IF NOT EXISTS audit_profile_idx ON audit_events(profile_id, created_at)",
+  "CREATE INDEX IF NOT EXISTS code_attempt_idx ON code_lookup_attempts(account_id, attempted_at)",
+] as const;
+
+function runtimeEnv(): RuntimeEnv {
+  return env as RuntimeEnv;
+}
+
+export function portalDb(): D1Database {
+  const binding = runtimeEnv().DB;
+  if (!binding) throw new Error("Brak bezpiecznego magazynu danych DB.");
+  return binding;
+}
+
+export function portalBucket(): R2Bucket {
+  const binding = runtimeEnv().BUCKET;
+  if (!binding) throw new Error("Brak prywatnego magazynu dokumentów BUCKET.");
+  return binding;
+}
+
+export async function ensurePortalSchema() {
+  const db = portalDb();
+  await db.batch(SCHEMA_STATEMENTS.map((statement) => db.prepare(statement)));
+}
+
+function normalizedEmail(value: string) {
+  return value.trim().toLowerCase();
+}
+
+function makeAccountCode() {
+  const alphabet = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
+  const bytes = crypto.getRandomValues(new Uint8Array(25));
+  let token = "";
+  for (const byte of bytes) token += alphabet[byte % alphabet.length];
+  return `AG-R-${token.match(/.{1,5}/g)?.join("-")}`;
+}
+
+async function createRepresentative(db: D1Database, accountId: string) {
+  for (let attempt = 0; attempt < 4; attempt += 1) {
+    const representative: RepresentativeRow = {
+      id: crypto.randomUUID(),
+      account_id: accountId,
+      account_code: makeAccountCode(),
+    };
+    try {
+      await db.prepare(
+        "INSERT INTO representative_profiles (id, account_id, account_code) VALUES (?, ?, ?)",
+      ).bind(representative.id, representative.account_id, representative.account_code).run();
+      return representative;
+    } catch (error) {
+      if (attempt === 3) throw error;
+    }
+  }
+  throw new Error("Nie udało się utworzyć kodu konta.");
+}
+
+export async function ensureAccount(user: ChatGPTUser) {
+  await ensurePortalSchema();
+  const db = portalDb();
+  const email = normalizedEmail(user.email);
+  let account = await db.prepare(
+    "SELECT id, email, display_name FROM accounts WHERE email = ? COLLATE NOCASE",
+  ).bind(email).first<AccountRow>();
+
+  if (!account) {
+    account = { id: crypto.randomUUID(), email, display_name: user.displayName };
+    await db.prepare(
+      "INSERT INTO accounts (id, email, display_name) VALUES (?, ?, ?)",
+    ).bind(account.id, account.email, account.display_name).run();
+  } else {
+    await db.prepare(
+      "UPDATE accounts SET display_name = ?, last_seen_at = CURRENT_TIMESTAMP WHERE id = ?",
+    ).bind(user.displayName, account.id).run();
+    account.display_name = user.displayName;
+  }
+
+  let representative = await db.prepare(
+    "SELECT id, account_id, account_code FROM representative_profiles WHERE account_id = ?",
+  ).bind(account.id).first<RepresentativeRow>();
+  if (!representative) representative = await createRepresentative(db, account.id);
+
+  return {
+    account: { id: account.id, email: account.email, displayName: account.display_name },
+    representative,
+  };
+}
+
+async function audit(
+  db: D1Database,
+  accountId: string,
+  action: string,
+  profileId: string | null,
+  targetId: string | null,
+  metadata: Record<string, string> = {},
+) {
+  await db.prepare(
+    "INSERT INTO audit_events (id, profile_id, actor_account_id, action, target_id, metadata_json) VALUES (?, ?, ?, ?, ?, ?)",
+  ).bind(crypto.randomUUID(), profileId, accountId, action, targetId, JSON.stringify(metadata)).run();
+}
+
+async function emailAccessForProfile(db: D1Database, profileId: string) {
+  const result = await db.prepare(
+    "SELECT id, email, role, status FROM profile_email_access WHERE profile_id = ? ORDER BY created_at",
+  ).bind(profileId).all<{ id: string; email: string; role: string; status: string }>();
+  return result.results;
+}
+
+async function representativeAccessForProfile(db: D1Database, profileId: string) {
+  const result = await db.prepare(
+    `SELECT g.id, a.display_name, g.status, r.account_code
+     FROM profile_access_grants g
+     JOIN representative_profiles r ON r.id = g.representative_id
+     JOIN accounts a ON a.id = r.account_id
+     WHERE g.profile_id = ? AND g.status != 'revoked'
+     ORDER BY g.created_at`,
+  ).bind(profileId).all<{ id: string; display_name: string; status: string; account_code: string }>();
+  return result.results.map((row) => ({
+    id: row.id,
+    displayName: row.display_name,
+    status: row.status,
+    codeSuffix: row.account_code.slice(-5),
+  }));
+}
+
+async function hydrateProfile(db: D1Database, row: ProfileRow): Promise<PortalProfile> {
+  const [emailAccess, representativeAccess] = await Promise.all([
+    emailAccessForProfile(db, row.id),
+    representativeAccessForProfile(db, row.id),
+  ]);
+  return {
+    id: row.id,
+    fullName: row.full_name,
+    birthDate: row.birth_date,
+    nationality: row.nationality,
+    identifierKind: row.identifier_kind,
+    identifierValue: row.identifier_value,
+    procedureStage: row.procedure_stage,
+    createdAt: row.created_at,
+    accessRole: row.access_role ?? "creator",
+    emailAccess,
+    representativeAccess,
+  };
+}
+
+export async function getDashboard(user: ChatGPTUser): Promise<PortalDashboard> {
+  const { account, representative } = await ensureAccount(user);
+  const db = portalDb();
+  const rows = new Map<string, ProfileRow>();
+
+  const created = await db.prepare(
+    `SELECT id, full_name, birth_date, nationality, identifier_kind, identifier_value, procedure_stage, created_at,
+      'creator' AS access_role
+     FROM person_profiles WHERE created_by_account_id = ? AND deleted_at IS NULL`,
+  ).bind(account.id).all<ProfileRow>();
+  for (const row of created.results) rows.set(row.id, row);
+
+  const emailProfiles = await db.prepare(
+    `SELECT p.id, p.full_name, p.birth_date, p.nationality, p.identifier_kind, p.identifier_value, p.procedure_stage, p.created_at,
+      e.role AS access_role
+     FROM person_profiles p
+     JOIN profile_email_access e ON e.profile_id = p.id
+     WHERE e.email = ? COLLATE NOCASE AND e.status = 'active' AND p.deleted_at IS NULL`,
+  ).bind(account.email).all<ProfileRow>();
+  for (const row of emailProfiles.results) if (!rows.has(row.id)) rows.set(row.id, row);
+
+  const representativeProfiles = await db.prepare(
+    `SELECT p.id, p.full_name, p.birth_date, p.nationality, p.identifier_kind, p.identifier_value, p.procedure_stage, p.created_at,
+      'representative' AS access_role
+     FROM person_profiles p
+     JOIN profile_access_grants g ON g.profile_id = p.id
+     WHERE g.representative_id = ? AND g.status = 'active' AND p.deleted_at IS NULL`,
+  ).bind(representative.id).all<ProfileRow>();
+  for (const row of representativeProfiles.results) if (!rows.has(row.id)) rows.set(row.id, row);
+
+  const profiles = await Promise.all([...rows.values()].map((row) => hydrateProfile(db, row)));
+  profiles.sort((a, b) => a.fullName.localeCompare(b.fullName, "pl"));
+
+  const pending = await db.prepare(
+    `SELECT g.id, g.profile_id, p.full_name AS profile_name, a.display_name AS representative_name,
+      r.account_code, g.status
+     FROM profile_access_grants g
+     JOIN person_profiles p ON p.id = g.profile_id
+     JOIN representative_profiles r ON r.id = g.representative_id
+     JOIN accounts a ON a.id = r.account_id
+     WHERE g.granted_by_account_id = ? AND g.status = 'pending_document' AND p.deleted_at IS NULL
+     ORDER BY g.created_at DESC`,
+  ).bind(account.id).all<{
+    id: string;
+    profile_id: string;
+    profile_name: string;
+    representative_name: string;
+    account_code: string;
+    status: string;
+  }>();
+
+  return {
+    account,
+    representative: { id: representative.id, accountCode: representative.account_code },
+    profiles,
+    pendingGrants: pending.results.map((row) => ({
+      id: row.id,
+      profileId: row.profile_id,
+      profileName: row.profile_name,
+      representativeName: row.representative_name,
+      codeSuffix: row.account_code.slice(-5),
+      status: row.status,
+    })),
+  };
+}
+
+export async function canManageProfile(account: PortalAccount, profileId: string) {
+  const row = await portalDb().prepare(
+    `SELECT p.id FROM person_profiles p
+     LEFT JOIN profile_email_access e ON e.profile_id = p.id AND e.email = ? COLLATE NOCASE
+     WHERE p.id = ? AND p.deleted_at IS NULL
+       AND (p.created_by_account_id = ? OR (e.status = 'active' AND e.role = 'owner'))
+     LIMIT 1`,
+  ).bind(account.email, profileId, account.id).first<{ id: string }>();
+  return Boolean(row);
+}
+
+export async function createPersonProfile(
+  user: ChatGPTUser,
+  input: {
+    fullName: string;
+    birthDate: string;
+    nationality: string;
+    identifierKind: string;
+    identifierValue: string;
+    procedureStage: string;
+  },
+) {
+  const { account } = await ensureAccount(user);
+  const db = portalDb();
+  const id = crypto.randomUUID();
+  await db.prepare(
+    `INSERT INTO person_profiles
+      (id, full_name, birth_date, nationality, identifier_kind, identifier_value, procedure_stage, created_by_account_id)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+  ).bind(
+    id,
+    input.fullName,
+    input.birthDate,
+    input.nationality,
+    input.identifierKind,
+    input.identifierValue,
+    input.procedureStage,
+    account.id,
+  ).run();
+  await audit(db, account.id, "profile.created", id, id, { identifierKind: input.identifierKind });
+  return id;
+}
+
+export async function addEmailAccess(
+  user: ChatGPTUser,
+  profileId: string,
+  emailValue: string,
+  role: "owner" | "helper",
+) {
+  const { account } = await ensureAccount(user);
+  if (!(await canManageProfile(account, profileId))) throw new PortalActionError("Nie masz prawa nadawać dostępu do tego profilu.", 403);
+  const db = portalDb();
+  const email = normalizedEmail(emailValue);
+  const existing = await db.prepare(
+    "SELECT id FROM profile_email_access WHERE profile_id = ? AND email = ? COLLATE NOCASE",
+  ).bind(profileId, email).first<{ id: string }>();
+  const id = existing?.id ?? crypto.randomUUID();
+  if (existing) {
+    await db.prepare(
+      "UPDATE profile_email_access SET role = ?, status = 'active', revoked_at = NULL WHERE id = ?",
+    ).bind(role, id).run();
+  } else {
+    await db.prepare(
+      "INSERT INTO profile_email_access (id, profile_id, email, role, invited_by_account_id) VALUES (?, ?, ?, ?, ?)",
+    ).bind(id, profileId, email, role, account.id).run();
+  }
+  await audit(db, account.id, "access.email_added", profileId, id, { role });
+  return id;
+}
+
+export async function addRepresentativeByCode(user: ChatGPTUser, profileId: string, codeValue: string) {
+  const { account, representative: ownRepresentative } = await ensureAccount(user);
+  if (!(await canManageProfile(account, profileId))) throw new PortalActionError("Nie masz prawa nadawać dostępu do tego profilu.", 403);
+  const db = portalDb();
+  const failedAttempts = await db.prepare(
+    `SELECT COUNT(*) AS count FROM code_lookup_attempts
+     WHERE account_id = ? AND success = 0 AND attempted_at >= datetime('now', '-1 hour')`,
+  ).bind(account.id).first<{ count: number }>();
+  if (Number(failedAttempts?.count ?? 0) >= 20) throw new PortalActionError("Zbyt wiele błędnych prób. Spróbuj ponownie za godzinę.", 429);
+
+  const code = codeValue.trim().toUpperCase();
+  const representative = await db.prepare(
+    `SELECT r.id, r.account_id, r.account_code, a.display_name
+     FROM representative_profiles r JOIN accounts a ON a.id = r.account_id
+     WHERE r.account_code = ?`,
+  ).bind(code).first<RepresentativeRow>();
+  await db.prepare(
+    "INSERT INTO code_lookup_attempts (id, account_id, success) VALUES (?, ?, ?)",
+  ).bind(crypto.randomUUID(), account.id, representative ? 1 : 0).run();
+  if (!representative) throw new PortalActionError("Nie znaleziono pełnomocnika o takim account code.", 404);
+  if (representative.id === ownRepresentative.id) throw new PortalActionError("Nie możesz nadać dostępu własnemu profilowi pełnomocnika.");
+
+  const existing = await db.prepare(
+    "SELECT id, status FROM profile_access_grants WHERE profile_id = ? AND representative_id = ?",
+  ).bind(profileId, representative.id).first<{ id: string; status: string }>();
+  const grantId = existing?.id ?? crypto.randomUUID();
+  if (existing) {
+    await db.prepare(
+      `UPDATE profile_access_grants SET status = 'pending_document', granted_by_account_id = ?,
+       authorization_document_id = NULL, activated_at = NULL, revoked_at = NULL WHERE id = ?`,
+    ).bind(account.id, grantId).run();
+  } else {
+    await db.prepare(
+      `INSERT INTO profile_access_grants
+       (id, profile_id, representative_id, granted_by_account_id) VALUES (?, ?, ?, ?)`,
+    ).bind(grantId, profileId, representative.id, account.id).run();
+  }
+  await audit(db, account.id, "access.code_pending", profileId, grantId, { codeSuffix: code.slice(-5) });
+  return { grantId, representativeName: representative.display_name ?? "Pełnomocnik" };
+}
+
+export async function revokeAccess(user: ChatGPTUser, profileId: string, accessId: string, accessType: "email" | "code") {
+  const { account } = await ensureAccount(user);
+  if (!(await canManageProfile(account, profileId))) throw new PortalActionError("Nie masz prawa odwołać tego dostępu.", 403);
+  const db = portalDb();
+  let result: D1Result;
+  if (accessType === "email") {
+    result = await db.prepare(
+      "UPDATE profile_email_access SET status = 'revoked', revoked_at = CURRENT_TIMESTAMP WHERE id = ? AND profile_id = ?",
+    ).bind(accessId, profileId).run();
+  } else {
+    result = await db.prepare(
+      "UPDATE profile_access_grants SET status = 'revoked', revoked_at = CURRENT_TIMESTAMP WHERE id = ? AND profile_id = ?",
+    ).bind(accessId, profileId).run();
+  }
+  if (!result.meta.changes) throw new PortalActionError("Nie znaleziono wskazanego dostępu.", 404);
+  await audit(db, account.id, `access.${accessType}_revoked`, profileId, accessId);
+}
+
+export async function rotateAccountCode(user: ChatGPTUser) {
+  const { account, representative } = await ensureAccount(user);
+  const db = portalDb();
+  for (let attempt = 0; attempt < 4; attempt += 1) {
+    const nextCode = makeAccountCode();
+    try {
+      await db.prepare(
+        "UPDATE representative_profiles SET account_code = ?, code_rotated_at = CURRENT_TIMESTAMP WHERE id = ?",
+      ).bind(nextCode, representative.id).run();
+      await audit(db, account.id, "representative.code_rotated", null, representative.id);
+      return nextCode;
+    } catch (error) {
+      if (attempt === 3) throw error;
+    }
+  }
+  throw new Error("Nie udało się zmienić account code.");
+}
+
+export async function activateGrantWithDocument(
+  user: ChatGPTUser,
+  grantId: string,
+  file: { objectKey: string; originalFilename: string; contentType: string; sizeBytes: number },
+) {
+  const { account } = await ensureAccount(user);
+  const db = portalDb();
+  const grant = await db.prepare(
+    "SELECT id, profile_id, status FROM profile_access_grants WHERE id = ? AND granted_by_account_id = ?",
+  ).bind(grantId, account.id).first<{ id: string; profile_id: string; status: string }>();
+  if (!grant || grant.status !== "pending_document") throw new PortalActionError("Nie znaleziono oczekującego upoważnienia.", 404);
+  if (!(await canManageProfile(account, grant.profile_id))) throw new PortalActionError("Nie masz prawa aktywować tego dostępu.", 403);
+
+  const documentId = crypto.randomUUID();
+  await db.batch([
+    db.prepare(
+      `INSERT INTO authorization_documents
+       (id, profile_id, grant_id, object_key, original_filename, content_type, size_bytes, uploaded_by_account_id)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+    ).bind(documentId, grant.profile_id, grant.id, file.objectKey, file.originalFilename, file.contentType, file.sizeBytes, account.id),
+    db.prepare(
+      `UPDATE profile_access_grants SET status = 'active', authorization_document_id = ?,
+       activated_at = CURRENT_TIMESTAMP, revoked_at = NULL WHERE id = ?`,
+    ).bind(documentId, grant.id),
+    db.prepare(
+      "INSERT INTO audit_events (id, profile_id, actor_account_id, action, target_id, metadata_json) VALUES (?, ?, ?, ?, ?, ?)",
+    ).bind(crypto.randomUUID(), grant.profile_id, account.id, "access.code_activated", grant.id, JSON.stringify({ contentType: file.contentType })),
+  ]);
+  return grant.profile_id;
+}
