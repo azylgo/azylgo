@@ -35,6 +35,47 @@ export const personProfiles = sqliteTable("person_profiles", {
   deletedAt: text("deleted_at"),
 }, (table) => [index("profile_creator_idx").on(table.createdByAccountId, table.deletedAt)]);
 
+export const portalCases = sqliteTable("portal_cases", {
+  id: text("id").primaryKey(),
+  profileId: text("profile_id").notNull().references(() => personProfiles.id),
+  caseType: text("case_type").notNull(),
+  title: text("title").notNull(),
+  status: text("status").notNull().default("new"),
+  priority: text("priority").notNull().default("normal"),
+  deadlineDate: text("deadline_date"),
+  deadlineBasis: text("deadline_basis"),
+  institution: text("institution"),
+  caseNumber: text("case_number"),
+  summary: text("summary").notNull().default(""),
+  createdByAccountId: text("created_by_account_id").notNull().references(() => accounts.id),
+  assignedToAccountId: text("assigned_to_account_id").references(() => accounts.id),
+  createdAt: text("created_at").notNull().default(sql`CURRENT_TIMESTAMP`),
+  updatedAt: text("updated_at").notNull().default(sql`CURRENT_TIMESTAMP`),
+  closedAt: text("closed_at"),
+}, (table) => [
+  index("case_profile_status_idx").on(table.profileId, table.status),
+  index("case_deadline_status_idx").on(table.deadlineDate, table.status),
+  index("case_assignee_idx").on(table.assignedToAccountId, table.status),
+  check("portal_case_status_check", sql`${table.status} IN ('new', 'active', 'waiting_person', 'waiting_authority', 'needs_lawyer', 'completed', 'archived')`),
+  check("portal_case_priority_check", sql`${table.priority} IN ('critical', 'urgent', 'normal', 'low')`),
+]);
+
+export const caseTasks = sqliteTable("case_tasks", {
+  id: text("id").primaryKey(),
+  caseId: text("case_id").notNull().references(() => portalCases.id),
+  title: text("title").notNull(),
+  status: text("status").notNull().default("open"),
+  dueDate: text("due_date"),
+  createdByAccountId: text("created_by_account_id").notNull().references(() => accounts.id),
+  assignedToAccountId: text("assigned_to_account_id").references(() => accounts.id),
+  createdAt: text("created_at").notNull().default(sql`CURRENT_TIMESTAMP`),
+  completedAt: text("completed_at"),
+}, (table) => [
+  index("task_case_status_idx").on(table.caseId, table.status),
+  index("task_due_status_idx").on(table.dueDate, table.status),
+  check("case_task_status_check", sql`${table.status} IN ('open', 'done')`),
+]);
+
 export const profileEmailAccess = sqliteTable("profile_email_access", {
   id: text("id").primaryKey(),
   profileId: text("profile_id").notNull().references(() => personProfiles.id),
