@@ -68,6 +68,7 @@ const ui = {
     summaryTitle: "Podsumowanie AzylGo",
     answers: "Odpowiedzi",
     summaryActions: "Następne kroki",
+    prepareDocuments: "Przygotuj pisma do Urzędu",
   },
   en: {
     backHome: "Home",
@@ -99,6 +100,7 @@ const ui = {
     summaryTitle: "AzylGo summary",
     answers: "Answers",
     summaryActions: "Next steps",
+    prepareDocuments: "Prepare letters to the Office",
   },
   ru: {
     backHome: "Главная",
@@ -130,6 +132,7 @@ const ui = {
     summaryTitle: "Резюме AzylGo",
     answers: "Ответы",
     summaryActions: "Следующие шаги",
+    prepareDocuments: "Подготовить письма в Управление",
   },
 } satisfies Record<Language, Record<string, string>>;
 
@@ -1035,6 +1038,11 @@ export default function NavigatorPage() {
               </section>
 
               <div className="result-share">
+                {issue === "money" && (
+                  <Link className="result-prepare" href="/sprawa/pieniadze">
+                    {t.prepareDocuments} <span aria-hidden="true">→</span>
+                  </Link>
+                )}
                 <button type="button" className="result-copy" onClick={copySummary}>
                   {copyStatus === "copied" ? t.copied : copyStatus === "failed" ? t.copyFailed : t.copy}
                 </button>
