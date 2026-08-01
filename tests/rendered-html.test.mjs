@@ -92,3 +92,30 @@ test("renders the address and payment document generator", async () => {
   assert.match(html, /Dane nie opuszczają tej strony/i);
   assert.match(html, /dwa pisma/i);
 });
+
+test("renders the urgent negative-decision module", async () => {
+  const workerUrl = new URL("../dist/server/index.js", import.meta.url);
+  workerUrl.searchParams.set("decision-test", `${process.pid}-${Date.now()}`);
+  const { default: worker } = await import(workerUrl.href);
+
+  const response = await worker.fetch(
+    new Request("http://localhost/sprawa/negatywna-decyzja", {
+      headers: { accept: "text/html" },
+    }),
+    {
+      ASSETS: {
+        fetch: async () => new Response("Not found", { status: 404 }),
+      },
+    },
+    {
+      waitUntil() {},
+      passThroughOnException() {},
+    },
+  );
+
+  assert.equal(response.status, 200);
+  const html = await response.text();
+  assert.match(html, /Negatywna decyzja/i);
+  assert.match(html, /Dane nie opuszczają tej strony/i);
+  assert.match(html, /Termin może już biec/i);
+});
