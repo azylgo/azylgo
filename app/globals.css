@@ -578,6 +578,14 @@ footer {
   font-size: clamp(38px, 4.5vw, 62px);
 }
 
+.language-roadmap {
+  color: #496278;
+  font-size: 17px;
+  line-height: 1.65;
+  margin: 22px 0 0;
+  max-width: 650px;
+}
+
 .language-list {
   display: flex;
   flex-wrap: wrap;
@@ -700,6 +708,11 @@ footer {
 .pilot-status a {
   color: var(--route-blue);
   font-weight: 850;
+}
+
+.pilot-status-links {
+  display: grid;
+  gap: 12px;
   margin-top: 18px;
 }
 
@@ -810,6 +823,18 @@ footer p {
 .language-select select:focus-visible {
   outline: 3px solid rgba(23, 107, 255, 0.3);
   outline-offset: 3px;
+}
+
+.navigator-header-meta > .language-static {
+  align-items: center;
+  background: var(--azyl-ink);
+  border-radius: 10px;
+  color: var(--white);
+  display: inline-flex;
+  height: 42px;
+  justify-content: center;
+  min-width: 46px;
+  padding: 0 12px;
 }
 
 .navigator-workspace {
@@ -1442,6 +1467,7 @@ footer p {
 }
 
 .case-field input,
+.case-field textarea,
 .review-list input {
   background: var(--white);
   border: 1px solid #bdcbd5;
@@ -1453,11 +1479,152 @@ footer p {
   width: 100%;
 }
 
+.case-field textarea {
+  line-height: 1.55;
+  min-height: 118px;
+  resize: vertical;
+}
+
 .case-field input:focus,
+.case-field textarea:focus,
 .review-list input:focus {
   border-color: var(--route-blue);
   box-shadow: 0 0 0 3px rgba(23, 107, 255, 0.14);
   outline: none;
+}
+
+.result-prepare-urgent {
+  background: var(--deadline-red);
+}
+
+.decision-case-page {
+  background:
+    radial-gradient(circle at 94% 6%, rgba(217, 45, 32, 0.12), transparent 25rem),
+    #e9eef2;
+}
+
+.deadline-card {
+  background: #edf4ff;
+  border: 1px solid rgba(23, 107, 255, 0.28);
+  border-radius: 20px;
+  display: grid;
+  gap: 8px;
+  margin-top: 36px;
+  padding: 24px;
+}
+
+.deadline-card.urgent {
+  background: #fff0ef;
+  border-color: rgba(217, 45, 32, 0.38);
+}
+
+.deadline-card p {
+  color: #5f7486;
+  font-size: 11px;
+  font-weight: 900;
+  letter-spacing: 0.12em;
+  margin: 0;
+  text-transform: uppercase;
+}
+
+.deadline-card strong {
+  font-size: clamp(25px, 4vw, 42px);
+  letter-spacing: -0.035em;
+}
+
+.deadline-card span {
+  color: var(--deadline-red);
+  font-size: 15px;
+  font-weight: 850;
+}
+
+.deadline-card small {
+  color: #50697c;
+  display: block;
+  font-size: 12px;
+  line-height: 1.5;
+  max-width: 820px;
+}
+
+.decision-final-grid ul {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+  padding-left: 21px;
+}
+
+.decision-sources {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px 22px;
+  margin-top: 24px;
+}
+
+.decision-sources a {
+  color: var(--route-blue);
+  font-size: 13px;
+  font-weight: 850;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.decision-documents {
+  max-width: 980px;
+}
+
+.document-warning {
+  background: #fff0ef;
+  border: 1px solid rgba(217, 45, 32, 0.35);
+  color: #9d2118;
+  font-family: Arial, sans-serif;
+  font-size: 11px !important;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  padding: 10px 12px;
+  text-align: center !important;
+}
+
+.lawyer-handoff h3 {
+  border-top: 1px solid #bbb;
+  font-family: Arial, sans-serif;
+  font-size: 15px;
+  margin: 28px 0 12px;
+  padding-top: 16px;
+}
+
+.lawyer-handoff ul {
+  font-family: Arial, sans-serif;
+  font-size: 13px;
+  line-height: 1.6;
+  margin: 0;
+  padding-left: 22px;
+}
+
+.handoff-grid {
+  display: grid;
+  gap: 16px 28px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.handoff-grid p {
+  border-bottom: 1px solid #ddd;
+  margin: 0;
+  padding-bottom: 12px;
+  text-align: left;
+}
+
+.preserve-lines {
+  min-height: 44px;
+  white-space: pre-wrap;
+}
+
+.draft-footer-warning {
+  border-top: 2px solid #9d2118;
+  color: #9d2118;
+  font-size: 12px !important;
+  font-weight: 700;
+  margin-top: 36px;
+  padding-top: 12px;
 }
 
 .case-fieldset {
