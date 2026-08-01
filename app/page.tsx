@@ -74,7 +74,7 @@ export default function Home() {
           </h1>
           <p className="hero-lead">
             AzylGo pomaga zrozumieć dokument, zauważyć pilny termin i przygotować następny krok
-            w języku, który naprawdę rozumiesz.
+            prostym, uporządkowanym językiem.
           </p>
           <div className="hero-actions">
             <a className="button button-primary" href="/navigator">
@@ -143,7 +143,7 @@ export default function Home() {
           <article className="step">
             <span>01</span>
             <h3>Powiedz, co się stało</h3>
-            <p>Napisz lub nagraj wiadomość w swoim języku. Krótkie zdanie wystarczy na początek.</p>
+            <p>Napisz lub nagraj krótką wiadomość po polsku. Jedno zdanie wystarczy na początek.</p>
           </article>
           <article className="step">
             <span>02</span>
@@ -182,7 +182,7 @@ export default function Home() {
             <span>⌁</span>
             <div>
               <h3>Przygotuj dokument</h3>
-              <p>Odpowiadasz w swoim języku. Pismo powstaje po polsku.</p>
+              <p>Odpowiadasz krok po kroku. Pismo powstaje po polsku.</p>
             </div>
           </article>
           <article>
@@ -225,21 +225,17 @@ export default function Home() {
 
       <section className="language-section" aria-labelledby="language-title">
         <div>
-          <p className="section-label">TWÓJ JĘZYK</p>
-          <h2 id="language-title">Bez flag. Bez zgadywania.</h2>
+          <p className="section-label">NAJPIERW POLSKI</p>
+          <h2 id="language-title">Jedna dopracowana wersja.</h2>
+          <p className="language-roadmap">
+            Najpierw budujemy pełny, sprawdzony portal po polsku. Kolejne języki dodamy dopiero
+            po ustabilizowaniu procedur, dokumentów i sposobu pracy z prawnikami.
+          </p>
         </div>
-        <div className="language-list" aria-label="Planowane języki">
-          <span>Polski</span>
-          <span>English</span>
-          <span>Русский</span>
-          <span>Українська</span>
-          <span dir="rtl" lang="ps">پښتو</span>
-          <span dir="rtl" lang="fa">دری</span>
-          <span dir="rtl" lang="ur">اردو</span>
-          <span dir="rtl" lang="ar">العربية</span>
-          <span>Français</span>
-          <span lang="am">አማርኛ</span>
-          <span>Soomaali</span>
+        <div className="language-list" aria-label="Zakres pierwszej wersji">
+          <span>Interfejs po polsku</span>
+          <span>Pisma po polsku</span>
+          <span>Procedury w Polsce</span>
         </div>
       </section>
 
@@ -277,17 +273,20 @@ export default function Home() {
 
       <section className="pilot-section">
         <div>
-          <p className="section-label pilot-label">PIERWSZY MODUŁ</p>
-          <h2>Zmiana adresu bez chaosu.</h2>
+          <p className="section-label pilot-label">DZIAŁAJĄCE MODUŁY</p>
+          <h2>Od problemu do gotowego pakietu.</h2>
           <p>
-            Odpowiedz we własnym języku. AzylGo sprawdzi dane i przygotuje polskie pismo oraz
-            instrukcję wysyłki.
+            Odpowiedz krok po kroku. AzylGo sprawdzi pilność, uporządkuje dane i przygotuje
+            następny krok po polsku.
           </p>
         </div>
         <div className="pilot-status">
           <span>STATUS</span>
-          <strong>Generator dokumentów działa</strong>
-          <a href="/sprawa/pieniadze">Przygotuj pisma →</a>
+          <strong>Dwa moduły działają</strong>
+          <div className="pilot-status-links">
+            <a href="/sprawa/pieniadze">Brak wypłaty i zmiana adresu →</a>
+            <a href="/sprawa/negatywna-decyzja">Negatywna decyzja i pilny termin →</a>
+          </div>
         </div>
       </section>
 
