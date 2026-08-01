@@ -31,17 +31,11 @@ type NavigatorResult = {
   documents: string[];
 };
 
-const languages: Array<{ id: Language; label: string }> = [
-  { id: "pl", label: "Polski" },
-  { id: "en", label: "English" },
-  { id: "ru", label: "Русский" },
-];
-
 const ui = {
   pl: {
     backHome: "Strona główna",
     status: "Navigator alpha",
-    beta: "Wersja testowa · PL / EN / RU",
+    beta: "Wersja testowa · Polski",
     startTitle: "Co się stało?",
     startLead: "Wybierz sytuację najbliższą temu, czego potrzebujesz teraz.",
     privacyTitle: "Bez zapisywania danych",
@@ -69,6 +63,7 @@ const ui = {
     answers: "Odpowiedzi",
     summaryActions: "Następne kroki",
     prepareDocuments: "Przygotuj pisma do Urzędu",
+    prepareAppeal: "Sprawdź termin i przygotuj pakiet",
   },
   en: {
     backHome: "Home",
@@ -101,6 +96,7 @@ const ui = {
     answers: "Answers",
     summaryActions: "Next steps",
     prepareDocuments: "Prepare letters to the Office",
+    prepareAppeal: "Check the deadline and prepare a handoff",
   },
   ru: {
     backHome: "Главная",
@@ -133,6 +129,7 @@ const ui = {
     answers: "Ответы",
     summaryActions: "Следующие шаги",
     prepareDocuments: "Подготовить письма в Управление",
+    prepareAppeal: "Проверить срок и подготовить пакет",
   },
 } satisfies Record<Language, Record<string, string>>;
 
@@ -805,7 +802,7 @@ export default function NavigatorPage() {
   const searchParams = useSearchParams();
   const issueFromUrl = searchParams.get("issue");
   const initialIssue = issueFromUrl && issueFromUrl in issues ? (issueFromUrl as IssueId) : null;
-  const [language, setLanguage] = useState<Language>("pl");
+  const language: Language = "pl";
   const [issue, setIssue] = useState<IssueId | null>(initialIssue);
   const [step, setStep] = useState(0);
   const [answers, setAnswers] = useState<Record<string, string>>({});
@@ -906,16 +903,7 @@ export default function NavigatorPage() {
         </Link>
         <div className="navigator-header-meta">
           <span>{t.status}</span>
-          <label className="language-select">
-            <span className="sr-only">Language</span>
-            <select value={language} onChange={(event) => setLanguage(event.target.value as Language)}>
-              {languages.map((item) => (
-                <option value={item.id} key={item.id}>
-                  {item.label}
-                </option>
-              ))}
-            </select>
-          </label>
+          <span className="language-static">PL</span>
         </div>
       </header>
 
@@ -1041,6 +1029,11 @@ export default function NavigatorPage() {
                 {issue === "money" && (
                   <Link className="result-prepare" href="/sprawa/pieniadze">
                     {t.prepareDocuments} <span aria-hidden="true">→</span>
+                  </Link>
+                )}
+                {issue === "decision" && (
+                  <Link className="result-prepare result-prepare-urgent" href="/sprawa/negatywna-decyzja">
+                    {t.prepareAppeal} <span aria-hidden="true">→</span>
                   </Link>
                 )}
                 <button type="button" className="result-copy" onClick={copySummary}>
