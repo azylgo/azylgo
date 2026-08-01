@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import {
   addEmailAccess,
   addRepresentativeByCode,
+  createPortalCase,
   createPersonProfile,
   getDashboard,
   PortalActionError,
@@ -14,6 +15,8 @@ export const dynamic = "force-dynamic";
 
 const IDENTIFIER_KINDS = new Set(["TZTC", "DPU", "SYSTEM", "OTHER"]);
 const PROCEDURE_STAGES = new Set(["application", "pending", "centre", "detention", "refusal", "appeal", "closed", "unknown"]);
+const CASE_TYPES = new Set(["payments", "negative_decision", "detention", "complex", "correspondence", "documents", "housing", "other"]);
+const CASE_PRIORITIES = new Set(["critical", "urgent", "normal", "low"]);
 
 function jsonError(message: string, status = 400) {
   return NextResponse.json({ error: message }, { status });
@@ -44,6 +47,19 @@ function validDate(value: string) {
     && parsed.getUTCMonth() === month - 1
     && parsed.getUTCDate() === day
     && parsed.getTime() <= todayUtc;
+}
+
+function validCaseDate(value: string) {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+  if (!match) return false;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const parsed = new Date(Date.UTC(year, month - 1, day));
+  return year >= 1900 && year <= 2200
+    && parsed.getUTCFullYear() === year
+    && parsed.getUTCMonth() === month - 1
+    && parsed.getUTCDate() === day;
 }
 
 function validEmail(value: string) {
@@ -93,6 +109,20 @@ export async function POST(request: Request) {
         return jsonError("Uzupełnij poprawnie wszystkie dane profilu.");
       }
       await createPersonProfile(user, { fullName, birthDate, nationality, identifierKind, identifierValue, procedureStage });
+    } else if (action === "create_case") {
+      const profileId = text(payload.profileId, 64);
+      const caseType = text(payload.caseType, 30);
+      const title = text(payload.title, 180);
+      const priority = text(payload.priority, 16);
+      const deadlineDate = text(payload.deadlineDate, 10);
+      const deadlineBasis = text(payload.deadlineBasis, 240);
+      const institution = text(payload.institution, 160);
+      const caseNumber = text(payload.caseNumber, 100);
+      const summary = text(payload.summary, 3000);
+      if (!profileId || !CASE_TYPES.has(caseType) || !title || !CASE_PRIORITIES.has(priority) || (deadlineDate && !validCaseDate(deadlineDate))) {
+        return jsonError("Uzupełnij poprawnie dane sprawy i termin.");
+      }
+      await createPortalCase(user, { profileId, caseType, title, priority, deadlineDate: deadlineDate || null, deadlineBasis, institution, caseNumber, summary });
     } else if (action === "add_email") {
       const profileId = text(payload.profileId, 64);
       const email = text(payload.email, 254).toLowerCase();
