@@ -4,7 +4,7 @@ import "./globals.css";
 export const metadata: Metadata = {
   title: "AzylGo - Twoje prawa. Twój wniosek. Krok po kroku.",
   description:
-    "AzylGo pomaga osobom w procedurze ochrony zrozumieć dokumenty, pilnować terminów i przygotować następny krok we własnym języku.",
+    "AzylGo pomaga osobom w procedurze ochrony zrozumieć dokumenty, pilnować terminów i przygotować następny krok.",
   other: {
     "codex-preview": "development",
   },
