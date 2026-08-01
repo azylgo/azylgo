@@ -705,7 +705,7 @@ function buildResult(issue: IssueId, answers: Record<string, string>, language: 
 
   if (issue === "decision") {
     const findings: string[] = [];
-    const actions = [c.photographDecision, c.preserveEnvelope, c.lawyerToday];
+    const actions: string[] = [c.photographDecision, c.preserveEnvelope, c.lawyerToday];
     if (answers.receivedWhen === "older") findings.push(c.oldDecision);
     if (answers.receivedWhen === "unknown") findings.push(c.dateUnknown);
     if (answers.allPages !== "yes") findings.push(c.missingPages);
@@ -1039,6 +1039,11 @@ export default function NavigatorPage() {
                 {issue === "detention" && (
                   <Link className="result-prepare result-prepare-urgent" href="/sprawa/detencja">
                     Sprawdź pilne działania <span aria-hidden="true">→</span>
+                  </Link>
+                )}
+                {issue === "complex" && (
+                  <Link className="result-prepare" href="/sprawa/kompleksowa">
+                    Ułóż pełny plan <span aria-hidden="true">→</span>
                   </Link>
                 )}
                 <button type="button" className="result-copy" onClick={copySummary}>
