@@ -28,16 +28,33 @@ const accessRoleLabels: Record<string, string> = {
   representative: c.representativeAccess,
 };
 
+const caseTypeLabels: Record<string, string> = c.caseTypes;
+const caseStatusLabels: Record<string, string> = c.caseStatuses;
+const casePriorityLabels: Record<string, string> = c.casePriorities;
+
+function withValue(template: string, key: string, value: string | number) {
+  return template.replace(`{${key}}`, String(value));
+}
+
+function deadlineText(daysLeft: number | null) {
+  if (daysLeft === null) return c.queueDeadlineMissing;
+  if (daysLeft < 0) return withValue(c.queueOverdue, "days", Math.abs(daysLeft));
+  if (daysLeft === 0) return c.queueToday;
+  return withValue(c.queueDays, "days", daysLeft);
+}
+
 export default function AccountDashboard({ initialDashboard }: { initialDashboard: PortalDashboard }) {
   const [dashboard, setDashboard] = useState(initialDashboard);
   const [selectedId, setSelectedId] = useState(initialDashboard.profiles[0]?.id ?? "");
   const [showNewProfile, setShowNewProfile] = useState(initialDashboard.profiles.length === 0);
+  const [showNewCase, setShowNewCase] = useState(false);
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   const [copyState, setCopyState] = useState(false);
   const [profileForm, setProfileForm] = useState({ fullName: "", birthDate: "", nationality: "", identifierKind: "TZTC", identifierValue: "", procedureStage: "unknown" });
   const [emailForm, setEmailForm] = useState({ email: "", role: "helper" });
   const [accountCode, setAccountCode] = useState("");
+  const [caseForm, setCaseForm] = useState({ caseType: "other", title: "", priority: "normal", deadlineDate: "", deadlineBasis: "", institution: "", caseNumber: "", summary: "" });
   const selected = useMemo(() => dashboard.profiles.find((profile) => profile.id === selectedId) ?? dashboard.profiles[0], [dashboard.profiles, selectedId]);
 
   async function send(action: string, payload: ActionPayload = {}) {
@@ -77,6 +94,19 @@ export default function AccountDashboard({ initialDashboard }: { initialDashboar
     event.preventDefault();
     if (!selected) return;
     if (await send("add_email", { profileId: selected.id, ...emailForm })) setEmailForm({ email: "", role: "helper" });
+  }
+
+  async function createCase(event: React.FormEvent) {
+    event.preventDefault();
+    if (!selected) return;
+    const previousIds = new Set(selected.cases.map((portalCase) => portalCase.id));
+    const updated = await send("create_case", { profileId: selected.id, ...caseForm });
+    if (!updated) return;
+    const updatedProfile = updated.profiles.find((profile) => profile.id === selected.id);
+    const created = updatedProfile?.cases.find((portalCase) => !previousIds.has(portalCase.id));
+    setCaseForm({ caseType: "other", title: "", priority: "normal", deadlineDate: "", deadlineBasis: "", institution: "", caseNumber: "", summary: "" });
+    setShowNewCase(false);
+    if (created) window.location.assign(`/konto/sprawa/${created.id}`);
   }
 
   async function addCode(event: React.FormEvent) {
@@ -135,6 +165,8 @@ export default function AccountDashboard({ initialDashboard }: { initialDashboar
       <section className="account-main">
         <div className="account-heading"><p className="navigator-eyebrow">{c.dashboardEyebrow}</p><h1>{c.dashboardTitle}</h1><p>{c.dashboardLead}</p><div className="navigator-privacy"><span>✓</span><div><strong>Prywatny magazyn danych</strong><p>{c.privacy}</p></div></div></div>
 
+        <section className="work-queue"><p className="navigator-eyebrow">{c.queueEyebrow}</p><h2>{c.queueTitle}</h2>{dashboard.workQueue.length === 0 ? <p className="work-queue-empty">{c.queueEmpty}</p> : <div>{dashboard.workQueue.map((item) => <Link href={`/konto/sprawa/${item.id}`} key={item.id} className={`work-queue-item priority-${item.priority}`}><span className="work-queue-priority">{casePriorityLabels[item.priority]}</span><strong>{item.title}</strong><small>{item.profileName} · {caseStatusLabels[item.status]}</small><em>{deadlineText(item.daysLeft)}</em></Link>)}</div>}</section>
+
         <div className="account-toolbar"><h2>{c.profilesTitle}</h2><button type="button" className="case-primary" onClick={() => setShowNewProfile((current) => !current)}>{c.newProfile}<span>+</span></button></div>
 
         {showNewProfile && <form className="account-form-panel" onSubmit={createProfile}><h2>{c.newProfile}</h2><p>{c.newProfileLead}</p><div className="case-form-grid two"><label className="case-field"><span>{c.fullName} *</span><input required autoComplete="name" maxLength={140} value={profileForm.fullName} onChange={(event) => setProfileForm({ ...profileForm, fullName: event.target.value })} /></label><label className="case-field"><span>{c.birthDate} *</span><input required type="date" min="1900-01-01" value={profileForm.birthDate} onChange={(event) => setProfileForm({ ...profileForm, birthDate: event.target.value })} /></label><label className="case-field"><span>{c.nationality} *</span><input required maxLength={80} value={profileForm.nationality} onChange={(event) => setProfileForm({ ...profileForm, nationality: event.target.value })} /></label><label className="case-field"><span>{c.identifierKind} *</span><select value={profileForm.identifierKind} onChange={(event) => setProfileForm({ ...profileForm, identifierKind: event.target.value })}><option value="TZTC">TZTC</option><option value="DPU">Numer DPU</option><option value="SYSTEM">Numer systemowy</option><option value="OTHER">Inny</option></select></label><label className="case-field"><span>{c.identifierValue} *</span><input required maxLength={80} value={profileForm.identifierValue} onChange={(event) => setProfileForm({ ...profileForm, identifierValue: event.target.value })} /></label><label className="case-field"><span>{c.procedureStage} *</span><select value={profileForm.procedureStage} onChange={(event) => setProfileForm({ ...profileForm, procedureStage: event.target.value })}>{Object.entries(stageLabels).map(([value, label]) => <option value={value} key={value}>{label}</option>)}</select></label></div><button type="submit" className="case-primary" disabled={Boolean(busy)}>{busy === "create_profile" ? c.loading : c.createProfile}<span>→</span></button></form>}
@@ -143,6 +175,10 @@ export default function AccountDashboard({ initialDashboard }: { initialDashboar
 
         {!dashboard.profiles.length ? <div className="account-empty"><p>{c.noProfiles}</p></div> : <div className="account-grid"><div className="profile-list" role="list">{dashboard.profiles.map((profile) => <button type="button" key={profile.id} className={selected?.id === profile.id ? "selected" : ""} onClick={() => setSelectedId(profile.id)}><span><strong>{profile.fullName}</strong><small>{profile.birthDate} · {profile.identifierKind}: {profile.identifierValue}</small></span><em>{accessRoleLabels[profile.accessRole]}</em></button>)}</div>
           {selected && <article className="profile-detail"><div className="profile-person-header"><span>{accessRoleLabels[selected.accessRole]}</span><h2>{selected.fullName}</h2><p>{selected.birthDate} · {selected.nationality}</p><strong>{selected.identifierKind}: {selected.identifierValue}</strong><small>{stageLabels[selected.procedureStage]}</small></div>
+            <section className="profile-cases"><div className="profile-cases-heading"><h3>{c.casesTitle}</h3><button type="button" className="case-secondary" onClick={() => setShowNewCase((current) => !current)}>{c.newCase}</button></div>
+              {showNewCase && <form className="new-case-form" onSubmit={createCase}><p>{c.newCaseLead}</p><div className="case-form-grid two"><label className="case-field"><span>{c.caseType} *</span><select value={caseForm.caseType} onChange={(event) => setCaseForm({ ...caseForm, caseType: event.target.value })}>{Object.entries(caseTypeLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label><label className="case-field"><span>{c.casePriority} *</span><select value={caseForm.priority} onChange={(event) => setCaseForm({ ...caseForm, priority: event.target.value })}>{Object.entries(casePriorityLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label><label className="case-field"><span>{c.caseTitle} *</span><input required maxLength={180} value={caseForm.title} onChange={(event) => setCaseForm({ ...caseForm, title: event.target.value })} /></label><label className="case-field"><span>{c.deadlineDate}</span><input type="date" value={caseForm.deadlineDate} onChange={(event) => setCaseForm({ ...caseForm, deadlineDate: event.target.value })} /></label><label className="case-field"><span>{c.deadlineBasis}</span><input maxLength={240} placeholder={c.deadlineBasisPlaceholder} value={caseForm.deadlineBasis} onChange={(event) => setCaseForm({ ...caseForm, deadlineBasis: event.target.value })} /></label><label className="case-field"><span>{c.institution}</span><input maxLength={160} value={caseForm.institution} onChange={(event) => setCaseForm({ ...caseForm, institution: event.target.value })} /></label><label className="case-field"><span>{c.caseNumber}</span><input maxLength={100} value={caseForm.caseNumber} onChange={(event) => setCaseForm({ ...caseForm, caseNumber: event.target.value })} /></label><label className="case-field"><span>{c.caseSummary}</span><textarea maxLength={3000} value={caseForm.summary} onChange={(event) => setCaseForm({ ...caseForm, summary: event.target.value })} /></label></div><button className="case-primary" type="submit" disabled={Boolean(busy)}>{busy === "create_case" ? c.loading : c.createCase}<span>→</span></button></form>}
+              {selected.cases.length === 0 ? <p className="profile-cases-empty">{c.noCases}</p> : <div className="profile-case-list">{selected.cases.map((portalCase) => <Link key={portalCase.id} href={`/konto/sprawa/${portalCase.id}`} className={`profile-case priority-${portalCase.priority}`}><span>{caseTypeLabels[portalCase.caseType]}</span><strong>{portalCase.title}</strong><small>{caseStatusLabels[portalCase.status]} · {casePriorityLabels[portalCase.priority]}</small><em>{portalCase.deadlineDate || c.queueDeadlineMissing} · {withValue(c.tasksOpen, "count", portalCase.openTaskCount)}</em><b>{c.openCase} →</b></Link>)}</div>}
+            </section>
             {(selected.accessRole === "creator" || selected.accessRole === "owner") ? <><div className="access-panels"><form onSubmit={addEmail}><h3>{c.addEmailTitle}</h3><p>{c.addEmailText}</p><label className="case-field"><span>{c.email}</span><input required type="email" autoComplete="email" maxLength={254} value={emailForm.email} onChange={(event) => setEmailForm({ ...emailForm, email: event.target.value })} /></label><label className="case-field"><span>{c.emailRole}</span><select value={emailForm.role} onChange={(event) => setEmailForm({ ...emailForm, role: event.target.value })}><option value="helper">{c.helperRole}</option><option value="owner">{c.ownerRole}</option></select></label><button className="case-secondary" type="submit" disabled={Boolean(busy)}>{c.addEmail}</button></form><form onSubmit={addCode}><h3>{c.addCodeTitle}</h3><p>{c.addCodeText}</p><label className="case-field"><span>{c.accountCode}</span><input required spellCheck={false} maxLength={64} placeholder="AG-R-XXXXX-XXXXX-XXXXX-XXXXX-XXXXX" value={accountCode} onChange={(event) => setAccountCode(event.target.value.toUpperCase())} /></label><button className="case-secondary" type="submit" disabled={Boolean(busy)}>{c.addCode}</button></form></div>
               <section className="access-list"><h3>{c.accessTitle}</h3>{selected.emailAccess.filter((access) => access.status === "active").map((access) => <div key={access.id}><span><strong>{access.email}</strong><small>{access.role === "owner" ? c.ownerAccess : c.helperAccess}</small></span><button type="button" onClick={() => revoke(selected.id, access.id, "email")}>{c.revoke}</button></div>)}{selected.representativeAccess.map((access) => <div key={access.id}><span><strong>{access.displayName}</strong><small>Account code ···{access.codeSuffix} · {access.status === "active" ? c.active : c.pending}</small></span><button type="button" onClick={() => revoke(selected.id, access.id, "code")}>{c.revoke}</button></div>)}</section>
             </> : <div className="case-audience-note"><span>i</span><p>Możesz pracować z danymi tej osoby, ale nie możesz nadawać dalszego dostępu.</p></div>}
