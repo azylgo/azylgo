@@ -1,7 +1,7 @@
-import { defineConfig } from "drizzle-kit";
+import type { NextConfig } from "next";
 
-export default defineConfig({
-  out: "./drizzle",
-  schema: "./db/schema.ts",
-  dialect: "sqlite",
-});
+const nextConfig: NextConfig = {
+  /* config options here */
+};
+
+export default nextConfig;
