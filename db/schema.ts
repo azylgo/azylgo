@@ -76,6 +76,69 @@ export const caseTasks = sqliteTable("case_tasks", {
   check("case_task_status_check", sql`${table.status} IN ('open', 'done')`),
 ]);
 
+export const caseDocuments = sqliteTable("case_documents", {
+  id: text("id").primaryKey(),
+  caseId: text("case_id").notNull().references(() => portalCases.id),
+  profileId: text("profile_id").notNull().references(() => personProfiles.id),
+  objectKey: text("object_key").notNull(),
+  originalFilename: text("original_filename").notNull(),
+  contentType: text("content_type").notNull(),
+  sizeBytes: integer("size_bytes").notNull(),
+  category: text("category").notNull().default("other"),
+  note: text("note").notNull().default(""),
+  uploadedByAccountId: text("uploaded_by_account_id").notNull().references(() => accounts.id),
+  createdAt: text("created_at").notNull().default(sql`CURRENT_TIMESTAMP`),
+  deletedAt: text("deleted_at"),
+}, (table) => [
+  uniqueIndex("case_document_object_key_unique").on(table.objectKey),
+  index("case_document_case_idx").on(table.caseId, table.deletedAt, table.createdAt),
+  check("case_document_category_check", sql`${table.category} IN ('decision', 'letter', 'identity', 'evidence', 'medical', 'other')`),
+]);
+
+export const caseDocumentRequirements = sqliteTable("case_document_requirements", {
+  id: text("id").primaryKey(),
+  caseId: text("case_id").notNull().references(() => portalCases.id),
+  templateKey: text("template_key"),
+  label: text("label").notNull().default(""),
+  status: text("status").notNull().default("missing"),
+  documentId: text("document_id").references(() => caseDocuments.id),
+  createdByAccountId: text("created_by_account_id").notNull().references(() => accounts.id),
+  createdAt: text("created_at").notNull().default(sql`CURRENT_TIMESTAMP`),
+  updatedAt: text("updated_at").notNull().default(sql`CURRENT_TIMESTAMP`),
+}, (table) => [
+  index("case_requirement_case_idx").on(table.caseId, table.status),
+  check("case_requirement_status_check", sql`${table.status} IN ('missing', 'requested', 'received', 'verified', 'not_applicable')`),
+]);
+
+export const caseReminders = sqliteTable("case_reminders", {
+  id: text("id").primaryKey(),
+  caseId: text("case_id").notNull().references(() => portalCases.id),
+  title: text("title").notNull(),
+  remindOn: text("remind_on").notNull(),
+  status: text("status").notNull().default("active"),
+  createdByAccountId: text("created_by_account_id").notNull().references(() => accounts.id),
+  createdAt: text("created_at").notNull().default(sql`CURRENT_TIMESTAMP`),
+  completedAt: text("completed_at"),
+}, (table) => [
+  index("case_reminder_due_idx").on(table.status, table.remindOn),
+  index("case_reminder_case_idx").on(table.caseId, table.status),
+  check("case_reminder_status_check", sql`${table.status} IN ('active', 'done')`),
+]);
+
+export const caseEvents = sqliteTable("case_events", {
+  id: text("id").primaryKey(),
+  caseId: text("case_id").notNull().references(() => portalCases.id),
+  eventType: text("event_type").notNull(),
+  title: text("title").notNull(),
+  description: text("description").notNull().default(""),
+  occurredAt: text("occurred_at").notNull().default(sql`CURRENT_TIMESTAMP`),
+  createdByAccountId: text("created_by_account_id").notNull().references(() => accounts.id),
+  createdAt: text("created_at").notNull().default(sql`CURRENT_TIMESTAMP`),
+}, (table) => [
+  index("case_event_case_idx").on(table.caseId, table.occurredAt),
+  check("case_event_type_check", sql`${table.eventType} IN ('note', 'contact', 'document', 'deadline', 'status', 'task', 'reminder', 'system')`),
+]);
+
 export const profileEmailAccess = sqliteTable("profile_email_access", {
   id: text("id").primaryKey(),
   profileId: text("profile_id").notNull().references(() => personProfiles.id),
