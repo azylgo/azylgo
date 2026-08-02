@@ -95,6 +95,35 @@ export const caseDocuments = sqliteTable("case_documents", {
   check("case_document_category_check", sql`${table.category} IN ('decision', 'letter', 'identity', 'evidence', 'medical', 'other')`),
 ]);
 
+export const caseDocumentAnalyses = sqliteTable("case_document_analyses", {
+  id: text("id").primaryKey(),
+  documentId: text("document_id").notNull().references(() => caseDocuments.id),
+  caseId: text("case_id").notNull().references(() => portalCases.id),
+  status: text("status").notNull().default("pending"),
+  provider: text("provider").notNull().default(""),
+  extractedObjectKey: text("extracted_object_key"),
+  detectedType: text("detected_type").notNull().default(""),
+  detectedTitle: text("detected_title").notNull().default(""),
+  authority: text("authority").notNull().default(""),
+  caseNumber: text("case_number").notNull().default(""),
+  documentDate: text("document_date"),
+  deadlineText: text("deadline_text").notNull().default(""),
+  summary: text("summary").notNull().default(""),
+  textPreview: text("text_preview").notNull().default(""),
+  missingPageWarningsJson: text("missing_page_warnings_json").notNull().default("[]"),
+  importantDatesJson: text("important_dates_json").notNull().default("[]"),
+  warningsJson: text("warnings_json").notNull().default("[]"),
+  failureReason: text("failure_reason").notNull().default(""),
+  requestedByAccountId: text("requested_by_account_id").notNull().references(() => accounts.id),
+  analyzedAt: text("analyzed_at"),
+  createdAt: text("created_at").notNull().default(sql`CURRENT_TIMESTAMP`),
+  updatedAt: text("updated_at").notNull().default(sql`CURRENT_TIMESTAMP`),
+}, (table) => [
+  uniqueIndex("case_document_analysis_document_unique").on(table.documentId),
+  index("case_document_analysis_case_idx").on(table.caseId, table.status),
+  check("case_document_analysis_status_check", sql`${table.status} IN ('pending', 'processing', 'ready', 'needs_review', 'failed', 'unavailable')`),
+]);
+
 export const caseDocumentRequirements = sqliteTable("case_document_requirements", {
   id: text("id").primaryKey(),
   caseId: text("case_id").notNull().references(() => portalCases.id),
