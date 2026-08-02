@@ -1,6 +1,7 @@
 import { env } from "cloudflare:workers";
 import type { PortalUser } from "../lib/portal-auth";
 import type { DocumentAnalysis, DocumentImportantDate } from "../lib/document-analysis";
+import { interviewPlanPl } from "../app/content/interview-plan-pl";
 import {
   interviewDefinition,
   interviewTemplateForCase,
@@ -11,6 +12,7 @@ import {
   type InterviewAnswers,
   type InterviewTemplateKey,
 } from "../lib/interview-catalog";
+import { interviewWorkPlan, type InterviewWorkPlan } from "../lib/interview-plan";
 import {
   availableTriageProblems,
   isTriageProblemKey,
@@ -104,7 +106,7 @@ export type PortalCaseSummary = {
 export type PortalCaseDetail = PortalCaseSummary & {
   problemKey: TriageProblemKey | null;
   profile: Pick<PortalProfile, "id" | "fullName" | "birthDate" | "nationality" | "identifierKind" | "identifierValue" | "procedureStage" | "currentLocation" | "protectionStatus" | "accessRole">;
-  tasks: Array<{ id: string; title: string; status: "open" | "done"; dueDate: string | null; assignedToName: string | null; createdAt: string }>;
+  tasks: Array<{ id: string; sourceKey: string | null; title: string; status: "open" | "done"; dueDate: string | null; assignedToName: string | null; createdAt: string }>;
   documents: Array<{
     id: string;
     originalFilename: string;
@@ -133,6 +135,7 @@ export type PortalCaseInterview = {
   missingKeys: string[];
   nextStepKeys: string[];
   urgentSignals: string[];
+  workPlan: InterviewWorkPlan | null;
   updatedAt: string;
   completedAt: string | null;
 };
@@ -357,6 +360,7 @@ const SCHEMA_STATEMENTS = [
   `CREATE TABLE IF NOT EXISTS case_tasks (
     id TEXT PRIMARY KEY,
     case_id TEXT NOT NULL,
+    source_key TEXT,
     title TEXT NOT NULL,
     status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'done')),
     due_date TEXT,
@@ -557,6 +561,7 @@ const SCHEMA_STATEMENTS = [
   "CREATE INDEX IF NOT EXISTS case_document_case_idx ON case_documents(case_id, deleted_at, created_at)",
   "CREATE INDEX IF NOT EXISTS case_document_analysis_case_idx ON case_document_analyses(case_id, status)",
   "CREATE INDEX IF NOT EXISTS case_requirement_case_idx ON case_document_requirements(case_id, status)",
+  "CREATE UNIQUE INDEX IF NOT EXISTS case_requirement_template_unique ON case_document_requirements(case_id, template_key) WHERE template_key IS NOT NULL",
   "CREATE INDEX IF NOT EXISTS case_reminder_due_idx ON case_reminders(status, remind_on)",
   "CREATE INDEX IF NOT EXISTS case_reminder_case_idx ON case_reminders(case_id, status)",
   "CREATE INDEX IF NOT EXISTS case_event_case_idx ON case_events(case_id, occurred_at)",
@@ -601,6 +606,13 @@ export async function ensurePortalSchema() {
   if (!profileColumns.results.some((column) => column.name === "context_updated_at")) {
     await db.prepare("ALTER TABLE person_profiles ADD COLUMN context_updated_at TEXT").run();
   }
+  const taskColumns = await db.prepare("PRAGMA table_info(case_tasks)").all<{ name: string }>();
+  if (!taskColumns.results.some((column) => column.name === "source_key")) {
+    await db.prepare("ALTER TABLE case_tasks ADD COLUMN source_key TEXT").run();
+  }
+  await db.prepare(
+    "CREATE UNIQUE INDEX IF NOT EXISTS case_task_source_unique ON case_tasks(case_id, source_key) WHERE source_key IS NOT NULL",
+  ).run();
   await db.prepare(
     "CREATE UNIQUE INDEX IF NOT EXISTS accounts_auth_user_unique ON accounts(auth_user_id) WHERE auth_user_id IS NOT NULL",
   ).run();
@@ -1177,11 +1189,11 @@ export async function submitProfileIntake(
           caseNumber: "",
           summary,
         });
-        const taskStatements = recipe.tasks.flatMap((title) => [
+        const taskStatements = recipe.tasks.flatMap((title, index) => [
           db.prepare(
-            `INSERT INTO case_tasks (id, case_id, title, status, created_by_account_id, assigned_to_account_id)
-             VALUES (?, ?, ?, 'open', ?, ?)`,
-          ).bind(crypto.randomUUID(), caseId, title, account.id, account.id),
+            `INSERT INTO case_tasks (id, case_id, source_key, title, status, created_by_account_id, assigned_to_account_id)
+             VALUES (?, ?, ?, ?, 'open', ?, ?)`,
+          ).bind(crypto.randomUUID(), caseId, `triage.${problemKey}.${index + 1}`, title, account.id, account.id),
           caseEventStatement(db, caseId, account.id, "system", "system.task_added", title),
         ]);
         if (taskStatements.length) await db.batch(taskStatements);
@@ -1258,10 +1270,10 @@ export async function getPortalCase(user: PortalUser, caseId: string): Promise<P
 
   const [tasks, documents, requirements, reminders, moduleResults, interview, events] = await Promise.all([
     db.prepare(
-      `SELECT t.id, t.title, t.status, t.due_date, t.created_at, a.display_name AS assigned_to_name
+      `SELECT t.id, t.source_key, t.title, t.status, t.due_date, t.created_at, a.display_name AS assigned_to_name
        FROM case_tasks t LEFT JOIN accounts a ON a.id = t.assigned_to_account_id
        WHERE t.case_id = ? ORDER BY CASE t.status WHEN 'open' THEN 0 ELSE 1 END, CASE WHEN t.due_date IS NULL THEN 1 ELSE 0 END, t.due_date, t.created_at`,
-    ).bind(caseId).all<{ id: string; title: string; status: "open" | "done"; due_date: string | null; assigned_to_name: string | null; created_at: string }>(),
+    ).bind(caseId).all<{ id: string; source_key: string | null; title: string; status: "open" | "done"; due_date: string | null; assigned_to_name: string | null; created_at: string }>(),
     db.prepare(
       `SELECT d.id, d.original_filename, d.content_type, d.size_bytes, d.category, d.note, d.created_at, a.display_name AS uploaded_by_name,
         x.status AS analysis_status, x.provider AS analysis_provider, x.extracted_object_key,
@@ -1309,6 +1321,12 @@ export async function getPortalCase(user: PortalUser, caseId: string): Promise<P
     ).bind(caseId).all<{ id: string; event_type: string; title: string; description: string; occurred_at: string; actor_name: string }>(),
   ]);
 
+  const interviewAnswers = interview ? jsonInterviewAnswers(interview.answers_json) : {};
+  const interviewUrgentSignals = interview ? jsonStringArray(interview.urgent_signals_json) : [];
+  const workPlan = interview?.status === "completed"
+    ? interviewWorkPlan(interview.template_key, interviewAnswers, interviewUrgentSignals)
+    : null;
+
   return {
     id: row.id, profileId: row.profile_id, caseType: row.case_type, problemKey: isTriageProblemKey(row.problem_key ?? "") ? row.problem_key as TriageProblemKey : null, title: row.title, status: row.status,
     priority: row.priority, deadlineDate: row.deadline_date, deadlineBasis: row.deadline_basis,
@@ -1318,7 +1336,7 @@ export async function getPortalCase(user: PortalUser, caseId: string): Promise<P
     missingDocumentCount: Number(row.missing_document_count ?? 0), requirementCount: Number(row.requirement_count ?? 0),
     satisfiedRequirementCount: Number(row.satisfied_requirement_count ?? 0),
     profile: { id: row.profile_id, fullName: row.full_name, birthDate: row.birth_date, nationality: row.nationality, identifierKind: row.identifier_kind, identifierValue: row.identifier_value, procedureStage: row.procedure_stage, currentLocation: row.current_location, protectionStatus: row.protection_status, accessRole },
-    tasks: tasks.results.map((task) => ({ id: task.id, title: task.title, status: task.status, dueDate: task.due_date, assignedToName: task.assigned_to_name, createdAt: task.created_at })),
+    tasks: tasks.results.map((task) => ({ id: task.id, sourceKey: task.source_key, title: task.title, status: task.status, dueDate: task.due_date, assignedToName: task.assigned_to_name, createdAt: task.created_at })),
     documents: documents.results.map((document) => ({
       id: document.id,
       originalFilename: document.original_filename,
@@ -1356,10 +1374,11 @@ export async function getPortalCase(user: PortalUser, caseId: string): Promise<P
       templateVersion: interview.template_version,
       status: interview.status,
       currentSection: interview.current_section,
-      answers: jsonInterviewAnswers(interview.answers_json),
+      answers: interviewAnswers,
       missingKeys: jsonStringArray(interview.missing_keys_json),
       nextStepKeys: jsonStringArray(interview.next_step_keys_json),
-      urgentSignals: jsonStringArray(interview.urgent_signals_json),
+      urgentSignals: interviewUrgentSignals,
+      workPlan,
       updatedAt: interview.updated_at,
       completedAt: interview.completed_at,
     } : null,
@@ -1502,6 +1521,9 @@ const INTERVIEW_OPTION_VALUES = {
   frequency: new Set(["once", "several", "ongoing", "unknown"]),
 } as const;
 
+const INTERVIEW_PLAN_TASK_LABELS: Record<string, string> = interviewPlanPl.tasks;
+const INTERVIEW_PLAN_DOCUMENT_LABELS: Record<string, string> = interviewPlanPl.documents;
+
 function validInterviewDate(value: string) {
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
   if (!match) return false;
@@ -1623,8 +1645,59 @@ export async function saveCaseInterview(
     ),
     db.prepare("UPDATE portal_cases SET updated_at = CURRENT_TIMESTAMP WHERE id = ?").bind(caseId),
   ];
+  let createdTaskCount = 0;
+  let createdRequirementCount = 0;
+  if (status === "completed") {
+    const workPlan = interviewWorkPlan(templateKey, answers, urgentSignals);
+    const existingTaskSources = new Set(current.tasks.map((taskItem) => taskItem.sourceKey).filter(Boolean));
+    const existingTaskTitles = new Map(current.tasks.map((taskItem) => [taskItem.title, taskItem]));
+    for (const planTask of workPlan.tasks) {
+      if (existingTaskSources.has(planTask.sourceKey)) continue;
+      const title = INTERVIEW_PLAN_TASK_LABELS[planTask.key];
+      if (!title) throw new Error(`Missing interview task label: ${planTask.key}`);
+      const matchingTask = existingTaskTitles.get(title);
+      if (matchingTask) {
+        if (!matchingTask.sourceKey) {
+          statements.push(db.prepare(
+            "UPDATE OR IGNORE case_tasks SET source_key = ? WHERE id = ? AND case_id = ? AND source_key IS NULL",
+          ).bind(planTask.sourceKey, matchingTask.id, caseId));
+        }
+        continue;
+      }
+      statements.push(db.prepare(
+        `INSERT OR IGNORE INTO case_tasks
+          (id, case_id, source_key, title, status, due_date, created_by_account_id, assigned_to_account_id)
+         VALUES (?, ?, ?, ?, 'open', ?, ?, ?)`,
+      ).bind(crypto.randomUUID(), caseId, planTask.sourceKey, title, planTask.dueDate, account.id, account.id));
+      createdTaskCount += 1;
+    }
+
+    const existingRequirementKeys = new Set(current.requirements.map((item) => item.templateKey).filter(Boolean));
+    const existingRequirementLabels = new Map(current.requirements.map((item) => [item.label, item]));
+    for (const requirementKey of workPlan.requirementKeys) {
+      if (existingRequirementKeys.has(requirementKey)) continue;
+      const label = INTERVIEW_PLAN_DOCUMENT_LABELS[requirementKey];
+      if (!label) throw new Error(`Missing interview document label: ${requirementKey}`);
+      const matchingRequirement = existingRequirementLabels.get(label);
+      if (matchingRequirement && !matchingRequirement.templateKey) {
+        statements.push(db.prepare(
+          "UPDATE OR IGNORE case_document_requirements SET template_key = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ? AND case_id = ? AND template_key IS NULL",
+        ).bind(requirementKey, matchingRequirement.id, caseId));
+        continue;
+      }
+      statements.push(db.prepare(
+        `INSERT OR IGNORE INTO case_document_requirements
+          (id, case_id, template_key, label, created_by_account_id)
+         VALUES (?, ?, ?, ?, ?)`,
+      ).bind(crypto.randomUUID(), caseId, requirementKey, label, account.id));
+      createdRequirementCount += 1;
+    }
+  }
   if (!current.interview) statements.push(caseEventStatement(db, caseId, account.id, "system", "system.interview_started"));
   if (status === "completed" && !wasCompleted) statements.push(caseEventStatement(db, caseId, account.id, "system", "system.interview_completed"));
+  if (createdTaskCount + createdRequirementCount > 0) {
+    statements.push(caseEventStatement(db, caseId, account.id, "system", "system.interview_plan_created"));
+  }
   if (hasNewUrgentSignal) {
     statements.push(
       db.prepare("UPDATE portal_cases SET priority = 'critical', updated_at = CURRENT_TIMESTAMP WHERE id = ?").bind(caseId),
@@ -1636,6 +1709,8 @@ export async function saveCaseInterview(
     templateKey,
     sectionKey: section.key,
     urgentSignals: String(urgentSignals.length),
+    createdTasks: String(createdTaskCount),
+    createdRequirements: String(createdRequirementCount),
   });
   return getPortalCase(user, caseId);
 }

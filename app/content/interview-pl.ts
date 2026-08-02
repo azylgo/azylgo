@@ -1,3 +1,5 @@
+import { interviewPlanPl } from "./interview-plan-pl";
+
 export const interviewPl = {
   eyebrow: "WYWIAD DO SPRAWY",
   title: "Uporządkuj fakty krok po kroku",
@@ -30,6 +32,7 @@ export const interviewPl = {
   generalError: "Nie udało się zapisać wywiadu.",
   answerUnknown: "Nie wiem",
   emptyAnswer: "Brak odpowiedzi",
+  plan: interviewPlanPl,
   templates: {
     negative_decision: { title: "Wywiad po negatywnej decyzji", lead: "Doręczenie, termin, przebieg wcześniejszej procedury, historia ochrony i nowe dowody." },
     detention: { title: "Wywiad dotyczący detencji", lead: "Podstawa i termin detencji, warunki pobytu, zdrowie, kontakt, ochrona i ryzyko powrotu." },

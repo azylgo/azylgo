@@ -97,3 +97,18 @@ testów i przyszłych wersji językowych.
   Wynik pokazuje uporządkowane fakty, braki i następne kroki, ale nie udaje opinii
   prawnej, decyzji urzędu ani gwarancji wyniku. Terminy i znaczenie prawne sprawdza
   człowiek.
+
+## Plan pracy z wywiadu
+
+- Zakończony wywiad tworzy w tej samej sprawie zadania i checklistę dokumentów
+  dobrane do typu problemu oraz odpowiedzi.
+- Każda automatyczna pozycja ma stabilny klucz niezależny od języka interfejsu;
+  widoczna polska treść pochodzi ze słownika tłumaczeń.
+- Synchronizacja jest idempotentna: ponowne zakończenie lub poprawienie wywiadu nie
+  tworzy duplikatów. System rozpoznaje również istniejące zadanie o tej samej treści.
+- Zmiana odpowiedzi może dodać nowe pozycje, ale nie usuwa i nie otwiera ponownie
+  wykonanych zadań ani zebranych dokumentów.
+- Daty z odpowiedzi mogą ustawić roboczy termin zadania, lecz zawsze pozostają
+  oznaczone jako wymagające sprawdzenia w dokumencie źródłowym.
+- Utworzenie planu zapisuje jedno zdarzenie systemowe i liczby dodanych pozycji w
+  audycie zamiast zaśmiecać chronologię osobnym wpisem dla każdego elementu.

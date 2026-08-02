@@ -5,6 +5,21 @@ import test from "node:test";
 const developmentPreviewMeta =
   /<meta(?=[^>]*\bname=["']codex-preview["'])(?=[^>]*\bcontent=["']development["'])[^>]*>/i;
 
+test("keeps every interview work-plan key in the Polish language dictionary", async () => {
+  const [{ interviewPlanCatalogKeys }, { interviewPlanPl }, { interviewDefinition }] = await Promise.all([
+    import("../lib/interview-plan.ts"),
+    import("../app/content/interview-plan-pl.ts"),
+    import("../lib/interview-catalog.ts"),
+  ]);
+  const { taskKeys, requirementKeys, answerKeysByTemplate } = interviewPlanCatalogKeys();
+  assert.deepEqual(taskKeys.filter((key) => !interviewPlanPl.tasks[key]), []);
+  assert.deepEqual(requirementKeys.filter((key) => !interviewPlanPl.documents[key]), []);
+  for (const [templateKey, answerKeys] of Object.entries(answerKeysByTemplate)) {
+    const interviewQuestionKeys = new Set(interviewDefinition(templateKey).sections.flatMap((section) => section.questions.map((question) => question.key)));
+    assert.deepEqual(answerKeys.filter((key) => !interviewQuestionKeys.has(key)), [], `Unknown plan answer key in ${templateKey}`);
+  }
+});
+
 test("renders development preview metadata", async () => {
   const workerUrl = new URL("../dist/server/index.js", import.meta.url);
   workerUrl.searchParams.set("test", `${process.pid}-${Date.now()}`);
@@ -364,6 +379,7 @@ test("applies the full D1 migration chain, backfills cases and stores module res
   await applyMigration("0005_elite_dreaming_celestial.sql");
   await applyMigration("0006_loving_surge.sql");
   await applyMigration("0007_large_morg.sql");
+  await applyMigration("0008_dark_jocasta.sql");
   await DB.prepare("INSERT INTO case_module_results (id, case_id, module_type, title, summary, result_json, created_by_account_id) VALUES ('result-old', 'case-old', 'negative_decision', 'Pilny plan', 'Termin wymaga sprawdzenia', '{}', 'account-old')").run();
   const requirements = await DB.prepare("SELECT COUNT(*) AS count FROM case_document_requirements WHERE case_id = 'case-old'").first();
   const events = await DB.prepare("SELECT COUNT(*) AS count FROM case_events WHERE case_id = 'case-old' AND title = 'system.case_created'").first();
@@ -375,6 +391,7 @@ test("applies the full D1 migration chain, backfills cases and stores module res
   const intakeItemTable = await DB.prepare("SELECT COUNT(*) AS count FROM profile_intake_items").first();
   const problemCaseTable = await DB.prepare("SELECT COUNT(*) AS count FROM profile_problem_cases").first();
   const interviewTable = await DB.prepare("SELECT COUNT(*) AS count FROM case_interviews").first();
+  const taskColumns = await DB.prepare("PRAGMA table_info(case_tasks)").all();
   assert.equal(Number(requirements.count), 5);
   assert.equal(Number(events.count), 1);
   assert.equal(Number(moduleResults.count), 1);
@@ -385,6 +402,7 @@ test("applies the full D1 migration chain, backfills cases and stores module res
   assert.equal(Number(intakeItemTable.count), 0);
   assert.equal(Number(problemCaseTable.count), 0);
   assert.equal(Number(interviewTable.count), 0);
+  assert.ok(taskColumns.results.some((column) => column.name === "source_key"));
 });
 
 test("creates a protected profile, case, and task with D1-backed state", async (t) => {
@@ -694,9 +712,30 @@ test("creates a protected profile, case, and task with D1-backed state", async (
   assert.equal(completedInterviewCase.interview.missingKeys.length, 0);
   assert.ok(completedInterviewCase.interview.nextStepKeys.includes("lawyer_review"));
   assert.ok(completedInterviewCase.events.some((event) => event.title === "system.interview_completed"));
+  assert.ok(completedInterviewCase.events.some((event) => event.title === "system.interview_plan_created"));
+  assert.equal(completedInterviewCase.interview.workPlan.tasks.length, 4);
+  assert.equal(completedInterviewCase.interview.workPlan.requirementKeys.length, 5);
+  assert.equal(completedInterviewCase.tasks.filter((task) => task.sourceKey?.startsWith("interview.")).length, 4);
+  assert.equal(completedInterviewCase.requirements.length, 5);
+
+  const repeatedCompletedInterviewResponse = await post("/api/portal/case", {
+    action: "save_interview",
+    caseId,
+    sectionKey: "evidence_support",
+    answers: { documents_available: "", new_evidence: "", lawyer_or_helper: "", help_needed: "Przygotowanie materiału do odwołania." },
+    advance: true,
+    complete: true,
+  });
+  assert.equal(repeatedCompletedInterviewResponse.status, 200);
+  const repeatedCompletedInterviewCase = await repeatedCompletedInterviewResponse.json();
+  assert.equal(repeatedCompletedInterviewCase.tasks.length, 4);
+  assert.equal(repeatedCompletedInterviewCase.requirements.length, 5);
+  assert.equal(repeatedCompletedInterviewCase.events.filter((event) => event.title === "system.interview_plan_created").length, 1);
   const interviewPageResponse = await worker.fetch(new Request(`${appOrigin}/konto/sprawa/${caseId}`, { headers: baseHeaders }), runtimeEnv, ctx);
   assert.equal(interviewPageResponse.status, 200);
-  assert.match(await interviewPageResponse.text(), /Wywiad został uporządkowany/);
+  const interviewPageHtml = await interviewPageResponse.text();
+  assert.match(interviewPageHtml, /Wywiad został uporządkowany/);
+  assert.match(interviewPageHtml, /Plan pracy został utworzony/);
 
   const taskResponse = await post("/api/portal/case", {
     action: "add_task",
@@ -707,8 +746,8 @@ test("creates a protected profile, case, and task with D1-backed state", async (
   assert.equal(taskResponse.status, 200);
   const caseDetail = await taskResponse.json();
   assert.equal(caseDetail.profile.fullName, "Osoba Testowa");
-  assert.equal(caseDetail.openTaskCount, 1);
-  assert.equal(caseDetail.tasks[0].title, "Uzyskać pełną decyzję i kopertę");
+  assert.equal(caseDetail.openTaskCount, 5);
+  assert.ok(caseDetail.tasks.some((task) => task.title === "Uzyskać pełną decyzję i kopertę"));
   assert.equal(caseDetail.requirements.length, 5);
 
   const reminderResponse = await post("/api/portal/case", {
@@ -913,6 +952,7 @@ test("creates a protected profile, case, and task with D1-backed state", async (
     "case.interview_saved",
     "case.interview_saved",
     "case.interview_saved",
+    "case.interview_completed",
     "case.interview_completed",
     "case.task_added",
     "case.reminder_added",

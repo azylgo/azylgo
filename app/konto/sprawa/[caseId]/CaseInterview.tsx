@@ -11,12 +11,17 @@ import {
   type InterviewTemplateKey,
 } from "../../../../lib/interview-catalog";
 
-const i = getMessages("pl").caseWorkspace.interview;
+const messages = getMessages("pl");
+const i = messages.caseWorkspace.interview;
 const questionLabels = i.questions as Record<string, string>;
 const sectionLabels = i.sections as Record<string, { title: string; lead: string }>;
 const templateLabels = i.templates as Record<InterviewTemplateKey, { title: string; lead: string }>;
 const nextStepLabels = i.nextSteps as Record<string, string>;
 const optionSets = i.optionSets as Record<string, Record<string, string>>;
+const planTaskLabels = i.plan.tasks as Record<string, string>;
+const planDocumentLabels = i.plan.documents as Record<string, string>;
+const requirementStatusLabels = messages.caseWorkspace.requirementStatuses as Record<string, string>;
+const resolvedRequirementStatuses = new Set(["received", "verified", "not_applicable"]);
 
 function withProgress(template: string, current: number, total: number) {
   return template.replace("{current}", String(current)).replace("{total}", String(total));
@@ -133,6 +138,19 @@ export default function CaseInterview({
   }
 
   if (mode === "result" && portalCase.interview) {
+    const workPlan = portalCase.interview.workPlan;
+    const plannedTasks = workPlan?.tasks.map((planTask) => ({
+      ...planTask,
+      title: planTaskLabels[planTask.key] ?? planTask.key,
+      record: portalCase.tasks.find((taskItem) => taskItem.sourceKey === planTask.sourceKey
+        || taskItem.title === (planTaskLabels[planTask.key] ?? planTask.key)),
+    })) ?? [];
+    const plannedRequirements = workPlan?.requirementKeys.map((requirementKey) => ({
+      key: requirementKey,
+      title: planDocumentLabels[requirementKey] ?? requirementKey,
+      record: portalCase.requirements.find((requirementItem) => requirementItem.templateKey === requirementKey
+        || requirementItem.label === (planDocumentLabels[requirementKey] ?? requirementKey)),
+    })) ?? [];
     return (
       <section className="case-interview-panel completed">
         <header className="interview-heading">
@@ -160,6 +178,17 @@ export default function CaseInterview({
               : <p>{i.noGaps}</p>}
           </aside>
         </div>
+        {workPlan && (
+          <section className="interview-work-plan">
+            <header><div><p className="navigator-eyebrow">{i.plan.eyebrow}</p><h3>{i.plan.title}</h3><p>{i.plan.lead}</p></div><span>{plannedTasks.length + plannedRequirements.length}</span></header>
+            <div className="interview-work-plan-grid">
+              <div><h4>{i.plan.tasksTitle}</h4>{plannedTasks.map((planTask) => <article key={planTask.sourceKey}><span aria-hidden="true">{planTask.record?.status === "done" ? "✓" : "→"}</span><div><strong>{planTask.title}</strong>{planTask.dueDate && <small>{i.plan.dueDate}: {planTask.dueDate}</small>}</div><em className={planTask.record?.status === "done" ? "done" : "open"}>{planTask.record?.status === "done" ? i.plan.done : i.plan.open}</em></article>)}</div>
+              <div><h4>{i.plan.documentsTitle}</h4>{plannedRequirements.map((planRequirement) => <article key={planRequirement.key}><span aria-hidden="true">{resolvedRequirementStatuses.has(planRequirement.record?.status ?? "") ? "✓" : "▤"}</span><div><strong>{planRequirement.title}</strong></div><em className={resolvedRequirementStatuses.has(planRequirement.record?.status ?? "") ? "done" : "open"}>{requirementStatusLabels[planRequirement.record?.status ?? "missing"] ?? i.plan.missing}</em></article>)}</div>
+            </div>
+            <p className="interview-plan-warning"><span>!</span>{i.plan.dateWarning}</p>
+            <p className="interview-plan-safety"><span>✓</span>{i.plan.safeUpdate}</p>
+          </section>
+        )}
         <p className="interview-privacy"><span>✓</span>{i.privacy}</p>
       </section>
     );

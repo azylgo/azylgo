@@ -177,6 +177,7 @@ export const portalCases = sqliteTable("portal_cases", {
 export const caseTasks = sqliteTable("case_tasks", {
   id: text("id").primaryKey(),
   caseId: text("case_id").notNull().references(() => portalCases.id),
+  sourceKey: text("source_key"),
   title: text("title").notNull(),
   status: text("status").notNull().default("open"),
   dueDate: text("due_date"),
@@ -187,6 +188,7 @@ export const caseTasks = sqliteTable("case_tasks", {
 }, (table) => [
   index("task_case_status_idx").on(table.caseId, table.status),
   index("task_due_status_idx").on(table.dueDate, table.status),
+  uniqueIndex("case_task_source_unique").on(table.caseId, table.sourceKey).where(sql`${table.sourceKey} IS NOT NULL`),
   check("case_task_status_check", sql`${table.status} IN ('open', 'done')`),
 ]);
 
@@ -250,6 +252,7 @@ export const caseDocumentRequirements = sqliteTable("case_document_requirements"
   updatedAt: text("updated_at").notNull().default(sql`CURRENT_TIMESTAMP`),
 }, (table) => [
   index("case_requirement_case_idx").on(table.caseId, table.status),
+  uniqueIndex("case_requirement_template_unique").on(table.caseId, table.templateKey).where(sql`${table.templateKey} IS NOT NULL`),
   check("case_requirement_status_check", sql`${table.status} IN ('missing', 'requested', 'received', 'verified', 'not_applicable')`),
 ]);
 

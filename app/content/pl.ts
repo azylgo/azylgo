@@ -5,7 +5,7 @@ export const pl = {
     home: "Strona główna",
     navigator: "Navigator",
     practicalHelp: "Pomoc praktyczna",
-    version: "AzylGo v1.6 · Polski",
+    version: "AzylGo v1.7 · Polski",
     privacyTitle: "Dane zostają w tej przeglądarce",
     privacyText:
       "Odpowiedzi nie są zapisywane ani wysyłane do AzylGo. Znikną po odświeżeniu lub zamknięciu strony.",
@@ -281,7 +281,7 @@ export const pl = {
     officialSources: "Zweryfikowane dane kontaktowe organów",
   },
   account: {
-    version: "AzylGo v1.6 · bezpieczne konto",
+    version: "AzylGo v1.7 · bezpieczne konto",
     dashboardEyebrow: "PANEL PEŁNOMOCNIKA",
     dashboardTitle: "Osoby, którym pomagasz.",
     dashboardLead:
@@ -515,7 +515,7 @@ export const pl = {
     ],
   },
   caseWorkspace: {
-    version: "AzylGo v1.6 · wywiad i dokumenty",
+    version: "AzylGo v1.7 · plan pracy z wywiadu",
     backToAccount: "Wróć do panelu",
     profileLabel: "PROFIL OSOBY",
     caseLabel: "KARTA SPRAWY",
@@ -713,6 +713,7 @@ export const pl = {
       "system.interview_started": "Rozpoczęto wywiad do sprawy",
       "system.interview_completed": "Zakończono wywiad do sprawy",
       "system.interview_urgent_risk": "Wywiad wykrył możliwe bezpośrednie zagrożenie",
+      "system.interview_plan_created": "Utworzono plan pracy z odpowiedzi w wywiadzie",
     },
     auditNote: "Każde utworzenie sprawy, zmiana statusu i wykonanie zadania trafia do dziennika działań.",
     interview: interviewPl,
