@@ -93,7 +93,7 @@ export default function Home() {
 
         <div className="demo-shell" id="demo">
           <div className="demo-topline">
-            <span>AZYLGO V1.2</span>
+            <span>AZYLGO V1.3</span>
             <span>PL</span>
           </div>
           <h2>Co się stało?</h2>
@@ -191,7 +191,7 @@ export default function Home() {
             <span>✓</span>
             <div>
               <h3>Przekaż właściwej osobie</h3>
-              <p>Prawnik lub organizacja otrzymuje dostęp tylko w uzgodnionym zakresie.</p>
+              <p>Osoba pomagająca otrzymuje dostęp tylko w uzgodnionym zakresie.</p>
             </div>
           </article>
         </div>
@@ -200,27 +200,22 @@ export default function Home() {
       <section className="audience-section" id="dla-kogo">
         <div className="audience-heading">
           <p className="section-label mint-label">DLA KOGO</p>
-          <h2>Jedna droga. Różne role.</h2>
+          <h2>Dwa proste sposoby korzystania.</h2>
           <p>
-            AzylGo ma pomagać osobie, która potrzebuje odpowiedzi, i ludziom, którzy pomagają jej
-            przejść przez procedurę.
+            Prowadzisz własną sprawę albo pomagasz innym. Zawód i rodzaj relacji nie zmieniają
+            sposobu działania konta.
           </p>
         </div>
         <div className="audience-grid">
           <article>
             <span>01</span>
-            <h3>Osoba szukająca ochrony</h3>
-            <p>Na każdym etapie sprawy, także w detencji, po zamknięciu postępowania lub po decyzji.</p>
+            <h3>Prowadzę swoją sprawę</h3>
+            <p>Jedno konto, jeden własny profil i wyłącznie własne dokumenty, terminy oraz działania.</p>
           </article>
           <article>
             <span>02</span>
-            <h3>Bliski lub wolontariusz</h3>
-            <p>Może pomóc za zgodą osoby, dodać dokumenty i wykonać konkretne zadania.</p>
-          </article>
-          <article>
-            <span>03</span>
-            <h3>Prawnik lub fundacja</h3>
-            <p>Widzą tylko powierzone profile, terminy i sprawy należące do ich zakresu pracy.</p>
+            <h3>Pomagam innym osobom</h3>
+            <p>Możesz prowadzić utworzone lub powierzone profile. Dostęp do każdego z nich jest nadawany osobno.</p>
           </article>
         </div>
       </section>

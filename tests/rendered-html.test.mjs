@@ -175,7 +175,8 @@ test("renders open registration and sign-in pages", async () => {
   const registrationHtml = await registration.text();
   assert.match(registrationHtml, /OTWARTA REJESTRACJA/i);
   assert.match(registrationHtml, /Prowadzę swoją sprawę/i);
-  assert.match(registrationHtml, /Jestem prawnikiem/i);
+  assert.match(registrationHtml, /Pomagam innym osobom/i);
+  assert.doesNotMatch(registrationHtml, /Jestem prawnikiem|wolontariusz|bliskiej osobie/i);
 
   const login = await worker.fetch(new Request("http://localhost/logowanie"), runtimeEnv, ctx);
   assert.equal(login.status, 200);
@@ -467,8 +468,9 @@ test("creates a protected profile, case, and task with D1-backed state", async (
     name: "Koordynator Testowy",
     email: "koordynator@example.org",
     password: "Correct-Horse-AzylGo-2026!",
-    role: "volunteer",
+    role: "helper",
   });
+  assert.equal(primary.dashboard.account.mode, "helper");
   const baseHeaders = { cookie: primary.cookie, host: "app.azylgo.pl" };
   const post = (path, body) => worker.fetch(new Request(`${appOrigin}${path}`, {
     method: "POST",
@@ -492,6 +494,18 @@ test("creates a protected profile, case, and task with D1-backed state", async (
   assert.match(withProfile.representative.accountCode, /^AG-R-(?:[2-9A-HJ-NP-Z]{5}-){4}[2-9A-HJ-NP-Z]{5}$/);
 
   const profileId = withProfile.profiles[0].id;
+  const secondHelperProfileResponse = await post("/api/portal", {
+    action: "create_profile",
+    fullName: "Druga Osoba Testowa",
+    birthDate: "1988-08-08",
+    nationality: "Testowa",
+    identifierKind: "TZTC",
+    identifierValue: "TEST-456",
+    procedureStage: "pending",
+  });
+  assert.equal(secondHelperProfileResponse.status, 200);
+  assert.equal((await secondHelperProfileResponse.json()).profiles.length, 2);
+
   const caseResponse = await post("/api/portal", {
     action: "create_case",
     profileId,
@@ -631,9 +645,80 @@ test("creates a protected profile, case, and task with D1-backed state", async (
   assert.match(downloadResponse.headers.get("content-disposition") ?? "", /attachment/);
   assert.match(await downloadResponse.text(), /^%PDF-1\.7/);
 
+  const applicant = await registerAndSignIn({
+    name: "Wnioskodawca Testowy",
+    email: "wnioskodawca@example.org",
+    password: "Applicant-Correct-AzylGo-2026!",
+    role: "applicant",
+  });
+  assert.equal(applicant.dashboard.account.mode, "self");
+  assert.equal(applicant.dashboard.representative, null);
+  assert.equal(applicant.dashboard.canCreateProfiles, true);
+
+  const applicantHeaders = { cookie: applicant.cookie, host: "app.azylgo.pl" };
+  const applicantPost = (path, body) => worker.fetch(new Request(`${appOrigin}${path}`, {
+    method: "POST",
+    headers: { ...applicantHeaders, "content-type": "application/json", origin: appOrigin, "sec-fetch-site": "same-origin" },
+    body: JSON.stringify(body),
+  }), runtimeEnv, ctx);
+  const ownProfileResponse = await applicantPost("/api/portal", {
+    action: "create_profile",
+    fullName: "Wnioskodawca Testowy",
+    birthDate: "1992-04-03",
+    nationality: "Testowa",
+    identifierKind: "TZTC",
+    identifierValue: "SELF-001",
+    procedureStage: "pending",
+  });
+  assert.equal(ownProfileResponse.status, 200);
+  const ownDashboard = await ownProfileResponse.json();
+  assert.equal(ownDashboard.profiles.length, 1);
+  assert.equal(ownDashboard.canCreateProfiles, false);
+  const ownPageResponse = await worker.fetch(new Request(`${appOrigin}/konto`, {
+    headers: { ...applicantHeaders, accept: "text/html" },
+  }), runtimeEnv, ctx);
+  assert.equal(ownPageResponse.status, 200);
+  const ownPageHtml = await ownPageResponse.text();
+  assert.match(ownPageHtml, /Twoja sprawa\./i);
+  assert.match(ownPageHtml, /Własna sprawa/i);
+  assert.doesNotMatch(ownPageHtml, /Twój account code|Załóż profil osoby/i);
+
+  const secondProfileResponse = await applicantPost("/api/portal", {
+    action: "create_profile",
+    fullName: "Inna Osoba",
+    birthDate: "1991-01-02",
+    nationality: "Testowa",
+    identifierKind: "TZTC",
+    identifierValue: "OTHER-002",
+    procedureStage: "pending",
+  });
+  assert.equal(secondProfileResponse.status, 403);
+  assert.deepEqual(await secondProfileResponse.json(), { error: "Konto osobiste może mieć tylko jeden własny profil." });
+
+  const switchModeResponse = await applicantPost("/api/portal/onboarding", { role: "helper" });
+  assert.equal(switchModeResponse.status, 409);
+
+  const applicantRepresentative = await globalThis.__AZYLGO_TEST_ENV__.DB.prepare(
+    `SELECT r.id FROM representative_profiles r
+     JOIN accounts a ON a.id = r.account_id WHERE a.email = 'wnioskodawca@example.org'`,
+  ).first();
+  await globalThis.__AZYLGO_TEST_ENV__.DB.prepare(
+    `INSERT INTO profile_access_grants
+     (id, profile_id, representative_id, granted_by_account_id, status)
+     VALUES ('forced-self-grant', ?, ?, (SELECT id FROM accounts WHERE email = 'koordynator@example.org'), 'active')`,
+  ).bind(profileId, applicantRepresentative.id).run();
+  const restrictedDashboardResponse = await worker.fetch(new Request(`${appOrigin}/api/portal`, { headers: applicantHeaders }), runtimeEnv, ctx);
+  assert.equal(restrictedDashboardResponse.status, 200);
+  const restrictedDashboard = await restrictedDashboardResponse.json();
+  assert.equal(restrictedDashboard.profiles.length, 1);
+  assert.equal(restrictedDashboard.profiles[0].identifierValue, "SELF-001");
+  const restrictedCaseResponse = await worker.fetch(new Request(`${appOrigin}/api/portal/case?caseId=${caseId}`, { headers: applicantHeaders }), runtimeEnv, ctx);
+  assert.equal(restrictedCaseResponse.status, 403);
+
   const auditRows = await globalThis.__AZYLGO_TEST_ENV__.DB.prepare("SELECT action FROM audit_events ORDER BY created_at, rowid").all();
   assert.deepEqual(auditRows.results.map((row) => row.action), [
     "account.role_added",
+    "profile.created",
     "profile.created",
     "case.created",
     "case.task_added",
@@ -645,5 +730,7 @@ test("creates a protected profile, case, and task with D1-backed state", async (
     "account.role_added",
     "access.code_pending",
     "access.code_activated",
+    "account.role_added",
+    "profile.created",
   ]);
 });

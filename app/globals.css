@@ -561,7 +561,7 @@ footer {
 .audience-grid {
   border-top: 1px solid rgba(255, 255, 255, 0.22);
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(2, 1fr);
   margin-top: 72px;
 }
 
@@ -2994,6 +2994,10 @@ footer p {
   align-items: start;
   gap: 18px;
   grid-template-columns: minmax(240px, 0.72fr) minmax(0, 1.28fr);
+}
+
+.account-grid-self {
+  grid-template-columns: minmax(0, 1fr);
 }
 
 .profile-list {

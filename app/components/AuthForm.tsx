@@ -4,13 +4,11 @@ import { useState } from "react";
 import Link from "next/link";
 
 type Mode = "sign-in" | "sign-up";
-type SelfServiceRole = "applicant" | "helper" | "volunteer" | "lawyer";
+type SelfServiceRole = "applicant" | "helper";
 
 const roleOptions: Array<{ value: SelfServiceRole; title: string; description: string }> = [
-  { value: "applicant", title: "Prowadzę swoją sprawę", description: "Chcę utworzyć własny profil i przejść przez procedurę krok po kroku." },
-  { value: "helper", title: "Pomagam bliskiej osobie", description: "Jestem krewnym, znajomym albo inną osobą wspierającą." },
-  { value: "volunteer", title: "Pomagam jako wolontariusz", description: "Pracuję samodzielnie lub z organizacją i obsługuję powierzone profile." },
-  { value: "lawyer", title: "Jestem prawnikiem", description: "Potrzebuję uporządkowanych spraw, dokumentów, terminów i upoważnień." },
+  { value: "applicant", title: "Prowadzę swoją sprawę", description: "Będę widzieć wyłącznie swój profil, dokumenty, terminy i kolejne kroki." },
+  { value: "helper", title: "Pomagam innym osobom", description: "Będę pracować z profilami, które utworzę albo do których otrzymam dostęp." },
 ];
 
 function safeError(response: Response, payload: unknown) {
@@ -114,7 +112,7 @@ export default function AuthForm({ mode, returnTo = "/konto" }: { mode: Mode; re
             <input required minLength={2} maxLength={100} autoComplete="name" value={name} onChange={(event) => setName(event.target.value)} />
           </label>
           <fieldset className="auth-roles">
-            <legend>Jak chcesz korzystać z AzylGo?</legend>
+            <legend>Jak będziesz korzystać z AzylGo?</legend>
             {roleOptions.map((option) => (
               <label key={option.value} className={role === option.value ? "selected" : ""}>
                 <input type="radio" name="role" value={option.value} checked={role === option.value} onChange={() => setRole(option.value)} />

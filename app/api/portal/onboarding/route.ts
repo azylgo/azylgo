@@ -4,7 +4,7 @@ import { getPortalUser } from "../../../../lib/portal-auth";
 
 export const dynamic = "force-dynamic";
 
-const SELF_SERVICE_ROLES = new Set<AccountRole>(["applicant", "helper", "volunteer", "lawyer"]);
+const SELF_SERVICE_ROLES = new Set<AccountRole>(["applicant", "helper"]);
 
 function jsonError(message: string, status: number) {
   return NextResponse.json({ error: message }, { status, headers: { "cache-control": "no-store" } });

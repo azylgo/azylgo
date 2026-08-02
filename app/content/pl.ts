@@ -3,7 +3,7 @@ export const pl = {
     home: "Strona główna",
     navigator: "Navigator",
     practicalHelp: "Pomoc praktyczna",
-    version: "AzylGo v1.2 · Polski",
+    version: "AzylGo v1.3 · Polski",
     privacyTitle: "Dane zostają w tej przeglądarce",
     privacyText:
       "Odpowiedzi nie są zapisywane ani wysyłane do AzylGo. Znikną po odświeżeniu lub zamknięciu strony.",
@@ -393,7 +393,7 @@ export const pl = {
     ],
   },
   caseWorkspace: {
-    version: "AzylGo v1.2 · OCR dokumentów",
+    version: "AzylGo v1.3 · OCR dokumentów",
     backToAccount: "Wróć do panelu",
     profileLabel: "PROFIL OSOBY",
     caseLabel: "KARTA SPRAWY",

@@ -20,9 +20,11 @@ export type PortalAccount = {
   displayName: string;
   emailVerified: boolean;
   roles: AccountRole[];
+  mode: AccountMode;
 };
 
 export type AccountRole = "applicant" | "helper" | "volunteer" | "lawyer" | "organization_staff" | "system_admin";
+export type AccountMode = "self" | "helper";
 
 export type PortalProfile = {
   id: string;
@@ -124,7 +126,8 @@ export type PendingGrant = {
 
 export type PortalDashboard = {
   account: PortalAccount;
-  representative: { id: string; accountCode: string };
+  representative: { id: string; accountCode: string } | null;
+  canCreateProfiles: boolean;
   profiles: PortalProfile[];
   pendingGrants: PendingGrant[];
   workQueue: PortalWorkItem[];
@@ -530,6 +533,7 @@ export async function ensureAccount(user: PortalUser) {
   const roleRows = await db.prepare(
     "SELECT role FROM account_roles WHERE account_id = ? ORDER BY created_at, role",
   ).bind(account.id).all<{ role: AccountRole }>();
+  const roles = roleRows.results.map((row) => row.role);
 
   return {
     account: {
@@ -537,13 +541,19 @@ export async function ensureAccount(user: PortalUser) {
       email: account.email,
       displayName: account.display_name,
       emailVerified: user.emailVerified,
-      roles: roleRows.results.map((row) => row.role),
+      roles,
+      mode: accountMode(roles),
     },
     representative,
   };
 }
 
-const SELF_SERVICE_ROLES = new Set<AccountRole>(["applicant", "helper", "volunteer", "lawyer"]);
+const SELF_SERVICE_ROLES = new Set<AccountRole>(["applicant", "helper"]);
+const HELPER_ROLES = new Set<AccountRole>(["helper", "volunteer", "lawyer", "organization_staff", "system_admin"]);
+
+function accountMode(roles: AccountRole[]): AccountMode {
+  return roles.some((role) => HELPER_ROLES.has(role)) ? "helper" : "self";
+}
 
 export async function addSelfServiceRole(user: PortalUser, role: AccountRole) {
   if (!SELF_SERVICE_ROLES.has(role)) {
@@ -551,10 +561,27 @@ export async function addSelfServiceRole(user: PortalUser, role: AccountRole) {
   }
   const { account } = await ensureAccount(user);
   const db = portalDb();
-  await db.prepare(
+  if (account.roles.length > 0) {
+    if (account.mode !== accountMode([role])) {
+      throw new PortalActionError("Sposób korzystania z konta został już wybrany.", 409);
+    }
+    return;
+  }
+  const existingRoles = await db.prepare(
+    `SELECT role FROM account_roles
+     WHERE account_id = ? AND source = 'self'
+       AND role IN ('applicant', 'helper', 'volunteer', 'lawyer')`,
+  ).bind(account.id).all<{ role: AccountRole }>();
+  if (existingRoles.results.length > 0) {
+    if (accountMode(existingRoles.results.map((row) => row.role)) !== accountMode([role])) {
+      throw new PortalActionError("Sposób korzystania z konta został już wybrany.", 409);
+    }
+    return;
+  }
+  const result = await db.prepare(
     "INSERT OR IGNORE INTO account_roles (id, account_id, role, source) VALUES (?, ?, ?, 'self')",
   ).bind(crypto.randomUUID(), account.id, role).run();
-  await audit(db, account.id, "account.role_added", null, account.id, { role });
+  if (result.meta.changes) await audit(db, account.id, "account.role_added", null, account.id, { role });
 }
 
 async function audit(
@@ -710,11 +737,12 @@ export async function getDashboard(user: PortalUser): Promise<PortalDashboard> {
   const created = await db.prepare(
     `SELECT id, full_name, birth_date, nationality, identifier_kind, identifier_value, procedure_stage, created_at,
       'creator' AS access_role
-     FROM person_profiles WHERE created_by_account_id = ? AND deleted_at IS NULL`,
+     FROM person_profiles WHERE created_by_account_id = ? AND deleted_at IS NULL
+     ORDER BY created_at, id${account.mode === "self" ? " LIMIT 1" : ""}`,
   ).bind(account.id).all<ProfileRow>();
   for (const row of created.results) rows.set(row.id, row);
 
-  if (account.emailVerified) {
+  if (account.mode === "helper" && account.emailVerified) {
     const emailProfiles = await db.prepare(
       `SELECT p.id, p.full_name, p.birth_date, p.nationality, p.identifier_kind, p.identifier_value, p.procedure_stage, p.created_at,
         e.role AS access_role
@@ -725,14 +753,16 @@ export async function getDashboard(user: PortalUser): Promise<PortalDashboard> {
     for (const row of emailProfiles.results) if (!rows.has(row.id)) rows.set(row.id, row);
   }
 
-  const representativeProfiles = await db.prepare(
-    `SELECT p.id, p.full_name, p.birth_date, p.nationality, p.identifier_kind, p.identifier_value, p.procedure_stage, p.created_at,
-      'representative' AS access_role
-     FROM person_profiles p
-     JOIN profile_access_grants g ON g.profile_id = p.id
-     WHERE g.representative_id = ? AND g.status = 'active' AND p.deleted_at IS NULL`,
-  ).bind(representative.id).all<ProfileRow>();
-  for (const row of representativeProfiles.results) if (!rows.has(row.id)) rows.set(row.id, row);
+  if (account.mode === "helper") {
+    const representativeProfiles = await db.prepare(
+      `SELECT p.id, p.full_name, p.birth_date, p.nationality, p.identifier_kind, p.identifier_value, p.procedure_stage, p.created_at,
+        'representative' AS access_role
+       FROM person_profiles p
+       JOIN profile_access_grants g ON g.profile_id = p.id
+       WHERE g.representative_id = ? AND g.status = 'active' AND p.deleted_at IS NULL`,
+    ).bind(representative.id).all<ProfileRow>();
+    for (const row of representativeProfiles.results) if (!rows.has(row.id)) rows.set(row.id, row);
+  }
 
   const profiles = await Promise.all([...rows.values()].map((row) => hydrateProfile(db, row)));
   profiles.sort((a, b) => a.fullName.localeCompare(b.fullName, "pl"));
@@ -757,7 +787,8 @@ export async function getDashboard(user: PortalUser): Promise<PortalDashboard> {
 
   return {
     account,
-    representative: { id: representative.id, accountCode: representative.account_code },
+    representative: account.mode === "helper" ? { id: representative.id, accountCode: representative.account_code } : null,
+    canCreateProfiles: account.mode === "helper" || profiles.length === 0,
     profiles,
     pendingGrants: pending.results.map((row) => ({
       id: row.id,
@@ -783,6 +814,13 @@ export async function getDashboard(user: PortalUser): Promise<PortalDashboard> {
 }
 
 async function canAccessProfile(account: PortalAccount, representativeId: string, profileId: string) {
+  if (account.mode === "self") {
+    const owned = await portalDb().prepare(
+      `SELECT id FROM person_profiles
+       WHERE id = ? AND created_by_account_id = ? AND deleted_at IS NULL LIMIT 1`,
+    ).bind(profileId, account.id).first<{ id: string }>();
+    return Boolean(owned);
+  }
   const verifiedEmail = account.emailVerified ? account.email : "";
   const row = await portalDb().prepare(
     `SELECT p.id FROM person_profiles p
@@ -1267,6 +1305,13 @@ export async function getCaseDocumentAnalysisText(user: PortalUser, documentId: 
 }
 
 export async function canManageProfile(account: PortalAccount, profileId: string) {
+  if (account.mode === "self") {
+    const owned = await portalDb().prepare(
+      `SELECT id FROM person_profiles
+       WHERE id = ? AND created_by_account_id = ? AND deleted_at IS NULL LIMIT 1`,
+    ).bind(profileId, account.id).first<{ id: string }>();
+    return Boolean(owned);
+  }
   const verifiedEmail = account.emailVerified ? account.email : "";
   const row = await portalDb().prepare(
     `SELECT p.id FROM person_profiles p
@@ -1291,6 +1336,12 @@ export async function createPersonProfile(
 ) {
   const { account } = await ensureAccount(user);
   const db = portalDb();
+  if (account.mode === "self") {
+    const existing = await db.prepare(
+      "SELECT id FROM person_profiles WHERE created_by_account_id = ? AND deleted_at IS NULL LIMIT 1",
+    ).bind(account.id).first<{ id: string }>();
+    if (existing) throw new PortalActionError("Konto osobiste może mieć tylko jeden własny profil.", 403);
+  }
   const id = crypto.randomUUID();
   await db.prepare(
     `INSERT INTO person_profiles
@@ -1351,7 +1402,12 @@ export async function addRepresentativeByCode(user: PortalUser, profileId: strin
   const representative = await db.prepare(
     `SELECT r.id, r.account_id, r.account_code, a.display_name
      FROM representative_profiles r JOIN accounts a ON a.id = r.account_id
-     WHERE r.account_code = ?`,
+     WHERE r.account_code = ?
+       AND EXISTS (
+         SELECT 1 FROM account_roles ar
+         WHERE ar.account_id = r.account_id
+           AND ar.role IN ('helper', 'volunteer', 'lawyer', 'organization_staff', 'system_admin')
+       )`,
   ).bind(code).first<RepresentativeRow>();
   await db.prepare(
     "INSERT INTO code_lookup_attempts (id, account_id, success) VALUES (?, ?, ?)",
@@ -1398,6 +1454,7 @@ export async function revokeAccess(user: PortalUser, profileId: string, accessId
 
 export async function rotateAccountCode(user: PortalUser) {
   const { account, representative } = await ensureAccount(user);
+  if (account.mode !== "helper") throw new PortalActionError("Konto osobiste nie ma kodu pomocnika.", 403);
   const db = portalDb();
   for (let attempt = 0; attempt < 4; attempt += 1) {
     const nextCode = makeAccountCode();

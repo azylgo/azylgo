@@ -10,9 +10,14 @@ testów i przyszłych wersji językowych.
   zaproszeń wymaganych do utworzenia konta.
 - `azylgo.pl` pozostaje publiczną stroną informacyjną. Dane osoby, sprawy,
   dokumenty, terminy i interaktywne procesy są dostępne wyłącznie po zalogowaniu.
-- `app.azylgo.pl` jest aplikacją. System ma jeden mechanizm logowania i wiele ról,
-  a nie osobne konta dla osób poszukujących ochrony, wolontariuszy, prawników i
-  organizacji.
+- `app.azylgo.pl` jest aplikacją. System ma jeden mechanizm logowania. Przy
+  rejestracji wybiera się tylko: „prowadzę swoją sprawę” albo „pomagam innym”.
+- Konto osoby prowadzącej własną sprawę ma dokładnie jeden profil osoby. Nie może
+  tworzyć ani otwierać profili innych ludzi, również przez bezpośrednie wywołanie
+  API.
+- Krewny, znajomy, wolontariusz i prawnik nie są odrębnymi typami kont. W produkcie
+  są osobami pomagającymi. Zakres ich rzeczywistych uprawnień wynika z dostępu do
+  konkretnego profilu albo członkostwa w organizacji.
 - Konto, profil osoby oraz profil pełnomocnika są trzema odrębnymi bytami.
 - Pełnomocnika można powiązać z profilem osoby za pomocą trudnego do odgadnięcia
   account code. Sam kod nie daje dostępu. Aktywacja wymaga przesłania podpisanego,
@@ -50,4 +55,3 @@ testów i przyszłych wersji językowych.
 - W wersji językowej wszystkie teksty interfejsu, komunikaty błędów, etykiety,
   instrukcje i treści procesów muszą korzystać z kluczy tłumaczeń. Dodanie języka
   nie może wymagać zmiany logiki aplikacji.
-
