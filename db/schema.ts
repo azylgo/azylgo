@@ -139,6 +139,20 @@ export const caseEvents = sqliteTable("case_events", {
   check("case_event_type_check", sql`${table.eventType} IN ('note', 'contact', 'document', 'deadline', 'status', 'task', 'reminder', 'system')`),
 ]);
 
+export const caseModuleResults = sqliteTable("case_module_results", {
+  id: text("id").primaryKey(),
+  caseId: text("case_id").notNull().references(() => portalCases.id),
+  moduleType: text("module_type").notNull(),
+  title: text("title").notNull(),
+  summary: text("summary").notNull(),
+  resultJson: text("result_json").notNull(),
+  createdByAccountId: text("created_by_account_id").notNull().references(() => accounts.id),
+  createdAt: text("created_at").notNull().default(sql`CURRENT_TIMESTAMP`),
+}, (table) => [
+  index("case_module_result_case_idx").on(table.caseId, table.createdAt),
+  check("case_module_result_type_check", sql`${table.moduleType} IN ('payments', 'negative_decision', 'detention', 'complex', 'correspondence')`),
+]);
+
 export const profileEmailAccess = sqliteTable("profile_email_access", {
   id: text("id").primaryKey(),
   profileId: text("profile_id").notNull().references(() => personProfiles.id),
