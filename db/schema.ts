@@ -196,6 +196,20 @@ export const portalCases = sqliteTable("portal_cases", {
   check("portal_case_deadline_source_check", sql`${table.deadlineSource} IS NULL OR ${table.deadlineSource} IN ('instruction', 'delivery_proof', 'court_order', 'official_letter', 'representative_confirmation', 'other')`),
 ]);
 
+export const organizationCaseAssignments = sqliteTable("organization_case_assignments", {
+  id: text("id").primaryKey(),
+  organizationId: text("organization_id").notNull().references(() => organizations.id),
+  caseId: text("case_id").notNull().references(() => portalCases.id),
+  assignedToAccountId: text("assigned_to_account_id").references(() => accounts.id),
+  assignedByAccountId: text("assigned_by_account_id").notNull().references(() => accounts.id),
+  createdAt: text("created_at").notNull().default(sql`CURRENT_TIMESTAMP`),
+  updatedAt: text("updated_at").notNull().default(sql`CURRENT_TIMESTAMP`),
+}, (table) => [
+  uniqueIndex("organization_case_assignment_unique").on(table.organizationId, table.caseId),
+  index("organization_case_assignment_queue_idx").on(table.organizationId, table.assignedToAccountId, table.updatedAt),
+  index("organization_case_assignment_case_idx").on(table.caseId, table.organizationId),
+]);
+
 export const caseTasks = sqliteTable("case_tasks", {
   id: text("id").primaryKey(),
   caseId: text("case_id").notNull().references(() => portalCases.id),

@@ -140,6 +140,7 @@ export type PortalCaseDetail = PortalCaseSummary & {
   moduleResults: Array<{ id: string; moduleType: string; title: string; summary: string; createdByName: string; createdAt: string }>;
   interview: PortalCaseInterview | null;
   events: Array<{ id: string; eventType: string; title: string; description: string; occurredAt: string; actorName: string }>;
+  teamAssignments: PortalTeamCaseAssignment[];
 };
 
 export type PortalCaseInterview = {
@@ -246,6 +247,35 @@ export type PortalOrganizationProfile = {
   canRemove: boolean;
 };
 
+export type PortalOrganizationCase = {
+  id: string;
+  profileId: string;
+  profileName: string;
+  title: string;
+  status: string;
+  priority: string;
+  deadlineDate: string | null;
+  deadlineStatus: DeadlineStatus;
+  assignedToAccountId: string | null;
+  assignedToName: string | null;
+  isMine: boolean;
+  openTaskCount: number;
+  updatedAt: string;
+};
+
+export type PortalTeamCaseAssignment = {
+  organizationId: string;
+  organizationName: string;
+  role: OrganizationRole;
+  currentAccountId: string;
+  assignedToAccountId: string | null;
+  assignedToName: string | null;
+  isMine: boolean;
+  canManage: boolean;
+  canTake: boolean;
+  members: Array<{ accountId: string; displayName: string; role: OrganizationRole }>;
+};
+
 export type PortalOrganization = {
   id: string;
   name: string;
@@ -255,6 +285,11 @@ export type PortalOrganization = {
   canAddAdmin: boolean;
   members: PortalOrganizationMember[];
   profiles: PortalOrganizationProfile[];
+  caseQueue: {
+    mine: PortalOrganizationCase[];
+    unassigned: PortalOrganizationCase[];
+    all: PortalOrganizationCase[];
+  };
 };
 
 export type PortalDashboard = {
@@ -430,6 +465,20 @@ const SCHEMA_STATEMENTS = [
     FOREIGN KEY (created_by_account_id) REFERENCES accounts(id),
     FOREIGN KEY (assigned_to_account_id) REFERENCES accounts(id),
     FOREIGN KEY (deadline_verified_by_account_id) REFERENCES accounts(id)
+  )`,
+  `CREATE TABLE IF NOT EXISTS organization_case_assignments (
+    id TEXT PRIMARY KEY,
+    organization_id TEXT NOT NULL,
+    case_id TEXT NOT NULL,
+    assigned_to_account_id TEXT,
+    assigned_by_account_id TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE (organization_id, case_id),
+    FOREIGN KEY (organization_id) REFERENCES organizations(id),
+    FOREIGN KEY (case_id) REFERENCES portal_cases(id),
+    FOREIGN KEY (assigned_to_account_id) REFERENCES accounts(id),
+    FOREIGN KEY (assigned_by_account_id) REFERENCES accounts(id)
   )`,
   `CREATE TABLE IF NOT EXISTS profile_intake_items (
     id TEXT PRIMARY KEY,
@@ -672,6 +721,8 @@ const SCHEMA_STATEMENTS = [
   "CREATE INDEX IF NOT EXISTS case_profile_status_idx ON portal_cases(profile_id, status)",
   "CREATE INDEX IF NOT EXISTS case_deadline_status_idx ON portal_cases(deadline_date, status)",
   "CREATE INDEX IF NOT EXISTS case_assignee_idx ON portal_cases(assigned_to_account_id, status)",
+  "CREATE INDEX IF NOT EXISTS organization_case_assignment_queue_idx ON organization_case_assignments(organization_id, assigned_to_account_id, updated_at)",
+  "CREATE INDEX IF NOT EXISTS organization_case_assignment_case_idx ON organization_case_assignments(case_id, organization_id)",
   "CREATE INDEX IF NOT EXISTS task_case_status_idx ON case_tasks(case_id, status)",
   "CREATE INDEX IF NOT EXISTS task_due_status_idx ON case_tasks(due_date, status)",
   "CREATE INDEX IF NOT EXISTS case_document_case_idx ON case_documents(case_id, deleted_at, created_at)",
@@ -1245,7 +1296,7 @@ async function organizationsForAccount(db: D1Database, account: PortalAccount): 
 
   return Promise.all(memberships.results.map(async (organization) => {
     const role = normalizedOrganizationRole(organization.role);
-    const [memberRows, profileRows] = await Promise.all([
+    const [memberRows, profileRows, caseRows] = await Promise.all([
       db.prepare(
         `SELECT m.id, m.account_id, m.role, a.display_name, r.account_code
          FROM organization_memberships m
@@ -1275,8 +1326,61 @@ async function organizationsForAccount(db: D1Database, account: PortalAccount): 
         full_name: string;
         case_count: number;
       }>(),
+      db.prepare(
+        `SELECT c.id, c.profile_id, p.full_name AS profile_name, c.title, c.status, c.priority,
+          c.deadline_date, c.deadline_status, c.updated_at,
+          assignee_membership.account_id AS assigned_to_account_id,
+          assignee.display_name AS assigned_to_name,
+          (SELECT COUNT(*) FROM case_tasks t WHERE t.case_id = c.id AND t.status = 'open') AS open_task_count
+         FROM organization_profile_access profile_access
+         JOIN person_profiles p ON p.id = profile_access.profile_id AND p.deleted_at IS NULL
+         JOIN portal_cases c ON c.profile_id = p.id AND c.status NOT IN ('completed', 'archived')
+         LEFT JOIN organization_case_assignments assignment
+           ON assignment.organization_id = ? AND assignment.case_id = c.id
+         LEFT JOIN organization_memberships assignee_membership
+           ON assignee_membership.organization_id = ?
+          AND assignee_membership.account_id = CASE
+            WHEN assignment.id IS NOT NULL THEN assignment.assigned_to_account_id
+            ELSE c.assigned_to_account_id
+          END
+          AND assignee_membership.status = 'active'
+         LEFT JOIN accounts assignee ON assignee.id = assignee_membership.account_id
+         WHERE profile_access.organization_id = ? AND profile_access.status = 'active'
+         ORDER BY CASE c.priority WHEN 'critical' THEN 0 WHEN 'urgent' THEN 1 WHEN 'normal' THEN 2 ELSE 3 END,
+           CASE WHEN c.deadline_status = 'verified' AND c.deadline_date IS NOT NULL THEN 0 ELSE 1 END,
+           CASE WHEN c.deadline_status = 'verified' THEN c.deadline_date END,
+           c.updated_at DESC, c.id`,
+      ).bind(organization.id, organization.id, organization.id).all<{
+        id: string;
+        profile_id: string;
+        profile_name: string;
+        title: string;
+        status: string;
+        priority: string;
+        deadline_date: string | null;
+        deadline_status: DeadlineStatus;
+        assigned_to_account_id: string | null;
+        assigned_to_name: string | null;
+        open_task_count: number;
+        updated_at: string;
+      }>(),
     ]);
     const canManageMembers = role === "owner" || role === "admin";
+    const allCases: PortalOrganizationCase[] = caseRows.results.map((portalCase) => ({
+      id: portalCase.id,
+      profileId: portalCase.profile_id,
+      profileName: portalCase.profile_name,
+      title: portalCase.title,
+      status: portalCase.status,
+      priority: portalCase.priority,
+      deadlineDate: portalCase.deadline_date,
+      deadlineStatus: portalCase.deadline_status,
+      assignedToAccountId: portalCase.assigned_to_account_id,
+      assignedToName: portalCase.assigned_to_name,
+      isMine: portalCase.assigned_to_account_id === account.id,
+      openTaskCount: Number(portalCase.open_task_count ?? 0),
+      updatedAt: portalCase.updated_at,
+    }));
     return {
       id: organization.id,
       name: organization.name,
@@ -1305,6 +1409,76 @@ async function organizationsForAccount(db: D1Database, account: PortalAccount): 
         caseCount: Number(profile.case_count ?? 0),
         grantedByCurrentAccount: profile.granted_by_account_id === account.id,
         canRemove: role === "owner" || role === "admin" || profile.granted_by_account_id === account.id,
+      })),
+      caseQueue: {
+        mine: allCases.filter((portalCase) => portalCase.isMine),
+        unassigned: allCases.filter((portalCase) => !portalCase.assignedToAccountId),
+        all: allCases,
+      },
+    };
+  }));
+}
+
+async function teamAssignmentsForCase(
+  db: D1Database,
+  account: PortalAccount,
+  caseId: string,
+  profileId: string,
+): Promise<PortalTeamCaseAssignment[]> {
+  if (account.mode !== "helper") return [];
+  const organizations = await db.prepare(
+    `SELECT o.id, o.name, membership.role,
+      assignee_membership.account_id AS assigned_to_account_id,
+      assignee.display_name AS assigned_to_name
+     FROM organization_memberships membership
+     JOIN organizations o ON o.id = membership.organization_id AND o.status = 'active'
+     JOIN organization_profile_access profile_access
+       ON profile_access.organization_id = o.id AND profile_access.profile_id = ? AND profile_access.status = 'active'
+     JOIN portal_cases c ON c.id = ? AND c.profile_id = profile_access.profile_id
+     LEFT JOIN organization_case_assignments assignment
+       ON assignment.organization_id = o.id AND assignment.case_id = c.id
+     LEFT JOIN organization_memberships assignee_membership
+       ON assignee_membership.organization_id = o.id
+      AND assignee_membership.account_id = CASE
+        WHEN assignment.id IS NOT NULL THEN assignment.assigned_to_account_id
+        ELSE c.assigned_to_account_id
+      END
+      AND assignee_membership.status = 'active'
+     LEFT JOIN accounts assignee ON assignee.id = assignee_membership.account_id
+     WHERE membership.account_id = ? AND membership.status = 'active'
+     ORDER BY o.name COLLATE NOCASE, o.id`,
+  ).bind(profileId, caseId, account.id).all<{
+    id: string;
+    name: string;
+    role: string;
+    assigned_to_account_id: string | null;
+    assigned_to_name: string | null;
+  }>();
+
+  return Promise.all(organizations.results.map(async (organization) => {
+    const role = normalizedOrganizationRole(organization.role);
+    const members = await db.prepare(
+      `SELECT membership.account_id, membership.role, account.display_name
+       FROM organization_memberships membership
+       JOIN accounts account ON account.id = membership.account_id
+       WHERE membership.organization_id = ? AND membership.status = 'active'
+       ORDER BY CASE membership.role WHEN 'owner' THEN 0 WHEN 'admin' THEN 1 ELSE 2 END,
+         account.display_name COLLATE NOCASE, membership.id`,
+    ).bind(organization.id).all<{ account_id: string; role: string; display_name: string }>();
+    return {
+      organizationId: organization.id,
+      organizationName: organization.name,
+      role,
+      currentAccountId: account.id,
+      assignedToAccountId: organization.assigned_to_account_id,
+      assignedToName: organization.assigned_to_name,
+      isMine: organization.assigned_to_account_id === account.id,
+      canManage: role === "owner" || role === "admin",
+      canTake: role === "case_worker" && !organization.assigned_to_account_id,
+      members: members.results.map((member) => ({
+        accountId: member.account_id,
+        displayName: member.display_name,
+        role: normalizedOrganizationRole(member.role),
       })),
     };
   }));
@@ -1911,7 +2085,7 @@ export async function getPortalCase(user: PortalUser, caseId: string): Promise<P
     if (directGrant) accessRole = "representative";
   }
 
-  const [tasks, documents, requirements, reminders, moduleResults, interview, events] = await Promise.all([
+  const [tasks, documents, requirements, reminders, moduleResults, interview, events, teamAssignments] = await Promise.all([
     db.prepare(
       `SELECT t.id, t.source_key, t.title, t.status, t.due_date, t.created_at, a.display_name AS assigned_to_name
        FROM case_tasks t LEFT JOIN accounts a ON a.id = t.assigned_to_account_id
@@ -1962,6 +2136,7 @@ export async function getPortalCase(user: PortalUser, caseId: string): Promise<P
        FROM case_events e JOIN accounts a ON a.id = e.created_by_account_id
        WHERE e.case_id = ? ORDER BY e.occurred_at DESC, e.created_at DESC LIMIT 100`,
     ).bind(caseId).all<{ id: string; event_type: string; title: string; description: string; occurred_at: string; actor_name: string }>(),
+    teamAssignmentsForCase(db, account, caseId, row.profile_id),
   ]);
 
   const interviewAnswers = interview ? jsonInterviewAnswers(interview.answers_json) : {};
@@ -2031,7 +2206,98 @@ export async function getPortalCase(user: PortalUser, caseId: string): Promise<P
       completedAt: interview.completed_at,
     } : null,
     events: events.results.map((event) => ({ id: event.id, eventType: event.event_type, title: event.title, description: event.description, occurredAt: event.occurred_at, actorName: event.actor_name })),
+    teamAssignments,
   };
+}
+
+export async function assignOrganizationCase(
+  user: PortalUser,
+  caseId: string,
+  organizationId: string,
+  assigneeAccountId: string | null,
+) {
+  const current = await getPortalCase(user, caseId);
+  const { account } = await ensureAccount(user);
+  const db = portalDb();
+  const membership = await organizationMembership(db, account.id, organizationId);
+  if (!membership) throw new PortalActionError("Nie należysz do tego zespołu.", 403);
+
+  const organizationAccess = await db.prepare(
+    `SELECT profile_access.id
+     FROM organization_profile_access profile_access
+     JOIN portal_cases c ON c.profile_id = profile_access.profile_id
+     WHERE profile_access.organization_id = ? AND profile_access.status = 'active'
+       AND c.id = ? AND c.profile_id = ?
+     LIMIT 1`,
+  ).bind(organizationId, caseId, current.profileId).first<{ id: string }>();
+  if (!organizationAccess) throw new PortalActionError("Ta sprawa nie jest udostępniona temu zespołowi.", 403);
+
+  const existing = await db.prepare(
+    `SELECT assignment.id, active_assignee.account_id AS effective_assignee_id
+     FROM portal_cases c
+     LEFT JOIN organization_case_assignments assignment
+       ON assignment.organization_id = ? AND assignment.case_id = c.id
+     LEFT JOIN organization_memberships active_assignee
+       ON active_assignee.organization_id = ?
+      AND active_assignee.account_id = CASE
+        WHEN assignment.id IS NOT NULL THEN assignment.assigned_to_account_id
+        ELSE c.assigned_to_account_id
+      END
+      AND active_assignee.status = 'active'
+     WHERE c.id = ?`,
+  ).bind(organizationId, organizationId, caseId).first<{ id: string | null; effective_assignee_id: string | null }>();
+
+  if (membership.role === "case_worker") {
+    if (assigneeAccountId !== account.id) {
+      throw new PortalActionError("Osoba pomagająca może przejąć tylko nieprzypisaną sprawę dla siebie.", 403);
+    }
+    if (existing?.effective_assignee_id && existing.effective_assignee_id !== account.id) {
+      throw new PortalActionError("Ta sprawa jest już przypisana do innej osoby.", 409);
+    }
+  }
+
+  let assigneeName: string | null = null;
+  if (assigneeAccountId) {
+    const target = await db.prepare(
+      `SELECT account.display_name
+       FROM organization_memberships target_membership
+       JOIN accounts account ON account.id = target_membership.account_id
+       WHERE target_membership.organization_id = ? AND target_membership.account_id = ?
+         AND target_membership.status = 'active' LIMIT 1`,
+    ).bind(organizationId, assigneeAccountId).first<{ display_name: string }>();
+    if (!target) throw new PortalActionError("Wybrana osoba nie należy już do tego zespołu.", 400);
+    assigneeName = target.display_name;
+  } else if (membership.role === "case_worker") {
+    throw new PortalActionError("Osoba pomagająca nie może cofnąć przypisania sprawy.", 403);
+  }
+
+  const assignmentId = existing?.id ?? crypto.randomUUID();
+  await db.batch([
+    db.prepare(
+      `INSERT INTO organization_case_assignments
+        (id, organization_id, case_id, assigned_to_account_id, assigned_by_account_id)
+       VALUES (?, ?, ?, ?, ?)
+       ON CONFLICT (organization_id, case_id) DO UPDATE SET
+         assigned_to_account_id = excluded.assigned_to_account_id,
+         assigned_by_account_id = excluded.assigned_by_account_id,
+         updated_at = CURRENT_TIMESTAMP`,
+    ).bind(assignmentId, organizationId, caseId, assigneeAccountId, account.id),
+    db.prepare("UPDATE portal_cases SET updated_at = CURRENT_TIMESTAMP WHERE id = ?").bind(caseId),
+    caseEventStatement(
+      db,
+      caseId,
+      account.id,
+      "system",
+      assigneeAccountId ? "system.organization_case_assigned" : "system.organization_case_unassigned",
+      assigneeAccountId ? `${membership.name} · ${assigneeName}` : membership.name,
+    ),
+  ]);
+  await audit(db, account.id, assigneeAccountId ? "organization.case_assigned" : "organization.case_unassigned", current.profileId, assignmentId, {
+    organizationId,
+    caseId,
+    assigneeAccountId: assigneeAccountId ?? "",
+  });
+  return getPortalCase(user, caseId);
 }
 
 export async function updatePortalCase(

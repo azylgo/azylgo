@@ -4,6 +4,7 @@ import {
   addCaseReminder,
   addCaseRequirement,
   addCaseTask,
+  assignOrganizationCase,
   getPortalCase,
   PortalActionError,
   saveCaseInterview,
@@ -143,6 +144,14 @@ export async function POST(request: Request) {
         return jsonError("Uzupełnij poprawnie dane sprawy.");
       }
       return NextResponse.json(await updatePortalCase(user, caseId, { title, status, priority, deadlineDate: deadlineDate || null, deadlineBasis, institution, caseNumber, summary }));
+    }
+    if (action === "assign_organization_case") {
+      const organizationId = text(payload.organizationId, 64);
+      const assigneeAccountId = text(payload.assigneeAccountId, 64);
+      if (!validId(organizationId) || (assigneeAccountId && !validId(assigneeAccountId))) {
+        return jsonError("Nieprawidłowe przypisanie sprawy.");
+      }
+      return NextResponse.json(await assignOrganizationCase(user, caseId, organizationId, assigneeAccountId || null));
     }
     if (action === "verify_deadline") {
       const deadlineDate = text(payload.deadlineDate, 10);

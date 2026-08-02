@@ -395,6 +395,7 @@ test("applies the full D1 migration chain, backfills cases and stores module res
   await applyMigration("0009_brainy_santa_claus.sql");
   await applyMigration("0010_broad_maelstrom.sql");
   await applyMigration("0011_young_alex_wilder.sql");
+  await applyMigration("0012_military_nuke.sql");
   await DB.prepare("INSERT INTO case_module_results (id, case_id, module_type, title, summary, result_json, created_by_account_id) VALUES ('result-old', 'case-old', 'negative_decision', 'Pilny plan', 'Termin wymaga sprawdzenia', '{}', 'account-old')").run();
   const requirements = await DB.prepare("SELECT COUNT(*) AS count FROM case_document_requirements WHERE case_id = 'case-old'").first();
   const events = await DB.prepare("SELECT COUNT(*) AS count FROM case_events WHERE case_id = 'case-old' AND title = 'system.case_created'").first();
@@ -413,6 +414,8 @@ test("applies the full D1 migration chain, backfills cases and stores module res
   const notificationIndexes = await DB.prepare("PRAGMA index_list(account_notifications)").all();
   const organizationProfileColumns = await DB.prepare("PRAGMA table_info(organization_profile_access)").all();
   const organizationProfileIndexes = await DB.prepare("PRAGMA index_list(organization_profile_access)").all();
+  const organizationAssignmentColumns = await DB.prepare("PRAGMA table_info(organization_case_assignments)").all();
+  const organizationAssignmentIndexes = await DB.prepare("PRAGMA index_list(organization_case_assignments)").all();
   assert.equal(Number(requirements.count), 5);
   assert.equal(Number(events.count), 1);
   assert.equal(Number(moduleResults.count), 1);
@@ -437,6 +440,11 @@ test("applies the full D1 migration chain, backfills cases and stores module res
   ]);
   assert.ok(organizationProfileIndexes.results.some((index) => index.name === "organization_profile_unique" && index.unique === 1));
   assert.ok(organizationProfileIndexes.results.some((index) => index.name === "organization_profile_org_idx"));
+  assert.deepEqual(organizationAssignmentColumns.results.map((column) => column.name), [
+    "id", "organization_id", "case_id", "assigned_to_account_id", "assigned_by_account_id", "created_at", "updated_at",
+  ]);
+  assert.ok(organizationAssignmentIndexes.results.some((index) => index.name === "organization_case_assignment_unique" && index.unique === 1));
+  assert.ok(organizationAssignmentIndexes.results.some((index) => index.name === "organization_case_assignment_queue_idx"));
 });
 
 test("creates a protected profile, case, and task with D1-backed state", async (t) => {
@@ -761,6 +769,9 @@ test("creates a protected profile, case, and task with D1-backed state", async (
   const organizationWithProfile = await attachOrganizationProfileResponse.json();
   assert.equal(organizationWithProfile.organizations[0].profiles.length, 1);
   assert.equal(organizationWithProfile.organizations[0].profiles[0].profileId, profileId);
+  assert.equal(organizationWithProfile.organizations[0].caseQueue.all.length, 1);
+  assert.equal(organizationWithProfile.organizations[0].caseQueue.mine[0].id, caseId);
+  assert.equal(organizationWithProfile.organizations[0].caseQueue.unassigned.length, 0);
 
   const teamHeaders = { cookie: teamHelper.cookie, host: "app.azylgo.pl" };
   const teamPost = (path, body) => worker.fetch(new Request(`${appOrigin}${path}`, {
@@ -780,7 +791,64 @@ test("creates a protected profile, case, and task with D1-backed state", async (
 
   const teamCaseResponse = await worker.fetch(new Request(`${appOrigin}/api/portal/case?caseId=${caseId}`, { headers: teamHeaders }), runtimeEnv, ctx);
   assert.equal(teamCaseResponse.status, 200);
-  assert.equal((await teamCaseResponse.json()).profile.accessRole, "organization");
+  const initialTeamCase = await teamCaseResponse.json();
+  assert.equal(initialTeamCase.profile.accessRole, "organization");
+  assert.equal(initialTeamCase.teamAssignments.length, 1);
+  assert.equal(initialTeamCase.teamAssignments[0].assignedToAccountId, organizationDashboard.account.id);
+  assert.equal(initialTeamCase.teamAssignments[0].canTake, false);
+
+  const forbiddenSelfReassignmentResponse = await teamPost("/api/portal/case", {
+    action: "assign_organization_case",
+    caseId,
+    organizationId: organization.id,
+    assigneeAccountId: organizationDashboard.account.id,
+  });
+  assert.equal(forbiddenSelfReassignmentResponse.status, 403);
+
+  const unassignOrganizationCaseResponse = await post("/api/portal/case", {
+    action: "assign_organization_case",
+    caseId,
+    organizationId: organization.id,
+    assigneeAccountId: "",
+  });
+  assert.equal(unassignOrganizationCaseResponse.status, 200);
+  const unassignedOrganizationCase = await unassignOrganizationCaseResponse.json();
+  assert.equal(unassignedOrganizationCase.teamAssignments[0].assignedToAccountId, null);
+  assert.ok(unassignedOrganizationCase.events.some((event) => event.title === "system.organization_case_unassigned"));
+
+  const teamQueueAfterUnassignResponse = await worker.fetch(new Request(`${appOrigin}/api/portal`, { headers: teamHeaders }), runtimeEnv, ctx);
+  assert.equal(teamQueueAfterUnassignResponse.status, 200);
+  const teamQueueAfterUnassign = await teamQueueAfterUnassignResponse.json();
+  assert.equal(teamQueueAfterUnassign.organizations[0].caseQueue.unassigned[0].id, caseId);
+
+  const takeOrganizationCaseResponse = await teamPost("/api/portal/case", {
+    action: "assign_organization_case",
+    caseId,
+    organizationId: organization.id,
+    assigneeAccountId: teamHelper.dashboard.account.id,
+  });
+  assert.equal(takeOrganizationCaseResponse.status, 200);
+  const takenOrganizationCase = await takeOrganizationCaseResponse.json();
+  assert.equal(takenOrganizationCase.teamAssignments[0].isMine, true);
+  assert.equal(takenOrganizationCase.teamAssignments[0].canTake, false);
+  assert.ok(takenOrganizationCase.events.some((event) => event.title === "system.organization_case_assigned"));
+
+  const ownerReassignmentResponse = await post("/api/portal/case", {
+    action: "assign_organization_case",
+    caseId,
+    organizationId: organization.id,
+    assigneeAccountId: organizationDashboard.account.id,
+  });
+  assert.equal(ownerReassignmentResponse.status, 200);
+
+  const forbiddenStealResponse = await teamPost("/api/portal/case", {
+    action: "assign_organization_case",
+    caseId,
+    organizationId: organization.id,
+    assigneeAccountId: teamHelper.dashboard.account.id,
+  });
+  assert.equal(forbiddenStealResponse.status, 409);
+
   const forbiddenTeamManagementResponse = await teamPost("/api/portal", {
     action: "add_organization_member",
     organizationId: organization.id,
@@ -1197,6 +1265,9 @@ test("creates a protected profile, case, and task with D1-backed state", async (
     "organization.created",
     "organization.member_added",
     "organization.profile_added",
+    "organization.case_unassigned",
+    "organization.case_assigned",
+    "organization.case_assigned",
     "organization.member_revoked",
     "case.interview_saved",
     "case.interview_saved",

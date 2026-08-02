@@ -91,6 +91,9 @@ export default function CaseWorkspace({ initialCase }: { initialCase: PortalCase
   const [deadlineVerification, setDeadlineVerification] = useState({ source: initialCase.deadlineSource ?? "", confirmed: false });
   const [requirementLabel, setRequirementLabel] = useState("");
   const [eventForm, setEventForm] = useState({ eventType: "note", title: "", description: "", occurredOn: new Date().toISOString().slice(0, 10) });
+  const [assignmentChoices, setAssignmentChoices] = useState<Record<string, string>>(() => Object.fromEntries(
+    initialCase.teamAssignments.map((assignment) => [assignment.organizationId, assignment.assignedToAccountId ?? ""]),
+  ));
   const [busy, setBusy] = useState("");
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
@@ -108,6 +111,7 @@ export default function CaseWorkspace({ initialCase }: { initialCase: PortalCase
       const data = await response.json() as PortalCaseDetail & { error?: string };
       if (!response.ok) throw new Error(data.error || c.generalError);
       setPortalCase(data);
+      setAssignmentChoices(Object.fromEntries(data.teamAssignments.map((assignment) => [assignment.organizationId, assignment.assignedToAccountId ?? ""])));
       return data;
     } catch (requestError) {
       setError(requestError instanceof Error ? requestError.message : c.generalError);
@@ -124,6 +128,20 @@ export default function CaseWorkspace({ initialCase }: { initialCase: PortalCase
       setDeadlineVerification({ source: updated.deadlineSource ?? "", confirmed: false });
       setNotice(c.saved);
     }
+  }
+
+  async function assignTeamCase(event: React.FormEvent, organizationId: string) {
+    event.preventDefault();
+    const updated = await send("assign_organization_case", {
+      organizationId,
+      assigneeAccountId: assignmentChoices[organizationId] ?? "",
+    });
+    if (updated) setNotice(c.teamAssignment.saved);
+  }
+
+  async function takeTeamCase(organizationId: string, accountId: string) {
+    const updated = await send("assign_organization_case", { organizationId, assigneeAccountId: accountId });
+    if (updated) setNotice(c.teamAssignment.taken);
   }
 
   async function verifyDeadline(event: React.FormEvent) {
@@ -237,10 +255,32 @@ export default function CaseWorkspace({ initialCase }: { initialCase: PortalCase
       </aside>
 
       <section className="case-workspace-main">
-        <header className="case-workspace-heading"><p className="navigator-eyebrow">{c.caseLabel}</p><span>{caseTypeLabels[portalCase.caseType]}</span><h1>{form.title}</h1><div><em>{caseStatusLabels[form.status]}</em><strong>{portalCase.assignedToName ? `${c.assignedTo}: ${portalCase.assignedToName}` : c.unassigned}</strong></div></header>
+        <header className="case-workspace-heading"><p className="navigator-eyebrow">{c.caseLabel}</p><span>{caseTypeLabels[portalCase.caseType]}</span><h1>{form.title}</h1><div><em>{caseStatusLabels[form.status]}</em><strong>{portalCase.teamAssignments.length > 0 ? c.teamAssignment.scopedSummary : portalCase.assignedToName ? `${c.assignedTo}: ${portalCase.assignedToName}` : c.unassigned}</strong></div></header>
 
         {error && <p className="case-error">{error}</p>}
         {notice && <p className="case-success">{notice}</p>}
+
+        {portalCase.teamAssignments.length > 0 && (
+          <section className="case-team-panel">
+            <header><div><p className="navigator-eyebrow">{c.teamAssignment.eyebrow}</p><h2>{c.teamAssignment.title}</h2><p>{c.teamAssignment.lead}</p></div><span>{portalCase.teamAssignments.length}</span></header>
+            <div className="case-team-list">
+              {portalCase.teamAssignments.map((assignment) => (
+                <article key={assignment.organizationId}>
+                  <div><small>{account.organization.roles[assignment.role]}</small><strong>{assignment.organizationName}</strong><p>{assignment.assignedToName ? `${c.teamAssignment.responsible}: ${assignment.assignedToName}` : c.teamAssignment.unassigned}</p></div>
+                  {assignment.canManage ? (
+                    <form onSubmit={(event) => assignTeamCase(event, assignment.organizationId)}>
+                      <label className="case-field"><span>{c.teamAssignment.choose}</span><select value={assignmentChoices[assignment.organizationId] ?? ""} onChange={(event) => setAssignmentChoices((current) => ({ ...current, [assignment.organizationId]: event.target.value }))}><option value="">{c.teamAssignment.unassignedOption}</option>{assignment.members.map((member) => <option key={member.accountId} value={member.accountId}>{member.displayName} · {account.organization.roles[member.role]}</option>)}</select></label>
+                      <button className="case-secondary" disabled={Boolean(busy)}>{c.teamAssignment.save}</button>
+                    </form>
+                  ) : assignment.canTake ? (
+                    <button className="case-secondary" type="button" disabled={Boolean(busy)} onClick={() => void takeTeamCase(assignment.organizationId, assignment.currentAccountId)}>{c.teamAssignment.take}</button>
+                  ) : <span className={assignment.isMine ? "mine" : "assigned"}>{assignment.isMine ? c.teamAssignment.yours : c.teamAssignment.assigned}</span>}
+                </article>
+              ))}
+            </div>
+            <p className="case-team-note">{c.teamAssignment.scopeNote}</p>
+          </section>
+        )}
 
         <CaseInterview portalCase={portalCase} onUpdate={setPortalCase} />
 
