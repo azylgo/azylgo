@@ -271,6 +271,33 @@ test("requires authentication before parsing or downloading case documents", asy
   assert.equal(upload.status, 401);
   const download = await worker.fetch(new Request("http://localhost/api/portal/case/document?documentId=fake-document-id"), runtimeEnv, ctx);
   assert.equal(download.status, 401);
+  const analysis = await worker.fetch(new Request("http://localhost/api/portal/case/document/analysis", {
+    method: "POST",
+    headers: { "content-type": "application/json", origin: "http://localhost", "sec-fetch-site": "same-origin" },
+    body: JSON.stringify({ documentId: "fake-document-id" }),
+  }), runtimeEnv, ctx);
+  assert.equal(analysis.status, 401);
+  const analysisDownload = await worker.fetch(new Request("http://localhost/api/portal/case/document/analysis?documentId=fake-document-id"), runtimeEnv, ctx);
+  assert.equal(analysisDownload.status, 401);
+});
+
+test("rejects unsigned requests to the internal document-analysis channel", async () => {
+  const workerUrl = new URL("../dist/server/index.js", import.meta.url);
+  workerUrl.searchParams.set("analysis-signature-guard-test", `${process.pid}-${Date.now()}`);
+  const { default: worker } = await import(workerUrl.href);
+  const response = await worker.fetch(new Request("http://localhost/api/internal/document-analysis", {
+    method: "POST",
+    headers: { "content-type": "application/pdf", "x-azylgo-filename": "ZG9rdW1lbnQ" },
+    body: "%PDF-1.7\nunsigned\n%%EOF",
+  }), {
+    ASSETS: { fetch: async () => new Response("Not found", { status: 404 }) },
+    AI: {
+      toMarkdown: async () => { throw new Error("AI must not be called"); },
+      run: async () => { throw new Error("AI must not be called"); },
+    },
+  }, { waitUntil() {}, passThroughOnException() {} });
+  assert.equal(response.status, 401);
+  assert.deepEqual(await response.json(), { error: "Unauthorized." });
 });
 
 test("keeps case details and case API closed on the public Worker host", async () => {
@@ -313,13 +340,16 @@ test("applies the full D1 migration chain, backfills cases and stores module res
   await DB.prepare("INSERT INTO portal_cases (id, profile_id, case_type, title, created_by_account_id) VALUES ('case-old', 'profile-old', 'negative_decision', 'Istniejąca sprawa', 'account-old')").run();
   await applyMigration("0002_rare_wendigo.sql");
   await applyMigration("0003_familiar_shocker.sql");
+  await applyMigration("0004_light_amazoness.sql");
   await DB.prepare("INSERT INTO case_module_results (id, case_id, module_type, title, summary, result_json, created_by_account_id) VALUES ('result-old', 'case-old', 'negative_decision', 'Pilny plan', 'Termin wymaga sprawdzenia', '{}', 'account-old')").run();
   const requirements = await DB.prepare("SELECT COUNT(*) AS count FROM case_document_requirements WHERE case_id = 'case-old'").first();
   const events = await DB.prepare("SELECT COUNT(*) AS count FROM case_events WHERE case_id = 'case-old' AND title = 'system.case_created'").first();
   const moduleResults = await DB.prepare("SELECT COUNT(*) AS count FROM case_module_results WHERE case_id = 'case-old'").first();
+  const analysisTable = await DB.prepare("SELECT COUNT(*) AS count FROM case_document_analyses").first();
   assert.equal(Number(requirements.count), 5);
   assert.equal(Number(events.count), 1);
   assert.equal(Number(moduleResults.count), 1);
+  assert.equal(Number(analysisTable.count), 0);
 });
 
 test("creates a protected profile, case, and task with D1-backed state", async (t) => {
@@ -335,7 +365,36 @@ test("creates a protected profile, case, and task with D1-backed state", async (
     delete globalThis.__AZYLGO_TEST_ENV__;
     await mf.dispose();
   });
-  globalThis.__AZYLGO_TEST_ENV__ = await mf.getBindings();
+  globalThis.__AZYLGO_TEST_ENV__ = {
+    ...(await mf.getBindings()),
+    AI: {
+      async toMarkdown(document) {
+        return {
+          id: "conversion-test",
+          name: document.name,
+          mimeType: "application/pdf",
+          format: "markdown",
+          tokens: 40,
+          data: "# DECYZJA\n\nUrząd do Spraw Cudzoziemców\n\nNumer: DPU-TEST\n\nData: 2026-08-01\n\nOdwołanie można wnieść w terminie wskazanym w pouczeniu.",
+        };
+      },
+      async run() {
+        return { response: JSON.stringify({
+          documentType: "negative_decision",
+          documentTitle: "Decyzja w sprawie ochrony międzynarodowej",
+          authority: "Urząd do Spraw Cudzoziemców",
+          caseNumber: "DPU-TEST",
+          documentDate: "2026-08-01",
+          deadlineText: "Odwołanie można wnieść w terminie wskazanym w pouczeniu.",
+          summary: "Dokument zawiera negatywne rozstrzygnięcie wymagające sprawdzenia przez prawnika.",
+          missingPageWarnings: ["W pliku testowym nie widać pouczenia."],
+          importantDates: [{ date: "2026-08-01", label: "Data decyzji", sourceText: "Data: 2026-08-01" }],
+          warnings: ["Nie obliczono terminu odwołania."],
+          requiresHumanReview: true,
+        }) };
+      },
+    },
+  };
 
   const workerUrl = new URL("../dist/server/index.js", import.meta.url);
   workerUrl.searchParams.set("case-integration-test", `${process.pid}-${Date.now()}`);
@@ -429,6 +488,23 @@ test("creates a protected profile, case, and task with D1-backed state", async (
   assert.equal(withDocument.documents[0].contentType, "application/pdf");
   assert.equal(withDocument.requirements.find((requirement) => requirement.id === caseDetail.requirements[0].id)?.status, "received");
 
+  const documentId = withDocument.documents[0].id;
+  const analysisResponse = await post("/api/portal/case/document/analysis", { documentId });
+  assert.equal(analysisResponse.status, 200);
+  const withAnalysis = await analysisResponse.json();
+  assert.equal(withAnalysis.documents[0].analysis.status, "needs_review");
+  assert.equal(withAnalysis.documents[0].analysis.detectedType, "negative_decision");
+  assert.equal(withAnalysis.documents[0].analysis.authority, "Urząd do Spraw Cudzoziemców");
+  assert.equal(withAnalysis.documents[0].analysis.importantDates[0].date, "2026-08-01");
+  assert.match(withAnalysis.documents[0].analysis.textPreview, /DECYZJA/);
+
+  const recognizedTextResponse = await worker.fetch(new Request(`https://pilot.chatgpt.site/api/portal/case/document/analysis?documentId=${documentId}`, {
+    headers: baseHeaders,
+  }), runtimeEnv, ctx);
+  assert.equal(recognizedTextResponse.status, 200);
+  assert.equal(recognizedTextResponse.headers.get("content-type"), "text/markdown; charset=utf-8");
+  assert.match(await recognizedTextResponse.text(), /Urząd do Spraw Cudzoziemców/);
+
   const eventResponse = await post("/api/portal/case", {
     action: "add_event",
     caseId,
@@ -465,8 +541,8 @@ test("creates a protected profile, case, and task with D1-backed state", async (
   assert.equal(helperCaseResponse.status, 200);
   const helperCase = await helperCaseResponse.json();
   assert.equal(helperCase.documents.length, 1);
-  const documentId = helperCase.documents[0].id;
-  const downloadResponse = await worker.fetch(new Request(`https://pilot.chatgpt.site/api/portal/case/document?documentId=${documentId}`, {
+  const helperDocumentId = helperCase.documents[0].id;
+  const downloadResponse = await worker.fetch(new Request(`https://pilot.chatgpt.site/api/portal/case/document?documentId=${helperDocumentId}`, {
     headers: { host: "pilot.chatgpt.site", "oai-authenticated-user-email": "pomocnik@example.org" },
   }), runtimeEnv, ctx);
   assert.equal(downloadResponse.status, 200);
@@ -481,6 +557,8 @@ test("creates a protected profile, case, and task with D1-backed state", async (
     "case.task_added",
     "case.reminder_added",
     "case.document_uploaded",
+    "case.document_analysis_started",
+    "case.document_analyzed",
     "case.event_added",
     "access.email_added",
   ]);
