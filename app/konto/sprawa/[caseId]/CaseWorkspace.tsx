@@ -11,6 +11,11 @@ const account = messages.account;
 const caseTypeLabels: Record<string, string> = account.caseTypes;
 const caseStatusLabels: Record<string, string> = account.caseStatuses;
 const casePriorityLabels: Record<string, string> = account.casePriorities;
+const requirementStatusLabels: Record<string, string> = c.requirementStatuses;
+const documentCategoryLabels: Record<string, string> = c.documentCategories;
+const eventTypeLabels: Record<string, string> = c.eventTypes;
+const systemEventTitles: Record<string, string> = c.systemEvents;
+const defaultRequirementLabels: Record<string, string> = c.defaultRequirements;
 
 function withValue(template: string, key: string, value: string | number) {
   return template.replace(`{${key}}`, String(value));
@@ -32,6 +37,15 @@ function deadlineMessage(value: string | null) {
   return withValue(c.deadlineLater, "date", value ?? "");
 }
 
+function formatBytes(value: number) {
+  if (value < 1024 * 1024) return `${Math.max(1, Math.round(value / 1024))} KB`;
+  return `${(value / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function displayTimestamp(value: string) {
+  return value.replace("T", " ").replace(/\.\d+Z?$/, "").slice(0, 16);
+}
+
 export default function CaseWorkspace({ initialCase }: { initialCase: PortalCaseDetail }) {
   const [portalCase, setPortalCase] = useState(initialCase);
   const [form, setForm] = useState({
@@ -45,6 +59,9 @@ export default function CaseWorkspace({ initialCase }: { initialCase: PortalCase
     summary: initialCase.summary,
   });
   const [taskForm, setTaskForm] = useState({ title: "", dueDate: "" });
+  const [reminderForm, setReminderForm] = useState({ title: "", remindOn: "" });
+  const [requirementLabel, setRequirementLabel] = useState("");
+  const [eventForm, setEventForm] = useState({ eventType: "note", title: "", description: "", occurredOn: new Date().toISOString().slice(0, 10) });
   const [busy, setBusy] = useState("");
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
@@ -85,12 +102,62 @@ export default function CaseWorkspace({ initialCase }: { initialCase: PortalCase
     await send("set_task_status", { taskId, status });
   }
 
+  async function addReminder(event: React.FormEvent) {
+    event.preventDefault();
+    if (await send("add_reminder", reminderForm)) setReminderForm({ title: "", remindOn: "" });
+  }
+
+  async function setReminderStatus(reminderId: string, status: "active" | "done") {
+    await send("set_reminder_status", { reminderId, status });
+  }
+
+  async function addRequirement(event: React.FormEvent) {
+    event.preventDefault();
+    if (await send("add_requirement", { label: requirementLabel })) setRequirementLabel("");
+  }
+
+  async function setRequirementStatus(requirementId: string, status: string) {
+    await send("set_requirement_status", { requirementId, status });
+  }
+
+  async function addEvent(event: React.FormEvent) {
+    event.preventDefault();
+    if (await send("add_event", eventForm)) setEventForm({ eventType: "note", title: "", description: "", occurredOn: new Date().toISOString().slice(0, 10) });
+  }
+
+  async function uploadDocument(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const formElement = event.currentTarget;
+    setBusy("upload_document");
+    setError("");
+    setNotice("");
+    try {
+      const formData = new FormData(formElement);
+      formData.set("caseId", portalCase.id);
+      const response = await fetch("/api/portal/case/document", { method: "POST", body: formData });
+      const data = await response.json() as PortalCaseDetail & { error?: string };
+      if (!response.ok) throw new Error(data.error || c.generalError);
+      setPortalCase(data);
+      formElement.reset();
+      setNotice(c.documentUploaded);
+    } catch (requestError) {
+      setError(requestError instanceof Error ? requestError.message : c.generalError);
+    } finally {
+      setBusy("");
+    }
+  }
+
+  const completeness = portalCase.requirementCount
+    ? Math.round((portalCase.satisfiedRequirementCount / portalCase.requirementCount) * 100)
+    : 0;
+
   return (
     <div className="case-workspace">
       <aside className="case-workspace-side">
         <Link className="navigator-home-link" href="/konto"><span aria-hidden="true">←</span> {c.backToAccount}</Link>
         <div className="case-profile-card"><span>{c.profileLabel}</span><h2>{portalCase.profile.fullName}</h2><p>{portalCase.profile.birthDate} · {portalCase.profile.nationality}</p><strong>{portalCase.profile.identifierKind}: {portalCase.profile.identifierValue}</strong><small>{portalCase.profile.procedureStage}</small></div>
         <div className={`case-deadline-card priority-${form.priority}`}><span>{casePriorityLabels[form.priority]}</span><strong>{deadlineMessage(form.deadlineDate || null)}</strong><p>{c.deadlineWarning}</p></div>
+        <div className="case-side-stats"><div><strong>{portalCase.documents.length}</strong><span>{c.documentsShort}</span></div><div><strong>{portalCase.missingDocumentCount}</strong><span>{c.missingShort}</span></div><div><strong>{portalCase.dueReminderCount}</strong><span>{c.remindersDueShort}</span></div></div>
       </aside>
 
       <section className="case-workspace-main">
@@ -114,10 +181,45 @@ export default function CaseWorkspace({ initialCase }: { initialCase: PortalCase
           <button className="case-primary" type="submit" disabled={Boolean(busy)}>{busy === "update_case" ? c.saving : c.save}<span>→</span></button>
         </form>
 
-        <section className="case-tasks-panel">
-          <div><h2>{c.tasksTitle}</h2><p>{c.tasksLead}</p></div>
-          <form onSubmit={addTask}><label className="case-field"><span>{c.taskTitle}</span><input required maxLength={220} placeholder={c.taskPlaceholder} value={taskForm.title} onChange={(event) => setTaskForm({ ...taskForm, title: event.target.value })} /></label><label className="case-field"><span>{c.taskDueDate}</span><input type="date" value={taskForm.dueDate} onChange={(event) => setTaskForm({ ...taskForm, dueDate: event.target.value })} /></label><button className="case-secondary" type="submit" disabled={Boolean(busy)}>{c.addTask}</button></form>
-          {portalCase.tasks.length === 0 ? <p className="case-tasks-empty">{c.noTasks}</p> : <div className="case-task-list">{portalCase.tasks.map((task) => <article className={task.status === "done" ? "done" : ""} key={task.id}><span aria-hidden="true">{task.status === "done" ? "✓" : "→"}</span><div><strong>{task.title}</strong><small>{task.dueDate ? `${c.taskDueDate}: ${task.dueDate}` : c.deadlineUnknown}{task.assignedToName ? ` · ${task.assignedToName}` : ""}</small></div><button type="button" onClick={() => setTaskStatus(task.id, task.status === "done" ? "open" : "done")} disabled={Boolean(busy)}>{task.status === "done" ? c.taskOpen : c.taskDone}</button></article>)}</div>}
+        <div className="case-operations-grid">
+          <section className="case-tasks-panel">
+            <div><h2>{c.tasksTitle}</h2><p>{c.tasksLead}</p></div>
+            <form onSubmit={addTask}><label className="case-field"><span>{c.taskTitle}</span><input required maxLength={220} placeholder={c.taskPlaceholder} value={taskForm.title} onChange={(event) => setTaskForm({ ...taskForm, title: event.target.value })} /></label><label className="case-field"><span>{c.taskDueDate}</span><input type="date" value={taskForm.dueDate} onChange={(event) => setTaskForm({ ...taskForm, dueDate: event.target.value })} /></label><button className="case-secondary" type="submit" disabled={Boolean(busy)}>{c.addTask}</button></form>
+            {portalCase.tasks.length === 0 ? <p className="case-tasks-empty">{c.noTasks}</p> : <div className="case-task-list">{portalCase.tasks.map((task) => <article className={task.status === "done" ? "done" : ""} key={task.id}><span aria-hidden="true">{task.status === "done" ? "✓" : "→"}</span><div><strong>{task.title}</strong><small>{task.dueDate ? `${c.taskDueDate}: ${task.dueDate}` : c.deadlineUnknown}{task.assignedToName ? ` · ${task.assignedToName}` : ""}</small></div><button type="button" onClick={() => setTaskStatus(task.id, task.status === "done" ? "open" : "done")} disabled={Boolean(busy)}>{task.status === "done" ? c.taskOpen : c.taskDone}</button></article>)}</div>}
+          </section>
+
+          <section className="case-reminders-panel">
+            <div><h2>{c.remindersTitle}</h2><p>{c.remindersLead}</p></div>
+            <form onSubmit={addReminder}><label className="case-field"><span>{c.reminderTitle}</span><input required maxLength={220} placeholder={c.reminderPlaceholder} value={reminderForm.title} onChange={(event) => setReminderForm({ ...reminderForm, title: event.target.value })} /></label><label className="case-field"><span>{c.reminderDate}</span><input required type="date" value={reminderForm.remindOn} onChange={(event) => setReminderForm({ ...reminderForm, remindOn: event.target.value })} /></label><button className="case-secondary" type="submit" disabled={Boolean(busy)}>{c.addReminder}</button></form>
+            {portalCase.reminders.length === 0 ? <p className="case-tasks-empty">{c.noReminders}</p> : <div className="case-reminder-list">{portalCase.reminders.map((reminder) => <article className={reminder.status === "done" ? "done" : daysUntil(reminder.remindOn)! <= 0 ? "due" : ""} key={reminder.id}><span aria-hidden="true">{reminder.status === "done" ? "✓" : "◷"}</span><div><strong>{reminder.title}</strong><small>{reminder.remindOn}</small></div><button type="button" onClick={() => setReminderStatus(reminder.id, reminder.status === "done" ? "active" : "done")} disabled={Boolean(busy)}>{reminder.status === "done" ? c.reminderRestore : c.reminderDone}</button></article>)}</div>}
+          </section>
+        </div>
+
+        <section className="case-documents-panel">
+          <header><div><p className="navigator-eyebrow">{c.documentsEyebrow}</p><h2>{c.documentsTitle}</h2><p>{c.documentsLead}</p></div><div className="case-completeness"><strong>{completeness}%</strong><span>{withValue(c.completeness, "done", portalCase.satisfiedRequirementCount)} / {portalCase.requirementCount}</span><i style={{ width: `${completeness}%` }} /></div></header>
+          <div className="case-documents-grid">
+            <div className="case-requirements">
+              <h3>{c.requirementsTitle}</h3>
+              {portalCase.requirements.length === 0 ? <p className="case-tasks-empty">{c.noRequirements}</p> : portalCase.requirements.map((requirement) => <label key={requirement.id}><span>{requirement.templateKey ? defaultRequirementLabels[requirement.templateKey] ?? requirement.templateKey : requirement.label}</span><select value={requirement.status} onChange={(event) => setRequirementStatus(requirement.id, event.target.value)} disabled={Boolean(busy)}>{Object.entries(requirementStatusLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>)}
+              <form onSubmit={addRequirement}><label className="case-field"><span>{c.customRequirement}</span><input required maxLength={180} value={requirementLabel} onChange={(event) => setRequirementLabel(event.target.value)} placeholder={c.customRequirementPlaceholder} /></label><button className="case-secondary" disabled={Boolean(busy)}>{c.addRequirement}</button></form>
+            </div>
+
+            <form className="case-upload-form" onSubmit={uploadDocument}>
+              <h3>{c.uploadTitle}</h3><p>{c.uploadLead}</p>
+              <label className="case-field"><span>{c.documentFile}</span><input required name="document" type="file" accept="application/pdf,image/jpeg,image/png,image/webp" /></label>
+              <label className="case-field"><span>{c.documentCategory}</span><select name="category" defaultValue="other">{Object.entries(documentCategoryLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
+              <label className="case-field"><span>{c.linkRequirement}</span><select name="requirementId" defaultValue=""><option value="">{c.noLinkedRequirement}</option>{portalCase.requirements.map((requirement) => <option key={requirement.id} value={requirement.id}>{requirement.templateKey ? defaultRequirementLabels[requirement.templateKey] ?? requirement.templateKey : requirement.label}</option>)}</select></label>
+              <label className="case-field"><span>{c.documentNote}</span><input name="note" maxLength={500} placeholder={c.documentNotePlaceholder} /></label>
+              <button className="case-primary" type="submit" disabled={Boolean(busy)}>{busy === "upload_document" ? c.uploading : c.uploadDocument}<span>↑</span></button>
+            </form>
+          </div>
+          {portalCase.documents.length === 0 ? <p className="case-documents-empty">{c.noDocuments}</p> : <div className="case-document-list">{portalCase.documents.map((document) => <article key={document.id}><span aria-hidden="true">▤</span><div><strong>{document.originalFilename}</strong><small>{documentCategoryLabels[document.category]} · {formatBytes(document.sizeBytes)} · {document.uploadedByName}</small>{document.note && <p>{document.note}</p>}</div><a href={`/api/portal/case/document?documentId=${encodeURIComponent(document.id)}`} download>{c.downloadDocument}</a></article>)}</div>}
+          <p className="case-private-file-note"><span>✓</span>{c.privateDocuments}</p>
+        </section>
+
+        <section className="case-timeline-panel">
+          <div className="case-timeline-heading"><div><p className="navigator-eyebrow">{c.timelineEyebrow}</p><h2>{c.timelineTitle}</h2><p>{c.timelineLead}</p></div><form onSubmit={addEvent}><label className="case-field"><span>{c.eventType}</span><select value={eventForm.eventType} onChange={(event) => setEventForm({ ...eventForm, eventType: event.target.value })}>{Object.entries(eventTypeLabels).filter(([key]) => ["note", "contact", "deadline"].includes(key)).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label><label className="case-field"><span>{c.eventDate}</span><input required type="date" value={eventForm.occurredOn} onChange={(event) => setEventForm({ ...eventForm, occurredOn: event.target.value })} /></label><label className="case-field"><span>{c.eventTitle}</span><input required maxLength={180} value={eventForm.title} onChange={(event) => setEventForm({ ...eventForm, title: event.target.value })} /></label><label className="case-field"><span>{c.eventDescription}</span><textarea maxLength={2000} value={eventForm.description} onChange={(event) => setEventForm({ ...eventForm, description: event.target.value })} /></label><button className="case-secondary" disabled={Boolean(busy)}>{c.addEvent}</button></form></div>
+          {portalCase.events.length === 0 ? <p className="case-tasks-empty">{c.noEvents}</p> : <div className="case-timeline">{portalCase.events.map((event) => <article key={event.id}><span aria-hidden="true">{event.eventType === "document" ? "▤" : event.eventType === "contact" ? "↔" : event.eventType === "deadline" ? "!" : "•"}</span><div><small>{eventTypeLabels[event.eventType] ?? event.eventType} · {displayTimestamp(event.occurredAt)}</small><strong>{systemEventTitles[event.title] ?? event.title}</strong>{event.description && <p>{event.description}</p>}<em>{event.actorName}</em></div></article>)}</div>}
           <p className="case-audit-note">{c.auditNote}</p>
         </section>
       </section>
