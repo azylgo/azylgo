@@ -1,5 +1,6 @@
 import { env } from "cloudflare:workers";
 import type { ChatGPTUser } from "../app/chatgpt-auth";
+import type { DocumentAnalysis, DocumentImportantDate } from "../lib/document-analysis";
 
 type RuntimeEnv = CloudflareEnv & { DB?: D1Database; BUCKET?: R2Bucket };
 
@@ -60,11 +61,40 @@ export type PortalCaseSummary = {
 export type PortalCaseDetail = PortalCaseSummary & {
   profile: Pick<PortalProfile, "id" | "fullName" | "birthDate" | "nationality" | "identifierKind" | "identifierValue" | "procedureStage" | "accessRole">;
   tasks: Array<{ id: string; title: string; status: "open" | "done"; dueDate: string | null; assignedToName: string | null; createdAt: string }>;
-  documents: Array<{ id: string; originalFilename: string; contentType: string; sizeBytes: number; category: string; note: string; uploadedByName: string; createdAt: string }>;
+  documents: Array<{
+    id: string;
+    originalFilename: string;
+    contentType: string;
+    sizeBytes: number;
+    category: string;
+    note: string;
+    uploadedByName: string;
+    createdAt: string;
+    analysis: PortalDocumentAnalysis | null;
+  }>;
   requirements: Array<{ id: string; templateKey: string | null; label: string; status: "missing" | "requested" | "received" | "verified" | "not_applicable"; documentId: string | null; updatedAt: string }>;
   reminders: Array<{ id: string; title: string; remindOn: string; status: "active" | "done"; createdAt: string }>;
   moduleResults: Array<{ id: string; moduleType: string; title: string; summary: string; createdByName: string; createdAt: string }>;
   events: Array<{ id: string; eventType: string; title: string; description: string; occurredAt: string; actorName: string }>;
+};
+
+export type PortalDocumentAnalysis = {
+  status: "pending" | "processing" | "ready" | "needs_review" | "failed" | "unavailable";
+  provider: string;
+  extractedTextAvailable: boolean;
+  detectedType: string;
+  detectedTitle: string;
+  authority: string;
+  caseNumber: string;
+  documentDate: string | null;
+  deadlineText: string;
+  summary: string;
+  textPreview: string;
+  missingPageWarnings: string[];
+  importantDates: DocumentImportantDate[];
+  warnings: string[];
+  failureReason: string;
+  analyzedAt: string | null;
 };
 
 export type CaseDocumentRecord = {
@@ -204,6 +234,33 @@ const SCHEMA_STATEMENTS = [
     FOREIGN KEY (profile_id) REFERENCES person_profiles(id),
     FOREIGN KEY (uploaded_by_account_id) REFERENCES accounts(id)
   )`,
+  `CREATE TABLE IF NOT EXISTS case_document_analyses (
+    id TEXT PRIMARY KEY,
+    document_id TEXT NOT NULL UNIQUE,
+    case_id TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'processing', 'ready', 'needs_review', 'failed', 'unavailable')),
+    provider TEXT NOT NULL DEFAULT '',
+    extracted_object_key TEXT,
+    detected_type TEXT NOT NULL DEFAULT '',
+    detected_title TEXT NOT NULL DEFAULT '',
+    authority TEXT NOT NULL DEFAULT '',
+    case_number TEXT NOT NULL DEFAULT '',
+    document_date TEXT,
+    deadline_text TEXT NOT NULL DEFAULT '',
+    summary TEXT NOT NULL DEFAULT '',
+    text_preview TEXT NOT NULL DEFAULT '',
+    missing_page_warnings_json TEXT NOT NULL DEFAULT '[]',
+    important_dates_json TEXT NOT NULL DEFAULT '[]',
+    warnings_json TEXT NOT NULL DEFAULT '[]',
+    failure_reason TEXT NOT NULL DEFAULT '',
+    requested_by_account_id TEXT NOT NULL,
+    analyzed_at TEXT,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (document_id) REFERENCES case_documents(id),
+    FOREIGN KEY (case_id) REFERENCES portal_cases(id),
+    FOREIGN KEY (requested_by_account_id) REFERENCES accounts(id)
+  )`,
   `CREATE TABLE IF NOT EXISTS case_document_requirements (
     id TEXT PRIMARY KEY,
     case_id TEXT NOT NULL,
@@ -321,6 +378,7 @@ const SCHEMA_STATEMENTS = [
   "CREATE INDEX IF NOT EXISTS task_case_status_idx ON case_tasks(case_id, status)",
   "CREATE INDEX IF NOT EXISTS task_due_status_idx ON case_tasks(due_date, status)",
   "CREATE INDEX IF NOT EXISTS case_document_case_idx ON case_documents(case_id, deleted_at, created_at)",
+  "CREATE INDEX IF NOT EXISTS case_document_analysis_case_idx ON case_document_analyses(case_id, status)",
   "CREATE INDEX IF NOT EXISTS case_requirement_case_idx ON case_document_requirements(case_id, status)",
   "CREATE INDEX IF NOT EXISTS case_reminder_due_idx ON case_reminders(status, remind_on)",
   "CREATE INDEX IF NOT EXISTS case_reminder_case_idx ON case_reminders(case_id, status)",
@@ -533,6 +591,33 @@ function deadlineDays(value: string | null) {
   return Number.isNaN(deadline) ? null : Math.round((deadline - todayUtc) / 86_400_000);
 }
 
+function jsonStringArray(value: string | null) {
+  if (!value) return [];
+  try {
+    const parsed: unknown = JSON.parse(value);
+    return Array.isArray(parsed) ? parsed.filter((item): item is string => typeof item === "string").slice(0, 20) : [];
+  } catch {
+    return [];
+  }
+}
+
+function jsonImportantDates(value: string | null): DocumentImportantDate[] {
+  if (!value) return [];
+  try {
+    const parsed: unknown = JSON.parse(value);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.slice(0, 20).flatMap((item) => {
+      if (typeof item !== "object" || item === null || Array.isArray(item)) return [];
+      const candidate = item as Record<string, unknown>;
+      return typeof candidate.date === "string" && typeof candidate.label === "string" && typeof candidate.sourceText === "string"
+        ? [{ date: candidate.date, label: candidate.label, sourceText: candidate.sourceText }]
+        : [];
+    });
+  } catch {
+    return [];
+  }
+}
+
 export async function getDashboard(user: ChatGPTUser): Promise<PortalDashboard> {
   const { account, representative } = await ensureAccount(user);
   const db = portalDb();
@@ -721,10 +806,23 @@ export async function getPortalCase(user: ChatGPTUser, caseId: string): Promise<
        WHERE t.case_id = ? ORDER BY CASE t.status WHEN 'open' THEN 0 ELSE 1 END, CASE WHEN t.due_date IS NULL THEN 1 ELSE 0 END, t.due_date, t.created_at`,
     ).bind(caseId).all<{ id: string; title: string; status: "open" | "done"; due_date: string | null; assigned_to_name: string | null; created_at: string }>(),
     db.prepare(
-      `SELECT d.id, d.original_filename, d.content_type, d.size_bytes, d.category, d.note, d.created_at, a.display_name AS uploaded_by_name
+      `SELECT d.id, d.original_filename, d.content_type, d.size_bytes, d.category, d.note, d.created_at, a.display_name AS uploaded_by_name,
+        x.status AS analysis_status, x.provider AS analysis_provider, x.extracted_object_key,
+        x.detected_type, x.detected_title, x.authority AS analysis_authority, x.case_number AS analysis_case_number,
+        x.document_date, x.deadline_text, x.summary AS analysis_summary, x.text_preview,
+        x.missing_page_warnings_json, x.important_dates_json, x.warnings_json, x.failure_reason, x.analyzed_at
        FROM case_documents d JOIN accounts a ON a.id = d.uploaded_by_account_id
+       LEFT JOIN case_document_analyses x ON x.document_id = d.id
        WHERE d.case_id = ? AND d.deleted_at IS NULL ORDER BY d.created_at DESC`,
-    ).bind(caseId).all<{ id: string; original_filename: string; content_type: string; size_bytes: number; category: string; note: string; created_at: string; uploaded_by_name: string }>(),
+    ).bind(caseId).all<{
+      id: string; original_filename: string; content_type: string; size_bytes: number; category: string; note: string;
+      created_at: string; uploaded_by_name: string; analysis_status: PortalDocumentAnalysis["status"] | null;
+      analysis_provider: string | null; extracted_object_key: string | null; detected_type: string | null;
+      detected_title: string | null; analysis_authority: string | null; analysis_case_number: string | null;
+      document_date: string | null; deadline_text: string | null; analysis_summary: string | null;
+      text_preview: string | null; missing_page_warnings_json: string | null; important_dates_json: string | null;
+      warnings_json: string | null; failure_reason: string | null; analyzed_at: string | null;
+    }>(),
     db.prepare(
       `SELECT id, template_key, label, status, document_id, updated_at FROM case_document_requirements
        WHERE case_id = ? ORDER BY created_at`,
@@ -755,7 +853,34 @@ export async function getPortalCase(user: ChatGPTUser, caseId: string): Promise<
     satisfiedRequirementCount: Number(row.satisfied_requirement_count ?? 0),
     profile: { id: row.profile_id, fullName: row.full_name, birthDate: row.birth_date, nationality: row.nationality, identifierKind: row.identifier_kind, identifierValue: row.identifier_value, procedureStage: row.procedure_stage, accessRole },
     tasks: tasks.results.map((task) => ({ id: task.id, title: task.title, status: task.status, dueDate: task.due_date, assignedToName: task.assigned_to_name, createdAt: task.created_at })),
-    documents: documents.results.map((document) => ({ id: document.id, originalFilename: document.original_filename, contentType: document.content_type, sizeBytes: document.size_bytes, category: document.category, note: document.note, uploadedByName: document.uploaded_by_name, createdAt: document.created_at })),
+    documents: documents.results.map((document) => ({
+      id: document.id,
+      originalFilename: document.original_filename,
+      contentType: document.content_type,
+      sizeBytes: document.size_bytes,
+      category: document.category,
+      note: document.note,
+      uploadedByName: document.uploaded_by_name,
+      createdAt: document.created_at,
+      analysis: document.analysis_status ? {
+        status: document.analysis_status,
+        provider: document.analysis_provider ?? "",
+        extractedTextAvailable: Boolean(document.extracted_object_key),
+        detectedType: document.detected_type ?? "",
+        detectedTitle: document.detected_title ?? "",
+        authority: document.analysis_authority ?? "",
+        caseNumber: document.analysis_case_number ?? "",
+        documentDate: document.document_date,
+        deadlineText: document.deadline_text ?? "",
+        summary: document.analysis_summary ?? "",
+        textPreview: document.text_preview ?? "",
+        missingPageWarnings: jsonStringArray(document.missing_page_warnings_json),
+        importantDates: jsonImportantDates(document.important_dates_json),
+        warnings: jsonStringArray(document.warnings_json),
+        failureReason: document.failure_reason ?? "",
+        analyzedAt: document.analyzed_at,
+      } : null,
+    })),
     requirements: requirements.results.map((requirement) => ({ id: requirement.id, templateKey: requirement.template_key, label: requirement.label, status: requirement.status, documentId: requirement.document_id, updatedAt: requirement.updated_at })),
     reminders: reminders.results.map((reminder) => ({ id: reminder.id, title: reminder.title, remindOn: reminder.remind_on, status: reminder.status, createdAt: reminder.created_at })),
     moduleResults: moduleResults.results.map((result) => ({ id: result.id, moduleType: result.module_type, title: result.title, summary: result.summary, createdByName: result.created_by_name, createdAt: result.created_at })),
@@ -968,6 +1093,90 @@ export async function getCaseDocument(user: ChatGPTUser, documentId: string): Pr
     contentType: document.content_type,
     sizeBytes: document.size_bytes,
   };
+}
+
+export async function startCaseDocumentAnalysis(user: ChatGPTUser, documentId: string) {
+  const document = await getCaseDocument(user, documentId);
+  const { account } = await ensureAccount(user);
+  const db = portalDb();
+  await db.prepare(
+    `INSERT INTO case_document_analyses
+      (id, document_id, case_id, status, requested_by_account_id)
+     VALUES (?, ?, ?, 'processing', ?)
+     ON CONFLICT(document_id) DO UPDATE SET
+       status = 'processing', requested_by_account_id = excluded.requested_by_account_id,
+       failure_reason = '', updated_at = CURRENT_TIMESTAMP`,
+  ).bind(crypto.randomUUID(), document.id, document.caseId, account.id).run();
+  await audit(db, account.id, "case.document_analysis_started", document.profileId, document.id);
+  return document;
+}
+
+export async function completeCaseDocumentAnalysis(
+  user: ChatGPTUser,
+  documentId: string,
+  input: { provider: string; extractedObjectKey: string; extractedText: string; analysis: DocumentAnalysis },
+) {
+  const document = await getCaseDocument(user, documentId);
+  const { account } = await ensureAccount(user);
+  const db = portalDb();
+  const textPreview = input.extractedText.replace(/\s+/g, " ").trim().slice(0, 1_400);
+  const result = await db.prepare(
+    `UPDATE case_document_analyses SET
+       status = 'needs_review', provider = ?, extracted_object_key = ?, detected_type = ?, detected_title = ?,
+       authority = ?, case_number = ?, document_date = ?, deadline_text = ?, summary = ?, text_preview = ?,
+       missing_page_warnings_json = ?, important_dates_json = ?, warnings_json = ?, failure_reason = '',
+       analyzed_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP
+     WHERE document_id = ? AND case_id = ?`,
+  ).bind(
+    input.provider,
+    input.extractedObjectKey,
+    input.analysis.documentType,
+    input.analysis.documentTitle,
+    input.analysis.authority,
+    input.analysis.caseNumber,
+    input.analysis.documentDate,
+    input.analysis.deadlineText,
+    input.analysis.summary,
+    textPreview,
+    JSON.stringify(input.analysis.missingPageWarnings),
+    JSON.stringify(input.analysis.importantDates),
+    JSON.stringify(input.analysis.warnings),
+    document.id,
+    document.caseId,
+  ).run();
+  if (!result.meta.changes) throw new PortalActionError("Nie znaleziono rozpoczętej analizy dokumentu.", 409);
+  await db.batch([
+    db.prepare("UPDATE portal_cases SET updated_at = CURRENT_TIMESTAMP WHERE id = ?").bind(document.caseId),
+    caseEventStatement(db, document.caseId, account.id, "system", "system.document_analyzed", document.originalFilename),
+  ]);
+  await audit(db, account.id, "case.document_analyzed", document.profileId, document.id, { provider: input.provider });
+  return getPortalCase(user, document.caseId);
+}
+
+export async function failCaseDocumentAnalysis(
+  user: ChatGPTUser,
+  documentId: string,
+  status: "failed" | "unavailable",
+  reason: string,
+) {
+  const document = await getCaseDocument(user, documentId);
+  const { account } = await ensureAccount(user);
+  const db = portalDb();
+  await db.prepare(
+    `UPDATE case_document_analyses SET status = ?, failure_reason = ?, updated_at = CURRENT_TIMESTAMP
+     WHERE document_id = ? AND case_id = ?`,
+  ).bind(status, reason.slice(0, 500), document.id, document.caseId).run();
+  await audit(db, account.id, `case.document_analysis_${status}`, document.profileId, document.id);
+}
+
+export async function getCaseDocumentAnalysisText(user: ChatGPTUser, documentId: string) {
+  const document = await getCaseDocument(user, documentId);
+  const row = await portalDb().prepare(
+    `SELECT extracted_object_key FROM case_document_analyses
+     WHERE document_id = ? AND case_id = ? AND status IN ('ready', 'needs_review')`,
+  ).bind(document.id, document.caseId).first<{ extracted_object_key: string | null }>();
+  if (!row?.extracted_object_key) throw new PortalActionError("Rozpoznany tekst nie jest jeszcze dostępny.", 404);
+  return { document, objectKey: row.extracted_object_key };
 }
 
 export async function canManageProfile(account: PortalAccount, profileId: string) {
