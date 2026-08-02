@@ -16,6 +16,14 @@ const documentCategoryLabels: Record<string, string> = c.documentCategories;
 const eventTypeLabels: Record<string, string> = c.eventTypes;
 const systemEventTitles: Record<string, string> = c.systemEvents;
 const defaultRequirementLabels: Record<string, string> = c.defaultRequirements;
+const moduleLabels: Record<string, { title: string; lead: string }> = c.modules;
+const modulePaths: Record<string, string> = {
+  complex: "/sprawa/kompleksowa",
+  payments: "/sprawa/pieniadze",
+  negative_decision: "/sprawa/negatywna-decyzja",
+  detention: "/sprawa/detencja",
+  correspondence: "/sprawa/pismo-ogolne",
+};
 
 function withValue(template: string, key: string, value: string | number) {
   return template.replace(`{${key}}`, String(value));
@@ -150,6 +158,8 @@ export default function CaseWorkspace({ initialCase }: { initialCase: PortalCase
   const completeness = portalCase.requirementCount
     ? Math.round((portalCase.satisfiedRequirementCount / portalCase.requirementCount) * 100)
     : 0;
+  const moduleOrder = [portalCase.caseType, "complex", "payments", "negative_decision", "detention", "correspondence"]
+    .filter((value, index, values) => modulePaths[value] && values.indexOf(value) === index);
 
   return (
     <div className="case-workspace">
@@ -180,6 +190,19 @@ export default function CaseWorkspace({ initialCase }: { initialCase: PortalCase
           </div>
           <button className="case-primary" type="submit" disabled={Boolean(busy)}>{busy === "update_case" ? c.saving : c.save}<span>→</span></button>
         </form>
+
+        <section className="case-modules-panel">
+          <header><p className="navigator-eyebrow">{c.toolsEyebrow}</p><h2>{c.toolsTitle}</h2><p>{c.toolsLead}</p></header>
+          <div className="case-module-links">
+            {moduleOrder.map((moduleType) => <Link key={moduleType} href={`${modulePaths[moduleType]}?caseId=${encodeURIComponent(portalCase.id)}`}><span>→</span><div><strong>{moduleLabels[moduleType].title}</strong><p>{moduleLabels[moduleType].lead}</p></div></Link>)}
+          </div>
+          <div className="case-saved-results">
+            <div><h3>{c.savedResultsTitle}</h3><p>{c.savedResultsLead}</p></div>
+            {portalCase.moduleResults.length === 0
+              ? <p className="case-tasks-empty">{c.noSavedResults}</p>
+              : portalCase.moduleResults.map((result) => <article key={result.id}><span aria-hidden="true">✓</span><div><small>{moduleLabels[result.moduleType]?.title ?? result.moduleType} · {displayTimestamp(result.createdAt)}</small><strong>{result.title}</strong><p>{result.summary}</p><em>{c.savedBy}: {result.createdByName}</em></div></article>)}
+          </div>
+        </section>
 
         <div className="case-operations-grid">
           <section className="case-tasks-panel">
