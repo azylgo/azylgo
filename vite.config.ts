@@ -39,6 +39,7 @@ const localBindingConfig = {
 // production resource identifiers in the user's Cloudflare account.
 const productionBindingConfig = {
   main: "./worker/index.ts",
+  ai: { binding: "AI" },
   d1_databases: d1
     ? [
         {
