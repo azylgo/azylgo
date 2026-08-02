@@ -49,12 +49,31 @@ export type PortalCaseSummary = {
   assignedToName: string | null;
   openTaskCount: number;
   taskCount: number;
+  dueReminderCount: number;
+  nextReminderDate: string | null;
+  missingDocumentCount: number;
+  requirementCount: number;
+  satisfiedRequirementCount: number;
   updatedAt: string;
 };
 
 export type PortalCaseDetail = PortalCaseSummary & {
   profile: Pick<PortalProfile, "id" | "fullName" | "birthDate" | "nationality" | "identifierKind" | "identifierValue" | "procedureStage" | "accessRole">;
   tasks: Array<{ id: string; title: string; status: "open" | "done"; dueDate: string | null; assignedToName: string | null; createdAt: string }>;
+  documents: Array<{ id: string; originalFilename: string; contentType: string; sizeBytes: number; category: string; note: string; uploadedByName: string; createdAt: string }>;
+  requirements: Array<{ id: string; templateKey: string | null; label: string; status: "missing" | "requested" | "received" | "verified" | "not_applicable"; documentId: string | null; updatedAt: string }>;
+  reminders: Array<{ id: string; title: string; remindOn: string; status: "active" | "done"; createdAt: string }>;
+  events: Array<{ id: string; eventType: string; title: string; description: string; occurredAt: string; actorName: string }>;
+};
+
+export type CaseDocumentRecord = {
+  id: string;
+  caseId: string;
+  profileId: string;
+  objectKey: string;
+  originalFilename: string;
+  contentType: string;
+  sizeBytes: number;
 };
 
 export type PortalWorkItem = PortalCaseSummary & { profileName: string; daysLeft: number | null };
@@ -167,6 +186,61 @@ const SCHEMA_STATEMENTS = [
     FOREIGN KEY (created_by_account_id) REFERENCES accounts(id),
     FOREIGN KEY (assigned_to_account_id) REFERENCES accounts(id)
   )`,
+  `CREATE TABLE IF NOT EXISTS case_documents (
+    id TEXT PRIMARY KEY,
+    case_id TEXT NOT NULL,
+    profile_id TEXT NOT NULL,
+    object_key TEXT NOT NULL UNIQUE,
+    original_filename TEXT NOT NULL,
+    content_type TEXT NOT NULL,
+    size_bytes INTEGER NOT NULL,
+    category TEXT NOT NULL DEFAULT 'other' CHECK (category IN ('decision', 'letter', 'identity', 'evidence', 'medical', 'other')),
+    note TEXT NOT NULL DEFAULT '',
+    uploaded_by_account_id TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    deleted_at TEXT,
+    FOREIGN KEY (case_id) REFERENCES portal_cases(id),
+    FOREIGN KEY (profile_id) REFERENCES person_profiles(id),
+    FOREIGN KEY (uploaded_by_account_id) REFERENCES accounts(id)
+  )`,
+  `CREATE TABLE IF NOT EXISTS case_document_requirements (
+    id TEXT PRIMARY KEY,
+    case_id TEXT NOT NULL,
+    template_key TEXT,
+    label TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'missing' CHECK (status IN ('missing', 'requested', 'received', 'verified', 'not_applicable')),
+    document_id TEXT,
+    created_by_account_id TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (case_id) REFERENCES portal_cases(id),
+    FOREIGN KEY (document_id) REFERENCES case_documents(id),
+    FOREIGN KEY (created_by_account_id) REFERENCES accounts(id)
+  )`,
+  `CREATE TABLE IF NOT EXISTS case_reminders (
+    id TEXT PRIMARY KEY,
+    case_id TEXT NOT NULL,
+    title TEXT NOT NULL,
+    remind_on TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'done')),
+    created_by_account_id TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    completed_at TEXT,
+    FOREIGN KEY (case_id) REFERENCES portal_cases(id),
+    FOREIGN KEY (created_by_account_id) REFERENCES accounts(id)
+  )`,
+  `CREATE TABLE IF NOT EXISTS case_events (
+    id TEXT PRIMARY KEY,
+    case_id TEXT NOT NULL,
+    event_type TEXT NOT NULL CHECK (event_type IN ('note', 'contact', 'document', 'deadline', 'status', 'task', 'reminder', 'system')),
+    title TEXT NOT NULL,
+    description TEXT NOT NULL DEFAULT '',
+    occurred_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    created_by_account_id TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (case_id) REFERENCES portal_cases(id),
+    FOREIGN KEY (created_by_account_id) REFERENCES accounts(id)
+  )`,
   `CREATE TABLE IF NOT EXISTS profile_email_access (
     id TEXT PRIMARY KEY,
     profile_id TEXT NOT NULL,
@@ -233,6 +307,11 @@ const SCHEMA_STATEMENTS = [
   "CREATE INDEX IF NOT EXISTS case_assignee_idx ON portal_cases(assigned_to_account_id, status)",
   "CREATE INDEX IF NOT EXISTS task_case_status_idx ON case_tasks(case_id, status)",
   "CREATE INDEX IF NOT EXISTS task_due_status_idx ON case_tasks(due_date, status)",
+  "CREATE INDEX IF NOT EXISTS case_document_case_idx ON case_documents(case_id, deleted_at, created_at)",
+  "CREATE INDEX IF NOT EXISTS case_requirement_case_idx ON case_document_requirements(case_id, status)",
+  "CREATE INDEX IF NOT EXISTS case_reminder_due_idx ON case_reminders(status, remind_on)",
+  "CREATE INDEX IF NOT EXISTS case_reminder_case_idx ON case_reminders(case_id, status)",
+  "CREATE INDEX IF NOT EXISTS case_event_case_idx ON case_events(case_id, occurred_at)",
   "CREATE INDEX IF NOT EXISTS profile_email_idx ON profile_email_access(email, status)",
   "CREATE INDEX IF NOT EXISTS grant_representative_idx ON profile_access_grants(representative_id, status)",
   "CREATE INDEX IF NOT EXISTS audit_profile_idx ON audit_events(profile_id, created_at)",
@@ -364,13 +443,16 @@ async function casesForProfile(db: D1Database, profileId: string): Promise<Porta
     `SELECT c.id, c.profile_id, c.case_type, c.title, c.status, c.priority, c.deadline_date,
       c.deadline_basis, c.institution, c.case_number, c.summary, c.updated_at,
       a.display_name AS assigned_to_name,
-      COUNT(t.id) AS task_count,
-      SUM(CASE WHEN t.status = 'open' THEN 1 ELSE 0 END) AS open_task_count
+      (SELECT COUNT(*) FROM case_tasks t WHERE t.case_id = c.id) AS task_count,
+      (SELECT COUNT(*) FROM case_tasks t WHERE t.case_id = c.id AND t.status = 'open') AS open_task_count,
+      (SELECT COUNT(*) FROM case_reminders r WHERE r.case_id = c.id AND r.status = 'active' AND r.remind_on <= date('now')) AS due_reminder_count,
+      (SELECT MIN(r.remind_on) FROM case_reminders r WHERE r.case_id = c.id AND r.status = 'active') AS next_reminder_date,
+      (SELECT COUNT(*) FROM case_document_requirements q WHERE q.case_id = c.id AND q.status IN ('missing', 'requested')) AS missing_document_count,
+      (SELECT COUNT(*) FROM case_document_requirements q WHERE q.case_id = c.id AND q.status != 'not_applicable') AS requirement_count,
+      (SELECT COUNT(*) FROM case_document_requirements q WHERE q.case_id = c.id AND q.status IN ('received', 'verified')) AS satisfied_requirement_count
      FROM portal_cases c
      LEFT JOIN accounts a ON a.id = c.assigned_to_account_id
-     LEFT JOIN case_tasks t ON t.case_id = c.id
      WHERE c.profile_id = ? AND c.status != 'archived'
-     GROUP BY c.id
      ORDER BY CASE c.priority WHEN 'critical' THEN 0 WHEN 'urgent' THEN 1 WHEN 'normal' THEN 2 ELSE 3 END,
        CASE WHEN c.deadline_date IS NULL THEN 1 ELSE 0 END, c.deadline_date, c.updated_at DESC`,
   ).bind(profileId).all<{
@@ -378,6 +460,8 @@ async function casesForProfile(db: D1Database, profileId: string): Promise<Porta
     deadline_date: string | null; deadline_basis: string | null; institution: string | null;
     case_number: string | null; summary: string; assigned_to_name: string | null;
     task_count: number; open_task_count: number | null; updated_at: string;
+    due_reminder_count: number; next_reminder_date: string | null; missing_document_count: number;
+    requirement_count: number; satisfied_requirement_count: number;
   }>();
   return result.results.map((row) => ({
     id: row.id,
@@ -394,6 +478,11 @@ async function casesForProfile(db: D1Database, profileId: string): Promise<Porta
     assignedToName: row.assigned_to_name,
     taskCount: Number(row.task_count ?? 0),
     openTaskCount: Number(row.open_task_count ?? 0),
+    dueReminderCount: Number(row.due_reminder_count ?? 0),
+    nextReminderDate: row.next_reminder_date,
+    missingDocumentCount: Number(row.missing_document_count ?? 0),
+    requirementCount: Number(row.requirement_count ?? 0),
+    satisfiedRequirementCount: Number(row.satisfied_requirement_count ?? 0),
     updatedAt: row.updated_at,
   }));
 }
@@ -500,6 +589,7 @@ export async function getDashboard(user: ChatGPTUser): Promise<PortalDashboard> 
       .sort((a, b) => {
         const priority = { critical: 0, urgent: 1, normal: 2, low: 3 } as Record<string, number>;
         return (priority[a.priority] ?? 4) - (priority[b.priority] ?? 4)
+          || (a.dueReminderCount > 0 ? 0 : 1) - (b.dueReminderCount > 0 ? 0 : 1)
           || (a.daysLeft ?? Number.MAX_SAFE_INTEGER) - (b.daysLeft ?? Number.MAX_SAFE_INTEGER)
           || a.title.localeCompare(b.title, "pl");
       })
@@ -519,6 +609,30 @@ async function canAccessProfile(account: PortalAccount, representativeId: string
   return Boolean(row);
 }
 
+const DEFAULT_REQUIREMENTS_BY_CASE_TYPE: Record<string, readonly string[]> = {
+  payments: ["tztc", "benefit_decision", "address_confirmation", "authority_correspondence"],
+  negative_decision: ["full_decision", "instruction", "delivery_proof", "interview_protocol", "new_evidence"],
+  detention: ["detention_order", "return_decision", "medical_documentation", "authorization"],
+  complex: ["identity_or_tztc", "latest_letters"],
+  correspondence: ["full_letter", "delivery_proof"],
+  documents: ["identity_document", "tztc_or_case_number"],
+};
+
+function caseEventStatement(
+  db: D1Database,
+  caseId: string,
+  accountId: string,
+  eventType: string,
+  title: string,
+  description = "",
+  occurredAt: string | null = null,
+) {
+  return db.prepare(
+    `INSERT INTO case_events (id, case_id, event_type, title, description, occurred_at, created_by_account_id)
+     VALUES (?, ?, ?, ?, ?, COALESCE(?, CURRENT_TIMESTAMP), ?)`,
+  ).bind(crypto.randomUUID(), caseId, eventType, title, description, occurredAt, accountId);
+}
+
 export async function createPortalCase(
   user: ChatGPTUser,
   input: { profileId: string; caseType: string; title: string; priority: string; deadlineDate: string | null; deadlineBasis: string; institution: string; caseNumber: string; summary: string },
@@ -527,11 +641,21 @@ export async function createPortalCase(
   if (!(await canAccessProfile(account, representative.id, input.profileId))) throw new PortalActionError("Nie masz dostępu do tego profilu.", 403);
   const id = crypto.randomUUID();
   const db = portalDb();
-  await db.prepare(
-    `INSERT INTO portal_cases
-      (id, profile_id, case_type, title, status, priority, deadline_date, deadline_basis, institution, case_number, summary, created_by_account_id, assigned_to_account_id)
-     VALUES (?, ?, ?, ?, 'new', ?, ?, ?, ?, ?, ?, ?, ?)`,
-  ).bind(id, input.profileId, input.caseType, input.title, input.priority, input.deadlineDate, input.deadlineBasis || null, input.institution || null, input.caseNumber || null, input.summary, account.id, account.id).run();
+  const statements = [
+    db.prepare(
+      `INSERT INTO portal_cases
+        (id, profile_id, case_type, title, status, priority, deadline_date, deadline_basis, institution, case_number, summary, created_by_account_id, assigned_to_account_id)
+       VALUES (?, ?, ?, ?, 'new', ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ).bind(id, input.profileId, input.caseType, input.title, input.priority, input.deadlineDate, input.deadlineBasis || null, input.institution || null, input.caseNumber || null, input.summary, account.id, account.id),
+    caseEventStatement(db, id, account.id, "system", "system.case_created"),
+  ];
+  for (const templateKey of DEFAULT_REQUIREMENTS_BY_CASE_TYPE[input.caseType] ?? []) {
+    statements.push(db.prepare(
+      `INSERT INTO case_document_requirements (id, case_id, template_key, label, created_by_account_id)
+       VALUES (?, ?, ?, '', ?)`,
+    ).bind(crypto.randomUUID(), id, templateKey, account.id));
+  }
+  await db.batch(statements);
   await audit(db, account.id, "case.created", input.profileId, id, { caseType: input.caseType, priority: input.priority });
   return id;
 }
@@ -544,16 +668,23 @@ export async function getPortalCase(user: ChatGPTUser, caseId: string): Promise<
       c.deadline_basis, c.institution, c.case_number, c.summary, c.updated_at,
       a.display_name AS assigned_to_name,
       p.full_name, p.birth_date, p.nationality, p.identifier_kind, p.identifier_value, p.procedure_stage,
-      COUNT(t.id) AS task_count, SUM(CASE WHEN t.status = 'open' THEN 1 ELSE 0 END) AS open_task_count
+      (SELECT COUNT(*) FROM case_tasks t WHERE t.case_id = c.id) AS task_count,
+      (SELECT COUNT(*) FROM case_tasks t WHERE t.case_id = c.id AND t.status = 'open') AS open_task_count,
+      (SELECT COUNT(*) FROM case_reminders r WHERE r.case_id = c.id AND r.status = 'active' AND r.remind_on <= date('now')) AS due_reminder_count,
+      (SELECT MIN(r.remind_on) FROM case_reminders r WHERE r.case_id = c.id AND r.status = 'active') AS next_reminder_date,
+      (SELECT COUNT(*) FROM case_document_requirements q WHERE q.case_id = c.id AND q.status IN ('missing', 'requested')) AS missing_document_count,
+      (SELECT COUNT(*) FROM case_document_requirements q WHERE q.case_id = c.id AND q.status != 'not_applicable') AS requirement_count,
+      (SELECT COUNT(*) FROM case_document_requirements q WHERE q.case_id = c.id AND q.status IN ('received', 'verified')) AS satisfied_requirement_count
      FROM portal_cases c
      JOIN person_profiles p ON p.id = c.profile_id
      LEFT JOIN accounts a ON a.id = c.assigned_to_account_id
-     LEFT JOIN case_tasks t ON t.case_id = c.id
-     WHERE c.id = ? AND p.deleted_at IS NULL GROUP BY c.id`,
+     WHERE c.id = ? AND p.deleted_at IS NULL`,
   ).bind(caseId).first<{
     id: string; profile_id: string; case_type: string; title: string; status: string; priority: string;
     deadline_date: string | null; deadline_basis: string | null; institution: string | null; case_number: string | null;
     summary: string; updated_at: string; assigned_to_name: string | null; task_count: number; open_task_count: number | null;
+    due_reminder_count: number; next_reminder_date: string | null; missing_document_count: number;
+    requirement_count: number; satisfied_requirement_count: number;
     full_name: string; birth_date: string; nationality: string; identifier_kind: string; identifier_value: string; procedure_stage: string;
   }>();
   if (!row) throw new PortalActionError("Nie znaleziono sprawy.", 404);
@@ -569,19 +700,46 @@ export async function getPortalCase(user: ChatGPTUser, caseId: string): Promise<
     if (email) accessRole = email.role;
   }
 
-  const tasks = await db.prepare(
-    `SELECT t.id, t.title, t.status, t.due_date, t.created_at, a.display_name AS assigned_to_name
-     FROM case_tasks t LEFT JOIN accounts a ON a.id = t.assigned_to_account_id
-     WHERE t.case_id = ? ORDER BY CASE t.status WHEN 'open' THEN 0 ELSE 1 END, CASE WHEN t.due_date IS NULL THEN 1 ELSE 0 END, t.due_date, t.created_at`,
-  ).bind(caseId).all<{ id: string; title: string; status: "open" | "done"; due_date: string | null; assigned_to_name: string | null; created_at: string }>();
+  const [tasks, documents, requirements, reminders, events] = await Promise.all([
+    db.prepare(
+      `SELECT t.id, t.title, t.status, t.due_date, t.created_at, a.display_name AS assigned_to_name
+       FROM case_tasks t LEFT JOIN accounts a ON a.id = t.assigned_to_account_id
+       WHERE t.case_id = ? ORDER BY CASE t.status WHEN 'open' THEN 0 ELSE 1 END, CASE WHEN t.due_date IS NULL THEN 1 ELSE 0 END, t.due_date, t.created_at`,
+    ).bind(caseId).all<{ id: string; title: string; status: "open" | "done"; due_date: string | null; assigned_to_name: string | null; created_at: string }>(),
+    db.prepare(
+      `SELECT d.id, d.original_filename, d.content_type, d.size_bytes, d.category, d.note, d.created_at, a.display_name AS uploaded_by_name
+       FROM case_documents d JOIN accounts a ON a.id = d.uploaded_by_account_id
+       WHERE d.case_id = ? AND d.deleted_at IS NULL ORDER BY d.created_at DESC`,
+    ).bind(caseId).all<{ id: string; original_filename: string; content_type: string; size_bytes: number; category: string; note: string; created_at: string; uploaded_by_name: string }>(),
+    db.prepare(
+      `SELECT id, template_key, label, status, document_id, updated_at FROM case_document_requirements
+       WHERE case_id = ? ORDER BY created_at`,
+    ).bind(caseId).all<{ id: string; template_key: string | null; label: string; status: "missing" | "requested" | "received" | "verified" | "not_applicable"; document_id: string | null; updated_at: string }>(),
+    db.prepare(
+      `SELECT id, title, remind_on, status, created_at FROM case_reminders
+       WHERE case_id = ? ORDER BY CASE status WHEN 'active' THEN 0 ELSE 1 END, remind_on, created_at`,
+    ).bind(caseId).all<{ id: string; title: string; remind_on: string; status: "active" | "done"; created_at: string }>(),
+    db.prepare(
+      `SELECT e.id, e.event_type, e.title, e.description, e.occurred_at, a.display_name AS actor_name
+       FROM case_events e JOIN accounts a ON a.id = e.created_by_account_id
+       WHERE e.case_id = ? ORDER BY e.occurred_at DESC, e.created_at DESC LIMIT 100`,
+    ).bind(caseId).all<{ id: string; event_type: string; title: string; description: string; occurred_at: string; actor_name: string }>(),
+  ]);
 
   return {
     id: row.id, profileId: row.profile_id, caseType: row.case_type, title: row.title, status: row.status,
     priority: row.priority, deadlineDate: row.deadline_date, deadlineBasis: row.deadline_basis,
     institution: row.institution, caseNumber: row.case_number, summary: row.summary,
     assignedToName: row.assigned_to_name, taskCount: Number(row.task_count ?? 0), openTaskCount: Number(row.open_task_count ?? 0), updatedAt: row.updated_at,
+    dueReminderCount: Number(row.due_reminder_count ?? 0), nextReminderDate: row.next_reminder_date,
+    missingDocumentCount: Number(row.missing_document_count ?? 0), requirementCount: Number(row.requirement_count ?? 0),
+    satisfiedRequirementCount: Number(row.satisfied_requirement_count ?? 0),
     profile: { id: row.profile_id, fullName: row.full_name, birthDate: row.birth_date, nationality: row.nationality, identifierKind: row.identifier_kind, identifierValue: row.identifier_value, procedureStage: row.procedure_stage, accessRole },
     tasks: tasks.results.map((task) => ({ id: task.id, title: task.title, status: task.status, dueDate: task.due_date, assignedToName: task.assigned_to_name, createdAt: task.created_at })),
+    documents: documents.results.map((document) => ({ id: document.id, originalFilename: document.original_filename, contentType: document.content_type, sizeBytes: document.size_bytes, category: document.category, note: document.note, uploadedByName: document.uploaded_by_name, createdAt: document.created_at })),
+    requirements: requirements.results.map((requirement) => ({ id: requirement.id, templateKey: requirement.template_key, label: requirement.label, status: requirement.status, documentId: requirement.document_id, updatedAt: requirement.updated_at })),
+    reminders: reminders.results.map((reminder) => ({ id: reminder.id, title: reminder.title, remindOn: reminder.remind_on, status: reminder.status, createdAt: reminder.created_at })),
+    events: events.results.map((event) => ({ id: event.id, eventType: event.event_type, title: event.title, description: event.description, occurredAt: event.occurred_at, actorName: event.actor_name })),
   };
 }
 
@@ -599,6 +757,7 @@ export async function updatePortalCase(
       case_number = ?, summary = ?, assigned_to_account_id = COALESCE(assigned_to_account_id, ?), updated_at = CURRENT_TIMESTAMP, closed_at = ${closedAt}
      WHERE id = ?`,
   ).bind(input.title, input.status, input.priority, input.deadlineDate, input.deadlineBasis || null, input.institution || null, input.caseNumber || null, input.summary, account.id, caseId).run();
+  await caseEventStatement(db, caseId, account.id, "status", "system.case_updated").run();
   await audit(db, account.id, "case.updated", current.profileId, caseId, { status: input.status, priority: input.priority });
   return getPortalCase(user, caseId);
 }
@@ -612,6 +771,7 @@ export async function addCaseTask(user: ChatGPTUser, caseId: string, title: stri
     "INSERT INTO case_tasks (id, case_id, title, due_date, created_by_account_id, assigned_to_account_id) VALUES (?, ?, ?, ?, ?, ?)",
   ).bind(id, caseId, title, dueDate, account.id, account.id).run();
   await db.prepare("UPDATE portal_cases SET updated_at = CURRENT_TIMESTAMP WHERE id = ?").bind(caseId).run();
+  await caseEventStatement(db, caseId, account.id, "task", "system.task_added", title).run();
   await audit(db, account.id, "case.task_added", current.profileId, id);
   return getPortalCase(user, caseId);
 }
@@ -626,8 +786,146 @@ export async function setCaseTaskStatus(user: ChatGPTUser, caseId: string, taskI
   ).bind(status, taskId, caseId).run();
   if (!result.meta.changes) throw new PortalActionError("Nie znaleziono zadania.", 404);
   await db.prepare("UPDATE portal_cases SET updated_at = CURRENT_TIMESTAMP WHERE id = ?").bind(caseId).run();
+  await caseEventStatement(db, caseId, account.id, "task", status === "done" ? "system.task_done" : "system.task_reopened").run();
   await audit(db, account.id, "case.task_status", current.profileId, taskId, { status });
   return getPortalCase(user, caseId);
+}
+
+export async function addCaseReminder(user: ChatGPTUser, caseId: string, title: string, remindOn: string) {
+  const current = await getPortalCase(user, caseId);
+  const { account } = await ensureAccount(user);
+  const db = portalDb();
+  const id = crypto.randomUUID();
+  await db.batch([
+    db.prepare(
+      "INSERT INTO case_reminders (id, case_id, title, remind_on, created_by_account_id) VALUES (?, ?, ?, ?, ?)",
+    ).bind(id, caseId, title, remindOn, account.id),
+    db.prepare("UPDATE portal_cases SET updated_at = CURRENT_TIMESTAMP WHERE id = ?").bind(caseId),
+    caseEventStatement(db, caseId, account.id, "reminder", "system.reminder_added", title),
+  ]);
+  await audit(db, account.id, "case.reminder_added", current.profileId, id, { remindOn });
+  return getPortalCase(user, caseId);
+}
+
+export async function setCaseReminderStatus(user: ChatGPTUser, caseId: string, reminderId: string, status: "active" | "done") {
+  const current = await getPortalCase(user, caseId);
+  const { account } = await ensureAccount(user);
+  const db = portalDb();
+  const completedAt = status === "done" ? "CURRENT_TIMESTAMP" : "NULL";
+  const result = await db.prepare(
+    `UPDATE case_reminders SET status = ?, completed_at = ${completedAt} WHERE id = ? AND case_id = ?`,
+  ).bind(status, reminderId, caseId).run();
+  if (!result.meta.changes) throw new PortalActionError("Nie znaleziono przypomnienia.", 404);
+  await caseEventStatement(db, caseId, account.id, "reminder", status === "done" ? "system.reminder_done" : "system.reminder_reopened").run();
+  await audit(db, account.id, "case.reminder_status", current.profileId, reminderId, { status });
+  return getPortalCase(user, caseId);
+}
+
+export async function addCaseRequirement(user: ChatGPTUser, caseId: string, label: string) {
+  const current = await getPortalCase(user, caseId);
+  const { account } = await ensureAccount(user);
+  const db = portalDb();
+  const id = crypto.randomUUID();
+  await db.prepare(
+    "INSERT INTO case_document_requirements (id, case_id, label, created_by_account_id) VALUES (?, ?, ?, ?)",
+  ).bind(id, caseId, label, account.id).run();
+  await audit(db, account.id, "case.requirement_added", current.profileId, id);
+  return getPortalCase(user, caseId);
+}
+
+export async function setCaseRequirementStatus(
+  user: ChatGPTUser,
+  caseId: string,
+  requirementId: string,
+  status: "missing" | "requested" | "received" | "verified" | "not_applicable",
+) {
+  const current = await getPortalCase(user, caseId);
+  const { account } = await ensureAccount(user);
+  const db = portalDb();
+  const result = await db.prepare(
+    "UPDATE case_document_requirements SET status = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ? AND case_id = ?",
+  ).bind(status, requirementId, caseId).run();
+  if (!result.meta.changes) throw new PortalActionError("Nie znaleziono pozycji checklisty.", 404);
+  await caseEventStatement(db, caseId, account.id, "document", "system.requirement_updated").run();
+  await audit(db, account.id, "case.requirement_status", current.profileId, requirementId, { status });
+  return getPortalCase(user, caseId);
+}
+
+export async function addCaseEvent(
+  user: ChatGPTUser,
+  caseId: string,
+  input: { eventType: string; title: string; description: string; occurredAt: string },
+) {
+  const current = await getPortalCase(user, caseId);
+  const { account } = await ensureAccount(user);
+  const db = portalDb();
+  const id = crypto.randomUUID();
+  await db.batch([
+    db.prepare(
+      `INSERT INTO case_events (id, case_id, event_type, title, description, occurred_at, created_by_account_id)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    ).bind(id, caseId, input.eventType, input.title, input.description, input.occurredAt, account.id),
+    db.prepare("UPDATE portal_cases SET updated_at = CURRENT_TIMESTAMP WHERE id = ?").bind(caseId),
+  ]);
+  await audit(db, account.id, "case.event_added", current.profileId, id, { eventType: input.eventType });
+  return getPortalCase(user, caseId);
+}
+
+export async function registerCaseDocument(
+  user: ChatGPTUser,
+  caseId: string,
+  file: { objectKey: string; originalFilename: string; contentType: string; sizeBytes: number; category: string; note: string; requirementId: string | null },
+) {
+  const current = await getPortalCase(user, caseId);
+  const { account } = await ensureAccount(user);
+  const db = portalDb();
+  if (file.requirementId) {
+    const requirement = await db.prepare(
+      "SELECT id FROM case_document_requirements WHERE id = ? AND case_id = ?",
+    ).bind(file.requirementId, caseId).first<{ id: string }>();
+    if (!requirement) throw new PortalActionError("Nie znaleziono wybranej pozycji checklisty.", 404);
+  }
+  const documentId = crypto.randomUUID();
+  const statements = [
+    db.prepare(
+      `INSERT INTO case_documents
+       (id, case_id, profile_id, object_key, original_filename, content_type, size_bytes, category, note, uploaded_by_account_id)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ).bind(documentId, caseId, current.profileId, file.objectKey, file.originalFilename, file.contentType, file.sizeBytes, file.category, file.note, account.id),
+    db.prepare("UPDATE portal_cases SET updated_at = CURRENT_TIMESTAMP WHERE id = ?").bind(caseId),
+    caseEventStatement(db, caseId, account.id, "document", "system.document_uploaded", file.originalFilename),
+  ];
+  if (file.requirementId) {
+    statements.push(db.prepare(
+      `UPDATE case_document_requirements SET status = 'received', document_id = ?, updated_at = CURRENT_TIMESTAMP
+       WHERE id = ? AND case_id = ?`,
+    ).bind(documentId, file.requirementId, caseId));
+  }
+  await db.batch(statements);
+  await audit(db, account.id, "case.document_uploaded", current.profileId, documentId, { category: file.category, contentType: file.contentType });
+  return getPortalCase(user, caseId);
+}
+
+export async function getCaseDocument(user: ChatGPTUser, documentId: string): Promise<CaseDocumentRecord> {
+  const { account, representative } = await ensureAccount(user);
+  const db = portalDb();
+  const document = await db.prepare(
+    `SELECT id, case_id, profile_id, object_key, original_filename, content_type, size_bytes
+     FROM case_documents WHERE id = ? AND deleted_at IS NULL`,
+  ).bind(documentId).first<{
+    id: string; case_id: string; profile_id: string; object_key: string; original_filename: string; content_type: string; size_bytes: number;
+  }>();
+  if (!document) throw new PortalActionError("Nie znaleziono dokumentu.", 404);
+  if (!(await canAccessProfile(account, representative.id, document.profile_id))) throw new PortalActionError("Nie masz dostępu do tego dokumentu.", 403);
+  return {
+    id: document.id,
+    caseId: document.case_id,
+    profileId: document.profile_id,
+    objectKey: document.object_key,
+    originalFilename: document.original_filename,
+    contentType: document.content_type,
+    sizeBytes: document.size_bytes,
+  };
 }
 
 export async function canManageProfile(account: PortalAccount, profileId: string) {
