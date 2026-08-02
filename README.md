@@ -18,7 +18,9 @@ binding, and enables Workers observability. No secrets belong in that file.
 When Cloudflare Workers Builds sets `WORKERS_CI=1`, the Vite build emits draft
 bindings for the account-owned `azylgo-portal` D1 database and
 `azylgo-documents` R2 bucket. Wrangler provisions them on the first deployment;
-local and Sites builds keep using isolated placeholder resources. Retry failed deployments\nfrom the current `main` commit; retrying an older build preserves its obsolete bindings.\n
+local and Sites builds keep using isolated placeholder resources. Retry failed deployments
+from the current `main` commit; retrying an older build preserves its obsolete bindings.
+
 `install:ci` is intentionally a single, non-retrying `npm ci`. It refuses a concurrent install for the same project, consumes a matching image-seeded npm cache with `--prefer-offline` while retaining registry fallback for a missing cache object, otherwise downloads and verifies the complete vinext tarball recorded in `package-lock.json`, limits npm to one socket, and terminates a stalled install. `build` applies a short timeout and then validates the Sites artifact. These helpers target Linux and use GNU `timeout`; they are not native macOS scripts.
 
 Scripts that need writable project-scoped home, npm, XDG, and temporary paths use `scripts/sites-env.sh`. The `dev` and `start` scripts honor the caller's runtime environment and keep Wrangler logs inside the checkout. The generated `.sites-runtime/` directory is disposable and ignored by Git.
