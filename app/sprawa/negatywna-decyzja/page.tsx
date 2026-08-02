@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useMemo, useState } from "react";
+import SaveCaseResult from "../../components/SaveCaseResult";
 
 type Language = "pl" | "en" | "ru";
 type Screen = "start" | "identity" | "decision" | "completeness" | "story" | "result";
@@ -48,7 +49,7 @@ type DecisionData = {
 
 const copy = {
   pl: {
-    status: "Pilna decyzja · alpha", home: "Navigator", privacy: "Dane nie opuszczają tej strony", privacyText: "Nie zapisujemy ani nie wysyłamy odpowiedzi. Znikną po zamknięciu lub odświeżeniu strony.",
+    status: "AzylGo v1.0 · pilna decyzja", home: "Navigator", privacy: "Dane nie opuszczają tej strony", privacyText: "Nie zapisujemy ani nie wysyłamy odpowiedzi. Znikną po zamknięciu lub odświeżeniu strony.",
     source: "Aktualne zasady odwołania — gov.pl", startEyebrow: "PILNY MODUŁ", startTitle: "Negatywna decyzja. Termin może już biec.", startLead: "Najpierw ustalimy doręczenie, kompletność dokumentu i pilne ryzyka. Potem powstanie pakiet dla prawnika oraz — gdy dane na to pozwalają — awaryjny projekt odwołania po polsku.",
     limitation: "Moduł służy głównie do pierwszej decyzji Szefa Urzędu do Spraw Cudzoziemców. Nie zastępuje prawnika i nie gwarantuje prawidłowego obliczenia terminu.", creates: "Co powstanie", outputOne: "Wstępny alarm terminu i lista braków", outputTwo: "Uporządkowany pakiet dla prawnika", outputThree: "Awaryjny projekt odwołania — tylko do pilnego sprawdzenia", start: "Sprawdź decyzję", step: "Krok", of: "z", back: "Wstecz", next: "Dalej", required: "Uzupełnij wymagane odpowiedzi.",
     identityTitle: "Dane osoby i sprawy", identityLead: "Przepisz je z TZTC lub decyzji. Wystarczy jeden numer identyfikacyjny.", firstName: "Imię / imiona", lastName: "Nazwisko", birthDate: "Data urodzenia", nationality: "Obywatelstwo", tztc: "Numer TZTC", caseNumber: "Numer sprawy / sygnatura", oneNumber: "Podaj numer TZTC albo numer sprawy.", address: "Aktualny adres (opcjonalnie)", phone: "Telefon (opcjonalnie)", email: "E-mail (opcjonalnie)",
@@ -221,6 +222,8 @@ export default function NegativeDecisionPage() {
   const relief = data.outcome === "refusal"
     ? "uchylenie decyzji w całości i udzielenie mi statusu uchodźcy, ewentualnie ochrony uzupełniającej, a w dalszej kolejności — uchylenie decyzji i przekazanie sprawy do ponownego rozpoznania"
     : "uchylenie zaskarżonej decyzji w całości i ponowne rozpoznanie sprawy";
+  const deadlineSummary = deadline ? `${formatDate(deadline, language)} (${daysLeft ?? "?"} dni)` : "wymaga weryfikacji";
+  const resultSummary = `Dokument: ${authorityLabel} — ${outcomeLabel}. Wstępny termin: ${deadlineSummary}. Braki: ${missing.length ? missing.join(" · ") : "zadeklarowano komplet"}. Działania: ${actions.join(" · ")}`;
 
   return (
     <main className="case-page decision-case-page">
@@ -266,7 +269,7 @@ export default function NegativeDecisionPage() {
             <div className="case-final-grid decision-final-grid"><section><h2>{t.missingTitle}</h2>{missing.length ? <ul>{missing.map((item) => <li key={item}>{item}</li>)}</ul> : <p>✓ Komplet zadeklarowany / Declared complete</p>}</section><section className="case-warning-final"><h2>{t.actionsTitle}</h2><ol>{actions.map((item) => <li key={item}>{item}</li>)}</ol></section></div>
             <div className="case-complete-actions"><button type="button" className="case-primary" onClick={() => window.print()}>{t.print}<span aria-hidden="true">↗</span></button><button type="button" className="case-secondary" onClick={goBack}>← {t.back}</button></div>
             <div className="decision-sources"><a href="https://www.gov.pl/web/udsc/nieodplatna-pomoc-prawna" target="_blank" rel="noreferrer">{t.freeHelp} ↗</a><a href="https://www.gov.pl/web/rada-ds-uchodzcow/odwolanie-od-decyzji-szefa-urzedu-ds-cudzoziemcow" target="_blank" rel="noreferrer">{t.officialAppeal} ↗</a></div>
-            {!canDraft && <p className="case-alert amber">{t.draftUnavailable}</p>}<button type="button" className="case-reset" onClick={reset}>{t.restart}</button>
+            {!canDraft && <p className="case-alert amber">{t.draftUnavailable}</p>}<SaveCaseResult moduleType="negative_decision" title="Pilny plan po negatywnej decyzji" summary={resultSummary} result={{ answers: data, missing, actions, deadline: deadline ? dateKey(deadline) : null, daysLeft, canDraft }} /><button type="button" className="case-reset" onClick={reset}>{t.restart}</button>
           </div>}
         </section>
       </div>
