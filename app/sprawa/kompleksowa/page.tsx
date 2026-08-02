@@ -1,7 +1,9 @@
 "use client";
 
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import { useMemo, useState } from "react";
+import SaveCaseResult from "../../components/SaveCaseResult";
 import { getMessages } from "../../content";
 
 type Answer = "yes" | "no" | "unknown" | "";
@@ -50,6 +52,8 @@ function answerLabel(value: Answer) {
 }
 
 export default function ComplexCasePage() {
+  const searchParams = useSearchParams();
+  const linkedCaseId = searchParams.get("caseId");
   const [step, setStep] = useState<Step>("start");
   const [form, setForm] = useState<Form>(emptyForm);
   const [error, setError] = useState("");
@@ -137,6 +141,8 @@ export default function ComplexCasePage() {
     ["Świadczenie", c.paymentOptions[form.payments as keyof typeof c.paymentOptions] || common.unknown],
     ["Aktualny adres w urzędzie", answerLabel(form.address)],
   ];
+  const moduleHref = (path: string) => linkedCaseId ? `${path}?caseId=${encodeURIComponent(linkedCaseId)}` : path;
+  const resultSummary = `${c.today}: ${plan.today.join(" · ")} | ${c.next48}: ${plan.next48.join(" · ")}${form.note ? ` | Notatka: ${form.note}` : ""}`;
 
   return (
     <main className="case-page complex-case-page">
@@ -248,13 +254,14 @@ export default function ComplexCasePage() {
                 <section className="priority-card priority-later"><p>{c.later}</p><ol>{plan.later.map((item) => <li key={item}>{item}</li>)}</ol></section>
               </div>
               <div className="module-links">
-                {(form.detention === "yes" || form.removal === "yes") && <Link href="/sprawa/detencja" className="result-prepare result-prepare-urgent">Pilny moduł detencji →</Link>}
-                {form.stage === "refusal" && <Link href="/sprawa/negatywna-decyzja" className="result-prepare result-prepare-urgent">Moduł negatywnej decyzji →</Link>}
-                {["stopped", "never"].includes(form.payments) && <Link href="/sprawa/pieniadze" className="result-prepare">Moduł braku wypłaty →</Link>}
-                <Link href="/sprawa/pismo-ogolne" className="result-prepare">Przygotuj pismo →</Link>
+                {(form.detention === "yes" || form.removal === "yes") && <Link href={moduleHref("/sprawa/detencja")} className="result-prepare result-prepare-urgent">Pilny moduł detencji →</Link>}
+                {form.stage === "refusal" && <Link href={moduleHref("/sprawa/negatywna-decyzja")} className="result-prepare result-prepare-urgent">Moduł negatywnej decyzji →</Link>}
+                {["stopped", "never"].includes(form.payments) && <Link href={moduleHref("/sprawa/pieniadze")} className="result-prepare">Moduł braku wypłaty →</Link>}
+                <Link href={moduleHref("/sprawa/pismo-ogolne")} className="result-prepare">Przygotuj pismo →</Link>
                 <Link href="/pomoc" className="result-prepare result-help">Pomoc praktyczna →</Link>
               </div>
               <div className="case-complete-actions"><button type="button" className="case-primary" onClick={() => window.print()}>{common.print}</button></div>
+              <SaveCaseResult moduleType="complex" title="Pełny plan sytuacji" summary={resultSummary} result={{ answers: form, plan }} />
               <button type="button" className="case-reset" onClick={restart}>{common.restart}</button>
             </div>
           )}
