@@ -1,8 +1,15 @@
 /** Cloudflare Worker entry point for the vinext-starter template. */
 import { handleImageOptimization, DEFAULT_DEVICE_SIZES, DEFAULT_IMAGE_SIZES } from "vinext/server/image-optimization";
 import handler from "vinext/server/app-router-entry";
+import {
+  analyzeDocumentWithAi,
+  decodeAnalysisFilename,
+  MAX_ANALYSIS_FILE_BYTES,
+  verifyDocumentAnalysisRequest,
+} from "../lib/document-analysis";
 
 type Env = CloudflareEnv & {
+  AI?: Ai;
   IMAGES: {
     input(stream: ReadableStream): {
       transform(options: Record<string, unknown>): {
@@ -53,9 +60,65 @@ function withSecurityHeaders(response: Response): Response {
   });
 }
 
+function internalJson(body: Record<string, unknown>, status: number) {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: {
+      "content-type": "application/json; charset=utf-8",
+      "cache-control": "no-store",
+      "x-content-type-options": "nosniff",
+    },
+  });
+}
+
+async function handleInternalDocumentAnalysis(request: Request, env: Env) {
+  if (request.method !== "POST") return internalJson({ error: "Method not allowed." }, 405);
+  const contentLength = Number(request.headers.get("content-length") ?? 0);
+  if (Number.isFinite(contentLength) && contentLength > MAX_ANALYSIS_FILE_BYTES) {
+    return internalJson({ error: "Document too large." }, 413);
+  }
+
+  const contentType = request.headers.get("content-type")?.toLowerCase() ?? "";
+  if (!["application/pdf", "image/jpeg", "image/png", "image/webp"].includes(contentType)) {
+    return internalJson({ error: "Unsupported document type." }, 415);
+  }
+
+  const filenameHeader = request.headers.get("x-azylgo-filename") ?? "";
+  const timestamp = request.headers.get("x-azylgo-timestamp") ?? "";
+  const nonce = request.headers.get("x-azylgo-nonce") ?? "";
+  const signature = request.headers.get("x-azylgo-signature") ?? "";
+  if (!timestamp || !nonce || !signature || !filenameHeader) return internalJson({ error: "Unauthorized." }, 401);
+  const body = await request.arrayBuffer();
+  if (body.byteLength === 0 || body.byteLength > MAX_ANALYSIS_FILE_BYTES) {
+    return internalJson({ error: "Invalid document size." }, body.byteLength > MAX_ANALYSIS_FILE_BYTES ? 413 : 400);
+  }
+
+  const verified = await verifyDocumentAnalysisRequest({
+    body,
+    contentType,
+    filenameHeader,
+    timestamp,
+    nonce,
+    signature,
+  });
+  if (!verified) return internalJson({ error: "Unauthorized." }, 401);
+  if (!env.AI) return internalJson({ error: "Document analysis unavailable." }, 503);
+
+  try {
+    const filename = decodeAnalysisFilename(filenameHeader) || "dokument";
+    return internalJson(await analyzeDocumentWithAi(env.AI, { body, contentType, filename }), 200);
+  } catch {
+    return internalJson({ error: "Document analysis failed." }, 503);
+  }
+}
+
 const worker = {
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const url = new URL(request.url);
+
+    if (url.pathname === "/api/internal/document-analysis") {
+      return withSecurityHeaders(await handleInternalDocumentAnalysis(request, env));
+    }
 
     if (url.pathname === "/_vinext/image") {
       const allowedWidths = [...DEFAULT_DEVICE_SIZES, ...DEFAULT_IMAGE_SIZES];
