@@ -112,3 +112,25 @@ testów i przyszłych wersji językowych.
   oznaczone jako wymagające sprawdzenia w dokumencie źródłowym.
 - Utworzenie planu zapisuje jedno zdarzenie systemowe i liczby dodanych pozycji w
   audycie zamiast zaśmiecać chronologię osobnym wpisem dla każdego elementu.
+
+## Potwierdzone terminy i przypomnienia
+
+- Data wpisana w pierwszym rozpoznaniu, wywiadzie albo zwykłej edycji sprawy jest
+  datą roboczą. Nie uruchamia odliczania i nie jest prezentowana jako potwierdzony
+  termin prawny.
+- Odliczanie wymaga osobnej, świadomej czynności: wskazania daty, rodzaju źródła,
+  opisania podstawy oraz potwierdzenia, że źródło zostało sprawdzone przez człowieka.
+- Potwierdzenie zapisuje osobę, czas i źródło w audycie. Zmiana daty lub podstawy
+  ponownie oznacza termin jako niepotwierdzony i wyłącza stare aktywne przypomnienia.
+- Dla potwierdzonego terminu system tworzy idempotentne przypomnienia 14, 7, 3 i 1
+  dzień wcześniej oraz w dniu terminu, o ile dana data kontrolna jeszcze nie minęła.
+  Zakończone przypomnienia nie są automatycznie otwierane ponownie.
+- Potwierdzony bliski albo przekroczony termin może tylko podwyższyć priorytet
+  sprawy. System nigdy nie obniża automatycznie priorytetu ustalonego przez człowieka
+  lub wcześniejszą regułę bezpieczeństwa.
+- Czerwony stan terminu jest używany wyłącznie dla potwierdzonej daty, gdy pozostały
+  najwyżej dwa dni albo termin minął. Niepotwierdzona data ma stan ostrzegawczy bez
+  liczby pozostałych dni.
+- Potwierdzenie w AzylGo pozostaje roboczym mechanizmem organizacji sprawy, a nie
+  opinią prawną. Interfejs stale przypomina o fikcji doręczenia, błędnym pouczeniu,
+  pełnomocniku, świętach i szczególnych zasadach proceduralnych.

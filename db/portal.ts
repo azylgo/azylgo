@@ -14,6 +14,15 @@ import {
 } from "../lib/interview-catalog";
 import { interviewWorkPlan, type InterviewWorkPlan } from "../lib/interview-plan";
 import {
+  deadlineDays as verifiedDeadlineDays,
+  deadlineReminderPlan,
+  isDeadlineSource,
+  keepHigherPriority,
+  priorityForVerifiedDeadline,
+  type DeadlineSource,
+  type DeadlineStatus,
+} from "../lib/deadline-control";
+import {
   availableTriageProblems,
   isTriageProblemKey,
   triageRecipe,
@@ -89,6 +98,10 @@ export type PortalCaseSummary = {
   priority: string;
   deadlineDate: string | null;
   deadlineBasis: string | null;
+  deadlineStatus: DeadlineStatus;
+  deadlineSource: DeadlineSource | null;
+  deadlineVerifiedAt: string | null;
+  deadlineVerifiedByName: string | null;
   institution: string | null;
   caseNumber: string | null;
   summary: string;
@@ -119,7 +132,7 @@ export type PortalCaseDetail = PortalCaseSummary & {
     analysis: PortalDocumentAnalysis | null;
   }>;
   requirements: Array<{ id: string; templateKey: string | null; label: string; status: "missing" | "requested" | "received" | "verified" | "not_applicable"; documentId: string | null; updatedAt: string }>;
-  reminders: Array<{ id: string; title: string; remindOn: string; status: "active" | "done"; createdAt: string }>;
+  reminders: Array<{ id: string; sourceKey: string | null; title: string; remindOn: string; status: "active" | "done"; createdAt: string }>;
   moduleResults: Array<{ id: string; moduleType: string; title: string; summary: string; createdByName: string; createdAt: string }>;
   interview: PortalCaseInterview | null;
   events: Array<{ id: string; eventType: string; title: string; description: string; occurredAt: string; actorName: string }>;
@@ -320,6 +333,10 @@ const SCHEMA_STATEMENTS = [
     priority TEXT NOT NULL DEFAULT 'normal' CHECK (priority IN ('critical', 'urgent', 'normal', 'low')),
     deadline_date TEXT,
     deadline_basis TEXT,
+    deadline_status TEXT NOT NULL DEFAULT 'unverified' CHECK (deadline_status IN ('unverified', 'verified')),
+    deadline_source TEXT CHECK (deadline_source IS NULL OR deadline_source IN ('instruction', 'delivery_proof', 'court_order', 'official_letter', 'representative_confirmation', 'other')),
+    deadline_verified_at TEXT,
+    deadline_verified_by_account_id TEXT,
     institution TEXT,
     case_number TEXT,
     summary TEXT NOT NULL DEFAULT '',
@@ -330,7 +347,8 @@ const SCHEMA_STATEMENTS = [
     closed_at TEXT,
     FOREIGN KEY (profile_id) REFERENCES person_profiles(id),
     FOREIGN KEY (created_by_account_id) REFERENCES accounts(id),
-    FOREIGN KEY (assigned_to_account_id) REFERENCES accounts(id)
+    FOREIGN KEY (assigned_to_account_id) REFERENCES accounts(id),
+    FOREIGN KEY (deadline_verified_by_account_id) REFERENCES accounts(id)
   )`,
   `CREATE TABLE IF NOT EXISTS profile_intake_items (
     id TEXT PRIMARY KEY,
@@ -433,6 +451,7 @@ const SCHEMA_STATEMENTS = [
   `CREATE TABLE IF NOT EXISTS case_reminders (
     id TEXT PRIMARY KEY,
     case_id TEXT NOT NULL,
+    source_key TEXT,
     title TEXT NOT NULL,
     remind_on TEXT NOT NULL,
     status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'done')),
@@ -610,8 +629,31 @@ export async function ensurePortalSchema() {
   if (!taskColumns.results.some((column) => column.name === "source_key")) {
     await db.prepare("ALTER TABLE case_tasks ADD COLUMN source_key TEXT").run();
   }
+  const caseColumns = await db.prepare("PRAGMA table_info(portal_cases)").all<{ name: string }>();
+  if (!caseColumns.results.some((column) => column.name === "deadline_status")) {
+    await db.prepare("ALTER TABLE portal_cases ADD COLUMN deadline_status TEXT NOT NULL DEFAULT 'unverified' CHECK (deadline_status IN ('unverified', 'verified'))").run();
+  }
+  if (!caseColumns.results.some((column) => column.name === "deadline_source")) {
+    await db.prepare("ALTER TABLE portal_cases ADD COLUMN deadline_source TEXT").run();
+  }
+  if (!caseColumns.results.some((column) => column.name === "deadline_verified_at")) {
+    await db.prepare("ALTER TABLE portal_cases ADD COLUMN deadline_verified_at TEXT").run();
+  }
+  if (!caseColumns.results.some((column) => column.name === "deadline_verified_by_account_id")) {
+    await db.prepare("ALTER TABLE portal_cases ADD COLUMN deadline_verified_by_account_id TEXT").run();
+  }
+  const reminderColumns = await db.prepare("PRAGMA table_info(case_reminders)").all<{ name: string }>();
+  if (!reminderColumns.results.some((column) => column.name === "source_key")) {
+    await db.prepare("ALTER TABLE case_reminders ADD COLUMN source_key TEXT").run();
+  }
   await db.prepare(
     "CREATE UNIQUE INDEX IF NOT EXISTS case_task_source_unique ON case_tasks(case_id, source_key) WHERE source_key IS NOT NULL",
+  ).run();
+  await db.prepare(
+    "CREATE INDEX IF NOT EXISTS case_verified_deadline_idx ON portal_cases(deadline_status, deadline_date, status)",
+  ).run();
+  await db.prepare(
+    "CREATE UNIQUE INDEX IF NOT EXISTS case_reminder_source_unique ON case_reminders(case_id, source_key) WHERE source_key IS NOT NULL",
   ).run();
   await db.prepare(
     "CREATE UNIQUE INDEX IF NOT EXISTS accounts_auth_user_unique ON accounts(auth_user_id) WHERE auth_user_id IS NOT NULL",
@@ -779,8 +821,9 @@ async function representativeAccessForProfile(db: D1Database, profileId: string)
 async function casesForProfile(db: D1Database, profileId: string): Promise<PortalCaseSummary[]> {
   const result = await db.prepare(
     `SELECT c.id, c.profile_id, c.case_type, c.title, c.status, c.priority, c.deadline_date,
-      c.deadline_basis, c.institution, c.case_number, c.summary, c.updated_at,
-      a.display_name AS assigned_to_name,
+      c.deadline_basis, c.deadline_status, c.deadline_source, c.deadline_verified_at,
+      c.institution, c.case_number, c.summary, c.updated_at,
+      a.display_name AS assigned_to_name, verifier.display_name AS deadline_verified_by_name,
       (SELECT COUNT(*) FROM case_tasks t WHERE t.case_id = c.id) AS task_count,
       (SELECT COUNT(*) FROM case_tasks t WHERE t.case_id = c.id AND t.status = 'open') AS open_task_count,
       (SELECT COUNT(*) FROM case_reminders r WHERE r.case_id = c.id AND r.status = 'active' AND r.remind_on <= date('now')) AS due_reminder_count,
@@ -790,12 +833,15 @@ async function casesForProfile(db: D1Database, profileId: string): Promise<Porta
       (SELECT COUNT(*) FROM case_document_requirements q WHERE q.case_id = c.id AND q.status IN ('received', 'verified')) AS satisfied_requirement_count
      FROM portal_cases c
      LEFT JOIN accounts a ON a.id = c.assigned_to_account_id
+     LEFT JOIN accounts verifier ON verifier.id = c.deadline_verified_by_account_id
      WHERE c.profile_id = ? AND c.status != 'archived'
      ORDER BY CASE c.priority WHEN 'critical' THEN 0 WHEN 'urgent' THEN 1 WHEN 'normal' THEN 2 ELSE 3 END,
-       CASE WHEN c.deadline_date IS NULL THEN 1 ELSE 0 END, c.deadline_date, c.updated_at DESC`,
+       CASE WHEN c.deadline_status = 'verified' AND c.deadline_date IS NOT NULL THEN 0 ELSE 1 END,
+       CASE WHEN c.deadline_status = 'verified' THEN c.deadline_date END, c.updated_at DESC`,
   ).bind(profileId).all<{
     id: string; profile_id: string; case_type: string; title: string; status: string; priority: string;
-    deadline_date: string | null; deadline_basis: string | null; institution: string | null;
+    deadline_date: string | null; deadline_basis: string | null; deadline_status: DeadlineStatus; deadline_source: DeadlineSource | null;
+    deadline_verified_at: string | null; deadline_verified_by_name: string | null; institution: string | null;
     case_number: string | null; summary: string; assigned_to_name: string | null;
     task_count: number; open_task_count: number | null; updated_at: string;
     due_reminder_count: number; next_reminder_date: string | null; missing_document_count: number;
@@ -810,6 +856,10 @@ async function casesForProfile(db: D1Database, profileId: string): Promise<Porta
     priority: row.priority,
     deadlineDate: row.deadline_date,
     deadlineBasis: row.deadline_basis,
+    deadlineStatus: row.deadline_status,
+    deadlineSource: isDeadlineSource(row.deadline_source ?? "") ? row.deadline_source : null,
+    deadlineVerifiedAt: row.deadline_verified_at,
+    deadlineVerifiedByName: row.deadline_verified_by_name,
     institution: row.institution,
     caseNumber: row.case_number,
     summary: row.summary,
@@ -877,14 +927,6 @@ async function hydrateProfile(db: D1Database, row: ProfileRow): Promise<PortalPr
     cases,
     latestIntake,
   };
-}
-
-function deadlineDays(value: string | null) {
-  if (!value) return null;
-  const today = new Date();
-  const todayUtc = Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate());
-  const deadline = Date.parse(`${value}T00:00:00Z`);
-  return Number.isNaN(deadline) ? null : Math.round((deadline - todayUtc) / 86_400_000);
 }
 
 function jsonStringArray(value: string | null) {
@@ -1002,7 +1044,11 @@ export async function getDashboard(user: PortalUser): Promise<PortalDashboard> {
     workQueue: profiles
       .flatMap((profile) => profile.cases
         .filter((portalCase) => portalCase.status !== "completed")
-        .map((portalCase) => ({ ...portalCase, profileName: profile.fullName, daysLeft: deadlineDays(portalCase.deadlineDate) })))
+        .map((portalCase) => ({
+          ...portalCase,
+          profileName: profile.fullName,
+          daysLeft: verifiedDeadlineDays(portalCase.deadlineDate, portalCase.deadlineStatus === "verified"),
+        })))
       .sort((a, b) => {
         const priority = { critical: 0, urgent: 1, normal: 2, low: 3 } as Record<string, number>;
         return (priority[a.priority] ?? 4) - (priority[b.priority] ?? 4)
@@ -1229,8 +1275,9 @@ export async function getPortalCase(user: PortalUser, caseId: string): Promise<P
   const db = portalDb();
   const row = await db.prepare(
     `SELECT c.id, c.profile_id, c.case_type, c.title, c.status, c.priority, c.deadline_date,
-      c.deadline_basis, c.institution, c.case_number, c.summary, c.updated_at,
-      a.display_name AS assigned_to_name,
+      c.deadline_basis, c.deadline_status, c.deadline_source, c.deadline_verified_at,
+      c.institution, c.case_number, c.summary, c.updated_at,
+      a.display_name AS assigned_to_name, verifier.display_name AS deadline_verified_by_name,
       p.full_name, p.birth_date, p.nationality, p.identifier_kind, p.identifier_value, p.procedure_stage,
       p.current_location, p.protection_status,
       (SELECT ppc.problem_key FROM profile_problem_cases ppc
@@ -1245,10 +1292,12 @@ export async function getPortalCase(user: PortalUser, caseId: string): Promise<P
      FROM portal_cases c
      JOIN person_profiles p ON p.id = c.profile_id
      LEFT JOIN accounts a ON a.id = c.assigned_to_account_id
+     LEFT JOIN accounts verifier ON verifier.id = c.deadline_verified_by_account_id
      WHERE c.id = ? AND p.deleted_at IS NULL`,
   ).bind(caseId).first<{
     id: string; profile_id: string; case_type: string; title: string; status: string; priority: string;
-    deadline_date: string | null; deadline_basis: string | null; institution: string | null; case_number: string | null;
+    deadline_date: string | null; deadline_basis: string | null; deadline_status: DeadlineStatus; deadline_source: DeadlineSource | null;
+    deadline_verified_at: string | null; deadline_verified_by_name: string | null; institution: string | null; case_number: string | null;
     summary: string; updated_at: string; assigned_to_name: string | null; task_count: number; open_task_count: number | null;
     due_reminder_count: number; next_reminder_date: string | null; missing_document_count: number;
     requirement_count: number; satisfied_requirement_count: number;
@@ -1297,9 +1346,9 @@ export async function getPortalCase(user: PortalUser, caseId: string): Promise<P
        WHERE case_id = ? ORDER BY created_at`,
     ).bind(caseId).all<{ id: string; template_key: string | null; label: string; status: "missing" | "requested" | "received" | "verified" | "not_applicable"; document_id: string | null; updated_at: string }>(),
     db.prepare(
-      `SELECT id, title, remind_on, status, created_at FROM case_reminders
+      `SELECT id, source_key, title, remind_on, status, created_at FROM case_reminders
        WHERE case_id = ? ORDER BY CASE status WHEN 'active' THEN 0 ELSE 1 END, remind_on, created_at`,
-    ).bind(caseId).all<{ id: string; title: string; remind_on: string; status: "active" | "done"; created_at: string }>(),
+    ).bind(caseId).all<{ id: string; source_key: string | null; title: string; remind_on: string; status: "active" | "done"; created_at: string }>(),
     db.prepare(
       `SELECT r.id, r.module_type, r.title, r.summary, r.created_at, a.display_name AS created_by_name
        FROM case_module_results r JOIN accounts a ON a.id = r.created_by_account_id
@@ -1330,6 +1379,10 @@ export async function getPortalCase(user: PortalUser, caseId: string): Promise<P
   return {
     id: row.id, profileId: row.profile_id, caseType: row.case_type, problemKey: isTriageProblemKey(row.problem_key ?? "") ? row.problem_key as TriageProblemKey : null, title: row.title, status: row.status,
     priority: row.priority, deadlineDate: row.deadline_date, deadlineBasis: row.deadline_basis,
+    deadlineStatus: row.deadline_status,
+    deadlineSource: isDeadlineSource(row.deadline_source ?? "") ? row.deadline_source : null,
+    deadlineVerifiedAt: row.deadline_verified_at,
+    deadlineVerifiedByName: row.deadline_verified_by_name,
     institution: row.institution, caseNumber: row.case_number, summary: row.summary,
     assignedToName: row.assigned_to_name, taskCount: Number(row.task_count ?? 0), openTaskCount: Number(row.open_task_count ?? 0), updatedAt: row.updated_at,
     dueReminderCount: Number(row.due_reminder_count ?? 0), nextReminderDate: row.next_reminder_date,
@@ -1366,7 +1419,7 @@ export async function getPortalCase(user: PortalUser, caseId: string): Promise<P
       } : null,
     })),
     requirements: requirements.results.map((requirement) => ({ id: requirement.id, templateKey: requirement.template_key, label: requirement.label, status: requirement.status, documentId: requirement.document_id, updatedAt: requirement.updated_at })),
-    reminders: reminders.results.map((reminder) => ({ id: reminder.id, title: reminder.title, remindOn: reminder.remind_on, status: reminder.status, createdAt: reminder.created_at })),
+    reminders: reminders.results.map((reminder) => ({ id: reminder.id, sourceKey: reminder.source_key, title: reminder.title, remindOn: reminder.remind_on, status: reminder.status, createdAt: reminder.created_at })),
     moduleResults: moduleResults.results.map((result) => ({ id: result.id, moduleType: result.module_type, title: result.title, summary: result.summary, createdByName: result.created_by_name, createdAt: result.created_at })),
     interview: interview ? {
       id: interview.id,
@@ -1395,13 +1448,126 @@ export async function updatePortalCase(
   const { account } = await ensureAccount(user);
   const closedAt = input.status === "completed" || input.status === "archived" ? "CURRENT_TIMESTAMP" : "NULL";
   const db = portalDb();
-  await db.prepare(
-    `UPDATE portal_cases SET title = ?, status = ?, priority = ?, deadline_date = ?, deadline_basis = ?, institution = ?,
-      case_number = ?, summary = ?, assigned_to_account_id = COALESCE(assigned_to_account_id, ?), updated_at = CURRENT_TIMESTAMP, closed_at = ${closedAt}
-     WHERE id = ?`,
-  ).bind(input.title, input.status, input.priority, input.deadlineDate, input.deadlineBasis || null, input.institution || null, input.caseNumber || null, input.summary, account.id, caseId).run();
-  await caseEventStatement(db, caseId, account.id, "status", "system.case_updated").run();
+  const normalizedBasis = input.deadlineBasis || null;
+  const deadlineChanged = input.deadlineDate !== current.deadlineDate || normalizedBasis !== current.deadlineBasis;
+  const statements: D1PreparedStatement[] = [
+    db.prepare(
+      `UPDATE portal_cases SET title = ?, status = ?, priority = ?, deadline_date = ?, deadline_basis = ?,
+        deadline_status = ?, deadline_source = ?, deadline_verified_at = ?, deadline_verified_by_account_id = ?,
+        institution = ?, case_number = ?, summary = ?, assigned_to_account_id = COALESCE(assigned_to_account_id, ?),
+        updated_at = CURRENT_TIMESTAMP, closed_at = ${closedAt}
+       WHERE id = ?`,
+    ).bind(
+      input.title, input.status, input.priority, input.deadlineDate, normalizedBasis,
+      deadlineChanged ? "unverified" : current.deadlineStatus,
+      deadlineChanged ? null : current.deadlineSource,
+      deadlineChanged ? null : current.deadlineVerifiedAt,
+      deadlineChanged ? null : await deadlineVerifierAccountId(db, caseId),
+      input.institution || null, input.caseNumber || null, input.summary, account.id, caseId,
+    ),
+    caseEventStatement(db, caseId, account.id, "status", "system.case_updated"),
+  ];
+  if (deadlineChanged) {
+    statements.push(db.prepare(
+      `UPDATE case_reminders SET status = 'done', completed_at = COALESCE(completed_at, CURRENT_TIMESTAMP)
+       WHERE case_id = ? AND status = 'active' AND source_key LIKE 'deadline.auto.%'`,
+    ).bind(caseId));
+    if (current.deadlineStatus === "verified") {
+      statements.push(caseEventStatement(db, caseId, account.id, "deadline", "system.deadline_unverified"));
+    }
+  }
+  await db.batch(statements);
   await audit(db, account.id, "case.updated", current.profileId, caseId, { status: input.status, priority: input.priority });
+  return getPortalCase(user, caseId);
+}
+
+async function deadlineVerifierAccountId(db: D1Database, caseId: string) {
+  const row = await db.prepare(
+    "SELECT deadline_verified_by_account_id FROM portal_cases WHERE id = ?",
+  ).bind(caseId).first<{ deadline_verified_by_account_id: string | null }>();
+  return row?.deadline_verified_by_account_id ?? null;
+}
+
+const DEADLINE_REMINDER_TITLES: Record<string, string> = {
+  "14d": "Automatycznie: termin za 14 dni",
+  "7d": "Automatycznie: termin za 7 dni",
+  "3d": "Automatycznie: termin za 3 dni",
+  "1d": "Automatycznie: termin upływa jutro",
+  "0d": "Automatycznie: termin upływa dzisiaj",
+};
+
+export async function verifyCaseDeadline(
+  user: PortalUser,
+  caseId: string,
+  input: { deadlineDate: string; deadlineBasis: string; deadlineSource: DeadlineSource },
+) {
+  const current = await getPortalCase(user, caseId);
+  const { account } = await ensureAccount(user);
+  if (!isDeadlineSource(input.deadlineSource) || input.deadlineBasis.trim().length < 5) {
+    throw new PortalActionError("Wskaż sprawdzone źródło i opisz podstawę terminu.", 400);
+  }
+  const daysLeft = verifiedDeadlineDays(input.deadlineDate, true);
+  if (daysLeft === null) throw new PortalActionError("Podaj poprawną datę terminu.", 400);
+  const changed = current.deadlineStatus !== "verified"
+    || current.deadlineDate !== input.deadlineDate
+    || current.deadlineBasis !== input.deadlineBasis
+    || current.deadlineSource !== input.deadlineSource;
+  const db = portalDb();
+  const plan = deadlineReminderPlan(input.deadlineDate);
+  const statements: D1PreparedStatement[] = [];
+
+  if (changed) {
+    statements.push(
+      db.prepare(
+        `UPDATE portal_cases SET deadline_date = ?, deadline_basis = ?, deadline_status = 'verified', deadline_source = ?,
+          deadline_verified_at = CURRENT_TIMESTAMP, deadline_verified_by_account_id = ?, priority = ?,
+          assigned_to_account_id = COALESCE(assigned_to_account_id, ?), updated_at = CURRENT_TIMESTAMP
+         WHERE id = ?`,
+      ).bind(
+        input.deadlineDate,
+        input.deadlineBasis,
+        input.deadlineSource,
+        account.id,
+        keepHigherPriority(current.priority, priorityForVerifiedDeadline(daysLeft)),
+        account.id,
+        caseId,
+      ),
+      db.prepare(
+        `UPDATE case_reminders SET status = 'done', completed_at = COALESCE(completed_at, CURRENT_TIMESTAMP)
+         WHERE case_id = ? AND status = 'active' AND source_key LIKE 'deadline.auto.%'`,
+      ).bind(caseId),
+    );
+  }
+
+  for (const reminder of plan) {
+    const title = DEADLINE_REMINDER_TITLES[reminder.labelKey];
+    if (!title) throw new Error(`Missing deadline reminder label: ${reminder.labelKey}`);
+    statements.push(db.prepare(
+      `INSERT OR IGNORE INTO case_reminders
+        (id, case_id, source_key, title, remind_on, status, created_by_account_id)
+       VALUES (?, ?, ?, ?, ?, 'active', ?)`,
+    ).bind(crypto.randomUUID(), caseId, reminder.sourceKey, title, reminder.remindOn, account.id));
+  }
+
+  if (changed) {
+    statements.push(caseEventStatement(
+      db,
+      caseId,
+      account.id,
+      "deadline",
+      "system.deadline_verified",
+      input.deadlineDate,
+    ));
+  }
+  if (statements.length) await db.batch(statements);
+  if (changed) {
+    await audit(db, account.id, "case.deadline_verified", current.profileId, caseId, {
+      deadlineDate: input.deadlineDate,
+      deadlineSource: input.deadlineSource,
+      daysLeft: String(daysLeft),
+      reminderCount: String(plan.length),
+    });
+  }
   return getPortalCase(user, caseId);
 }
 

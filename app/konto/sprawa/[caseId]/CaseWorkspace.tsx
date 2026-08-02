@@ -23,6 +23,8 @@ const interviewTaskLabels: Record<string, string> = c.interview.plan.tasks;
 const analysisStatusLabels: Record<string, string> = c.analysisStatuses;
 const detectedDocumentTypeLabels: Record<string, string> = c.detectedDocumentTypes;
 const moduleLabels: Record<string, { title: string; lead: string }> = c.modules;
+const deadlineSourceLabels: Record<string, string> = c.deadlineSources;
+const deadlineReminderLabels: Record<string, string> = c.deadlineReminderTitles;
 const modulePaths: Record<string, string> = {
   complex: "/sprawa/kompleksowa",
   payments: "/sprawa/pieniadze",
@@ -42,13 +44,20 @@ function daysUntil(value: string | null) {
   return Math.round((Date.parse(`${value}T00:00:00Z`) - today) / 86_400_000);
 }
 
-function deadlineMessage(value: string | null) {
+function deadlineMessage(value: string | null, verified: boolean) {
+  if (!verified) return value ? c.deadlineUnverified : c.deadlineUnknown;
   const days = daysUntil(value);
   if (days === null) return c.deadlineUnknown;
   if (days < 0) return withValue(c.deadlineOverdue, "days", Math.abs(days));
   if (days === 0) return c.deadlineToday;
   if (days <= 14) return withValue(c.deadlineDays, "days", days);
   return withValue(c.deadlineLater, "date", value ?? "");
+}
+
+function automaticReminderTitle(reminder: PortalCaseDetail["reminders"][number]) {
+  if (!reminder.sourceKey?.startsWith("deadline.auto.")) return reminder.title;
+  const match = /\.(\d+d)$/.exec(reminder.sourceKey);
+  return match ? deadlineReminderLabels[match[1]] ?? reminder.title : reminder.title;
 }
 
 function formatBytes(value: number) {
@@ -79,13 +88,14 @@ export default function CaseWorkspace({ initialCase }: { initialCase: PortalCase
   });
   const [taskForm, setTaskForm] = useState({ title: "", dueDate: "" });
   const [reminderForm, setReminderForm] = useState({ title: "", remindOn: "" });
+  const [deadlineVerification, setDeadlineVerification] = useState({ source: initialCase.deadlineSource ?? "", confirmed: false });
   const [requirementLabel, setRequirementLabel] = useState("");
   const [eventForm, setEventForm] = useState({ eventType: "note", title: "", description: "", occurredOn: new Date().toISOString().slice(0, 10) });
   const [busy, setBusy] = useState("");
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
 
-  async function send(action: string, payload: Record<string, string>) {
+  async function send(action: string, payload: Record<string, string | boolean>) {
     setBusy(action);
     setError("");
     setNotice("");
@@ -109,7 +119,26 @@ export default function CaseWorkspace({ initialCase }: { initialCase: PortalCase
 
   async function save(event: React.FormEvent) {
     event.preventDefault();
-    if (await send("update_case", form)) setNotice(c.saved);
+    const updated = await send("update_case", form);
+    if (updated) {
+      setDeadlineVerification({ source: updated.deadlineSource ?? "", confirmed: false });
+      setNotice(c.saved);
+    }
+  }
+
+  async function verifyDeadline(event: React.FormEvent) {
+    event.preventDefault();
+    const updated = await send("verify_deadline", {
+      deadlineDate: form.deadlineDate,
+      deadlineBasis: form.deadlineBasis,
+      deadlineSource: deadlineVerification.source,
+      confirmed: deadlineVerification.confirmed,
+    });
+    if (updated) {
+      setForm((current) => ({ ...current, priority: updated.priority, deadlineDate: updated.deadlineDate ?? "", deadlineBasis: updated.deadlineBasis ?? "" }));
+      setDeadlineVerification({ source: updated.deadlineSource ?? "", confirmed: false });
+      setNotice(c.deadlineVerifiedNotice);
+    }
   }
 
   async function addTask(event: React.FormEvent) {
@@ -193,13 +222,17 @@ export default function CaseWorkspace({ initialCase }: { initialCase: PortalCase
     : 0;
   const moduleOrder = [portalCase.caseType, "complex", "payments", "negative_decision", "detention", "correspondence"]
     .filter((value, index, values) => modulePaths[value] && values.indexOf(value) === index);
+  const verifiedDeadline = portalCase.deadlineStatus === "verified";
+  const verifiedDaysLeft = daysUntil(verifiedDeadline ? portalCase.deadlineDate : null);
+  const deadlineUrgent = verifiedDaysLeft !== null && verifiedDaysLeft <= 2;
+  const automaticReminders = portalCase.reminders.filter((reminder) => reminder.sourceKey?.startsWith("deadline.auto."));
 
   return (
     <div className="case-workspace">
       <aside className="case-workspace-side">
         <Link className="navigator-home-link" href="/konto"><span aria-hidden="true">←</span> {c.backToAccount}</Link>
         <div className="case-profile-card"><span>{c.profileLabel}</span><h2>{portalCase.profile.fullName}</h2><p>{portalCase.profile.birthDate} · {portalCase.profile.nationality}</p><strong>{portalCase.profile.identifierKind}: {portalCase.profile.identifierValue}</strong><small>{portalCase.profile.procedureStage}</small></div>
-        <div className={`case-deadline-card priority-${form.priority}`}><span>{casePriorityLabels[form.priority]}</span><strong>{deadlineMessage(form.deadlineDate || null)}</strong><p>{c.deadlineWarning}</p></div>
+        <div className={`case-deadline-card deadline-${portalCase.deadlineStatus}${deadlineUrgent ? " urgent" : ""}`}><span>{verifiedDeadline ? c.deadlineVerified : casePriorityLabels[form.priority]}</span><strong>{deadlineMessage(portalCase.deadlineDate, verifiedDeadline)}</strong><p>{verifiedDeadline && portalCase.deadlineSource ? deadlineSourceLabels[portalCase.deadlineSource] : c.deadlineWarning}</p></div>
         <div className="case-side-stats"><div><strong>{portalCase.documents.length}</strong><span>{c.documentsShort}</span></div><div><strong>{portalCase.missingDocumentCount}</strong><span>{c.missingShort}</span></div><div><strong>{portalCase.dueReminderCount}</strong><span>{c.remindersDueShort}</span></div></div>
       </aside>
 
@@ -210,6 +243,22 @@ export default function CaseWorkspace({ initialCase }: { initialCase: PortalCase
         {notice && <p className="case-success">{notice}</p>}
 
         <CaseInterview portalCase={portalCase} onUpdate={setPortalCase} />
+
+        <section className={`deadline-control-panel ${verifiedDeadline ? "verified" : "unverified"}`}>
+          <header><div><p className="navigator-eyebrow">{c.deadlineEyebrow}</p><h2>{c.deadlineControlTitle}</h2><p>{c.deadlineControlLead}</p></div><span>{verifiedDeadline ? c.deadlineVerified : c.deadlineUnverified}</span></header>
+          {verifiedDeadline && portalCase.deadlineVerifiedByName && portalCase.deadlineVerifiedAt && <p className="deadline-verified-meta">✓ {withValue(withValue(c.deadlineVerifiedMeta, "name", portalCase.deadlineVerifiedByName), "date", displayTimestamp(portalCase.deadlineVerifiedAt))}</p>}
+          <form onSubmit={verifyDeadline}>
+            <div className="case-form-grid two">
+              <label className="case-field"><span>{c.deadlineWorkingDate} *</span><input required type="date" value={form.deadlineDate} onChange={(event) => setForm({ ...form, deadlineDate: event.target.value })} /></label>
+              <label className="case-field"><span>{c.deadlineSource} *</span><select required value={deadlineVerification.source} onChange={(event) => setDeadlineVerification({ ...deadlineVerification, source: event.target.value })}><option value="">{c.deadlineSourcePlaceholder}</option>{Object.entries(deadlineSourceLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
+              <label className="case-field case-summary-field"><span>{c.deadlineBasis} *</span><small>{c.deadlineBasisHelp}</small><textarea required minLength={5} maxLength={240} value={form.deadlineBasis} onChange={(event) => setForm({ ...form, deadlineBasis: event.target.value })} /></label>
+            </div>
+            <label className="deadline-confirmation"><input required type="checkbox" checked={deadlineVerification.confirmed} onChange={(event) => setDeadlineVerification({ ...deadlineVerification, confirmed: event.target.checked })} /><span>{c.deadlineConfirmation}</span></label>
+            <button className="case-primary" type="submit" disabled={Boolean(busy)}>{busy === "verify_deadline" ? c.verifyingDeadline : c.verifyDeadline}<span>✓</span></button>
+          </form>
+          <div className="deadline-automation"><div><strong>{c.deadlineAutomationTitle}</strong><p>{c.deadlineAutomationLead}</p></div>{automaticReminders.length > 0 && <ul>{automaticReminders.map((reminder) => <li key={reminder.id} className={reminder.status}><span>{reminder.status === "done" ? "✓" : "◷"}</span><strong>{automaticReminderTitle(reminder)}</strong><time>{reminder.remindOn}</time></li>)}</ul>}</div>
+          <p className="deadline-legal-warning"><span>!</span>{c.deadlineLegalWarning}</p>
+        </section>
 
         <form className="case-edit-panel" onSubmit={save}>
           <h2>{c.detailsTitle}</h2>
@@ -249,7 +298,7 @@ export default function CaseWorkspace({ initialCase }: { initialCase: PortalCase
           <section className="case-reminders-panel">
             <div><h2>{c.remindersTitle}</h2><p>{c.remindersLead}</p></div>
             <form onSubmit={addReminder}><label className="case-field"><span>{c.reminderTitle}</span><input required maxLength={220} placeholder={c.reminderPlaceholder} value={reminderForm.title} onChange={(event) => setReminderForm({ ...reminderForm, title: event.target.value })} /></label><label className="case-field"><span>{c.reminderDate}</span><input required type="date" value={reminderForm.remindOn} onChange={(event) => setReminderForm({ ...reminderForm, remindOn: event.target.value })} /></label><button className="case-secondary" type="submit" disabled={Boolean(busy)}>{c.addReminder}</button></form>
-            {portalCase.reminders.length === 0 ? <p className="case-tasks-empty">{c.noReminders}</p> : <div className="case-reminder-list">{portalCase.reminders.map((reminder) => <article className={reminder.status === "done" ? "done" : daysUntil(reminder.remindOn)! <= 0 ? "due" : ""} key={reminder.id}><span aria-hidden="true">{reminder.status === "done" ? "✓" : "◷"}</span><div><strong>{reminder.title}</strong><small>{reminder.remindOn}</small></div><button type="button" onClick={() => setReminderStatus(reminder.id, reminder.status === "done" ? "active" : "done")} disabled={Boolean(busy)}>{reminder.status === "done" ? c.reminderRestore : c.reminderDone}</button></article>)}</div>}
+            {portalCase.reminders.length === 0 ? <p className="case-tasks-empty">{c.noReminders}</p> : <div className="case-reminder-list">{portalCase.reminders.map((reminder) => <article className={reminder.status === "done" ? "done" : daysUntil(reminder.remindOn)! <= 0 ? "due" : ""} key={reminder.id}><span aria-hidden="true">{reminder.status === "done" ? "✓" : "◷"}</span><div><strong>{automaticReminderTitle(reminder)}</strong><small>{reminder.remindOn}</small></div><button type="button" onClick={() => setReminderStatus(reminder.id, reminder.status === "done" ? "active" : "done")} disabled={Boolean(busy)}>{reminder.status === "done" ? c.reminderRestore : c.reminderDone}</button></article>)}</div>}
           </section>
         </div>
 

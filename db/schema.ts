@@ -158,6 +158,10 @@ export const portalCases = sqliteTable("portal_cases", {
   priority: text("priority").notNull().default("normal"),
   deadlineDate: text("deadline_date"),
   deadlineBasis: text("deadline_basis"),
+  deadlineStatus: text("deadline_status").notNull().default("unverified"),
+  deadlineSource: text("deadline_source"),
+  deadlineVerifiedAt: text("deadline_verified_at"),
+  deadlineVerifiedByAccountId: text("deadline_verified_by_account_id").references(() => accounts.id),
   institution: text("institution"),
   caseNumber: text("case_number"),
   summary: text("summary").notNull().default(""),
@@ -169,9 +173,12 @@ export const portalCases = sqliteTable("portal_cases", {
 }, (table) => [
   index("case_profile_status_idx").on(table.profileId, table.status),
   index("case_deadline_status_idx").on(table.deadlineDate, table.status),
+  index("case_verified_deadline_idx").on(table.deadlineStatus, table.deadlineDate, table.status),
   index("case_assignee_idx").on(table.assignedToAccountId, table.status),
   check("portal_case_status_check", sql`${table.status} IN ('new', 'active', 'waiting_person', 'waiting_authority', 'needs_lawyer', 'completed', 'archived')`),
   check("portal_case_priority_check", sql`${table.priority} IN ('critical', 'urgent', 'normal', 'low')`),
+  check("portal_case_deadline_status_check", sql`${table.deadlineStatus} IN ('unverified', 'verified')`),
+  check("portal_case_deadline_source_check", sql`${table.deadlineSource} IS NULL OR ${table.deadlineSource} IN ('instruction', 'delivery_proof', 'court_order', 'official_letter', 'representative_confirmation', 'other')`),
 ]);
 
 export const caseTasks = sqliteTable("case_tasks", {
@@ -259,6 +266,7 @@ export const caseDocumentRequirements = sqliteTable("case_document_requirements"
 export const caseReminders = sqliteTable("case_reminders", {
   id: text("id").primaryKey(),
   caseId: text("case_id").notNull().references(() => portalCases.id),
+  sourceKey: text("source_key"),
   title: text("title").notNull(),
   remindOn: text("remind_on").notNull(),
   status: text("status").notNull().default("active"),
@@ -268,6 +276,7 @@ export const caseReminders = sqliteTable("case_reminders", {
 }, (table) => [
   index("case_reminder_due_idx").on(table.status, table.remindOn),
   index("case_reminder_case_idx").on(table.caseId, table.status),
+  uniqueIndex("case_reminder_source_unique").on(table.caseId, table.sourceKey).where(sql`${table.sourceKey} IS NOT NULL`),
   check("case_reminder_status_check", sql`${table.status} IN ('active', 'done')`),
 ]);
 

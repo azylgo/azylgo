@@ -12,7 +12,9 @@ import {
   setCaseRequirementStatus,
   setCaseTaskStatus,
   updatePortalCase,
+  verifyCaseDeadline,
 } from "../../../../db/portal";
+import { isDeadlineSource } from "../../../../lib/deadline-control";
 import { getPortalUser } from "../../../../lib/portal-auth";
 
 export const dynamic = "force-dynamic";
@@ -141,6 +143,16 @@ export async function POST(request: Request) {
         return jsonError("Uzupełnij poprawnie dane sprawy.");
       }
       return NextResponse.json(await updatePortalCase(user, caseId, { title, status, priority, deadlineDate: deadlineDate || null, deadlineBasis, institution, caseNumber, summary }));
+    }
+    if (action === "verify_deadline") {
+      const deadlineDate = text(payload.deadlineDate, 10);
+      const deadlineBasis = text(payload.deadlineBasis, 240);
+      const deadlineSource = text(payload.deadlineSource, 40);
+      const confirmed = payload.confirmed === true;
+      if (!validDate(deadlineDate) || deadlineBasis.length < 5 || !isDeadlineSource(deadlineSource) || !confirmed) {
+        return jsonError("Sprawdź datę, źródło i potwierdzenie terminu.");
+      }
+      return NextResponse.json(await verifyCaseDeadline(user, caseId, { deadlineDate, deadlineBasis, deadlineSource }));
     }
     if (action === "add_task") {
       const title = text(payload.title, 220);

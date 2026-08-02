@@ -20,6 +20,18 @@ test("keeps every interview work-plan key in the Polish language dictionary", as
   }
 });
 
+test("keeps verified-deadline sources and automatic reminders language-keyed", async () => {
+  const [{ DEADLINE_SOURCES, deadlineReminderPlan }, polishSource] = await Promise.all([
+    import("../lib/deadline-control.ts"),
+    readFile(new URL("../app/content/pl.ts", import.meta.url), "utf8"),
+  ]);
+  assert.deepEqual(DEADLINE_SOURCES.filter((key) => !polishSource.includes(`${key}:`)), []);
+  const plan = deadlineReminderPlan("2026-08-20", new Date("2026-08-02T12:00:00Z"));
+  assert.deepEqual(plan.map((item) => item.remindOn), ["2026-08-06", "2026-08-13", "2026-08-17", "2026-08-19", "2026-08-20"]);
+  assert.deepEqual(plan.filter((item) => !polishSource.includes(`"${item.labelKey}":`)), []);
+  assert.equal(new Set(plan.map((item) => item.sourceKey)).size, plan.length);
+});
+
 test("renders development preview metadata", async () => {
   const workerUrl = new URL("../dist/server/index.js", import.meta.url);
   workerUrl.searchParams.set("test", `${process.pid}-${Date.now()}`);
@@ -380,6 +392,7 @@ test("applies the full D1 migration chain, backfills cases and stores module res
   await applyMigration("0006_loving_surge.sql");
   await applyMigration("0007_large_morg.sql");
   await applyMigration("0008_dark_jocasta.sql");
+  await applyMigration("0009_brainy_santa_claus.sql");
   await DB.prepare("INSERT INTO case_module_results (id, case_id, module_type, title, summary, result_json, created_by_account_id) VALUES ('result-old', 'case-old', 'negative_decision', 'Pilny plan', 'Termin wymaga sprawdzenia', '{}', 'account-old')").run();
   const requirements = await DB.prepare("SELECT COUNT(*) AS count FROM case_document_requirements WHERE case_id = 'case-old'").first();
   const events = await DB.prepare("SELECT COUNT(*) AS count FROM case_events WHERE case_id = 'case-old' AND title = 'system.case_created'").first();
@@ -392,6 +405,8 @@ test("applies the full D1 migration chain, backfills cases and stores module res
   const problemCaseTable = await DB.prepare("SELECT COUNT(*) AS count FROM profile_problem_cases").first();
   const interviewTable = await DB.prepare("SELECT COUNT(*) AS count FROM case_interviews").first();
   const taskColumns = await DB.prepare("PRAGMA table_info(case_tasks)").all();
+  const caseColumns = await DB.prepare("PRAGMA table_info(portal_cases)").all();
+  const reminderColumns = await DB.prepare("PRAGMA table_info(case_reminders)").all();
   assert.equal(Number(requirements.count), 5);
   assert.equal(Number(events.count), 1);
   assert.equal(Number(moduleResults.count), 1);
@@ -403,6 +418,9 @@ test("applies the full D1 migration chain, backfills cases and stores module res
   assert.equal(Number(problemCaseTable.count), 0);
   assert.equal(Number(interviewTable.count), 0);
   assert.ok(taskColumns.results.some((column) => column.name === "source_key"));
+  assert.ok(caseColumns.results.some((column) => column.name === "deadline_status"));
+  assert.ok(caseColumns.results.some((column) => column.name === "deadline_verified_by_account_id"));
+  assert.ok(reminderColumns.results.some((column) => column.name === "source_key"));
 });
 
 test("creates a protected profile, case, and task with D1-backed state", async (t) => {
@@ -648,6 +666,8 @@ test("creates a protected profile, case, and task with D1-backed state", async (
   assert.equal(withCase.workQueue.length, 6);
   const manuallyCreatedCase = withCase.workQueue.find((portalCase) => portalCase.title === "Pilne odwołanie");
   assert.ok(manuallyCreatedCase);
+  assert.equal(manuallyCreatedCase.deadlineStatus, "unverified");
+  assert.equal(manuallyCreatedCase.daysLeft, null);
 
   const caseId = manuallyCreatedCase.id;
   const firstInterviewResponse = await post("/api/portal/case", {
@@ -760,6 +780,69 @@ test("creates a protected profile, case, and task with D1-backed state", async (
   const withReminder = await reminderResponse.json();
   assert.equal(withReminder.reminders.length, 1);
   assert.equal(withReminder.reminders[0].title, "Sprawdzić odpowiedź urzędu");
+
+  const rejectedDeadlineResponse = await post("/api/portal/case", {
+    action: "verify_deadline",
+    caseId,
+    deadlineDate: "2026-08-20",
+    deadlineBasis: "Pouczenie w pełnej decyzji i potwierdzenie odbioru.",
+    deadlineSource: "instruction",
+    confirmed: false,
+  });
+  assert.equal(rejectedDeadlineResponse.status, 400);
+
+  const verifiedDeadlineResponse = await post("/api/portal/case", {
+    action: "verify_deadline",
+    caseId,
+    deadlineDate: "2026-08-20",
+    deadlineBasis: "Pouczenie w pełnej decyzji i potwierdzenie odbioru.",
+    deadlineSource: "instruction",
+    confirmed: true,
+  });
+  assert.equal(verifiedDeadlineResponse.status, 200);
+  const withVerifiedDeadline = await verifiedDeadlineResponse.json();
+  assert.equal(withVerifiedDeadline.deadlineStatus, "verified");
+  assert.equal(withVerifiedDeadline.deadlineDate, "2026-08-20");
+  assert.equal(withVerifiedDeadline.deadlineSource, "instruction");
+  assert.ok(withVerifiedDeadline.deadlineVerifiedAt);
+  assert.equal(withVerifiedDeadline.deadlineVerifiedByName, "Koordynator Testowy");
+  assert.equal(withVerifiedDeadline.reminders.filter((reminder) => reminder.sourceKey?.startsWith("deadline.auto.")).length, 5);
+  assert.ok(withVerifiedDeadline.events.some((event) => event.title === "system.deadline_verified"));
+
+  const repeatedDeadlineResponse = await post("/api/portal/case", {
+    action: "verify_deadline",
+    caseId,
+    deadlineDate: "2026-08-20",
+    deadlineBasis: "Pouczenie w pełnej decyzji i potwierdzenie odbioru.",
+    deadlineSource: "instruction",
+    confirmed: true,
+  });
+  assert.equal(repeatedDeadlineResponse.status, 200);
+  const repeatedDeadline = await repeatedDeadlineResponse.json();
+  assert.equal(repeatedDeadline.reminders.length, 6);
+  assert.equal(repeatedDeadline.events.filter((event) => event.title === "system.deadline_verified").length, 1);
+
+  const editedDeadlineResponse = await post("/api/portal/case", {
+    action: "update_case",
+    caseId,
+    title: "Pilne odwołanie",
+    status: "new",
+    priority: "critical",
+    deadlineDate: "2026-08-21",
+    deadlineBasis: "Nowa robocza data do ponownego sprawdzenia.",
+    institution: "Urząd do Spraw Cudzoziemców",
+    caseNumber: "DPU-TEST",
+    summary: "Test przepływu sprawy.",
+  });
+  assert.equal(editedDeadlineResponse.status, 200);
+  const editedDeadline = await editedDeadlineResponse.json();
+  assert.equal(editedDeadline.deadlineStatus, "unverified");
+  assert.equal(editedDeadline.deadlineVerifiedAt, null);
+  assert.equal(editedDeadline.reminders.filter((reminder) => reminder.sourceKey?.startsWith("deadline.auto.") && reminder.status === "active").length, 0);
+  assert.ok(editedDeadline.events.some((event) => event.title === "system.deadline_unverified"));
+  const deadlinePageResponse = await worker.fetch(new Request(`${appOrigin}/konto/sprawa/${caseId}`, { headers: baseHeaders }), runtimeEnv, ctx);
+  assert.equal(deadlinePageResponse.status, 200);
+  assert.match(await deadlinePageResponse.text(), /Najpierw źródło, potem odliczanie/);
 
   const documentForm = new FormData();
   documentForm.set("caseId", caseId);
@@ -956,6 +1039,8 @@ test("creates a protected profile, case, and task with D1-backed state", async (
     "case.interview_completed",
     "case.task_added",
     "case.reminder_added",
+    "case.deadline_verified",
+    "case.updated",
     "case.document_uploaded",
     "case.document_analysis_started",
     "case.document_analyzed",
