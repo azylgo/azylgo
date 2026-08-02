@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useState } from "react";
+import SaveCaseResult from "../../components/SaveCaseResult";
 import { getMessages } from "../../content";
 
 type LetterType = "status" | "copies" | "loss" | "explanation";
@@ -181,6 +182,7 @@ export default function GeneralLetterPage() {
             <ol>{c.checklist.map((item) => <li key={item}>{item}</li>)}</ol>
             <p className="document-warning">{c.warning}</p>
             <div className="decision-sources"><a href="https://www.gov.pl/web/udsc/biuro-podawcze" target="_blank" rel="noreferrer">Aktualny adres UdSC ↗</a><a href="https://www.gov.pl/web/rada-ds-uchodzcow/dane-kontaktowe" target="_blank" rel="noreferrer">Aktualny adres Rady ↗</a></div>
+            <SaveCaseResult moduleType="correspondence" title={subjects[form.letterType]} summary={`${subjects[form.letterType]}. Adresat: ${recipient.name}. ${form.details}`} result={{ form, subject: subjects[form.letterType], recipient }} />
             <button type="button" className="case-primary no-print" onClick={() => window.print()}>{messages.common.print}</button>
           </article>
         </div>
@@ -188,4 +190,3 @@ export default function GeneralLetterPage() {
     </main>
   );
 }
-
