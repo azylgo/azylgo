@@ -63,6 +63,7 @@ export type PortalCaseDetail = PortalCaseSummary & {
   documents: Array<{ id: string; originalFilename: string; contentType: string; sizeBytes: number; category: string; note: string; uploadedByName: string; createdAt: string }>;
   requirements: Array<{ id: string; templateKey: string | null; label: string; status: "missing" | "requested" | "received" | "verified" | "not_applicable"; documentId: string | null; updatedAt: string }>;
   reminders: Array<{ id: string; title: string; remindOn: string; status: "active" | "done"; createdAt: string }>;
+  moduleResults: Array<{ id: string; moduleType: string; title: string; summary: string; createdByName: string; createdAt: string }>;
   events: Array<{ id: string; eventType: string; title: string; description: string; occurredAt: string; actorName: string }>;
 };
 
@@ -241,6 +242,18 @@ const SCHEMA_STATEMENTS = [
     FOREIGN KEY (case_id) REFERENCES portal_cases(id),
     FOREIGN KEY (created_by_account_id) REFERENCES accounts(id)
   )`,
+  `CREATE TABLE IF NOT EXISTS case_module_results (
+    id TEXT PRIMARY KEY,
+    case_id TEXT NOT NULL,
+    module_type TEXT NOT NULL CHECK (module_type IN ('payments', 'negative_decision', 'detention', 'complex', 'correspondence')),
+    title TEXT NOT NULL,
+    summary TEXT NOT NULL,
+    result_json TEXT NOT NULL,
+    created_by_account_id TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (case_id) REFERENCES portal_cases(id),
+    FOREIGN KEY (created_by_account_id) REFERENCES accounts(id)
+  )`,
   `CREATE TABLE IF NOT EXISTS profile_email_access (
     id TEXT PRIMARY KEY,
     profile_id TEXT NOT NULL,
@@ -312,6 +325,7 @@ const SCHEMA_STATEMENTS = [
   "CREATE INDEX IF NOT EXISTS case_reminder_due_idx ON case_reminders(status, remind_on)",
   "CREATE INDEX IF NOT EXISTS case_reminder_case_idx ON case_reminders(case_id, status)",
   "CREATE INDEX IF NOT EXISTS case_event_case_idx ON case_events(case_id, occurred_at)",
+  "CREATE INDEX IF NOT EXISTS case_module_result_case_idx ON case_module_results(case_id, created_at)",
   "CREATE INDEX IF NOT EXISTS profile_email_idx ON profile_email_access(email, status)",
   "CREATE INDEX IF NOT EXISTS grant_representative_idx ON profile_access_grants(representative_id, status)",
   "CREATE INDEX IF NOT EXISTS audit_profile_idx ON audit_events(profile_id, created_at)",
@@ -700,7 +714,7 @@ export async function getPortalCase(user: ChatGPTUser, caseId: string): Promise<
     if (email) accessRole = email.role;
   }
 
-  const [tasks, documents, requirements, reminders, events] = await Promise.all([
+  const [tasks, documents, requirements, reminders, moduleResults, events] = await Promise.all([
     db.prepare(
       `SELECT t.id, t.title, t.status, t.due_date, t.created_at, a.display_name AS assigned_to_name
        FROM case_tasks t LEFT JOIN accounts a ON a.id = t.assigned_to_account_id
@@ -719,6 +733,11 @@ export async function getPortalCase(user: ChatGPTUser, caseId: string): Promise<
       `SELECT id, title, remind_on, status, created_at FROM case_reminders
        WHERE case_id = ? ORDER BY CASE status WHEN 'active' THEN 0 ELSE 1 END, remind_on, created_at`,
     ).bind(caseId).all<{ id: string; title: string; remind_on: string; status: "active" | "done"; created_at: string }>(),
+    db.prepare(
+      `SELECT r.id, r.module_type, r.title, r.summary, r.created_at, a.display_name AS created_by_name
+       FROM case_module_results r JOIN accounts a ON a.id = r.created_by_account_id
+       WHERE r.case_id = ? ORDER BY r.created_at DESC LIMIT 50`,
+    ).bind(caseId).all<{ id: string; module_type: string; title: string; summary: string; created_at: string; created_by_name: string }>(),
     db.prepare(
       `SELECT e.id, e.event_type, e.title, e.description, e.occurred_at, a.display_name AS actor_name
        FROM case_events e JOIN accounts a ON a.id = e.created_by_account_id
@@ -739,6 +758,7 @@ export async function getPortalCase(user: ChatGPTUser, caseId: string): Promise<
     documents: documents.results.map((document) => ({ id: document.id, originalFilename: document.original_filename, contentType: document.content_type, sizeBytes: document.size_bytes, category: document.category, note: document.note, uploadedByName: document.uploaded_by_name, createdAt: document.created_at })),
     requirements: requirements.results.map((requirement) => ({ id: requirement.id, templateKey: requirement.template_key, label: requirement.label, status: requirement.status, documentId: requirement.document_id, updatedAt: requirement.updated_at })),
     reminders: reminders.results.map((reminder) => ({ id: reminder.id, title: reminder.title, remindOn: reminder.remind_on, status: reminder.status, createdAt: reminder.created_at })),
+    moduleResults: moduleResults.results.map((result) => ({ id: result.id, moduleType: result.module_type, title: result.title, summary: result.summary, createdByName: result.created_by_name, createdAt: result.created_at })),
     events: events.results.map((event) => ({ id: event.id, eventType: event.event_type, title: event.title, description: event.description, occurredAt: event.occurred_at, actorName: event.actor_name })),
   };
 }
@@ -868,6 +888,28 @@ export async function addCaseEvent(
     db.prepare("UPDATE portal_cases SET updated_at = CURRENT_TIMESTAMP WHERE id = ?").bind(caseId),
   ]);
   await audit(db, account.id, "case.event_added", current.profileId, id, { eventType: input.eventType });
+  return getPortalCase(user, caseId);
+}
+
+export async function saveCaseModuleResult(
+  user: ChatGPTUser,
+  caseId: string,
+  input: { moduleType: string; title: string; summary: string; resultJson: string },
+) {
+  const current = await getPortalCase(user, caseId);
+  const { account } = await ensureAccount(user);
+  const id = crypto.randomUUID();
+  const db = portalDb();
+  await db.batch([
+    db.prepare(
+      `INSERT INTO case_module_results
+       (id, case_id, module_type, title, summary, result_json, created_by_account_id)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    ).bind(id, caseId, input.moduleType, input.title, input.summary, input.resultJson, account.id),
+    db.prepare("UPDATE portal_cases SET updated_at = CURRENT_TIMESTAMP WHERE id = ?").bind(caseId),
+    caseEventStatement(db, caseId, account.id, "system", "system.module_result_saved", input.title),
+  ]);
+  await audit(db, account.id, "case.module_result_saved", current.profileId, id, { moduleType: input.moduleType });
   return getPortalCase(user, caseId);
 }
 
