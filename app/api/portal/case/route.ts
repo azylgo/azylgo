@@ -6,6 +6,7 @@ import {
   addCaseTask,
   getPortalCase,
   PortalActionError,
+  saveCaseModuleResult,
   setCaseReminderStatus,
   setCaseRequirementStatus,
   setCaseTaskStatus,
@@ -18,6 +19,7 @@ export const dynamic = "force-dynamic";
 const CASE_STATUSES = new Set(["new", "active", "waiting_person", "waiting_authority", "needs_lawyer", "completed", "archived"]);
 const CASE_PRIORITIES = new Set(["critical", "urgent", "normal", "low"]);
 const EVENT_TYPES = new Set(["note", "contact", "deadline"]);
+const MODULE_TYPES = new Set(["payments", "negative_decision", "detention", "complex", "correspondence"]);
 
 function jsonError(message: string, status = 400) {
   return NextResponse.json({ error: message }, { status });
@@ -148,6 +150,20 @@ export async function POST(request: Request) {
       const occurredOn = text(payload.occurredOn, 10);
       if (!EVENT_TYPES.has(eventType) || !title || !validDate(occurredOn)) return jsonError("Uzupełnij poprawnie zdarzenie.");
       return NextResponse.json(await addCaseEvent(user, caseId, { eventType, title, description, occurredAt: `${occurredOn}T12:00:00Z` }));
+    }
+    if (action === "save_module_result") {
+      const moduleType = text(payload.moduleType, 30);
+      const title = text(payload.title, 180);
+      const summary = text(payload.summary, 4000);
+      const resultJson = text(payload.resultJson, 12000);
+      if (!MODULE_TYPES.has(moduleType) || !title || !summary || !resultJson) return jsonError("Nie udało się rozpoznać wyniku modułu.");
+      try {
+        const parsed = JSON.parse(resultJson) as unknown;
+        if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("invalid result");
+      } catch {
+        return jsonError("Wynik modułu ma nieprawidłowy format.");
+      }
+      return NextResponse.json(await saveCaseModuleResult(user, caseId, { moduleType, title, summary, resultJson }));
     }
     return jsonError("Nieznana operacja.");
   } catch (error) {
