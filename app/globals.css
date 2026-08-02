@@ -4261,6 +4261,323 @@ footer p {
   }
 }
 
+.organization-workspace {
+  background: #edf4ff;
+  border: 1px solid rgba(23, 107, 255, 0.16);
+  border-radius: 24px;
+  margin-top: 28px;
+  padding: clamp(26px, 4vw, 40px);
+}
+
+.organization-workspace > header {
+  align-items: start;
+  display: flex;
+  gap: 28px;
+  justify-content: space-between;
+}
+
+.organization-workspace > header .navigator-eyebrow {
+  color: var(--route-blue);
+  margin: 0 0 9px;
+}
+
+.organization-workspace > header h2 {
+  font-size: clamp(28px, 4vw, 40px);
+  letter-spacing: -0.04em;
+  line-height: 1.08;
+  margin: 0;
+  max-width: 780px;
+}
+
+.organization-workspace > header > div > p:last-child {
+  color: #4d6577;
+  line-height: 1.6;
+  margin: 10px 0 0;
+  max-width: 760px;
+}
+
+.organization-workspace > header .case-primary {
+  flex: 0 0 auto;
+  margin: 0;
+}
+
+.organization-create-form {
+  align-items: end;
+  background: var(--white);
+  border: 1px solid rgba(23, 107, 255, 0.15);
+  border-radius: 18px;
+  display: grid;
+  gap: 14px;
+  grid-template-columns: minmax(220px, 1.4fr) minmax(180px, 1fr) minmax(180px, 1fr) auto;
+  margin-top: 24px;
+  padding: 20px;
+}
+
+.organization-create-form h3,
+.organization-card h3,
+.organization-card h4,
+.organization-inline-form h5 {
+  margin: 0;
+}
+
+.organization-create-form > div > p,
+.organization-inline-form > div > p {
+  color: #5c7284;
+  font-size: 12px;
+  line-height: 1.5;
+  margin: 7px 0 0;
+}
+
+.organization-create-form .case-secondary {
+  min-height: 48px;
+}
+
+.organization-empty {
+  background: rgba(255, 255, 255, 0.72);
+  border: 1px dashed rgba(23, 107, 255, 0.3);
+  border-radius: 16px;
+  color: #526a7d;
+  line-height: 1.6;
+  margin: 24px 0 0;
+  padding: 22px;
+}
+
+.organization-list {
+  display: grid;
+  gap: 18px;
+  margin-top: 24px;
+}
+
+.organization-card {
+  background: var(--white);
+  border: 1px solid rgba(11, 31, 51, 0.1);
+  border-radius: 20px;
+  overflow: hidden;
+}
+
+.organization-card > header {
+  align-items: center;
+  background: var(--azyl-ink);
+  color: var(--white);
+  display: flex;
+  gap: 22px;
+  justify-content: space-between;
+  padding: 22px 24px;
+}
+
+.organization-card > header > div:first-child > span,
+.organization-card > header em {
+  color: var(--safe-mint);
+  font-size: 10px;
+  font-style: normal;
+  font-weight: 900;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.organization-card > header h3 {
+  font-size: 25px;
+  letter-spacing: -0.03em;
+  margin: 5px 0 7px;
+}
+
+.organization-card > header > div:last-child {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+  justify-content: end;
+}
+
+.organization-card > header > div:last-child strong {
+  background: rgba(255, 255, 255, 0.1);
+  border-radius: 999px;
+  font-size: 10px;
+  padding: 8px 10px;
+}
+
+.organization-card-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.organization-card-grid > section {
+  min-width: 0;
+  padding: 24px;
+}
+
+.organization-card-grid > section + section {
+  border-left: 1px solid var(--border);
+}
+
+.organization-card h4 {
+  font-size: 18px;
+  letter-spacing: -0.02em;
+  margin-bottom: 13px;
+}
+
+.organization-member-list,
+.organization-profile-list {
+  display: grid;
+}
+
+.organization-member-list > div,
+.organization-profile-list > div {
+  align-items: center;
+  border-top: 1px solid var(--border);
+  display: flex;
+  gap: 14px;
+  justify-content: space-between;
+  padding: 13px 0;
+}
+
+.organization-member-list strong,
+.organization-member-list small,
+.organization-profile-list strong,
+.organization-profile-list small {
+  display: block;
+}
+
+.organization-member-list strong,
+.organization-profile-list strong {
+  font-size: 13px;
+}
+
+.organization-member-list small,
+.organization-profile-list small {
+  color: #617687;
+  font-size: 10px;
+  margin-top: 4px;
+}
+
+.organization-member-list button,
+.organization-profile-list button {
+  background: transparent;
+  border: 0;
+  color: #a23838;
+  cursor: pointer;
+  font: inherit;
+  font-size: 10px;
+  font-weight: 850;
+  padding: 6px;
+}
+
+.organization-profile-list > div > div {
+  display: flex;
+  flex: 0 0 auto;
+  gap: 4px;
+}
+
+.organization-profile-list button:first-child {
+  color: var(--route-blue);
+}
+
+.organization-member-list button:focus-visible,
+.organization-profile-list button:focus-visible {
+  outline: 2px solid var(--route-blue);
+  outline-offset: 2px;
+}
+
+.organization-inline-form {
+  background: #f7f9fa;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  display: grid;
+  gap: 12px;
+  margin-top: 18px;
+  padding: 17px;
+}
+
+.organization-inline-form h5 {
+  font-size: 15px;
+}
+
+.organization-inline-form .case-secondary {
+  width: 100%;
+}
+
+.organization-panel-empty {
+  color: #667b8b;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.organization-warning {
+  align-items: start;
+  background: #fff6e6;
+  border: 1px solid rgba(168, 102, 11, 0.22);
+  border-radius: 12px;
+  display: flex;
+  gap: 10px;
+  margin-top: 14px;
+  padding: 13px;
+}
+
+.organization-warning span {
+  align-items: center;
+  background: var(--warning-amber);
+  border-radius: 50%;
+  display: flex;
+  flex: 0 0 auto;
+  font-size: 10px;
+  font-weight: 950;
+  height: 22px;
+  justify-content: center;
+  width: 22px;
+}
+
+.organization-warning p {
+  color: #77531d;
+  font-size: 11px;
+  line-height: 1.5;
+  margin: 1px 0 0;
+}
+
+@media (max-width: 1050px) {
+  .organization-create-form {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .organization-create-form > div {
+    grid-column: 1 / -1;
+  }
+}
+
+@media (max-width: 760px) {
+  .organization-workspace > header,
+  .organization-card > header {
+    align-items: stretch;
+    display: grid;
+  }
+
+  .organization-workspace > header .case-primary {
+    width: 100%;
+  }
+
+  .organization-create-form,
+  .organization-card-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .organization-card-grid > section + section {
+    border-left: 0;
+    border-top: 1px solid var(--border);
+  }
+
+  .organization-card > header > div:last-child {
+    justify-content: start;
+  }
+
+  .organization-member-list > div,
+  .organization-profile-list > div {
+    align-items: start;
+    display: grid;
+  }
+
+  .organization-profile-list > div > div {
+    justify-content: start;
+  }
+}
+
 .work-queue {
   background: var(--azyl-ink);
   border-radius: 24px;

@@ -90,6 +90,21 @@ export const personProfiles = sqliteTable("person_profiles", {
   check("profile_protection_status_check", sql`${table.protectionStatus} IN ('unknown', 'in_procedure', 'not_in_procedure')`),
 ]);
 
+export const organizationProfileAccess = sqliteTable("organization_profile_access", {
+  id: text("id").primaryKey(),
+  organizationId: text("organization_id").notNull().references(() => organizations.id),
+  profileId: text("profile_id").notNull().references(() => personProfiles.id),
+  grantedByAccountId: text("granted_by_account_id").notNull().references(() => accounts.id),
+  status: text("status").notNull().default("active"),
+  createdAt: text("created_at").notNull().default(sql`CURRENT_TIMESTAMP`),
+  revokedAt: text("revoked_at"),
+}, (table) => [
+  uniqueIndex("organization_profile_unique").on(table.organizationId, table.profileId),
+  index("organization_profile_org_idx").on(table.organizationId, table.status),
+  index("organization_profile_profile_idx").on(table.profileId, table.status),
+  check("organization_profile_status_check", sql`${table.status} IN ('active', 'revoked')`),
+]);
+
 export const profileContextHistory = sqliteTable("profile_context_history", {
   id: text("id").primaryKey(),
   profileId: text("profile_id").notNull().references(() => personProfiles.id),

@@ -156,3 +156,31 @@ testów i przyszłych wersji językowych.
   pokazujemy wyłącznie dla terminu potwierdzonego; zadania mają osobną datę pracy.
 - Przyszłe kanały wysyłki mają korzystać z tych samych stabilnych zdarzeń i zasad
   idempotencji. Dodanie kanału nie może zmienić logiki spraw ani tłumaczeń.
+
+## Zespoły i organizacje
+
+- Konto pozostaje kontem osoby pomagającej. Nie tworzymy osobnych rodzajów kont dla
+  wolontariusza, prawnika, pracownika fundacji ani członka rodziny.
+- Zespół może oznaczać inicjatywę społeczną, fundację, organizację pozarządową,
+  kancelarię albo inną grupę. Rodzaj zespołu opisuje przestrzeń pracy, a nie zakres
+  praw użytkownika.
+- Osobę dodaje się do zespołu przez jej trudny do odgadnięcia Account Code. System
+  nie ujawnia innym członkom pełnych kodów ani adresów e-mail.
+- Właściciel może dodawać administratorów i osoby pomagające. Administrator może
+  dodawać i usuwać wyłącznie osoby pomagające. Osoba pomagająca nie zarządza
+  członkostwem. Właściciela nie można usunąć zwykłą operacją członkostwa.
+- Organizacja nie widzi wszystkich profili. Każdy profil wymaga odrębnego,
+  aktywnego powiązania z konkretnym zespołem.
+- Profil może powiązać z zespołem wyłącznie jego twórca, który jest aktywnym
+  członkiem tego zespołu. Osobisty dostęp przez e-mail lub pełnomocnictwo nie może
+  zostać po cichu rozszerzony na całą organizację.
+- Właściciel i administrator mogą odłączyć każdy profil od zespołu. Osoba
+  pomagająca może odłączyć tylko profil dodany przez siebie.
+- Dostęp zespołowy pozwala pracować ze sprawą, dokumentami, wywiadem, zadaniami i
+  terminami, ale nie pozwala nadawać dalej osobistego dostępu do profilu.
+- Usunięcie członka albo odłączenie profilu natychmiast wyklucza dane z panelu,
+  karty sprawy, dokumentów, kolejki i powiadomień. Stare wpisy powiadomień nie mogą
+  ujawnić treści po odebraniu dostępu.
+- Udostępnienie profilu zespołowi jest mechanizmem technicznym. Nie zastępuje
+  upoważnienia ani samodzielnie nie tworzy podstawy prawnej do działania w imieniu
+  osoby.

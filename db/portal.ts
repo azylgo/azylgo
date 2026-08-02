@@ -56,6 +56,8 @@ export type AccountRole = "applicant" | "helper" | "volunteer" | "lawyer" | "org
 export type AccountMode = "self" | "helper";
 export type CurrentLocation = "unknown" | "at_liberty" | "detained";
 export type ProtectionStatus = "unknown" | "in_procedure" | "not_in_procedure";
+export type OrganizationKind = "foundation" | "ngo" | "law_office" | "volunteer_group" | "other";
+export type OrganizationRole = "owner" | "admin" | "case_worker";
 
 export type PortalProfile = {
   id: string;
@@ -69,7 +71,7 @@ export type PortalProfile = {
   protectionStatus: ProtectionStatus;
   contextUpdatedAt: string | null;
   createdAt: string;
-  accessRole: "creator" | "owner" | "helper" | "representative";
+  accessRole: "creator" | "owner" | "helper" | "representative" | "organization";
   emailAccess: Array<{ id: string; email: string; role: string; status: string }>;
   representativeAccess: Array<{ id: string; displayName: string; status: string; codeSuffix: string }>;
   cases: PortalCaseSummary[];
@@ -225,12 +227,43 @@ export type PendingGrant = {
   status: string;
 };
 
+export type PortalOrganizationMember = {
+  membershipId: string;
+  accountId: string;
+  displayName: string;
+  role: OrganizationRole;
+  codeSuffix: string;
+  isCurrentAccount: boolean;
+  canRemove: boolean;
+};
+
+export type PortalOrganizationProfile = {
+  accessId: string;
+  profileId: string;
+  fullName: string;
+  caseCount: number;
+  grantedByCurrentAccount: boolean;
+  canRemove: boolean;
+};
+
+export type PortalOrganization = {
+  id: string;
+  name: string;
+  kind: OrganizationKind;
+  role: OrganizationRole;
+  canManageMembers: boolean;
+  canAddAdmin: boolean;
+  members: PortalOrganizationMember[];
+  profiles: PortalOrganizationProfile[];
+};
+
 export type PortalDashboard = {
   account: PortalAccount;
   representative: { id: string; accountCode: string } | null;
   canCreateProfiles: boolean;
   profiles: PortalProfile[];
   pendingGrants: PendingGrant[];
+  organizations: PortalOrganization[];
   workQueue: PortalWorkItem[];
   dailyQueue: PortalDailyQueue;
   notifications: PortalNotification[];
@@ -334,6 +367,19 @@ const SCHEMA_STATEMENTS = [
     updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
     deleted_at TEXT,
     FOREIGN KEY (created_by_account_id) REFERENCES accounts(id)
+  )`,
+  `CREATE TABLE IF NOT EXISTS organization_profile_access (
+    id TEXT PRIMARY KEY,
+    organization_id TEXT NOT NULL,
+    profile_id TEXT NOT NULL,
+    granted_by_account_id TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'revoked')),
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    revoked_at TEXT,
+    UNIQUE (organization_id, profile_id),
+    FOREIGN KEY (organization_id) REFERENCES organizations(id),
+    FOREIGN KEY (profile_id) REFERENCES person_profiles(id),
+    FOREIGN KEY (granted_by_account_id) REFERENCES accounts(id)
   )`,
   `CREATE TABLE IF NOT EXISTS profile_context_history (
     id TEXT PRIMARY KEY,
@@ -621,6 +667,8 @@ const SCHEMA_STATEMENTS = [
   "CREATE INDEX IF NOT EXISTS profile_problem_case_idx ON profile_problem_cases(case_id)",
   "CREATE INDEX IF NOT EXISTS account_role_lookup_idx ON account_roles(role, account_id)",
   "CREATE INDEX IF NOT EXISTS organization_member_account_idx ON organization_memberships(account_id, status)",
+  "CREATE INDEX IF NOT EXISTS organization_profile_org_idx ON organization_profile_access(organization_id, status)",
+  "CREATE INDEX IF NOT EXISTS organization_profile_profile_idx ON organization_profile_access(profile_id, status)",
   "CREATE INDEX IF NOT EXISTS case_profile_status_idx ON portal_cases(profile_id, status)",
   "CREATE INDEX IF NOT EXISTS case_deadline_status_idx ON portal_cases(deadline_date, status)",
   "CREATE INDEX IF NOT EXISTS case_assignee_idx ON portal_cases(assigned_to_account_id, status)",
@@ -1163,6 +1211,310 @@ async function notificationsForAccount(
   });
 }
 
+function normalizedOrganizationRole(role: string): OrganizationRole {
+  if (role === "owner" || role === "admin") return role;
+  return "case_worker";
+}
+
+async function organizationMembership(db: D1Database, accountId: string, organizationId: string) {
+  const row = await db.prepare(
+    `SELECT m.id, m.role, o.id AS organization_id, o.name
+     FROM organization_memberships m
+     JOIN organizations o ON o.id = m.organization_id
+     WHERE m.organization_id = ? AND m.account_id = ?
+       AND m.status = 'active' AND o.status = 'active'
+     LIMIT 1`,
+  ).bind(organizationId, accountId).first<{
+    id: string;
+    role: string;
+    organization_id: string;
+    name: string;
+  }>();
+  return row ? { ...row, role: normalizedOrganizationRole(row.role) } : null;
+}
+
+async function organizationsForAccount(db: D1Database, account: PortalAccount): Promise<PortalOrganization[]> {
+  if (account.mode !== "helper") return [];
+  const memberships = await db.prepare(
+    `SELECT o.id, o.name, o.kind, m.role
+     FROM organization_memberships m
+     JOIN organizations o ON o.id = m.organization_id
+     WHERE m.account_id = ? AND m.status = 'active' AND o.status = 'active'
+     ORDER BY o.name COLLATE NOCASE, o.id`,
+  ).bind(account.id).all<{ id: string; name: string; kind: OrganizationKind; role: string }>();
+
+  return Promise.all(memberships.results.map(async (organization) => {
+    const role = normalizedOrganizationRole(organization.role);
+    const [memberRows, profileRows] = await Promise.all([
+      db.prepare(
+        `SELECT m.id, m.account_id, m.role, a.display_name, r.account_code
+         FROM organization_memberships m
+         JOIN accounts a ON a.id = m.account_id
+         JOIN representative_profiles r ON r.account_id = m.account_id
+         WHERE m.organization_id = ? AND m.status = 'active'
+         ORDER BY CASE m.role WHEN 'owner' THEN 0 WHEN 'admin' THEN 1 ELSE 2 END,
+           a.display_name COLLATE NOCASE, m.id`,
+      ).bind(organization.id).all<{
+        id: string;
+        account_id: string;
+        role: string;
+        display_name: string;
+        account_code: string;
+      }>(),
+      db.prepare(
+        `SELECT x.id, x.profile_id, x.granted_by_account_id, p.full_name,
+          (SELECT COUNT(*) FROM portal_cases c WHERE c.profile_id = p.id AND c.status != 'archived') AS case_count
+         FROM organization_profile_access x
+         JOIN person_profiles p ON p.id = x.profile_id
+         WHERE x.organization_id = ? AND x.status = 'active' AND p.deleted_at IS NULL
+         ORDER BY p.full_name COLLATE NOCASE, x.id`,
+      ).bind(organization.id).all<{
+        id: string;
+        profile_id: string;
+        granted_by_account_id: string;
+        full_name: string;
+        case_count: number;
+      }>(),
+    ]);
+    const canManageMembers = role === "owner" || role === "admin";
+    return {
+      id: organization.id,
+      name: organization.name,
+      kind: organization.kind,
+      role,
+      canManageMembers,
+      canAddAdmin: role === "owner",
+      members: memberRows.results.map((member) => {
+        const memberRole = normalizedOrganizationRole(member.role);
+        const isCurrentAccount = member.account_id === account.id;
+        return {
+          membershipId: member.id,
+          accountId: member.account_id,
+          displayName: member.display_name,
+          role: memberRole,
+          codeSuffix: member.account_code.slice(-5),
+          isCurrentAccount,
+          canRemove: !isCurrentAccount && memberRole !== "owner"
+            && (role === "owner" || (role === "admin" && memberRole === "case_worker")),
+        };
+      }),
+      profiles: profileRows.results.map((profile) => ({
+        accessId: profile.id,
+        profileId: profile.profile_id,
+        fullName: profile.full_name,
+        caseCount: Number(profile.case_count ?? 0),
+        grantedByCurrentAccount: profile.granted_by_account_id === account.id,
+        canRemove: role === "owner" || role === "admin" || profile.granted_by_account_id === account.id,
+      })),
+    };
+  }));
+}
+
+function organizationSlug(name: string) {
+  const base = name.normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 48) || "zespol";
+  return `${base}-${crypto.randomUUID().slice(0, 8)}`;
+}
+
+export async function createOrganization(
+  user: PortalUser,
+  input: { name: string; kind: OrganizationKind },
+) {
+  const { account } = await ensureAccount(user);
+  if (account.mode !== "helper") throw new PortalActionError("Konto osobiste nie może tworzyć zespołów.", 403);
+  const db = portalDb();
+  const count = await db.prepare(
+    "SELECT COUNT(*) AS count FROM organizations WHERE created_by_account_id = ? AND status != 'archived'",
+  ).bind(account.id).first<{ count: number }>();
+  if (Number(count?.count ?? 0) >= 5) throw new PortalActionError("Jedno konto może utworzyć maksymalnie pięć aktywnych zespołów.", 403);
+  const organizationId = crypto.randomUUID();
+  const membershipId = crypto.randomUUID();
+  await db.batch([
+    db.prepare(
+      "INSERT INTO organizations (id, name, slug, kind, created_by_account_id) VALUES (?, ?, ?, ?, ?)",
+    ).bind(organizationId, input.name, organizationSlug(input.name), input.kind, account.id),
+    db.prepare(
+      `INSERT INTO organization_memberships
+       (id, organization_id, account_id, role, created_by_account_id)
+       VALUES (?, ?, ?, 'owner', ?)`,
+    ).bind(membershipId, organizationId, account.id, account.id),
+  ]);
+  await audit(db, account.id, "organization.created", null, organizationId, { kind: input.kind });
+  return organizationId;
+}
+
+async function ensureCodeLookupAllowed(db: D1Database, accountId: string) {
+  const failedAttempts = await db.prepare(
+    `SELECT COUNT(*) AS count FROM code_lookup_attempts
+     WHERE account_id = ? AND success = 0 AND attempted_at >= datetime('now', '-1 hour')`,
+  ).bind(accountId).first<{ count: number }>();
+  if (Number(failedAttempts?.count ?? 0) >= 20) {
+    throw new PortalActionError("Zbyt wiele błędnych prób. Spróbuj ponownie za godzinę.", 429);
+  }
+}
+
+async function recordCodeLookup(db: D1Database, accountId: string, success: boolean) {
+  await db.prepare(
+    "INSERT INTO code_lookup_attempts (id, account_id, success) VALUES (?, ?, ?)",
+  ).bind(crypto.randomUUID(), accountId, success ? 1 : 0).run();
+}
+
+export async function addOrganizationMemberByCode(
+  user: PortalUser,
+  organizationId: string,
+  codeValue: string,
+  requestedRole: Exclude<OrganizationRole, "owner">,
+) {
+  const { account } = await ensureAccount(user);
+  const db = portalDb();
+  const membership = await organizationMembership(db, account.id, organizationId);
+  if (!membership || (membership.role !== "owner" && membership.role !== "admin")) {
+    throw new PortalActionError("Nie możesz zarządzać osobami w tym zespole.", 403);
+  }
+  if (requestedRole === "admin" && membership.role !== "owner") {
+    throw new PortalActionError("Tylko właściciel zespołu może dodać administratora.", 403);
+  }
+  const memberCount = await db.prepare(
+    "SELECT COUNT(*) AS count FROM organization_memberships WHERE organization_id = ? AND status = 'active'",
+  ).bind(organizationId).first<{ count: number }>();
+  if (Number(memberCount?.count ?? 0) >= 100) {
+    throw new PortalActionError("Zespół osiągnął limit stu aktywnych osób.", 403);
+  }
+  const code = codeValue.trim().toUpperCase();
+  await ensureCodeLookupAllowed(db, account.id);
+  const target = await db.prepare(
+    `SELECT r.account_id, a.display_name
+     FROM representative_profiles r
+     JOIN accounts a ON a.id = r.account_id
+     WHERE r.account_code = ?
+       AND EXISTS (
+         SELECT 1 FROM account_roles ar
+         WHERE ar.account_id = r.account_id
+           AND ar.role IN ('helper', 'volunteer', 'lawyer', 'organization_staff', 'system_admin')
+       )
+     LIMIT 1`,
+  ).bind(code).first<{ account_id: string; display_name: string }>();
+  await recordCodeLookup(db, account.id, Boolean(target));
+  if (!target) throw new PortalActionError("Nie znaleziono konta osoby pomagającej o takim Account Code.", 404);
+  if (target.account_id === account.id) throw new PortalActionError("Twoje konto już należy do tego zespołu.");
+
+  const existing = await db.prepare(
+    "SELECT id, role, status FROM organization_memberships WHERE organization_id = ? AND account_id = ?",
+  ).bind(organizationId, target.account_id).first<{ id: string; role: string; status: string }>();
+  if (existing?.status === "active") throw new PortalActionError("Ta osoba już należy do zespołu.", 409);
+  if (existing && normalizedOrganizationRole(existing.role) === "owner") {
+    throw new PortalActionError("Nie można zmienić właściciela tym działaniem.", 403);
+  }
+  const membershipId = existing?.id ?? crypto.randomUUID();
+  if (existing) {
+    await db.prepare(
+      `UPDATE organization_memberships
+       SET role = ?, status = 'active', created_by_account_id = ?, revoked_at = NULL
+       WHERE id = ?`,
+    ).bind(requestedRole, account.id, membershipId).run();
+  } else {
+    await db.prepare(
+      `INSERT INTO organization_memberships
+       (id, organization_id, account_id, role, created_by_account_id)
+       VALUES (?, ?, ?, ?, ?)`,
+    ).bind(membershipId, organizationId, target.account_id, requestedRole, account.id).run();
+  }
+  await audit(db, account.id, "organization.member_added", null, membershipId, {
+    organizationId,
+    role: requestedRole,
+    codeSuffix: code.slice(-5),
+  });
+  return membershipId;
+}
+
+export async function revokeOrganizationMember(user: PortalUser, organizationId: string, membershipId: string) {
+  const { account } = await ensureAccount(user);
+  const db = portalDb();
+  const membership = await organizationMembership(db, account.id, organizationId);
+  if (!membership || (membership.role !== "owner" && membership.role !== "admin")) {
+    throw new PortalActionError("Nie możesz zarządzać osobami w tym zespole.", 403);
+  }
+  const target = await db.prepare(
+    `SELECT id, account_id, role FROM organization_memberships
+     WHERE id = ? AND organization_id = ? AND status = 'active'`,
+  ).bind(membershipId, organizationId).first<{ id: string; account_id: string; role: string }>();
+  if (!target) throw new PortalActionError("Nie znaleziono aktywnej osoby w zespole.", 404);
+  const targetRole = normalizedOrganizationRole(target.role);
+  if (target.account_id === account.id || targetRole === "owner") {
+    throw new PortalActionError("Właściciela ani własnego członkostwa nie można usunąć tym działaniem.", 403);
+  }
+  if (membership.role === "admin" && targetRole !== "case_worker") {
+    throw new PortalActionError("Administrator może usuwać tylko osoby pomagające.", 403);
+  }
+  await db.prepare(
+    "UPDATE organization_memberships SET status = 'revoked', revoked_at = CURRENT_TIMESTAMP WHERE id = ?",
+  ).bind(target.id).run();
+  await audit(db, account.id, "organization.member_revoked", null, target.id, { organizationId });
+}
+
+export async function addProfileToOrganization(user: PortalUser, organizationId: string, profileId: string) {
+  const { account } = await ensureAccount(user);
+  const db = portalDb();
+  if (!(await organizationMembership(db, account.id, organizationId))) {
+    throw new PortalActionError("Nie należysz do tego zespołu.", 403);
+  }
+  const profileCount = await db.prepare(
+    "SELECT COUNT(*) AS count FROM organization_profile_access WHERE organization_id = ? AND status = 'active'",
+  ).bind(organizationId).first<{ count: number }>();
+  if (Number(profileCount?.count ?? 0) >= 500) {
+    throw new PortalActionError("Zespół osiągnął limit pięciuset aktywnych profili.", 403);
+  }
+  const profile = await db.prepare(
+    `SELECT id FROM person_profiles
+     WHERE id = ? AND created_by_account_id = ? AND deleted_at IS NULL LIMIT 1`,
+  ).bind(profileId, account.id).first<{ id: string }>();
+  if (!profile) {
+    throw new PortalActionError("Do zespołu możesz dodać tylko profil utworzony przez siebie.", 403);
+  }
+  const existing = await db.prepare(
+    "SELECT id, status FROM organization_profile_access WHERE organization_id = ? AND profile_id = ?",
+  ).bind(organizationId, profileId).first<{ id: string; status: string }>();
+  if (existing?.status === "active") throw new PortalActionError("Ten profil jest już dostępny dla zespołu.", 409);
+  const accessId = existing?.id ?? crypto.randomUUID();
+  if (existing) {
+    await db.prepare(
+      `UPDATE organization_profile_access
+       SET status = 'active', granted_by_account_id = ?, revoked_at = NULL WHERE id = ?`,
+    ).bind(account.id, accessId).run();
+  } else {
+    await db.prepare(
+      `INSERT INTO organization_profile_access
+       (id, organization_id, profile_id, granted_by_account_id)
+       VALUES (?, ?, ?, ?)`,
+    ).bind(accessId, organizationId, profileId, account.id).run();
+  }
+  await audit(db, account.id, "organization.profile_added", profileId, accessId, { organizationId });
+  return accessId;
+}
+
+export async function removeProfileFromOrganization(user: PortalUser, organizationId: string, accessId: string) {
+  const { account } = await ensureAccount(user);
+  const db = portalDb();
+  const membership = await organizationMembership(db, account.id, organizationId);
+  if (!membership) throw new PortalActionError("Nie należysz do tego zespołu.", 403);
+  const access = await db.prepare(
+    `SELECT id, profile_id, granted_by_account_id FROM organization_profile_access
+     WHERE id = ? AND organization_id = ? AND status = 'active'`,
+  ).bind(accessId, organizationId).first<{ id: string; profile_id: string; granted_by_account_id: string }>();
+  if (!access) throw new PortalActionError("Nie znaleziono profilu w tym zespole.", 404);
+  if (membership.role === "case_worker" && access.granted_by_account_id !== account.id) {
+    throw new PortalActionError("Możesz odłączyć tylko profil dodany przez siebie.", 403);
+  }
+  await db.prepare(
+    "UPDATE organization_profile_access SET status = 'revoked', revoked_at = CURRENT_TIMESTAMP WHERE id = ?",
+  ).bind(access.id).run();
+  await audit(db, account.id, "organization.profile_removed", access.profile_id, access.id, { organizationId });
+}
+
 export async function getDashboard(user: PortalUser): Promise<PortalDashboard> {
   const { account, representative } = await ensureAccount(user);
   const db = portalDb();
@@ -1199,10 +1551,23 @@ export async function getDashboard(user: PortalUser): Promise<PortalDashboard> {
        WHERE g.representative_id = ? AND g.status = 'active' AND p.deleted_at IS NULL`,
     ).bind(representative.id).all<ProfileRow>();
     for (const row of representativeProfiles.results) if (!rows.has(row.id)) rows.set(row.id, row);
+
+    const organizationProfiles = await db.prepare(
+      `SELECT p.id, p.full_name, p.birth_date, p.nationality, p.identifier_kind, p.identifier_value, p.procedure_stage,
+        p.current_location, p.protection_status, p.context_updated_at, p.created_at,
+        'organization' AS access_role
+       FROM person_profiles p
+       JOIN organization_profile_access x ON x.profile_id = p.id AND x.status = 'active'
+       JOIN organizations o ON o.id = x.organization_id AND o.status = 'active'
+       JOIN organization_memberships m ON m.organization_id = o.id
+       WHERE m.account_id = ? AND m.status = 'active' AND p.deleted_at IS NULL`,
+    ).bind(account.id).all<ProfileRow>();
+    for (const row of organizationProfiles.results) if (!rows.has(row.id)) rows.set(row.id, row);
   }
 
   const profiles = await Promise.all([...rows.values()].map((row) => hydrateProfile(db, row)));
   profiles.sort((a, b) => a.fullName.localeCompare(b.fullName, "pl"));
+  const organizations = await organizationsForAccount(db, account);
 
   const pending = await db.prepare(
     `SELECT g.id, g.profile_id, p.full_name AS profile_name, a.display_name AS representative_name,
@@ -1248,6 +1613,7 @@ export async function getDashboard(user: PortalUser): Promise<PortalDashboard> {
       codeSuffix: row.account_code.slice(-5),
       status: row.status,
     })),
+    organizations,
     workQueue: workItems.slice(0, 12),
     dailyQueue: dailyQueueFor(workItems, generatedOn),
     notifications,
@@ -1285,8 +1651,15 @@ async function canAccessProfile(account: PortalAccount, representativeId: string
        p.created_by_account_id = ?
        OR EXISTS (SELECT 1 FROM profile_email_access e WHERE e.profile_id = p.id AND e.email = ? COLLATE NOCASE AND e.status = 'active')
        OR EXISTS (SELECT 1 FROM profile_access_grants g WHERE g.profile_id = p.id AND g.representative_id = ? AND g.status = 'active')
+       OR EXISTS (
+         SELECT 1 FROM organization_profile_access x
+         JOIN organizations o ON o.id = x.organization_id AND o.status = 'active'
+         JOIN organization_memberships m ON m.organization_id = o.id
+         WHERE x.profile_id = p.id AND x.status = 'active'
+           AND m.account_id = ? AND m.status = 'active'
+       )
      ) LIMIT 1`,
-  ).bind(profileId, account.id, verifiedEmail, representativeId).first<{ id: string }>();
+  ).bind(profileId, account.id, verifiedEmail, representativeId, account.id).first<{ id: string }>();
   return Boolean(row);
 }
 
@@ -1520,14 +1893,22 @@ export async function getPortalCase(user: PortalUser, caseId: string): Promise<P
   if (!row) throw new PortalActionError("Nie znaleziono sprawy.", 404);
   if (!(await canAccessProfile(account, representative.id, row.profile_id))) throw new PortalActionError("Nie masz dostępu do tej sprawy.", 403);
 
-  let accessRole: PortalProfile["accessRole"] = "representative";
+  let accessRole: PortalProfile["accessRole"] = "organization";
   const manageable = await canManageProfile(account, row.profile_id);
-  if (row.profile_id && manageable) accessRole = "owner";
   const creator = await db.prepare("SELECT id FROM person_profiles WHERE id = ? AND created_by_account_id = ?").bind(row.profile_id, account.id).first<{ id: string }>();
-  if (creator) accessRole = "creator";
-  if (account.emailVerified && !manageable && !creator) {
+  if (creator) {
+    accessRole = "creator";
+  } else if (manageable) {
+    accessRole = "owner";
+  } else if (account.emailVerified) {
     const email = await db.prepare("SELECT role FROM profile_email_access WHERE profile_id = ? AND email = ? COLLATE NOCASE AND status = 'active'").bind(row.profile_id, account.email).first<{ role: "owner" | "helper" }>();
     if (email) accessRole = email.role;
+  }
+  if (!creator && !manageable && accessRole === "organization") {
+    const directGrant = await db.prepare(
+      "SELECT id FROM profile_access_grants WHERE profile_id = ? AND representative_id = ? AND status = 'active' LIMIT 1",
+    ).bind(row.profile_id, representative.id).first<{ id: string }>();
+    if (directGrant) accessRole = "representative";
   }
 
   const [tasks, documents, requirements, reminders, moduleResults, interview, events] = await Promise.all([
@@ -2401,11 +2782,7 @@ export async function addRepresentativeByCode(user: PortalUser, profileId: strin
   const { account, representative: ownRepresentative } = await ensureAccount(user);
   if (!(await canManageProfile(account, profileId))) throw new PortalActionError("Nie masz prawa nadawać dostępu do tego profilu.", 403);
   const db = portalDb();
-  const failedAttempts = await db.prepare(
-    `SELECT COUNT(*) AS count FROM code_lookup_attempts
-     WHERE account_id = ? AND success = 0 AND attempted_at >= datetime('now', '-1 hour')`,
-  ).bind(account.id).first<{ count: number }>();
-  if (Number(failedAttempts?.count ?? 0) >= 20) throw new PortalActionError("Zbyt wiele błędnych prób. Spróbuj ponownie za godzinę.", 429);
+  await ensureCodeLookupAllowed(db, account.id);
 
   const code = codeValue.trim().toUpperCase();
   const representative = await db.prepare(
@@ -2418,9 +2795,7 @@ export async function addRepresentativeByCode(user: PortalUser, profileId: strin
            AND ar.role IN ('helper', 'volunteer', 'lawyer', 'organization_staff', 'system_admin')
        )`,
   ).bind(code).first<RepresentativeRow>();
-  await db.prepare(
-    "INSERT INTO code_lookup_attempts (id, account_id, success) VALUES (?, ?, ?)",
-  ).bind(crypto.randomUUID(), account.id, representative ? 1 : 0).run();
+  await recordCodeLookup(db, account.id, Boolean(representative));
   if (!representative) throw new PortalActionError("Nie znaleziono pełnomocnika o takim account code.", 404);
   if (representative.id === ownRepresentative.id) throw new PortalActionError("Nie możesz nadać dostępu własnemu profilowi pełnomocnika.");
 

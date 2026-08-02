@@ -7,6 +7,7 @@ import type { PortalDashboard } from "../../db/portal";
 import SignOutButton from "../components/SignOutButton";
 import { ContextChoiceFields, ProfileContextPanel, type ContextValue } from "./ProfileContext";
 import ProfileIntake from "./ProfileIntake";
+import OrganizationWorkspace from "./OrganizationWorkspace";
 
 const messages = getMessages("pl");
 const c = messages.account;
@@ -36,6 +37,7 @@ const accessRoleLabels: Record<string, string> = {
   owner: c.ownerAccess,
   helper: c.helperAccess,
   representative: c.representativeAccess,
+  organization: c.organizationAccess,
 };
 
 const caseTypeLabels: Record<string, string> = c.caseTypes;
@@ -240,6 +242,11 @@ export default function AccountDashboard({ initialDashboard }: { initialDashboar
     window.location.assign(`/konto/sprawa/${caseId}`);
   }
 
+  function openOrganizationProfile(profileId: string) {
+    setSelectedId(profileId);
+    window.requestAnimationFrame(() => document.getElementById("profile-workspace")?.scrollIntoView({ behavior: "smooth", block: "start" }));
+  }
+
   const dailyQueueGroups = [
     { key: "today", tone: "today", title: c.dailyQueue.todayTitle, lead: c.dailyQueue.todayLead, items: dashboard.dailyQueue.today },
     { key: "next", tone: "next", title: c.dailyQueue.nextTitle, lead: c.dailyQueue.nextLead, items: dashboard.dailyQueue.nextSevenDays },
@@ -305,7 +312,9 @@ export default function AccountDashboard({ initialDashboard }: { initialDashboar
           </div>
         </section>
 
-        <div className="account-toolbar"><h2>{isSelf ? "Twój profil" : c.profilesTitle}</h2>{dashboard.canCreateProfiles && <button type="button" className="case-primary" onClick={() => setShowNewProfile((current) => !current)}>{isSelf ? "Uzupełnij swój profil" : c.newProfile}<span>+</span></button>}</div>
+        {!isSelf && <OrganizationWorkspace dashboard={dashboard} busy={busy} send={send} onOpenProfile={openOrganizationProfile} />}
+
+        <div className="account-toolbar" id="profile-workspace"><h2>{isSelf ? "Twój profil" : c.profilesTitle}</h2>{dashboard.canCreateProfiles && <button type="button" className="case-primary" onClick={() => setShowNewProfile((current) => !current)}>{isSelf ? "Uzupełnij swój profil" : c.newProfile}<span>+</span></button>}</div>
 
         {showNewProfile && (
           <form className="account-form-panel onboarding-form" onSubmit={createProfile}>

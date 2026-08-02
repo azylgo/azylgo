@@ -394,6 +394,7 @@ test("applies the full D1 migration chain, backfills cases and stores module res
   await applyMigration("0008_dark_jocasta.sql");
   await applyMigration("0009_brainy_santa_claus.sql");
   await applyMigration("0010_broad_maelstrom.sql");
+  await applyMigration("0011_young_alex_wilder.sql");
   await DB.prepare("INSERT INTO case_module_results (id, case_id, module_type, title, summary, result_json, created_by_account_id) VALUES ('result-old', 'case-old', 'negative_decision', 'Pilny plan', 'Termin wymaga sprawdzenia', '{}', 'account-old')").run();
   const requirements = await DB.prepare("SELECT COUNT(*) AS count FROM case_document_requirements WHERE case_id = 'case-old'").first();
   const events = await DB.prepare("SELECT COUNT(*) AS count FROM case_events WHERE case_id = 'case-old' AND title = 'system.case_created'").first();
@@ -410,6 +411,8 @@ test("applies the full D1 migration chain, backfills cases and stores module res
   const reminderColumns = await DB.prepare("PRAGMA table_info(case_reminders)").all();
   const notificationColumns = await DB.prepare("PRAGMA table_info(account_notifications)").all();
   const notificationIndexes = await DB.prepare("PRAGMA index_list(account_notifications)").all();
+  const organizationProfileColumns = await DB.prepare("PRAGMA table_info(organization_profile_access)").all();
+  const organizationProfileIndexes = await DB.prepare("PRAGMA index_list(organization_profile_access)").all();
   assert.equal(Number(requirements.count), 5);
   assert.equal(Number(events.count), 1);
   assert.equal(Number(moduleResults.count), 1);
@@ -429,6 +432,11 @@ test("applies the full D1 migration chain, backfills cases and stores module res
   ]);
   assert.ok(notificationIndexes.results.some((index) => index.name === "account_notification_source_unique" && index.unique === 1));
   assert.ok(notificationIndexes.results.some((index) => index.name === "account_notification_inbox_idx"));
+  assert.deepEqual(organizationProfileColumns.results.map((column) => column.name), [
+    "id", "organization_id", "profile_id", "granted_by_account_id", "status", "created_at", "revoked_at",
+  ]);
+  assert.ok(organizationProfileIndexes.results.some((index) => index.name === "organization_profile_unique" && index.unique === 1));
+  assert.ok(organizationProfileIndexes.results.some((index) => index.name === "organization_profile_org_idx"));
 });
 
 test("creates a protected profile, case, and task with D1-backed state", async (t) => {
@@ -713,6 +721,89 @@ test("creates a protected profile, case, and task with D1-backed state", async (
   assert.equal(dashboardAfterMarkAll.unreadNotificationCount, 0);
 
   const caseId = manuallyCreatedCase.id;
+  const teamHelper = await registerAndSignIn({
+    name: "Osoba Zespołowa",
+    email: "zespol@example.org",
+    password: "Team-Correct-AzylGo-2026!",
+    role: "helper",
+  });
+  const createOrganizationResponse = await post("/api/portal", {
+    action: "create_organization",
+    name: "Inicjatywa Testowa",
+    kind: "volunteer_group",
+  });
+  assert.equal(createOrganizationResponse.status, 200);
+  const organizationDashboard = await createOrganizationResponse.json();
+  assert.equal(organizationDashboard.organizations.length, 1);
+  const organization = organizationDashboard.organizations[0];
+  assert.equal(organization.role, "owner");
+  assert.equal(organization.members.length, 1);
+
+  const addOrganizationMemberResponse = await post("/api/portal", {
+    action: "add_organization_member",
+    organizationId: organization.id,
+    accountCode: teamHelper.dashboard.representative.accountCode,
+    role: "case_worker",
+  });
+  assert.equal(addOrganizationMemberResponse.status, 200);
+  const organizationWithMember = await addOrganizationMemberResponse.json();
+  const teamMembership = organizationWithMember.organizations[0].members.find((member) => member.accountId === teamHelper.dashboard.account.id);
+  assert.ok(teamMembership);
+  assert.equal(teamMembership.role, "case_worker");
+  assert.equal(teamMembership.codeSuffix, teamHelper.dashboard.representative.accountCode.slice(-5));
+
+  const attachOrganizationProfileResponse = await post("/api/portal", {
+    action: "add_organization_profile",
+    organizationId: organization.id,
+    profileId,
+  });
+  assert.equal(attachOrganizationProfileResponse.status, 200);
+  const organizationWithProfile = await attachOrganizationProfileResponse.json();
+  assert.equal(organizationWithProfile.organizations[0].profiles.length, 1);
+  assert.equal(organizationWithProfile.organizations[0].profiles[0].profileId, profileId);
+
+  const teamHeaders = { cookie: teamHelper.cookie, host: "app.azylgo.pl" };
+  const teamPost = (path, body) => worker.fetch(new Request(`${appOrigin}${path}`, {
+    method: "POST",
+    headers: { ...teamHeaders, "content-type": "application/json", origin: appOrigin, "sec-fetch-site": "same-origin" },
+    body: JSON.stringify(body),
+  }), runtimeEnv, ctx);
+  const teamDashboardResponse = await worker.fetch(new Request(`${appOrigin}/api/portal`, { headers: teamHeaders }), runtimeEnv, ctx);
+  assert.equal(teamDashboardResponse.status, 200);
+  const teamDashboard = await teamDashboardResponse.json();
+  assert.equal(teamDashboard.organizations.length, 1);
+  assert.equal(teamDashboard.profiles.length, 1);
+  assert.equal(teamDashboard.profiles[0].accessRole, "organization");
+  assert.deepEqual(teamDashboard.profiles[0].emailAccess, []);
+  assert.deepEqual(teamDashboard.profiles[0].representativeAccess, []);
+  assert.ok(teamDashboard.notifications.some((notification) => notification.caseId === caseId));
+
+  const teamCaseResponse = await worker.fetch(new Request(`${appOrigin}/api/portal/case?caseId=${caseId}`, { headers: teamHeaders }), runtimeEnv, ctx);
+  assert.equal(teamCaseResponse.status, 200);
+  assert.equal((await teamCaseResponse.json()).profile.accessRole, "organization");
+  const forbiddenTeamManagementResponse = await teamPost("/api/portal", {
+    action: "add_organization_member",
+    organizationId: organization.id,
+    accountCode: organizationDashboard.representative.accountCode,
+    role: "case_worker",
+  });
+  assert.equal(forbiddenTeamManagementResponse.status, 403);
+
+  const revokeOrganizationMemberResponse = await post("/api/portal", {
+    action: "revoke_organization_member",
+    organizationId: organization.id,
+    membershipId: teamMembership.membershipId,
+  });
+  assert.equal(revokeOrganizationMemberResponse.status, 200);
+  const teamAfterRevocationResponse = await worker.fetch(new Request(`${appOrigin}/api/portal`, { headers: teamHeaders }), runtimeEnv, ctx);
+  assert.equal(teamAfterRevocationResponse.status, 200);
+  const teamAfterRevocation = await teamAfterRevocationResponse.json();
+  assert.deepEqual(teamAfterRevocation.organizations, []);
+  assert.deepEqual(teamAfterRevocation.profiles, []);
+  assert.deepEqual(teamAfterRevocation.notifications, []);
+  const teamCaseAfterRevocationResponse = await worker.fetch(new Request(`${appOrigin}/api/portal/case?caseId=${caseId}`, { headers: teamHeaders }), runtimeEnv, ctx);
+  assert.equal(teamCaseAfterRevocationResponse.status, 403);
+
   const firstInterviewResponse = await post("/api/portal/case", {
     action: "save_interview",
     caseId,
@@ -1020,6 +1111,12 @@ test("creates a protected profile, case, and task with D1-backed state", async (
     headers: { ...applicantHeaders, "content-type": "application/json", origin: appOrigin, "sec-fetch-site": "same-origin" },
     body: JSON.stringify(body),
   }), runtimeEnv, ctx);
+  const forbiddenApplicantOrganizationResponse = await applicantPost("/api/portal", {
+    action: "create_organization",
+    name: "Niedozwolony zespół",
+    kind: "other",
+  });
+  assert.equal(forbiddenApplicantOrganizationResponse.status, 403);
   const ownProfileResponse = await applicantPost("/api/portal", {
     action: "create_profile",
     fullName: "Wnioskodawca Testowy",
@@ -1096,6 +1193,11 @@ test("creates a protected profile, case, and task with D1-backed state", async (
     "profile.intake_submitted",
     "case.interview_saved",
     "case.created",
+    "account.role_added",
+    "organization.created",
+    "organization.member_added",
+    "organization.profile_added",
+    "organization.member_revoked",
     "case.interview_saved",
     "case.interview_saved",
     "case.interview_saved",

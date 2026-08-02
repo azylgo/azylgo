@@ -1,14 +1,19 @@
 import { NextResponse } from "next/server";
 import {
   addEmailAccess,
+  addOrganizationMemberByCode,
+  addProfileToOrganization,
   addRepresentativeByCode,
+  createOrganization,
   createPortalCase,
   createPersonProfile,
   getDashboard,
   markAllNotificationsRead,
   markNotificationRead,
   PortalActionError,
+  removeProfileFromOrganization,
   revokeAccess,
+  revokeOrganizationMember,
   rotateAccountCode,
   submitProfileIntake,
   updateProfileContext,
@@ -23,6 +28,9 @@ const CURRENT_LOCATIONS = new Set(["at_liberty", "detained"]);
 const PROTECTION_STATUSES = new Set(["in_procedure", "not_in_procedure"]);
 const CASE_TYPES = new Set(["payments", "negative_decision", "detention", "complex", "correspondence", "documents", "housing", "health", "safety", "basic_needs", "employment", "transport", "practical_support", "other"]);
 const CASE_PRIORITIES = new Set(["critical", "urgent", "normal", "low"]);
+const ORGANIZATION_KINDS = new Set(["foundation", "ngo", "law_office", "volunteer_group", "other"]);
+const ORGANIZATION_MEMBER_ROLES = new Set(["admin", "case_worker"]);
+const ACCOUNT_CODE_PATTERN = /^AG-R-(?:[2-9A-HJ-NP-Z]{5}-){4}[2-9A-HJ-NP-Z]{5}$/;
 
 function jsonError(message: string, status = 400) {
   return NextResponse.json({ error: message }, { status });
@@ -210,10 +218,43 @@ export async function POST(request: Request) {
     } else if (action === "add_code") {
       const profileId = text(payload.profileId, 64);
       const accountCode = text(payload.accountCode, 64).toUpperCase();
-      if (!profileId || !/^AG-R-(?:[2-9A-HJ-NP-Z]{5}-){4}[2-9A-HJ-NP-Z]{5}$/.test(accountCode)) {
+      if (!profileId || !ACCOUNT_CODE_PATTERN.test(accountCode)) {
         return jsonError("Account code ma nieprawidłowy format.");
       }
       await addRepresentativeByCode(user, profileId, accountCode);
+    } else if (action === "create_organization") {
+      const name = text(payload.name, 120);
+      const kind = text(payload.kind, 32);
+      if (name.length < 2 || !ORGANIZATION_KINDS.has(kind)) {
+        return jsonError("Podaj nazwę i rodzaj zespołu.");
+      }
+      await createOrganization(user, {
+        name,
+        kind: kind as "foundation" | "ngo" | "law_office" | "volunteer_group" | "other",
+      });
+    } else if (action === "add_organization_member") {
+      const organizationId = text(payload.organizationId, 64);
+      const accountCode = text(payload.accountCode, 64).toUpperCase();
+      const role = text(payload.role, 24);
+      if (!organizationId || !ACCOUNT_CODE_PATTERN.test(accountCode) || !ORGANIZATION_MEMBER_ROLES.has(role)) {
+        return jsonError("Sprawdź Account Code i rolę osoby w zespole.");
+      }
+      await addOrganizationMemberByCode(user, organizationId, accountCode, role as "admin" | "case_worker");
+    } else if (action === "revoke_organization_member") {
+      const organizationId = text(payload.organizationId, 64);
+      const membershipId = text(payload.membershipId, 64);
+      if (!organizationId || !membershipId) return jsonError("Nieprawidłowa osoba w zespole.");
+      await revokeOrganizationMember(user, organizationId, membershipId);
+    } else if (action === "add_organization_profile") {
+      const organizationId = text(payload.organizationId, 64);
+      const profileId = text(payload.profileId, 64);
+      if (!organizationId || !profileId) return jsonError("Wybierz profil i zespół.");
+      await addProfileToOrganization(user, organizationId, profileId);
+    } else if (action === "remove_organization_profile") {
+      const organizationId = text(payload.organizationId, 64);
+      const accessId = text(payload.accessId, 64);
+      if (!organizationId || !accessId) return jsonError("Nieprawidłowy profil zespołu.");
+      await removeProfileFromOrganization(user, organizationId, accessId);
     } else if (action === "revoke_access") {
       const profileId = text(payload.profileId, 64);
       const accessId = text(payload.accessId, 64);
