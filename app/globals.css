@@ -3688,6 +3688,432 @@ footer p {
   padding-top: 18px;
 }
 
+.case-side-stats {
+  background: var(--white);
+  border: 1px solid rgba(11, 31, 51, 0.1);
+  border-radius: 20px;
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  overflow: hidden;
+}
+
+.case-side-stats > div {
+  display: grid;
+  gap: 4px;
+  padding: 16px 10px;
+  text-align: center;
+}
+
+.case-side-stats > div + div {
+  border-left: 1px solid var(--border);
+}
+
+.case-side-stats strong {
+  font-size: 22px;
+}
+
+.case-side-stats span {
+  color: #627789;
+  font-size: 9px;
+  font-weight: 800;
+  line-height: 1.2;
+  text-transform: uppercase;
+}
+
+.case-operations-grid {
+  display: grid;
+  gap: 22px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.case-reminders-panel,
+.case-documents-panel,
+.case-timeline-panel {
+  background: var(--white);
+  border: 1px solid rgba(11, 31, 51, 0.09);
+  border-radius: 24px;
+  box-shadow: 0 22px 64px rgba(11, 31, 51, 0.07);
+  margin-top: 22px;
+  padding: clamp(28px, 5vw, 52px);
+}
+
+.case-operations-grid .case-tasks-panel,
+.case-operations-grid .case-reminders-panel {
+  min-width: 0;
+}
+
+.case-reminders-panel h2,
+.case-documents-panel h2,
+.case-timeline-panel h2 {
+  font-size: 26px;
+  letter-spacing: -0.03em;
+  margin: 0;
+}
+
+.case-reminders-panel > div:first-child > p,
+.case-documents-panel header p:not(.navigator-eyebrow),
+.case-timeline-heading > div > p:not(.navigator-eyebrow) {
+  color: #5c7284;
+  line-height: 1.6;
+  margin: 10px 0 24px;
+}
+
+.case-operations-grid .case-tasks-panel > form,
+.case-reminders-panel > form {
+  align-items: stretch;
+  background: #f3f6f8;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  display: grid;
+  gap: 12px;
+  grid-template-columns: 1fr;
+  padding: 18px;
+}
+
+.case-reminder-list {
+  display: grid;
+  gap: 8px;
+  margin-top: 24px;
+}
+
+.case-reminder-list article {
+  align-items: center;
+  border: 1px solid var(--border);
+  border-radius: 13px;
+  display: grid;
+  gap: 12px;
+  grid-template-columns: 30px minmax(0, 1fr) auto;
+  padding: 14px;
+}
+
+.case-reminder-list article > span {
+  align-items: center;
+  background: #edf4ff;
+  border-radius: 50%;
+  color: var(--route-blue);
+  display: flex;
+  font-weight: 900;
+  height: 30px;
+  justify-content: center;
+  width: 30px;
+}
+
+.case-reminder-list article.due {
+  background: #fff2ed;
+  border-color: rgba(220, 67, 54, 0.28);
+}
+
+.case-reminder-list article.due > span {
+  background: var(--deadline-red);
+  color: var(--white);
+}
+
+.case-reminder-list article.done {
+  background: #f3f6f5;
+  opacity: 0.72;
+}
+
+.case-reminder-list strong,
+.case-reminder-list small {
+  display: block;
+}
+
+.case-reminder-list small {
+  color: #617687;
+  font-size: 12px;
+  margin-top: 5px;
+}
+
+.case-reminder-list button {
+  background: transparent;
+  border: 0;
+  color: var(--route-blue);
+  cursor: pointer;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 850;
+}
+
+.case-documents-panel > header {
+  align-items: start;
+  display: flex;
+  gap: 28px;
+  justify-content: space-between;
+}
+
+.case-completeness {
+  background: var(--azyl-ink);
+  border-radius: 18px;
+  color: var(--white);
+  display: grid;
+  flex: 0 0 190px;
+  gap: 5px;
+  overflow: hidden;
+  padding: 18px;
+  position: relative;
+}
+
+.case-completeness strong {
+  font-size: 31px;
+  letter-spacing: -0.04em;
+}
+
+.case-completeness span {
+  color: #bed0df;
+  font-size: 11px;
+  padding-bottom: 8px;
+}
+
+.case-completeness i {
+  background: var(--safe-mint);
+  bottom: 0;
+  height: 5px;
+  left: 0;
+  max-width: 100%;
+  position: absolute;
+}
+
+.case-documents-grid {
+  display: grid;
+  gap: 18px;
+  grid-template-columns: minmax(0, 1.2fr) minmax(270px, 0.8fr);
+}
+
+.case-requirements,
+.case-upload-form {
+  background: #f3f6f8;
+  border: 1px solid var(--border);
+  border-radius: 18px;
+  padding: 22px;
+}
+
+.case-requirements h3,
+.case-upload-form h3 {
+  font-size: 18px;
+  margin: 0 0 18px;
+}
+
+.case-requirements > label {
+  align-items: center;
+  background: var(--white);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  display: grid;
+  gap: 12px;
+  grid-template-columns: minmax(0, 1fr) minmax(130px, 0.42fr);
+  margin-top: 8px;
+  padding: 10px 12px;
+}
+
+.case-requirements > label span {
+  font-size: 13px;
+  font-weight: 750;
+  line-height: 1.35;
+}
+
+.case-requirements select {
+  min-height: 40px;
+}
+
+.case-requirements > form {
+  border-top: 1px solid var(--border);
+  display: grid;
+  gap: 10px;
+  margin-top: 18px;
+  padding-top: 18px;
+}
+
+.case-upload-form > p {
+  color: #5c7284;
+  font-size: 13px;
+  line-height: 1.55;
+  margin: -8px 0 18px;
+}
+
+.case-upload-form .case-field + .case-field {
+  margin-top: 12px;
+}
+
+.case-upload-form input[type="file"] {
+  font: inherit;
+  font-size: 12px;
+  padding: 12px;
+}
+
+.case-upload-form .case-primary {
+  margin-top: 18px;
+  width: 100%;
+}
+
+.case-documents-empty {
+  color: #617687;
+  margin: 26px 0 0;
+}
+
+.case-document-list {
+  display: grid;
+  gap: 9px;
+  margin-top: 26px;
+}
+
+.case-document-list article {
+  align-items: center;
+  border: 1px solid var(--border);
+  border-radius: 13px;
+  display: grid;
+  gap: 13px;
+  grid-template-columns: 34px minmax(0, 1fr) auto;
+  padding: 14px 16px;
+}
+
+.case-document-list article > span {
+  align-items: center;
+  background: rgba(33, 214, 163, 0.18);
+  border-radius: 10px;
+  color: #087154;
+  display: flex;
+  font-weight: 900;
+  height: 34px;
+  justify-content: center;
+  width: 34px;
+}
+
+.case-document-list strong,
+.case-document-list small {
+  display: block;
+}
+
+.case-document-list strong {
+  overflow-wrap: anywhere;
+}
+
+.case-document-list small {
+  color: #617687;
+  font-size: 11px;
+  margin-top: 4px;
+}
+
+.case-document-list p {
+  color: #496276;
+  font-size: 12px;
+  margin: 7px 0 0;
+}
+
+.case-document-list a {
+  color: var(--route-blue);
+  font-size: 12px;
+  font-weight: 850;
+}
+
+.case-private-file-note {
+  align-items: center;
+  color: #476477;
+  display: flex;
+  font-size: 12px;
+  gap: 9px;
+  line-height: 1.5;
+  margin: 22px 0 0;
+}
+
+.case-private-file-note span {
+  align-items: center;
+  background: var(--safe-mint);
+  border-radius: 50%;
+  color: var(--azyl-ink);
+  display: flex;
+  flex: 0 0 22px;
+  font-weight: 900;
+  height: 22px;
+  justify-content: center;
+}
+
+.case-timeline-heading {
+  display: grid;
+  gap: 28px;
+  grid-template-columns: minmax(0, 0.8fr) minmax(340px, 1.2fr);
+}
+
+.case-timeline-heading > form {
+  background: #f3f6f8;
+  border: 1px solid var(--border);
+  border-radius: 18px;
+  display: grid;
+  gap: 12px;
+  grid-template-columns: 1fr 1fr;
+  padding: 18px;
+}
+
+.case-timeline-heading > form .case-field:nth-of-type(3),
+.case-timeline-heading > form .case-field:nth-of-type(4),
+.case-timeline-heading > form button {
+  grid-column: 1 / -1;
+}
+
+.case-timeline-heading textarea {
+  min-height: 88px;
+}
+
+.case-timeline {
+  border-left: 2px solid #dce5eb;
+  display: grid;
+  gap: 0;
+  margin: 32px 0 0 16px;
+  padding-left: 28px;
+}
+
+.case-timeline article {
+  display: grid;
+  gap: 14px;
+  grid-template-columns: 34px minmax(0, 1fr);
+  padding: 0 0 24px;
+  position: relative;
+}
+
+.case-timeline article > span {
+  align-items: center;
+  background: var(--azyl-ink);
+  border: 4px solid var(--white);
+  border-radius: 50%;
+  color: var(--safe-mint);
+  display: flex;
+  font-weight: 900;
+  height: 34px;
+  justify-content: center;
+  left: -46px;
+  position: absolute;
+  width: 34px;
+}
+
+.case-timeline article > div {
+  display: grid;
+  gap: 5px;
+}
+
+.case-timeline small {
+  color: var(--route-blue);
+  font-size: 10px;
+  font-weight: 900;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+}
+
+.case-timeline strong {
+  font-size: 15px;
+}
+
+.case-timeline p {
+  color: #496276;
+  font-size: 13px;
+  line-height: 1.5;
+  margin: 2px 0;
+}
+
+.case-timeline em {
+  color: #708393;
+  font-size: 11px;
+  font-style: normal;
+}
+
 @media (max-width: 1050px) {
   .case-workspace {
     grid-template-columns: 1fr;
@@ -3700,6 +4126,15 @@ footer p {
 
   .case-workspace-side .navigator-home-link {
     grid-column: 1 / -1;
+  }
+
+  .case-side-stats {
+    grid-column: 1 / -1;
+  }
+
+  .case-documents-grid,
+  .case-timeline-heading {
+    grid-template-columns: 1fr;
   }
 }
 
@@ -3727,7 +4162,11 @@ footer p {
 
   .new-case-form .case-form-grid,
   .case-workspace-side,
-  .case-tasks-panel > form {
+  .case-tasks-panel > form,
+  .case-operations-grid,
+  .case-documents-grid,
+  .case-timeline-heading,
+  .case-timeline-heading > form {
     grid-template-columns: 1fr;
   }
 
@@ -3751,9 +4190,37 @@ footer p {
 
   .case-workspace-heading,
   .case-edit-panel,
-  .case-tasks-panel {
+  .case-tasks-panel,
+  .case-reminders-panel,
+  .case-documents-panel,
+  .case-timeline-panel {
     border-radius: 20px;
     padding: 28px 20px;
+  }
+
+  .case-documents-panel > header {
+    display: grid;
+  }
+
+  .case-completeness {
+    width: 100%;
+  }
+
+  .case-requirements > label,
+  .case-document-list article,
+  .case-reminder-list article {
+    align-items: start;
+    grid-template-columns: 1fr;
+  }
+
+  .case-document-list article > span,
+  .case-reminder-list article > span {
+    display: none;
+  }
+
+  .case-reminder-list button {
+    justify-self: start;
+    padding: 0;
   }
 
   .case-summary-field {
