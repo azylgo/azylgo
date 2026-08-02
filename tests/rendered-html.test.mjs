@@ -363,6 +363,7 @@ test("applies the full D1 migration chain, backfills cases and stores module res
   await applyMigration("0004_light_amazoness.sql");
   await applyMigration("0005_elite_dreaming_celestial.sql");
   await applyMigration("0006_loving_surge.sql");
+  await applyMigration("0007_large_morg.sql");
   await DB.prepare("INSERT INTO case_module_results (id, case_id, module_type, title, summary, result_json, created_by_account_id) VALUES ('result-old', 'case-old', 'negative_decision', 'Pilny plan', 'Termin wymaga sprawdzenia', '{}', 'account-old')").run();
   const requirements = await DB.prepare("SELECT COUNT(*) AS count FROM case_document_requirements WHERE case_id = 'case-old'").first();
   const events = await DB.prepare("SELECT COUNT(*) AS count FROM case_events WHERE case_id = 'case-old' AND title = 'system.case_created'").first();
@@ -373,6 +374,7 @@ test("applies the full D1 migration chain, backfills cases and stores module res
   const intakeTable = await DB.prepare("SELECT COUNT(*) AS count FROM profile_intakes").first();
   const intakeItemTable = await DB.prepare("SELECT COUNT(*) AS count FROM profile_intake_items").first();
   const problemCaseTable = await DB.prepare("SELECT COUNT(*) AS count FROM profile_problem_cases").first();
+  const interviewTable = await DB.prepare("SELECT COUNT(*) AS count FROM case_interviews").first();
   assert.equal(Number(requirements.count), 5);
   assert.equal(Number(events.count), 1);
   assert.equal(Number(moduleResults.count), 1);
@@ -382,6 +384,7 @@ test("applies the full D1 migration chain, backfills cases and stores module res
   assert.equal(Number(intakeTable.count), 0);
   assert.equal(Number(intakeItemTable.count), 0);
   assert.equal(Number(problemCaseTable.count), 0);
+  assert.equal(Number(interviewTable.count), 0);
 });
 
 test("creates a protected profile, case, and task with D1-backed state", async (t) => {
@@ -588,6 +591,28 @@ test("creates a protected profile, case, and task with D1-backed state", async (
   });
   assert.equal(invalidIntakeResponse.status, 400);
 
+  const normalSupportCase = triagedProfile.cases.find((portalCase) => portalCase.title.startsWith("Potrzebny telefon"));
+  assert.ok(normalSupportCase);
+  const urgentInterviewResponse = await post("/api/portal/case", {
+    action: "save_interview",
+    caseId: normalSupportCase.id,
+    sectionKey: "immediate",
+    answers: {
+      danger_now: "yes",
+      safe_contact: "yes",
+      preferred_language: "paszto",
+      contact_details: "Kontakt przez zaufaną osobę.",
+    },
+    advance: true,
+    complete: false,
+  });
+  assert.equal(urgentInterviewResponse.status, 200);
+  const urgentInterviewCase = await urgentInterviewResponse.json();
+  assert.equal(urgentInterviewCase.priority, "critical");
+  assert.equal(urgentInterviewCase.interview.templateKey, "general");
+  assert.deepEqual(urgentInterviewCase.interview.urgentSignals, ["danger_now"]);
+  assert.ok(urgentInterviewCase.events.some((event) => event.title === "system.interview_urgent_risk"));
+
   const caseResponse = await post("/api/portal", {
     action: "create_case",
     profileId,
@@ -607,6 +632,72 @@ test("creates a protected profile, case, and task with D1-backed state", async (
   assert.ok(manuallyCreatedCase);
 
   const caseId = manuallyCreatedCase.id;
+  const firstInterviewResponse = await post("/api/portal/case", {
+    action: "save_interview",
+    caseId,
+    sectionKey: "immediate",
+    answers: { danger_now: "no", safe_contact: "yes", preferred_language: "dari", contact_details: "" },
+    advance: true,
+    complete: false,
+  });
+  assert.equal(firstInterviewResponse.status, 200);
+  const firstInterviewCase = await firstInterviewResponse.json();
+  assert.equal(firstInterviewCase.interview.templateKey, "negative_decision");
+  assert.equal(firstInterviewCase.interview.status, "draft");
+  assert.equal(firstInterviewCase.interview.currentSection, "decision_delivery");
+
+  const invalidInterviewResponse = await post("/api/portal/case", {
+    action: "save_interview",
+    caseId,
+    sectionKey: "decision_delivery",
+    answers: { invented_question: "yes" },
+    advance: false,
+    complete: false,
+  });
+  assert.equal(invalidInterviewResponse.status, 400);
+
+  const oversizedInterviewResponse = await post("/api/portal/case", {
+    action: "save_interview",
+    caseId,
+    sectionKey: "decision_delivery",
+    answers: { decision_received: "yes", decision_authority: "x".repeat(100_000) },
+    advance: false,
+    complete: false,
+  });
+  assert.equal(oversizedInterviewResponse.status, 413);
+
+  for (const interviewStep of [
+    { sectionKey: "decision_delivery", answers: { decision_received: "unknown" } },
+    { sectionKey: "previous_procedure", answers: {} },
+    { sectionKey: "protection_story", answers: { return_risk: "Ryzyko indywidualne wymaga weryfikacji.", persecution_events: "Opis zdarzeń testowych." } },
+  ]) {
+    const stepResponse = await post("/api/portal/case", {
+      action: "save_interview",
+      caseId,
+      ...interviewStep,
+      advance: true,
+      complete: false,
+    });
+    assert.equal(stepResponse.status, 200);
+  }
+  const completedInterviewResponse = await post("/api/portal/case", {
+    action: "save_interview",
+    caseId,
+    sectionKey: "evidence_support",
+    answers: { documents_available: "", new_evidence: "", lawyer_or_helper: "", help_needed: "Przygotowanie materiału do odwołania." },
+    advance: true,
+    complete: true,
+  });
+  assert.equal(completedInterviewResponse.status, 200);
+  const completedInterviewCase = await completedInterviewResponse.json();
+  assert.equal(completedInterviewCase.interview.status, "completed");
+  assert.equal(completedInterviewCase.interview.missingKeys.length, 0);
+  assert.ok(completedInterviewCase.interview.nextStepKeys.includes("lawyer_review"));
+  assert.ok(completedInterviewCase.events.some((event) => event.title === "system.interview_completed"));
+  const interviewPageResponse = await worker.fetch(new Request(`${appOrigin}/konto/sprawa/${caseId}`, { headers: baseHeaders }), runtimeEnv, ctx);
+  assert.equal(interviewPageResponse.status, 200);
+  assert.match(await interviewPageResponse.text(), /Wywiad został uporządkowany/);
+
   const taskResponse = await post("/api/portal/case", {
     action: "add_task",
     caseId,
@@ -816,7 +907,13 @@ test("creates a protected profile, case, and task with D1-backed state", async (
     "case.created",
     "profile.intake_submitted",
     "profile.intake_submitted",
+    "case.interview_saved",
     "case.created",
+    "case.interview_saved",
+    "case.interview_saved",
+    "case.interview_saved",
+    "case.interview_saved",
+    "case.interview_completed",
     "case.task_added",
     "case.reminder_added",
     "case.document_uploaded",

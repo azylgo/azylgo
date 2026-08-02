@@ -79,3 +79,21 @@ testów i przyszłych wersji językowych.
 - Problemy dostępne wyłącznie w detencji są pokazywane tylko wtedy, gdy profil ma
   aktualne miejsce pobytu ustawione na detencję. Walidacja tego ograniczenia działa
   również po stronie serwera.
+
+## Wywiad w sprawie
+
+- Każda karta sprawy może mieć jeden trwały wywiad roboczy. Jego szablon wynika z
+  rodzaju problemu, typu sprawy, miejsca pobytu i statusu procedury. Użytkownik nie
+  wybiera ręcznie „łatwiejszej” ankiety.
+- Wywiad składa się z krótkich bloków. Można zapisać niepełny blok, przerwać pracę i
+  wrócić do ostatniego miejsca. Odpowiedzi są przechowywane w D1, a nie w pamięci
+  przeglądarki.
+- Pytania zależne pojawiają się dopiero po odpowiedzi, która czyni je istotnymi.
+  Klucze pytań i odpowiedzi są stabilne, a teksty interfejsu pozostają w słowniku
+  językowym, aby późniejsze dodanie języka nie zmieniało logiki ani danych.
+- Odpowiedź wskazująca bezpośrednie zagrożenie może wyłącznie podwyższyć priorytet
+  sprawy do krytycznego. Nigdy nie obniża priorytetu ustalonego wcześniej.
+- Zakończenie wywiadu wymaga odpowiedzi na wszystkie widoczne pytania wymagane.
+  Wynik pokazuje uporządkowane fakty, braki i następne kroki, ale nie udaje opinii
+  prawnej, decyzji urzędu ani gwarancji wyniku. Terminy i znaczenie prawne sprawdza
+  człowiek.

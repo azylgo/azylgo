@@ -1,9 +1,11 @@
+import { interviewPl } from "./interview-pl";
+
 export const pl = {
   common: {
     home: "Strona główna",
     navigator: "Navigator",
     practicalHelp: "Pomoc praktyczna",
-    version: "AzylGo v1.5 · Polski",
+    version: "AzylGo v1.6 · Polski",
     privacyTitle: "Dane zostają w tej przeglądarce",
     privacyText:
       "Odpowiedzi nie są zapisywane ani wysyłane do AzylGo. Znikną po odświeżeniu lub zamknięciu strony.",
@@ -279,7 +281,7 @@ export const pl = {
     officialSources: "Zweryfikowane dane kontaktowe organów",
   },
   account: {
-    version: "AzylGo v1.5 · bezpieczne konto",
+    version: "AzylGo v1.6 · bezpieczne konto",
     dashboardEyebrow: "PANEL PEŁNOMOCNIKA",
     dashboardTitle: "Osoby, którym pomagasz.",
     dashboardLead:
@@ -513,7 +515,7 @@ export const pl = {
     ],
   },
   caseWorkspace: {
-    version: "AzylGo v1.5 · OCR dokumentów",
+    version: "AzylGo v1.6 · wywiad i dokumenty",
     backToAccount: "Wróć do panelu",
     profileLabel: "PROFIL OSOBY",
     caseLabel: "KARTA SPRAWY",
@@ -708,8 +710,12 @@ export const pl = {
       "system.document_analyzed": "Rozpoznano tekst i dane dokumentu",
       "system.module_result_saved": "Zapisano wynik modułu AzylGo",
       "system.intake_updated": "Ponownie zgłoszono problem w pierwszym rozpoznaniu",
+      "system.interview_started": "Rozpoczęto wywiad do sprawy",
+      "system.interview_completed": "Zakończono wywiad do sprawy",
+      "system.interview_urgent_risk": "Wywiad wykrył możliwe bezpośrednie zagrożenie",
     },
     auditNote: "Każde utworzenie sprawy, zmiana statusu i wykonanie zadania trafia do dziennika działań.",
+    interview: interviewPl,
     unavailableTitle: "Nie udało się otworzyć tej sprawy.",
     unavailableLead: "Sprawdź, czy masz dostęp do profilu osoby albo wróć do panelu.",
   },

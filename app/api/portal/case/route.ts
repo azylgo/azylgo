@@ -6,6 +6,7 @@ import {
   addCaseTask,
   getPortalCase,
   PortalActionError,
+  saveCaseInterview,
   saveCaseModuleResult,
   setCaseReminderStatus,
   setCaseRequirementStatus,
@@ -34,6 +35,38 @@ function isSameOrigin(request: Request) {
 function text(value: unknown, maxLength: number) {
   if (typeof value !== "string") return "";
   return value.trim().replace(/[\u0000-\u001F\u007F]/g, "").slice(0, maxLength);
+}
+
+async function boundedJson(request: Request, maxBytes = 96_000) {
+  const declaredLength = Number(request.headers.get("content-length") ?? "0");
+  if (Number.isFinite(declaredLength) && declaredLength > maxBytes) {
+    throw new PortalActionError("Żądanie jest zbyt duże.", 413);
+  }
+  if (!request.body) throw new PortalActionError("Nie udało się odczytać danych.", 400);
+  const reader = request.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > maxBytes) {
+      await reader.cancel();
+      throw new PortalActionError("Żądanie jest zbyt duże.", 413);
+    }
+    chunks.push(value);
+  }
+  const bytes = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  const parsed: unknown = JSON.parse(new TextDecoder().decode(bytes));
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new PortalActionError("Nie udało się odczytać danych.", 400);
+  }
+  return parsed as Record<string, unknown>;
 }
 
 function validDate(value: string) {
@@ -84,8 +117,9 @@ export async function POST(request: Request) {
 
   let payload: Record<string, unknown>;
   try {
-    payload = await request.json() as Record<string, unknown>;
-  } catch {
+    payload = await boundedJson(request);
+  } catch (error) {
+    if (error instanceof PortalActionError) return jsonError(error.message, error.status);
     return jsonError("Nie udało się odczytać danych.");
   }
 
@@ -150,6 +184,23 @@ export async function POST(request: Request) {
       const occurredOn = text(payload.occurredOn, 10);
       if (!EVENT_TYPES.has(eventType) || !title || !validDate(occurredOn)) return jsonError("Uzupełnij poprawnie zdarzenie.");
       return NextResponse.json(await addCaseEvent(user, caseId, { eventType, title, description, occurredAt: `${occurredOn}T12:00:00Z` }));
+    }
+    if (action === "save_interview") {
+      const sectionKey = text(payload.sectionKey, 64);
+      const answers = payload.answers;
+      const advance = payload.advance === true;
+      const complete = payload.complete === true;
+      if (!/^[a-z0-9_]{3,64}$/.test(sectionKey)
+        || !answers || typeof answers !== "object" || Array.isArray(answers)
+        || Object.keys(answers as Record<string, unknown>).length > 40) {
+        return jsonError("Wywiad zawiera nieprawidłowe dane.");
+      }
+      return NextResponse.json(await saveCaseInterview(user, caseId, {
+        sectionKey,
+        answers: answers as Record<string, unknown>,
+        advance,
+        complete,
+      }));
     }
     if (action === "save_module_result") {
       const moduleType = text(payload.moduleType, 30);

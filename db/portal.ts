@@ -2,6 +2,16 @@ import { env } from "cloudflare:workers";
 import type { PortalUser } from "../lib/portal-auth";
 import type { DocumentAnalysis, DocumentImportantDate } from "../lib/document-analysis";
 import {
+  interviewDefinition,
+  interviewTemplateForCase,
+  isInterviewQuestionVisible,
+  missingInterviewAnswers,
+  pruneHiddenInterviewAnswers,
+  urgentInterviewSignals,
+  type InterviewAnswers,
+  type InterviewTemplateKey,
+} from "../lib/interview-catalog";
+import {
   availableTriageProblems,
   isTriageProblemKey,
   triageRecipe,
@@ -92,7 +102,8 @@ export type PortalCaseSummary = {
 };
 
 export type PortalCaseDetail = PortalCaseSummary & {
-  profile: Pick<PortalProfile, "id" | "fullName" | "birthDate" | "nationality" | "identifierKind" | "identifierValue" | "procedureStage" | "accessRole">;
+  problemKey: TriageProblemKey | null;
+  profile: Pick<PortalProfile, "id" | "fullName" | "birthDate" | "nationality" | "identifierKind" | "identifierValue" | "procedureStage" | "currentLocation" | "protectionStatus" | "accessRole">;
   tasks: Array<{ id: string; title: string; status: "open" | "done"; dueDate: string | null; assignedToName: string | null; createdAt: string }>;
   documents: Array<{
     id: string;
@@ -108,7 +119,22 @@ export type PortalCaseDetail = PortalCaseSummary & {
   requirements: Array<{ id: string; templateKey: string | null; label: string; status: "missing" | "requested" | "received" | "verified" | "not_applicable"; documentId: string | null; updatedAt: string }>;
   reminders: Array<{ id: string; title: string; remindOn: string; status: "active" | "done"; createdAt: string }>;
   moduleResults: Array<{ id: string; moduleType: string; title: string; summary: string; createdByName: string; createdAt: string }>;
+  interview: PortalCaseInterview | null;
   events: Array<{ id: string; eventType: string; title: string; description: string; occurredAt: string; actorName: string }>;
+};
+
+export type PortalCaseInterview = {
+  id: string;
+  templateKey: InterviewTemplateKey;
+  templateVersion: number;
+  status: "draft" | "completed";
+  currentSection: string;
+  answers: InterviewAnswers;
+  missingKeys: string[];
+  nextStepKeys: string[];
+  urgentSignals: string[];
+  updatedAt: string;
+  completedAt: string | null;
 };
 
 export type PortalDocumentAnalysis = {
@@ -436,6 +462,26 @@ const SCHEMA_STATEMENTS = [
     FOREIGN KEY (case_id) REFERENCES portal_cases(id),
     FOREIGN KEY (created_by_account_id) REFERENCES accounts(id)
   )`,
+  `CREATE TABLE IF NOT EXISTS case_interviews (
+    id TEXT PRIMARY KEY,
+    case_id TEXT NOT NULL UNIQUE,
+    template_key TEXT NOT NULL CHECK (template_key IN ('negative_decision', 'detention', 'deportation', 'asylum_access', 'health', 'safety', 'housing', 'payments', 'documents', 'correspondence', 'general')),
+    template_version INTEGER NOT NULL DEFAULT 1,
+    status TEXT NOT NULL DEFAULT 'draft' CHECK (status IN ('draft', 'completed')),
+    current_section TEXT NOT NULL,
+    answers_json TEXT NOT NULL DEFAULT '{}',
+    missing_keys_json TEXT NOT NULL DEFAULT '[]',
+    next_step_keys_json TEXT NOT NULL DEFAULT '[]',
+    urgent_signals_json TEXT NOT NULL DEFAULT '[]',
+    created_by_account_id TEXT NOT NULL,
+    updated_by_account_id TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    completed_at TEXT,
+    FOREIGN KEY (case_id) REFERENCES portal_cases(id),
+    FOREIGN KEY (created_by_account_id) REFERENCES accounts(id),
+    FOREIGN KEY (updated_by_account_id) REFERENCES accounts(id)
+  )`,
   `CREATE TABLE IF NOT EXISTS profile_email_access (
     id TEXT PRIMARY KEY,
     profile_id TEXT NOT NULL,
@@ -515,6 +561,7 @@ const SCHEMA_STATEMENTS = [
   "CREATE INDEX IF NOT EXISTS case_reminder_case_idx ON case_reminders(case_id, status)",
   "CREATE INDEX IF NOT EXISTS case_event_case_idx ON case_events(case_id, occurred_at)",
   "CREATE INDEX IF NOT EXISTS case_module_result_case_idx ON case_module_results(case_id, created_at)",
+  "CREATE INDEX IF NOT EXISTS case_interview_status_idx ON case_interviews(status, updated_at)",
   "CREATE INDEX IF NOT EXISTS profile_email_idx ON profile_email_access(email, status)",
   "CREATE INDEX IF NOT EXISTS grant_representative_idx ON profile_access_grants(representative_id, status)",
   "CREATE INDEX IF NOT EXISTS audit_profile_idx ON audit_events(profile_id, created_at)",
@@ -835,6 +882,19 @@ function jsonStringArray(value: string | null) {
     return Array.isArray(parsed) ? parsed.filter((item): item is string => typeof item === "string").slice(0, 20) : [];
   } catch {
     return [];
+  }
+}
+
+function jsonInterviewAnswers(value: string | null): InterviewAnswers {
+  if (!value) return {};
+  try {
+    const parsed: unknown = JSON.parse(value);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+    return Object.fromEntries(Object.entries(parsed as Record<string, unknown>)
+      .filter((entry): entry is [string, string] => typeof entry[1] === "string")
+      .slice(0, 120));
+  } catch {
+    return {};
   }
 }
 
@@ -1160,6 +1220,9 @@ export async function getPortalCase(user: PortalUser, caseId: string): Promise<P
       c.deadline_basis, c.institution, c.case_number, c.summary, c.updated_at,
       a.display_name AS assigned_to_name,
       p.full_name, p.birth_date, p.nationality, p.identifier_kind, p.identifier_value, p.procedure_stage,
+      p.current_location, p.protection_status,
+      (SELECT ppc.problem_key FROM profile_problem_cases ppc
+       WHERE ppc.case_id = c.id AND ppc.profile_id = c.profile_id LIMIT 1) AS problem_key,
       (SELECT COUNT(*) FROM case_tasks t WHERE t.case_id = c.id) AS task_count,
       (SELECT COUNT(*) FROM case_tasks t WHERE t.case_id = c.id AND t.status = 'open') AS open_task_count,
       (SELECT COUNT(*) FROM case_reminders r WHERE r.case_id = c.id AND r.status = 'active' AND r.remind_on <= date('now')) AS due_reminder_count,
@@ -1178,6 +1241,7 @@ export async function getPortalCase(user: PortalUser, caseId: string): Promise<P
     due_reminder_count: number; next_reminder_date: string | null; missing_document_count: number;
     requirement_count: number; satisfied_requirement_count: number;
     full_name: string; birth_date: string; nationality: string; identifier_kind: string; identifier_value: string; procedure_stage: string;
+    current_location: CurrentLocation; protection_status: ProtectionStatus; problem_key: string | null;
   }>();
   if (!row) throw new PortalActionError("Nie znaleziono sprawy.", 404);
   if (!(await canAccessProfile(account, representative.id, row.profile_id))) throw new PortalActionError("Nie masz dostępu do tej sprawy.", 403);
@@ -1192,7 +1256,7 @@ export async function getPortalCase(user: PortalUser, caseId: string): Promise<P
     if (email) accessRole = email.role;
   }
 
-  const [tasks, documents, requirements, reminders, moduleResults, events] = await Promise.all([
+  const [tasks, documents, requirements, reminders, moduleResults, interview, events] = await Promise.all([
     db.prepare(
       `SELECT t.id, t.title, t.status, t.due_date, t.created_at, a.display_name AS assigned_to_name
        FROM case_tasks t LEFT JOIN accounts a ON a.id = t.assigned_to_account_id
@@ -1230,6 +1294,15 @@ export async function getPortalCase(user: PortalUser, caseId: string): Promise<P
        WHERE r.case_id = ? ORDER BY r.created_at DESC LIMIT 50`,
     ).bind(caseId).all<{ id: string; module_type: string; title: string; summary: string; created_at: string; created_by_name: string }>(),
     db.prepare(
+      `SELECT id, template_key, template_version, status, current_section, answers_json,
+        missing_keys_json, next_step_keys_json, urgent_signals_json, updated_at, completed_at
+       FROM case_interviews WHERE case_id = ? LIMIT 1`,
+    ).bind(caseId).first<{
+      id: string; template_key: InterviewTemplateKey; template_version: number; status: "draft" | "completed";
+      current_section: string; answers_json: string; missing_keys_json: string; next_step_keys_json: string;
+      urgent_signals_json: string; updated_at: string; completed_at: string | null;
+    }>(),
+    db.prepare(
       `SELECT e.id, e.event_type, e.title, e.description, e.occurred_at, a.display_name AS actor_name
        FROM case_events e JOIN accounts a ON a.id = e.created_by_account_id
        WHERE e.case_id = ? ORDER BY e.occurred_at DESC, e.created_at DESC LIMIT 100`,
@@ -1237,14 +1310,14 @@ export async function getPortalCase(user: PortalUser, caseId: string): Promise<P
   ]);
 
   return {
-    id: row.id, profileId: row.profile_id, caseType: row.case_type, title: row.title, status: row.status,
+    id: row.id, profileId: row.profile_id, caseType: row.case_type, problemKey: isTriageProblemKey(row.problem_key ?? "") ? row.problem_key as TriageProblemKey : null, title: row.title, status: row.status,
     priority: row.priority, deadlineDate: row.deadline_date, deadlineBasis: row.deadline_basis,
     institution: row.institution, caseNumber: row.case_number, summary: row.summary,
     assignedToName: row.assigned_to_name, taskCount: Number(row.task_count ?? 0), openTaskCount: Number(row.open_task_count ?? 0), updatedAt: row.updated_at,
     dueReminderCount: Number(row.due_reminder_count ?? 0), nextReminderDate: row.next_reminder_date,
     missingDocumentCount: Number(row.missing_document_count ?? 0), requirementCount: Number(row.requirement_count ?? 0),
     satisfiedRequirementCount: Number(row.satisfied_requirement_count ?? 0),
-    profile: { id: row.profile_id, fullName: row.full_name, birthDate: row.birth_date, nationality: row.nationality, identifierKind: row.identifier_kind, identifierValue: row.identifier_value, procedureStage: row.procedure_stage, accessRole },
+    profile: { id: row.profile_id, fullName: row.full_name, birthDate: row.birth_date, nationality: row.nationality, identifierKind: row.identifier_kind, identifierValue: row.identifier_value, procedureStage: row.procedure_stage, currentLocation: row.current_location, protectionStatus: row.protection_status, accessRole },
     tasks: tasks.results.map((task) => ({ id: task.id, title: task.title, status: task.status, dueDate: task.due_date, assignedToName: task.assigned_to_name, createdAt: task.created_at })),
     documents: documents.results.map((document) => ({
       id: document.id,
@@ -1277,6 +1350,19 @@ export async function getPortalCase(user: PortalUser, caseId: string): Promise<P
     requirements: requirements.results.map((requirement) => ({ id: requirement.id, templateKey: requirement.template_key, label: requirement.label, status: requirement.status, documentId: requirement.document_id, updatedAt: requirement.updated_at })),
     reminders: reminders.results.map((reminder) => ({ id: reminder.id, title: reminder.title, remindOn: reminder.remind_on, status: reminder.status, createdAt: reminder.created_at })),
     moduleResults: moduleResults.results.map((result) => ({ id: result.id, moduleType: result.module_type, title: result.title, summary: result.summary, createdByName: result.created_by_name, createdAt: result.created_at })),
+    interview: interview ? {
+      id: interview.id,
+      templateKey: interview.template_key,
+      templateVersion: interview.template_version,
+      status: interview.status,
+      currentSection: interview.current_section,
+      answers: jsonInterviewAnswers(interview.answers_json),
+      missingKeys: jsonStringArray(interview.missing_keys_json),
+      nextStepKeys: jsonStringArray(interview.next_step_keys_json),
+      urgentSignals: jsonStringArray(interview.urgent_signals_json),
+      updatedAt: interview.updated_at,
+      completedAt: interview.completed_at,
+    } : null,
     events: events.results.map((event) => ({ id: event.id, eventType: event.event_type, title: event.title, description: event.description, occurredAt: event.occurred_at, actorName: event.actor_name })),
   };
 }
@@ -1406,6 +1492,151 @@ export async function addCaseEvent(
     db.prepare("UPDATE portal_cases SET updated_at = CURRENT_TIMESTAMP WHERE id = ?").bind(caseId),
   ]);
   await audit(db, account.id, "case.event_added", current.profileId, id, { eventType: input.eventType });
+  return getPortalCase(user, caseId);
+}
+
+const INTERVIEW_OPTION_VALUES = {
+  yes_no_unknown: new Set(["yes", "no", "unknown"]),
+  delivery: new Set(["personal", "post", "electronic", "representative", "unknown"]),
+  procedure: new Set(["in_procedure", "not_in_procedure", "appeal", "return", "unknown"]),
+  frequency: new Set(["once", "several", "ongoing", "unknown"]),
+} as const;
+
+function validInterviewDate(value: string) {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+  if (!match) return false;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const parsed = new Date(Date.UTC(year, month - 1, day));
+  return year >= 1900 && year <= 2200
+    && parsed.getUTCFullYear() === year
+    && parsed.getUTCMonth() === month - 1
+    && parsed.getUTCDate() === day;
+}
+
+function sanitizedInterviewSectionAnswers(
+  definition: ReturnType<typeof interviewDefinition>,
+  sectionKey: string,
+  rawAnswers: Record<string, unknown>,
+) {
+  const section = definition.sections.find((candidate) => candidate.key === sectionKey);
+  if (!section) throw new PortalActionError("Nie znaleziono wybranego bloku wywiadu.", 400);
+  if (Object.keys(rawAnswers).length > section.questions.length) {
+    throw new PortalActionError("Wywiad zawiera nieprawidłowe odpowiedzi.", 400);
+  }
+  const allowed = new Map(section.questions.map((question) => [question.key, question]));
+  const sanitized: InterviewAnswers = {};
+  for (const [key, rawValue] of Object.entries(rawAnswers)) {
+    const question = allowed.get(key);
+    if (!question || typeof rawValue !== "string") {
+      throw new PortalActionError("Wywiad zawiera nieprawidłowe odpowiedzi.", 400);
+    }
+    const value = rawValue.trim().replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, "");
+    if (!value) {
+      sanitized[key] = "";
+      continue;
+    }
+    if (question.type === "date" && !validInterviewDate(value)) {
+      throw new PortalActionError("Sprawdź daty wpisane w wywiadzie.", 400);
+    }
+    if (question.type === "select" && (!question.optionSet || !INTERVIEW_OPTION_VALUES[question.optionSet].has(value))) {
+      throw new PortalActionError("Wybierz jedną z dostępnych odpowiedzi.", 400);
+    }
+    const maxLength = question.type === "textarea" ? question.maxLength ?? 3000 : question.maxLength ?? 300;
+    if (value.length > maxLength) throw new PortalActionError("Jedna z odpowiedzi jest zbyt długa.", 400);
+    sanitized[key] = value;
+  }
+  return { section, sanitized };
+}
+
+export async function saveCaseInterview(
+  user: PortalUser,
+  caseId: string,
+  input: { sectionKey: string; answers: Record<string, unknown>; advance: boolean; complete: boolean },
+) {
+  const current = await getPortalCase(user, caseId);
+  const { account } = await ensureAccount(user);
+  const selectedTemplate = interviewTemplateForCase({
+    problemKey: current.problemKey,
+    caseType: current.caseType,
+    currentLocation: current.profile.currentLocation,
+    protectionStatus: current.profile.protectionStatus,
+  });
+  const templateKey = current.interview?.templateKey ?? selectedTemplate;
+  const definition = interviewDefinition(templateKey);
+  const { section, sanitized } = sanitizedInterviewSectionAnswers(definition, input.sectionKey, input.answers);
+  const merged: InterviewAnswers = { ...(current.interview?.answers ?? {}) };
+  for (const [key, value] of Object.entries(sanitized)) {
+    if (value) merged[key] = value;
+    else delete merged[key];
+  }
+  const answers = pruneHiddenInterviewAnswers(definition, merged);
+  const visibleCurrent = section.questions.filter((question) => isInterviewQuestionVisible(question, answers));
+  const missingCurrent = visibleCurrent.filter((question) => question.required && !answers[question.key]?.trim()).map((question) => question.key);
+  if (input.advance && missingCurrent.length) {
+    throw new PortalActionError("Uzupełnij wymagane odpowiedzi w tym bloku albo wybierz „Nie wiem”.", 400);
+  }
+  const missingKeys = missingInterviewAnswers(definition, answers);
+  if (input.complete && missingKeys.length) {
+    throw new PortalActionError("Przed zakończeniem uzupełnij wymagane odpowiedzi we wszystkich blokach.", 400);
+  }
+  const urgentSignals = urgentInterviewSignals(definition, answers);
+  const nextStepKeys = [
+    ...(urgentSignals.length ? ["urgent_response"] : []),
+    ...(missingKeys.length ? ["complete_missing_information"] : []),
+    ...definition.nextStepKeys,
+  ];
+  const sectionIndex = definition.sections.findIndex((candidate) => candidate.key === section.key);
+  const nextSection = input.advance && sectionIndex < definition.sections.length - 1
+    ? definition.sections[sectionIndex + 1].key
+    : section.key;
+  const wasCompleted = current.interview?.status === "completed";
+  const status: "draft" | "completed" = input.complete || (wasCompleted && missingKeys.length === 0) ? "completed" : "draft";
+  const interviewId = current.interview?.id ?? crypto.randomUUID();
+  const db = portalDb();
+  const previousSignals = new Set(current.interview?.urgentSignals ?? []);
+  const hasNewUrgentSignal = urgentSignals.some((key) => !previousSignals.has(key));
+  const statements: D1PreparedStatement[] = [
+    db.prepare(
+      `INSERT INTO case_interviews
+        (id, case_id, template_key, template_version, status, current_section, answers_json,
+         missing_keys_json, next_step_keys_json, urgent_signals_json, created_by_account_id,
+         updated_by_account_id, completed_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CASE WHEN ? = 'completed' THEN CURRENT_TIMESTAMP ELSE NULL END)
+       ON CONFLICT(case_id) DO UPDATE SET
+         template_key = excluded.template_key,
+         template_version = excluded.template_version,
+         status = excluded.status,
+         current_section = excluded.current_section,
+         answers_json = excluded.answers_json,
+         missing_keys_json = excluded.missing_keys_json,
+         next_step_keys_json = excluded.next_step_keys_json,
+         urgent_signals_json = excluded.urgent_signals_json,
+         updated_by_account_id = excluded.updated_by_account_id,
+         updated_at = CURRENT_TIMESTAMP,
+         completed_at = CASE WHEN excluded.status = 'completed' THEN COALESCE(case_interviews.completed_at, CURRENT_TIMESTAMP) ELSE NULL END`,
+    ).bind(
+      interviewId, caseId, templateKey, definition.version, status, nextSection,
+      JSON.stringify(answers), JSON.stringify(missingKeys), JSON.stringify(nextStepKeys), JSON.stringify(urgentSignals),
+      account.id, account.id, status,
+    ),
+    db.prepare("UPDATE portal_cases SET updated_at = CURRENT_TIMESTAMP WHERE id = ?").bind(caseId),
+  ];
+  if (!current.interview) statements.push(caseEventStatement(db, caseId, account.id, "system", "system.interview_started"));
+  if (status === "completed" && !wasCompleted) statements.push(caseEventStatement(db, caseId, account.id, "system", "system.interview_completed"));
+  if (hasNewUrgentSignal) {
+    statements.push(
+      db.prepare("UPDATE portal_cases SET priority = 'critical', updated_at = CURRENT_TIMESTAMP WHERE id = ?").bind(caseId),
+      caseEventStatement(db, caseId, account.id, "system", "system.interview_urgent_risk"),
+    );
+  }
+  await db.batch(statements);
+  await audit(db, account.id, status === "completed" ? "case.interview_completed" : "case.interview_saved", current.profileId, interviewId, {
+    templateKey,
+    sectionKey: section.key,
+    urgentSignals: String(urgentSignals.length),
+  });
   return getPortalCase(user, caseId);
 }
 

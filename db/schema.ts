@@ -296,6 +296,29 @@ export const caseModuleResults = sqliteTable("case_module_results", {
   check("case_module_result_type_check", sql`${table.moduleType} IN ('payments', 'negative_decision', 'detention', 'complex', 'correspondence')`),
 ]);
 
+export const caseInterviews = sqliteTable("case_interviews", {
+  id: text("id").primaryKey(),
+  caseId: text("case_id").notNull().references(() => portalCases.id),
+  templateKey: text("template_key").notNull(),
+  templateVersion: integer("template_version").notNull().default(1),
+  status: text("status").notNull().default("draft"),
+  currentSection: text("current_section").notNull(),
+  answersJson: text("answers_json").notNull().default("{}"),
+  missingKeysJson: text("missing_keys_json").notNull().default("[]"),
+  nextStepKeysJson: text("next_step_keys_json").notNull().default("[]"),
+  urgentSignalsJson: text("urgent_signals_json").notNull().default("[]"),
+  createdByAccountId: text("created_by_account_id").notNull().references(() => accounts.id),
+  updatedByAccountId: text("updated_by_account_id").notNull().references(() => accounts.id),
+  createdAt: text("created_at").notNull().default(sql`CURRENT_TIMESTAMP`),
+  updatedAt: text("updated_at").notNull().default(sql`CURRENT_TIMESTAMP`),
+  completedAt: text("completed_at"),
+}, (table) => [
+  uniqueIndex("case_interview_case_unique").on(table.caseId),
+  index("case_interview_status_idx").on(table.status, table.updatedAt),
+  check("case_interview_status_check", sql`${table.status} IN ('draft', 'completed')`),
+  check("case_interview_template_check", sql`${table.templateKey} IN ('negative_decision', 'detention', 'deportation', 'asylum_access', 'health', 'safety', 'housing', 'payments', 'documents', 'correspondence', 'general')`),
+]);
+
 export const profileEmailAccess = sqliteTable("profile_email_access", {
   id: text("id").primaryKey(),
   profileId: text("profile_id").notNull().references(() => personProfiles.id),

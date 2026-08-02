@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useState } from "react";
 import { getMessages } from "../../../content";
 import type { PortalCaseDetail } from "../../../../db/portal";
+import CaseInterview from "./CaseInterview";
 
 const messages = getMessages("pl");
 const c = messages.caseWorkspace;
@@ -199,6 +200,8 @@ export default function CaseWorkspace({ initialCase }: { initialCase: PortalCase
 
         {error && <p className="case-error">{error}</p>}
         {notice && <p className="case-success">{notice}</p>}
+
+        <CaseInterview portalCase={portalCase} onUpdate={setPortalCase} />
 
         <form className="case-edit-panel" onSubmit={save}>
           <h2>{c.detailsTitle}</h2>
