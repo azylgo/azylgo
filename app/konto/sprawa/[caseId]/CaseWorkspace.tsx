@@ -16,6 +16,8 @@ const documentCategoryLabels: Record<string, string> = c.documentCategories;
 const eventTypeLabels: Record<string, string> = c.eventTypes;
 const systemEventTitles: Record<string, string> = c.systemEvents;
 const defaultRequirementLabels: Record<string, string> = c.defaultRequirements;
+const analysisStatusLabels: Record<string, string> = c.analysisStatuses;
+const detectedDocumentTypeLabels: Record<string, string> = c.detectedDocumentTypes;
 const moduleLabels: Record<string, { title: string; lead: string }> = c.modules;
 const modulePaths: Record<string, string> = {
   complex: "/sprawa/kompleksowa",
@@ -155,6 +157,28 @@ export default function CaseWorkspace({ initialCase }: { initialCase: PortalCase
     }
   }
 
+  async function analyzeDocument(documentId: string) {
+    const action = `analyze_document:${documentId}`;
+    setBusy(action);
+    setError("");
+    setNotice("");
+    try {
+      const response = await fetch("/api/portal/case/document/analysis", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ documentId }),
+      });
+      const data = await response.json() as PortalCaseDetail & { error?: string };
+      if (!response.ok) throw new Error(data.error || c.generalError);
+      setPortalCase(data);
+      setNotice(c.analysisHumanReview);
+    } catch (requestError) {
+      setError(requestError instanceof Error ? requestError.message : c.generalError);
+    } finally {
+      setBusy("");
+    }
+  }
+
   const completeness = portalCase.requirementCount
     ? Math.round((portalCase.satisfiedRequirementCount / portalCase.requirementCount) * 100)
     : 0;
@@ -236,7 +260,65 @@ export default function CaseWorkspace({ initialCase }: { initialCase: PortalCase
               <button className="case-primary" type="submit" disabled={Boolean(busy)}>{busy === "upload_document" ? c.uploading : c.uploadDocument}<span>↑</span></button>
             </form>
           </div>
-          {portalCase.documents.length === 0 ? <p className="case-documents-empty">{c.noDocuments}</p> : <div className="case-document-list">{portalCase.documents.map((document) => <article key={document.id}><span aria-hidden="true">▤</span><div><strong>{document.originalFilename}</strong><small>{documentCategoryLabels[document.category]} · {formatBytes(document.sizeBytes)} · {document.uploadedByName}</small>{document.note && <p>{document.note}</p>}</div><a href={`/api/portal/case/document?documentId=${encodeURIComponent(document.id)}`} download>{c.downloadDocument}</a></article>)}</div>}
+          {portalCase.documents.length === 0 ? <p className="case-documents-empty">{c.noDocuments}</p> : (
+            <div className="case-document-list">
+              {portalCase.documents.map((document) => {
+                const analysis = document.analysis;
+                const isAnalyzing = busy === `analyze_document:${document.id}`;
+                const showResult = analysis && ["ready", "needs_review"].includes(analysis.status);
+                return (
+                  <article className="case-document-card" key={document.id}>
+                    <div className="case-document-heading">
+                      <span aria-hidden="true">▤</span>
+                      <div>
+                        <strong>{document.originalFilename}</strong>
+                        <small>{documentCategoryLabels[document.category]} · {formatBytes(document.sizeBytes)} · {document.uploadedByName}</small>
+                        {document.note && <p>{document.note}</p>}
+                      </div>
+                      <a href={`/api/portal/case/document?documentId=${encodeURIComponent(document.id)}`} download>{c.downloadDocument}</a>
+                    </div>
+
+                    <div className="case-analysis-action">
+                      <div>
+                        <strong>{c.analysisTitle}</strong>
+                        <p>{c.analysisConsent}</p>
+                      </div>
+                      <button className="case-secondary" type="button" onClick={() => analyzeDocument(document.id)} disabled={Boolean(busy)}>
+                        {isAnalyzing ? c.analyzingDocument : c.analyzeDocument}
+                      </button>
+                    </div>
+
+                    {analysis && (
+                      <div className={`case-analysis-status status-${analysis.status}`}>
+                        <strong>{analysisStatusLabels[analysis.status] ?? analysis.status}</strong>
+                        {analysis.failureReason && <p>{analysis.failureReason}</p>}
+                      </div>
+                    )}
+
+                    {showResult && analysis && (
+                      <section className="case-analysis-result">
+                        <p className="case-analysis-warning"><span aria-hidden="true">!</span>{c.analysisHumanReview}</p>
+                        <div className="case-analysis-facts">
+                          <div><span>{c.analysisDetectedType}</span><strong>{detectedDocumentTypeLabels[analysis.detectedType] ?? analysis.detectedType}</strong></div>
+                          {analysis.detectedTitle && <div><span>{c.title}</span><strong>{analysis.detectedTitle}</strong></div>}
+                          {analysis.authority && <div><span>{c.analysisAuthority}</span><strong>{analysis.authority}</strong></div>}
+                          {analysis.caseNumber && <div><span>{c.analysisCaseNumber}</span><strong>{analysis.caseNumber}</strong></div>}
+                          {analysis.documentDate && <div><span>{c.analysisDocumentDate}</span><strong>{analysis.documentDate}</strong></div>}
+                          {analysis.deadlineText && <div className="wide"><span>{c.analysisDeadlineText}</span><strong>{analysis.deadlineText}</strong></div>}
+                        </div>
+                        <div className="case-analysis-section"><h4>{c.analysisSummary}</h4><p>{analysis.summary}</p></div>
+                        {analysis.importantDates.length > 0 && <div className="case-analysis-section"><h4>{c.analysisImportantDates}</h4><ul>{analysis.importantDates.map((date, index) => <li key={`${date.date}-${index}`}><strong>{date.date}</strong> — {date.label}{date.sourceText && <small>„{date.sourceText}”</small>}</li>)}</ul></div>}
+                        {analysis.missingPageWarnings.length > 0 && <div className="case-analysis-section alert"><h4>{c.analysisMissingPages}</h4><ul>{analysis.missingPageWarnings.map((warning, index) => <li key={index}>{warning}</li>)}</ul></div>}
+                        {analysis.warnings.length > 0 && <div className="case-analysis-section alert"><h4>{c.analysisWarnings}</h4><ul>{analysis.warnings.map((warning, index) => <li key={index}>{warning}</li>)}</ul></div>}
+                        {analysis.textPreview && <div className="case-analysis-section preview"><h4>{c.analysisTextPreview}</h4><p>{analysis.textPreview}</p></div>}
+                        {analysis.extractedTextAvailable && <a className="case-analysis-download" href={`/api/portal/case/document/analysis?documentId=${encodeURIComponent(document.id)}`} download>{c.downloadRecognizedText}</a>}
+                      </section>
+                    )}
+                  </article>
+                );
+              })}
+            </div>
+          )}
           <p className="case-private-file-note"><span>✓</span>{c.privateDocuments}</p>
         </section>
 
