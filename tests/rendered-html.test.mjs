@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import test from "node:test";
 
 const developmentPreviewMeta =
@@ -254,6 +255,24 @@ test("requires authentication before parsing authorization uploads", async () =>
   assert.deepEqual(await response.json(), { error: "Zaloguj się w bezpiecznej wersji pilotażowej." });
 });
 
+test("requires authentication before parsing or downloading case documents", async () => {
+  const workerUrl = new URL("../dist/server/index.js", import.meta.url);
+  workerUrl.searchParams.set("case-document-guard-test", `${process.pid}-${Date.now()}`);
+  const { default: worker } = await import(workerUrl.href);
+  const runtimeEnv = { ASSETS: { fetch: async () => new Response("Not found", { status: 404 }) } };
+  const ctx = { waitUntil() {}, passThroughOnException() {} };
+  const formData = new FormData();
+  formData.set("caseId", "fake-case-id");
+  const upload = await worker.fetch(new Request("http://localhost/api/portal/case/document", {
+    method: "POST",
+    headers: { origin: "http://localhost", "sec-fetch-site": "same-origin" },
+    body: formData,
+  }), runtimeEnv, ctx);
+  assert.equal(upload.status, 401);
+  const download = await worker.fetch(new Request("http://localhost/api/portal/case/document?documentId=fake-document-id"), runtimeEnv, ctx);
+  assert.equal(download.status, 401);
+});
+
 test("keeps case details and case API closed on the public Worker host", async () => {
   const workerUrl = new URL("../dist/server/index.js", import.meta.url);
   workerUrl.searchParams.set("case-guard-test", `${process.pid}-${Date.now()}`);
@@ -269,6 +288,34 @@ test("keeps case details and case API closed on the public Worker host", async (
   assert.equal(page.headers.get("location"), "http://localhost/konto");
   const api = await worker.fetch(new Request("http://localhost/api/portal/case?caseId=fake-case", { headers }), runtimeEnv, ctx);
   assert.equal(api.status, 401);
+});
+
+test("applies the full D1 migration chain and backfills existing cases", async (t) => {
+  const { Miniflare } = await import("miniflare");
+  const mf = new Miniflare({
+    modules: true,
+    script: "export default { fetch() { return new Response('ok'); } }",
+    compatibilityDate: "2026-05-22",
+    d1Databases: ["DB"],
+  });
+  t.after(() => mf.dispose());
+  const { DB } = await mf.getBindings();
+  const applyMigration = async (filename) => {
+    const sql = await readFile(new URL(`../drizzle/${filename}`, import.meta.url), "utf8");
+    for (const statement of sql.split(/--> statement-breakpoint\s*/).map((value) => value.trim()).filter(Boolean)) {
+      await DB.prepare(statement).run();
+    }
+  };
+  await applyMigration("0000_flimsy_anita_blake.sql");
+  await applyMigration("0001_glorious_titanium_man.sql");
+  await DB.prepare("INSERT INTO accounts (id, email, display_name) VALUES ('account-old', 'old@example.org', 'Stary profil')").run();
+  await DB.prepare("INSERT INTO person_profiles (id, full_name, birth_date, nationality, identifier_kind, identifier_value, created_by_account_id) VALUES ('profile-old', 'Osoba istniejąca', '1990-01-01', 'Testowa', 'TZTC', 'OLD-1', 'account-old')").run();
+  await DB.prepare("INSERT INTO portal_cases (id, profile_id, case_type, title, created_by_account_id) VALUES ('case-old', 'profile-old', 'negative_decision', 'Istniejąca sprawa', 'account-old')").run();
+  await applyMigration("0002_rare_wendigo.sql");
+  const requirements = await DB.prepare("SELECT COUNT(*) AS count FROM case_document_requirements WHERE case_id = 'case-old'").first();
+  const events = await DB.prepare("SELECT COUNT(*) AS count FROM case_events WHERE case_id = 'case-old' AND title = 'system.case_created'").first();
+  assert.equal(Number(requirements.count), 5);
+  assert.equal(Number(events.count), 1);
 });
 
 test("creates a protected profile, case, and task with D1-backed state", async (t) => {
@@ -348,6 +395,47 @@ test("creates a protected profile, case, and task with D1-backed state", async (
   assert.equal(caseDetail.profile.fullName, "Osoba Testowa");
   assert.equal(caseDetail.openTaskCount, 1);
   assert.equal(caseDetail.tasks[0].title, "Uzyskać pełną decyzję i kopertę");
+  assert.equal(caseDetail.requirements.length, 5);
+
+  const reminderResponse = await post("/api/portal/case", {
+    action: "add_reminder",
+    caseId,
+    title: "Sprawdzić odpowiedź urzędu",
+    remindOn: "2026-08-04",
+  });
+  assert.equal(reminderResponse.status, 200);
+  const withReminder = await reminderResponse.json();
+  assert.equal(withReminder.reminders.length, 1);
+  assert.equal(withReminder.reminders[0].title, "Sprawdzić odpowiedź urzędu");
+
+  const documentForm = new FormData();
+  documentForm.set("caseId", caseId);
+  documentForm.set("category", "decision");
+  documentForm.set("requirementId", caseDetail.requirements[0].id);
+  documentForm.set("note", "Pełna decyzja testowa");
+  documentForm.set("document", new File(["%PDF-1.7\nAzylGo test\n%%EOF"], "decyzja.pdf", { type: "text/plain" }));
+  const documentResponse = await worker.fetch(new Request("https://pilot.chatgpt.site/api/portal/case/document", {
+    method: "POST",
+    headers: { ...baseHeaders, origin: "https://pilot.chatgpt.site", "sec-fetch-site": "same-origin" },
+    body: documentForm,
+  }), runtimeEnv, ctx);
+  assert.equal(documentResponse.status, 200);
+  const withDocument = await documentResponse.json();
+  assert.equal(withDocument.documents.length, 1);
+  assert.equal(withDocument.documents[0].contentType, "application/pdf");
+  assert.equal(withDocument.requirements.find((requirement) => requirement.id === caseDetail.requirements[0].id)?.status, "received");
+
+  const eventResponse = await post("/api/portal/case", {
+    action: "add_event",
+    caseId,
+    eventType: "contact",
+    title: "Rozmowa z osobą",
+    description: "Potwierdzono datę odbioru decyzji.",
+    occurredOn: "2026-08-02",
+  });
+  assert.equal(eventResponse.status, 200);
+  const withEvent = await eventResponse.json();
+  assert.ok(withEvent.events.some((event) => event.title === "Rozmowa z osobą"));
 
   const accessResponse = await post("/api/portal", {
     action: "add_email",
@@ -367,6 +455,29 @@ test("creates a protected profile, case, and task with D1-backed state", async (
   assert.deepEqual(helperDashboard.profiles[0].emailAccess, []);
   assert.deepEqual(helperDashboard.profiles[0].representativeAccess, []);
 
+  const helperCaseResponse = await worker.fetch(new Request(`https://pilot.chatgpt.site/api/portal/case?caseId=${caseId}`, {
+    headers: { host: "pilot.chatgpt.site", "oai-authenticated-user-email": "pomocnik@example.org" },
+  }), runtimeEnv, ctx);
+  assert.equal(helperCaseResponse.status, 200);
+  const helperCase = await helperCaseResponse.json();
+  assert.equal(helperCase.documents.length, 1);
+  const documentId = helperCase.documents[0].id;
+  const downloadResponse = await worker.fetch(new Request(`https://pilot.chatgpt.site/api/portal/case/document?documentId=${documentId}`, {
+    headers: { host: "pilot.chatgpt.site", "oai-authenticated-user-email": "pomocnik@example.org" },
+  }), runtimeEnv, ctx);
+  assert.equal(downloadResponse.status, 200);
+  assert.equal(downloadResponse.headers.get("content-type"), "application/pdf");
+  assert.match(downloadResponse.headers.get("content-disposition") ?? "", /attachment/);
+  assert.match(await downloadResponse.text(), /^%PDF-1\.7/);
+
   const auditRows = await globalThis.__AZYLGO_TEST_ENV__.DB.prepare("SELECT action FROM audit_events ORDER BY created_at, rowid").all();
-  assert.deepEqual(auditRows.results.map((row) => row.action), ["profile.created", "case.created", "case.task_added", "access.email_added"]);
+  assert.deepEqual(auditRows.results.map((row) => row.action), [
+    "profile.created",
+    "case.created",
+    "case.task_added",
+    "case.reminder_added",
+    "case.document_uploaded",
+    "case.event_added",
+    "access.email_added",
+  ]);
 });
