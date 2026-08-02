@@ -6,11 +6,12 @@ import { getMessages } from "../content";
 import type { PortalDashboard } from "../../db/portal";
 import SignOutButton from "../components/SignOutButton";
 import { ContextChoiceFields, ProfileContextPanel, type ContextValue } from "./ProfileContext";
+import ProfileIntake from "./ProfileIntake";
 
 const messages = getMessages("pl");
 const c = messages.account;
 
-type ActionPayload = Record<string, string>;
+type ActionPayload = Record<string, string | string[]>;
 type ProfileFormState = ContextValue & {
   fullName: string;
   birthDate: string;
@@ -117,6 +118,10 @@ export default function AccountDashboard({ initialDashboard }: { initialDashboar
 
   async function updateContext(profileId: string, value: ContextValue) {
     return Boolean(await send("update_context", { profileId, ...value }));
+  }
+
+  async function submitIntake(payload: { profileId: string; problemKeys: string[]; knownDeadline: string; notes: string }) {
+    return Boolean(await send("submit_intake", payload));
   }
 
   async function addEmail(event: React.FormEvent) {
@@ -237,6 +242,15 @@ export default function AccountDashboard({ initialDashboard }: { initialDashboar
               self={isSelf}
               onSave={updateContext}
             />
+            {selected.currentLocation !== "unknown" && selected.protectionStatus !== "unknown" && (
+              <ProfileIntake
+                key={`${selected.id}-${selected.latestIntake?.id ?? "new"}`}
+                profile={selected}
+                self={isSelf}
+                busy={busy === "submit_intake"}
+                onSubmit={submitIntake}
+              />
+            )}
             <section className="profile-cases"><div className="profile-cases-heading"><h3>{isSelf ? "Twoje sprawy" : c.casesTitle}</h3><button type="button" className="case-secondary" onClick={() => setShowNewCase((current) => !current)}>{c.newCase}</button></div>
               {showNewCase && <form className="new-case-form" onSubmit={createCase}><p>{c.newCaseLead}</p><div className="case-form-grid two"><label className="case-field"><span>{c.caseType} *</span><select value={caseForm.caseType} onChange={(event) => setCaseForm({ ...caseForm, caseType: event.target.value })}>{Object.entries(caseTypeLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label><label className="case-field"><span>{c.casePriority} *</span><select value={caseForm.priority} onChange={(event) => setCaseForm({ ...caseForm, priority: event.target.value })}>{Object.entries(casePriorityLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label><label className="case-field"><span>{c.caseTitle} *</span><input required maxLength={180} value={caseForm.title} onChange={(event) => setCaseForm({ ...caseForm, title: event.target.value })} /></label><label className="case-field"><span>{c.deadlineDate}</span><input type="date" value={caseForm.deadlineDate} onChange={(event) => setCaseForm({ ...caseForm, deadlineDate: event.target.value })} /></label><label className="case-field"><span>{c.deadlineBasis}</span><input maxLength={240} placeholder={c.deadlineBasisPlaceholder} value={caseForm.deadlineBasis} onChange={(event) => setCaseForm({ ...caseForm, deadlineBasis: event.target.value })} /></label><label className="case-field"><span>{c.institution}</span><input maxLength={160} value={caseForm.institution} onChange={(event) => setCaseForm({ ...caseForm, institution: event.target.value })} /></label><label className="case-field"><span>{c.caseNumber}</span><input maxLength={100} value={caseForm.caseNumber} onChange={(event) => setCaseForm({ ...caseForm, caseNumber: event.target.value })} /></label><label className="case-field"><span>{c.caseSummary}</span><textarea maxLength={3000} value={caseForm.summary} onChange={(event) => setCaseForm({ ...caseForm, summary: event.target.value })} /></label></div><button className="case-primary" type="submit" disabled={Boolean(busy)}>{busy === "create_case" ? c.loading : c.createCase}<span>→</span></button></form>}
               {selected.cases.length === 0 ? <p className="profile-cases-empty">{c.noCases}</p> : <div className="profile-case-list">{selected.cases.map((portalCase) => <Link key={portalCase.id} href={`/konto/sprawa/${portalCase.id}`} className={`profile-case priority-${portalCase.priority}`}><span>{caseTypeLabels[portalCase.caseType]}</span><strong>{portalCase.title}</strong><small>{caseStatusLabels[portalCase.status]} · {casePriorityLabels[portalCase.priority]}</small><em>{portalCase.deadlineDate || c.queueDeadlineMissing} · {withValue(c.tasksOpen, "count", portalCase.openTaskCount)} · {withValue(c.documentsMissing, "count", portalCase.missingDocumentCount)}</em><b>{c.openCase} →</b></Link>)}</div>}

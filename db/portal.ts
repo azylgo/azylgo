@@ -1,6 +1,14 @@
 import { env } from "cloudflare:workers";
 import type { PortalUser } from "../lib/portal-auth";
 import type { DocumentAnalysis, DocumentImportantDate } from "../lib/document-analysis";
+import {
+  availableTriageProblems,
+  isTriageProblemKey,
+  triageRecipe,
+  type TriageContext,
+  type TriageProblemKey,
+  type TriagePriority,
+} from "../lib/triage-catalog";
 
 type RuntimeEnv = CloudflareEnv & { DB?: D1Database; BUCKET?: R2Bucket };
 
@@ -44,6 +52,20 @@ export type PortalProfile = {
   emailAccess: Array<{ id: string; email: string; role: string; status: string }>;
   representativeAccess: Array<{ id: string; displayName: string; status: string; codeSuffix: string }>;
   cases: PortalCaseSummary[];
+  latestIntake: PortalIntakeSummary | null;
+};
+
+export type PortalIntakeSummary = {
+  id: string;
+  knownDeadline: string | null;
+  notes: string;
+  createdAt: string;
+  items: Array<{
+    problemKey: TriageProblemKey;
+    caseId: string;
+    priority: TriagePriority;
+    reusedExisting: boolean;
+  }>;
 };
 
 export type PortalCaseSummary = {
@@ -247,6 +269,19 @@ const SCHEMA_STATEMENTS = [
     FOREIGN KEY (profile_id) REFERENCES person_profiles(id),
     FOREIGN KEY (changed_by_account_id) REFERENCES accounts(id)
   )`,
+  `CREATE TABLE IF NOT EXISTS profile_intakes (
+    id TEXT PRIMARY KEY,
+    profile_id TEXT NOT NULL,
+    current_location TEXT NOT NULL CHECK (current_location IN ('at_liberty', 'detained')),
+    protection_status TEXT NOT NULL CHECK (protection_status IN ('in_procedure', 'not_in_procedure')),
+    known_deadline TEXT,
+    notes TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'processing' CHECK (status IN ('processing', 'completed', 'failed')),
+    created_by_account_id TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (profile_id) REFERENCES person_profiles(id),
+    FOREIGN KEY (created_by_account_id) REFERENCES accounts(id)
+  )`,
   `CREATE TABLE IF NOT EXISTS portal_cases (
     id TEXT PRIMARY KEY,
     profile_id TEXT NOT NULL,
@@ -267,6 +302,31 @@ const SCHEMA_STATEMENTS = [
     FOREIGN KEY (profile_id) REFERENCES person_profiles(id),
     FOREIGN KEY (created_by_account_id) REFERENCES accounts(id),
     FOREIGN KEY (assigned_to_account_id) REFERENCES accounts(id)
+  )`,
+  `CREATE TABLE IF NOT EXISTS profile_intake_items (
+    id TEXT PRIMARY KEY,
+    intake_id TEXT NOT NULL,
+    profile_id TEXT NOT NULL,
+    problem_key TEXT NOT NULL,
+    case_id TEXT NOT NULL,
+    priority TEXT NOT NULL CHECK (priority IN ('critical', 'urgent', 'normal', 'low')),
+    reused_existing INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE (intake_id, problem_key),
+    FOREIGN KEY (intake_id) REFERENCES profile_intakes(id),
+    FOREIGN KEY (profile_id) REFERENCES person_profiles(id),
+    FOREIGN KEY (case_id) REFERENCES portal_cases(id)
+  )`,
+  `CREATE TABLE IF NOT EXISTS profile_problem_cases (
+    id TEXT PRIMARY KEY,
+    profile_id TEXT NOT NULL,
+    problem_key TEXT NOT NULL,
+    case_id TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE (profile_id, problem_key),
+    FOREIGN KEY (profile_id) REFERENCES person_profiles(id),
+    FOREIGN KEY (case_id) REFERENCES portal_cases(id)
   )`,
   `CREATE TABLE IF NOT EXISTS case_tasks (
     id TEXT PRIMARY KEY,
@@ -438,6 +498,9 @@ const SCHEMA_STATEMENTS = [
   )`,
   "CREATE INDEX IF NOT EXISTS profile_creator_idx ON person_profiles(created_by_account_id, deleted_at)",
   "CREATE INDEX IF NOT EXISTS profile_context_history_idx ON profile_context_history(profile_id, created_at)",
+  "CREATE INDEX IF NOT EXISTS profile_intake_profile_idx ON profile_intakes(profile_id, created_at)",
+  "CREATE INDEX IF NOT EXISTS profile_intake_item_problem_idx ON profile_intake_items(profile_id, problem_key, created_at)",
+  "CREATE INDEX IF NOT EXISTS profile_problem_case_idx ON profile_problem_cases(case_id)",
   "CREATE INDEX IF NOT EXISTS account_role_lookup_idx ON account_roles(role, account_id)",
   "CREATE INDEX IF NOT EXISTS organization_member_account_idx ON organization_memberships(account_id, status)",
   "CREATE INDEX IF NOT EXISTS case_profile_status_idx ON portal_cases(profile_id, status)",
@@ -703,13 +766,39 @@ async function casesForProfile(db: D1Database, profileId: string): Promise<Porta
   }));
 }
 
+async function latestIntakeForProfile(db: D1Database, profileId: string): Promise<PortalIntakeSummary | null> {
+  const intake = await db.prepare(
+    `SELECT id, known_deadline, notes, created_at
+     FROM profile_intakes WHERE profile_id = ? AND status = 'completed'
+     ORDER BY created_at DESC, rowid DESC LIMIT 1`,
+  ).bind(profileId).first<{ id: string; known_deadline: string | null; notes: string; created_at: string }>();
+  if (!intake) return null;
+  const items = await db.prepare(
+    `SELECT problem_key, case_id, priority, reused_existing
+     FROM profile_intake_items WHERE intake_id = ? ORDER BY rowid`,
+  ).bind(intake.id).all<{ problem_key: string; case_id: string; priority: TriagePriority; reused_existing: number }>();
+  return {
+    id: intake.id,
+    knownDeadline: intake.known_deadline,
+    notes: intake.notes,
+    createdAt: intake.created_at,
+    items: items.results.flatMap((item) => isTriageProblemKey(item.problem_key) ? [{
+      problemKey: item.problem_key,
+      caseId: item.case_id,
+      priority: item.priority,
+      reusedExisting: Boolean(item.reused_existing),
+    }] : []),
+  };
+}
+
 async function hydrateProfile(db: D1Database, row: ProfileRow): Promise<PortalProfile> {
   const accessRole = row.access_role ?? "creator";
   const canSeeAccessList = accessRole === "creator" || accessRole === "owner";
-  const [emailAccess, representativeAccess, cases] = await Promise.all([
+  const [emailAccess, representativeAccess, cases, latestIntake] = await Promise.all([
     canSeeAccessList ? emailAccessForProfile(db, row.id) : Promise.resolve([]),
     canSeeAccessList ? representativeAccessForProfile(db, row.id) : Promise.resolve([]),
     casesForProfile(db, row.id),
+    latestIntakeForProfile(db, row.id),
   ]);
   return {
     id: row.id,
@@ -727,6 +816,7 @@ async function hydrateProfile(db: D1Database, row: ProfileRow): Promise<PortalPr
     emailAccess,
     representativeAccess,
     cases,
+    latestIntake,
   };
 }
 
@@ -904,23 +994,162 @@ export async function createPortalCase(
   if (!(await canAccessProfile(account, representative.id, input.profileId))) throw new PortalActionError("Nie masz dostępu do tego profilu.", 403);
   const id = crypto.randomUUID();
   const db = portalDb();
+  await createPortalCaseRecord(db, account.id, id, input);
+  return id;
+}
+
+type NewPortalCaseInput = {
+  profileId: string;
+  caseType: string;
+  title: string;
+  priority: string;
+  deadlineDate: string | null;
+  deadlineBasis: string;
+  institution: string;
+  caseNumber: string;
+  summary: string;
+};
+
+async function createPortalCaseRecord(db: D1Database, accountId: string, id: string, input: NewPortalCaseInput) {
   const statements = [
     db.prepare(
       `INSERT INTO portal_cases
         (id, profile_id, case_type, title, status, priority, deadline_date, deadline_basis, institution, case_number, summary, created_by_account_id, assigned_to_account_id)
        VALUES (?, ?, ?, ?, 'new', ?, ?, ?, ?, ?, ?, ?, ?)`,
-    ).bind(id, input.profileId, input.caseType, input.title, input.priority, input.deadlineDate, input.deadlineBasis || null, input.institution || null, input.caseNumber || null, input.summary, account.id, account.id),
-    caseEventStatement(db, id, account.id, "system", "system.case_created"),
+    ).bind(id, input.profileId, input.caseType, input.title, input.priority, input.deadlineDate, input.deadlineBasis || null, input.institution || null, input.caseNumber || null, input.summary, accountId, accountId),
+    caseEventStatement(db, id, accountId, "system", "system.case_created"),
   ];
   for (const templateKey of DEFAULT_REQUIREMENTS_BY_CASE_TYPE[input.caseType] ?? []) {
     statements.push(db.prepare(
       `INSERT INTO case_document_requirements (id, case_id, template_key, label, created_by_account_id)
        VALUES (?, ?, ?, '', ?)`,
-    ).bind(crypto.randomUUID(), id, templateKey, account.id));
+    ).bind(crypto.randomUUID(), id, templateKey, accountId));
   }
   await db.batch(statements);
-  await audit(db, account.id, "case.created", input.profileId, id, { caseType: input.caseType, priority: input.priority });
-  return id;
+  await audit(db, accountId, "case.created", input.profileId, id, { caseType: input.caseType, priority: input.priority });
+}
+
+const PRIORITY_RANK: Record<TriagePriority, number> = { critical: 0, urgent: 1, normal: 2, low: 3 };
+
+function institutionForTriage(caseType: string) {
+  if (caseType === "payments" || caseType === "negative_decision") return "Urząd do Spraw Cudzoziemców";
+  if (caseType === "detention") return "Straż Graniczna / sąd";
+  return "";
+}
+
+export async function submitProfileIntake(
+  user: PortalUser,
+  input: {
+    profileId: string;
+    problemKeys: TriageProblemKey[];
+    knownDeadline: string | null;
+    notes: string;
+  },
+) {
+  const { account, representative } = await ensureAccount(user);
+  if (!(await canAccessProfile(account, representative.id, input.profileId))) {
+    throw new PortalActionError("Nie masz dostępu do tego profilu.", 403);
+  }
+  const db = portalDb();
+  const profile = await db.prepare(
+    `SELECT current_location, protection_status FROM person_profiles
+     WHERE id = ? AND deleted_at IS NULL`,
+  ).bind(input.profileId).first<{ current_location: CurrentLocation; protection_status: ProtectionStatus }>();
+  if (!profile) throw new PortalActionError("Nie znaleziono profilu osoby.", 404);
+  if (profile.current_location === "unknown" || profile.protection_status === "unknown") {
+    throw new PortalActionError("Najpierw uzupełnij miejsce pobytu i status procedury.", 409);
+  }
+  const context: TriageContext = {
+    currentLocation: profile.current_location,
+    protectionStatus: profile.protection_status,
+  };
+  const available = new Set(availableTriageProblems(context));
+  const problemKeys = [...new Set(input.problemKeys)];
+  if (problemKeys.length === 0 || problemKeys.length > 23 || problemKeys.some((key) => !available.has(key))) {
+    throw new PortalActionError("Wybierz co najmniej jeden problem dostępny dla tej sytuacji.", 400);
+  }
+
+  const intakeId = crypto.randomUUID();
+  await db.prepare(
+    `INSERT INTO profile_intakes
+      (id, profile_id, current_location, protection_status, known_deadline, notes, status, created_by_account_id)
+     VALUES (?, ?, ?, ?, ?, ?, 'processing', ?)`,
+  ).bind(intakeId, input.profileId, context.currentLocation, context.protectionStatus, input.knownDeadline, input.notes, account.id).run();
+
+  try {
+    for (const problemKey of problemKeys) {
+      const recipe = triageRecipe(problemKey, context, input.knownDeadline);
+      const existing = await db.prepare(
+        `SELECT c.id, c.priority, c.deadline_date
+         FROM profile_problem_cases ppc
+         JOIN portal_cases c ON c.id = ppc.case_id
+         WHERE ppc.profile_id = ? AND ppc.problem_key = ?
+           AND c.status NOT IN ('completed', 'archived')
+         LIMIT 1`,
+      ).bind(input.profileId, problemKey).first<{ id: string; priority: TriagePriority; deadline_date: string | null }>();
+
+      let caseId = existing?.id ?? "";
+      const reusedExisting = Boolean(existing);
+      const deadlineDate = recipe.deadlineRelevant ? input.knownDeadline : null;
+      const deadlineBasis = deadlineDate ? "Termin podany podczas wstępnego wywiadu — wymaga sprawdzenia w dokumencie." : "";
+
+      if (existing) {
+        const priority = PRIORITY_RANK[recipe.priority] < PRIORITY_RANK[existing.priority] ? recipe.priority : existing.priority;
+        await db.batch([
+          db.prepare(
+            `UPDATE portal_cases SET priority = ?, deadline_date = COALESCE(deadline_date, ?),
+              deadline_basis = CASE WHEN deadline_date IS NULL AND ? IS NOT NULL THEN ? ELSE deadline_basis END,
+              updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
+          ).bind(priority, deadlineDate, deadlineDate, deadlineBasis, caseId),
+          caseEventStatement(db, caseId, account.id, "system", "system.intake_updated"),
+        ]);
+      } else {
+        caseId = crypto.randomUUID();
+        const summary = input.notes ? `${recipe.summary}\n\nDodatkowe informacje z wywiadu: ${input.notes}` : recipe.summary;
+        await createPortalCaseRecord(db, account.id, caseId, {
+          profileId: input.profileId,
+          caseType: recipe.caseType,
+          title: recipe.title,
+          priority: recipe.priority,
+          deadlineDate,
+          deadlineBasis,
+          institution: institutionForTriage(recipe.caseType),
+          caseNumber: "",
+          summary,
+        });
+        const taskStatements = recipe.tasks.flatMap((title) => [
+          db.prepare(
+            `INSERT INTO case_tasks (id, case_id, title, status, created_by_account_id, assigned_to_account_id)
+             VALUES (?, ?, ?, 'open', ?, ?)`,
+          ).bind(crypto.randomUUID(), caseId, title, account.id, account.id),
+          caseEventStatement(db, caseId, account.id, "system", "system.task_added", title),
+        ]);
+        if (taskStatements.length) await db.batch(taskStatements);
+        await db.prepare(
+          `INSERT INTO profile_problem_cases (id, profile_id, problem_key, case_id)
+           VALUES (?, ?, ?, ?)
+           ON CONFLICT(profile_id, problem_key) DO UPDATE SET case_id = excluded.case_id, updated_at = CURRENT_TIMESTAMP`,
+        ).bind(crypto.randomUUID(), input.profileId, problemKey, caseId).run();
+      }
+
+      await db.prepare(
+        `INSERT INTO profile_intake_items
+          (id, intake_id, profile_id, problem_key, case_id, priority, reused_existing)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      ).bind(crypto.randomUUID(), intakeId, input.profileId, problemKey, caseId, recipe.priority, reusedExisting ? 1 : 0).run();
+    }
+
+    await db.prepare("UPDATE profile_intakes SET status = 'completed' WHERE id = ?").bind(intakeId).run();
+    await audit(db, account.id, "profile.intake_submitted", input.profileId, intakeId, {
+      problemCount: String(problemKeys.length),
+      currentLocation: context.currentLocation,
+      protectionStatus: context.protectionStatus,
+    });
+    return intakeId;
+  } catch (error) {
+    await db.prepare("UPDATE profile_intakes SET status = 'failed' WHERE id = ?").bind(intakeId).run();
+    throw error;
+  }
 }
 
 export async function getPortalCase(user: PortalUser, caseId: string): Promise<PortalCaseDetail> {

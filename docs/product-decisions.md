@@ -61,3 +61,21 @@ testów i przyszłych wersji językowych.
 - W wersji językowej wszystkie teksty interfejsu, komunikaty błędów, etykiety,
   instrukcje i treści procesów muszą korzystać z kluczy tłumaczeń. Dodanie języka
   nie może wymagać zmiany logiki aplikacji.
+
+## Pierwsze rozpoznanie problemów
+
+- Po ustawieniu miejsca pobytu i statusu procedury użytkownik przechodzi przez
+  pogrupowane pierwsze rozpoznanie. Problemy są pokazane w czterech blokach:
+  pilne ryzyka, procedura i dokumenty, codzienne potrzeby oraz pomoc praktyczna.
+- Jedno rozpoznanie może zawierać wiele problemów. Każdy problem tworzy osobną,
+  powiązaną sprawę z własnym priorytetem, dokumentami i zadaniami. Nie tworzymy
+  jednej ogólnej sprawy, w której giną terminy i odpowiedzialność.
+- Priorytetu nie wybiera użytkownik. Ustala go serwer na podstawie rodzaju
+  problemu, kontekstu osoby i znanego terminu. Interfejs nie może obniżyć pilności
+  ustalonej przez reguły bezpieczeństwa.
+- Ponowne zgłoszenie tego samego problemu do już otwartej sprawy nie tworzy
+  duplikatu. System dopisuje zdarzenie do istniejącej sprawy i może podwyższyć jej
+  priorytet. Nową sprawę wolno utworzyć po zamknięciu albo archiwizacji poprzedniej.
+- Problemy dostępne wyłącznie w detencji są pokazywane tylko wtedy, gdy profil ma
+  aktualne miejsce pobytu ustawione na detencję. Walidacja tego ograniczenia działa
+  również po stronie serwera.

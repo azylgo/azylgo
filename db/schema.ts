@@ -105,6 +105,50 @@ export const profileContextHistory = sqliteTable("profile_context_history", {
   check("profile_context_source_check", sql`${table.source} IN ('onboarding', 'manual')`),
 ]);
 
+export const profileIntakes = sqliteTable("profile_intakes", {
+  id: text("id").primaryKey(),
+  profileId: text("profile_id").notNull().references(() => personProfiles.id),
+  currentLocation: text("current_location").notNull(),
+  protectionStatus: text("protection_status").notNull(),
+  knownDeadline: text("known_deadline"),
+  notes: text("notes").notNull().default(""),
+  status: text("status").notNull().default("processing"),
+  createdByAccountId: text("created_by_account_id").notNull().references(() => accounts.id),
+  createdAt: text("created_at").notNull().default(sql`CURRENT_TIMESTAMP`),
+}, (table) => [
+  index("profile_intake_profile_idx").on(table.profileId, table.createdAt),
+  check("profile_intake_location_check", sql`${table.currentLocation} IN ('at_liberty', 'detained')`),
+  check("profile_intake_protection_check", sql`${table.protectionStatus} IN ('in_procedure', 'not_in_procedure')`),
+  check("profile_intake_status_check", sql`${table.status} IN ('processing', 'completed', 'failed')`),
+]);
+
+export const profileIntakeItems = sqliteTable("profile_intake_items", {
+  id: text("id").primaryKey(),
+  intakeId: text("intake_id").notNull().references(() => profileIntakes.id),
+  profileId: text("profile_id").notNull().references(() => personProfiles.id),
+  problemKey: text("problem_key").notNull(),
+  caseId: text("case_id").notNull().references(() => portalCases.id),
+  priority: text("priority").notNull(),
+  reusedExisting: integer("reused_existing", { mode: "boolean" }).notNull().default(false),
+  createdAt: text("created_at").notNull().default(sql`CURRENT_TIMESTAMP`),
+}, (table) => [
+  uniqueIndex("profile_intake_problem_unique").on(table.intakeId, table.problemKey),
+  index("profile_intake_item_problem_idx").on(table.profileId, table.problemKey, table.createdAt),
+  check("profile_intake_item_priority_check", sql`${table.priority} IN ('critical', 'urgent', 'normal', 'low')`),
+]);
+
+export const profileProblemCases = sqliteTable("profile_problem_cases", {
+  id: text("id").primaryKey(),
+  profileId: text("profile_id").notNull().references(() => personProfiles.id),
+  problemKey: text("problem_key").notNull(),
+  caseId: text("case_id").notNull().references(() => portalCases.id),
+  createdAt: text("created_at").notNull().default(sql`CURRENT_TIMESTAMP`),
+  updatedAt: text("updated_at").notNull().default(sql`CURRENT_TIMESTAMP`),
+}, (table) => [
+  uniqueIndex("profile_problem_unique").on(table.profileId, table.problemKey),
+  index("profile_problem_case_idx").on(table.caseId),
+]);
+
 export const portalCases = sqliteTable("portal_cases", {
   id: text("id").primaryKey(),
   profileId: text("profile_id").notNull().references(() => personProfiles.id),

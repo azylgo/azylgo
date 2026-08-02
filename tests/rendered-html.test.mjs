@@ -362,6 +362,7 @@ test("applies the full D1 migration chain, backfills cases and stores module res
   await applyMigration("0003_familiar_shocker.sql");
   await applyMigration("0004_light_amazoness.sql");
   await applyMigration("0005_elite_dreaming_celestial.sql");
+  await applyMigration("0006_loving_surge.sql");
   await DB.prepare("INSERT INTO case_module_results (id, case_id, module_type, title, summary, result_json, created_by_account_id) VALUES ('result-old', 'case-old', 'negative_decision', 'Pilny plan', 'Termin wymaga sprawdzenia', '{}', 'account-old')").run();
   const requirements = await DB.prepare("SELECT COUNT(*) AS count FROM case_document_requirements WHERE case_id = 'case-old'").first();
   const events = await DB.prepare("SELECT COUNT(*) AS count FROM case_events WHERE case_id = 'case-old' AND title = 'system.case_created'").first();
@@ -369,12 +370,18 @@ test("applies the full D1 migration chain, backfills cases and stores module res
   const analysisTable = await DB.prepare("SELECT COUNT(*) AS count FROM case_document_analyses").first();
   const migratedProfile = await DB.prepare("SELECT current_location, protection_status, context_updated_at FROM person_profiles WHERE id = 'profile-old'").first();
   const contextHistory = await DB.prepare("SELECT COUNT(*) AS count FROM profile_context_history").first();
+  const intakeTable = await DB.prepare("SELECT COUNT(*) AS count FROM profile_intakes").first();
+  const intakeItemTable = await DB.prepare("SELECT COUNT(*) AS count FROM profile_intake_items").first();
+  const problemCaseTable = await DB.prepare("SELECT COUNT(*) AS count FROM profile_problem_cases").first();
   assert.equal(Number(requirements.count), 5);
   assert.equal(Number(events.count), 1);
   assert.equal(Number(moduleResults.count), 1);
   assert.equal(Number(analysisTable.count), 0);
   assert.deepEqual(migratedProfile, { current_location: "unknown", protection_status: "unknown", context_updated_at: null });
   assert.equal(Number(contextHistory.count), 0);
+  assert.equal(Number(intakeTable.count), 0);
+  assert.equal(Number(intakeItemTable.count), 0);
+  assert.equal(Number(problemCaseTable.count), 0);
 });
 
 test("creates a protected profile, case, and task with D1-backed state", async (t) => {
@@ -515,7 +522,9 @@ test("creates a protected profile, case, and task with D1-backed state", async (
   assert.equal(secondHelperProfileResponse.status, 200);
   const helperProfiles = await secondHelperProfileResponse.json();
   assert.equal(helperProfiles.profiles.length, 2);
-  assert.ok(helperProfiles.profiles.some((profile) => profile.currentLocation === "detained" && profile.protectionStatus === "not_in_procedure"));
+  const detainedProfile = helperProfiles.profiles.find((profile) => profile.identifierValue === "TEST-456");
+  assert.equal(detainedProfile.currentLocation, "detained");
+  assert.equal(detainedProfile.protectionStatus, "not_in_procedure");
 
   const contextUpdateResponse = await post("/api/portal", {
     action: "update_context",
@@ -536,6 +545,49 @@ test("creates a protected profile, case, and task with D1-backed state", async (
     { current_location: "detained", protection_status: "in_procedure", source: "manual" },
   ]);
 
+  const firstIntakeResponse = await post("/api/portal", {
+    action: "submit_intake",
+    profileId: detainedProfile.id,
+    problemKeys: ["asylum_application_not_accepted", "detention_conditions", "payments_missing", "phone_or_internet", "travel_ticket"],
+    knownDeadline: "2026-08-03",
+    notes: "Osoba zgłasza kilka powiązanych problemów po rozmowie w detencji.",
+  });
+  assert.equal(firstIntakeResponse.status, 200);
+  const firstIntakeDashboard = await firstIntakeResponse.json();
+  const triagedProfile = firstIntakeDashboard.profiles.find((profile) => profile.id === detainedProfile.id);
+  assert.equal(triagedProfile.cases.length, 5);
+  assert.equal(triagedProfile.latestIntake.items.length, 5);
+  assert.equal(triagedProfile.latestIntake.items.every((item) => item.reusedExisting === false), true);
+  assert.equal(triagedProfile.cases.find((portalCase) => portalCase.title.includes("Nie przyjęto wniosku"))?.priority, "critical");
+  assert.equal(triagedProfile.cases.find((portalCase) => portalCase.title.startsWith("Potrzebny telefon"))?.priority, "normal");
+  const generatedTasks = await globalThis.__AZYLGO_TEST_ENV__.DB.prepare(
+    `SELECT COUNT(*) AS count FROM case_tasks t
+     JOIN portal_cases c ON c.id = t.case_id WHERE c.profile_id = ?`,
+  ).bind(detainedProfile.id).first();
+  assert.equal(Number(generatedTasks.count), 15);
+
+  const repeatedIntakeResponse = await post("/api/portal", {
+    action: "submit_intake",
+    profileId: detainedProfile.id,
+    problemKeys: ["asylum_application_not_accepted", "detention_conditions", "payments_missing", "phone_or_internet", "travel_ticket"],
+    knownDeadline: "2026-08-03",
+    notes: "Ponowne zgłoszenie nie może tworzyć duplikatów.",
+  });
+  assert.equal(repeatedIntakeResponse.status, 200);
+  const repeatedIntakeDashboard = await repeatedIntakeResponse.json();
+  const retriagedProfile = repeatedIntakeDashboard.profiles.find((profile) => profile.id === detainedProfile.id);
+  assert.equal(retriagedProfile.cases.length, 5);
+  assert.equal(retriagedProfile.latestIntake.items.every((item) => item.reusedExisting === true), true);
+
+  const invalidIntakeResponse = await post("/api/portal", {
+    action: "submit_intake",
+    profileId: detainedProfile.id,
+    problemKeys: ["payments_missing", "invented_problem"],
+    knownDeadline: "",
+    notes: "Nieznany klucz nie może zostać po cichu pominięty.",
+  });
+  assert.equal(invalidIntakeResponse.status, 400);
+
   const caseResponse = await post("/api/portal", {
     action: "create_case",
     profileId,
@@ -550,10 +602,11 @@ test("creates a protected profile, case, and task with D1-backed state", async (
   });
   assert.equal(caseResponse.status, 200);
   const withCase = await caseResponse.json();
-  assert.equal(withCase.workQueue.length, 1);
-  assert.equal(withCase.workQueue[0].title, "Pilne odwołanie");
+  assert.equal(withCase.workQueue.length, 6);
+  const manuallyCreatedCase = withCase.workQueue.find((portalCase) => portalCase.title === "Pilne odwołanie");
+  assert.ok(manuallyCreatedCase);
 
-  const caseId = withCase.workQueue[0].id;
+  const caseId = manuallyCreatedCase.id;
   const taskResponse = await post("/api/portal/case", {
     action: "add_task",
     caseId,
@@ -714,6 +767,7 @@ test("creates a protected profile, case, and task with D1-backed state", async (
   assert.match(ownPageHtml, /Własna sprawa/i);
   assert.match(ownPageHtml, /Na wolności · poza procedurą/i);
   assert.match(ownPageHtml, /Najpierw ustalamy podstawę pobytu/i);
+  assert.match(ownPageHtml, /Z czym potrzebujesz pomocy\?/i);
   assert.doesNotMatch(ownPageHtml, /Twój account code|Załóż profil osoby/i);
 
   const secondProfileResponse = await applicantPost("/api/portal", {
@@ -755,6 +809,13 @@ test("creates a protected profile, case, and task with D1-backed state", async (
     "profile.created",
     "profile.created",
     "profile.context_updated",
+    "case.created",
+    "case.created",
+    "case.created",
+    "case.created",
+    "case.created",
+    "profile.intake_submitted",
+    "profile.intake_submitted",
     "case.created",
     "case.task_added",
     "case.reminder_added",

@@ -8,16 +8,18 @@ import {
   PortalActionError,
   revokeAccess,
   rotateAccountCode,
+  submitProfileIntake,
   updateProfileContext,
 } from "../../../db/portal";
 import { getPortalUser } from "../../../lib/portal-auth";
+import { isTriageProblemKey } from "../../../lib/triage-catalog";
 
 export const dynamic = "force-dynamic";
 
 const IDENTIFIER_KINDS = new Set(["TZTC", "DPU", "SYSTEM", "OTHER", "NONE"]);
 const CURRENT_LOCATIONS = new Set(["at_liberty", "detained"]);
 const PROTECTION_STATUSES = new Set(["in_procedure", "not_in_procedure"]);
-const CASE_TYPES = new Set(["payments", "negative_decision", "detention", "complex", "correspondence", "documents", "housing", "other"]);
+const CASE_TYPES = new Set(["payments", "negative_decision", "detention", "complex", "correspondence", "documents", "housing", "health", "safety", "basic_needs", "employment", "transport", "practical_support", "other"]);
 const CASE_PRIORITIES = new Set(["critical", "urgent", "normal", "low"]);
 
 function jsonError(message: string, status = 400) {
@@ -133,6 +135,21 @@ export async function POST(request: Request) {
         currentLocation: currentLocation as "at_liberty" | "detained",
         protectionStatus: protectionStatus as "in_procedure" | "not_in_procedure",
       });
+    } else if (action === "submit_intake") {
+      const profileId = text(payload.profileId, 64);
+      const rawProblemKeys = Array.isArray(payload.problemKeys) ? payload.problemKeys : [];
+      const problemKeys = rawProblemKeys.map((value) => text(value, 64));
+      const knownDeadline = text(payload.knownDeadline, 10);
+      const notes = text(payload.notes, 2000);
+      if (!profileId
+        || problemKeys.length === 0
+        || problemKeys.length > 23
+        || new Set(problemKeys).size !== problemKeys.length
+        || problemKeys.some((key) => !isTriageProblemKey(key))
+        || (knownDeadline && !validCaseDate(knownDeadline))) {
+        return jsonError("Wybierz problemy i sprawdź podany termin.");
+      }
+      await submitProfileIntake(user, { profileId, problemKeys, knownDeadline: knownDeadline || null, notes });
     } else if (action === "create_case") {
       const profileId = text(payload.profileId, 64);
       const caseType = text(payload.caseType, 30);
