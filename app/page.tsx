@@ -58,7 +58,7 @@ export default function Home() {
           <a href="#bezpieczenstwo">Bezpieczeństwo</a>
         </nav>
         <div className="header-actions">
-          <span className="build-badge">AzylGo v1.0</span>
+          <span className="build-badge">AzylGo v1.1</span>
           <button className="language-button" type="button" aria-label="Język strony: polski">
             PL
           </button>
@@ -92,7 +92,7 @@ export default function Home() {
 
         <div className="demo-shell" id="demo">
           <div className="demo-topline">
-            <span>AZYLGO V0.6</span>
+            <span>AZYLGO V1.1</span>
             <span>PL</span>
           </div>
           <h2>Co się stało?</h2>
