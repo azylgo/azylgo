@@ -361,15 +361,20 @@ test("applies the full D1 migration chain, backfills cases and stores module res
   await applyMigration("0002_rare_wendigo.sql");
   await applyMigration("0003_familiar_shocker.sql");
   await applyMigration("0004_light_amazoness.sql");
+  await applyMigration("0005_elite_dreaming_celestial.sql");
   await DB.prepare("INSERT INTO case_module_results (id, case_id, module_type, title, summary, result_json, created_by_account_id) VALUES ('result-old', 'case-old', 'negative_decision', 'Pilny plan', 'Termin wymaga sprawdzenia', '{}', 'account-old')").run();
   const requirements = await DB.prepare("SELECT COUNT(*) AS count FROM case_document_requirements WHERE case_id = 'case-old'").first();
   const events = await DB.prepare("SELECT COUNT(*) AS count FROM case_events WHERE case_id = 'case-old' AND title = 'system.case_created'").first();
   const moduleResults = await DB.prepare("SELECT COUNT(*) AS count FROM case_module_results WHERE case_id = 'case-old'").first();
   const analysisTable = await DB.prepare("SELECT COUNT(*) AS count FROM case_document_analyses").first();
+  const migratedProfile = await DB.prepare("SELECT current_location, protection_status, context_updated_at FROM person_profiles WHERE id = 'profile-old'").first();
+  const contextHistory = await DB.prepare("SELECT COUNT(*) AS count FROM profile_context_history").first();
   assert.equal(Number(requirements.count), 5);
   assert.equal(Number(events.count), 1);
   assert.equal(Number(moduleResults.count), 1);
   assert.equal(Number(analysisTable.count), 0);
+  assert.deepEqual(migratedProfile, { current_location: "unknown", protection_status: "unknown", context_updated_at: null });
+  assert.equal(Number(contextHistory.count), 0);
 });
 
 test("creates a protected profile, case, and task with D1-backed state", async (t) => {
@@ -485,12 +490,15 @@ test("creates a protected profile, case, and task with D1-backed state", async (
     nationality: "Testowa",
     identifierKind: "TZTC",
     identifierValue: "TEST-123",
-    procedureStage: "pending",
+    currentLocation: "at_liberty",
+    protectionStatus: "in_procedure",
   });
   assert.equal(profileResponse.status, 200);
   const withProfile = await profileResponse.json();
   assert.equal(withProfile.profiles.length, 1);
   assert.equal(withProfile.workQueue.length, 0);
+  assert.equal(withProfile.profiles[0].currentLocation, "at_liberty");
+  assert.equal(withProfile.profiles[0].protectionStatus, "in_procedure");
   assert.match(withProfile.representative.accountCode, /^AG-R-(?:[2-9A-HJ-NP-Z]{5}-){4}[2-9A-HJ-NP-Z]{5}$/);
 
   const profileId = withProfile.profiles[0].id;
@@ -501,10 +509,32 @@ test("creates a protected profile, case, and task with D1-backed state", async (
     nationality: "Testowa",
     identifierKind: "TZTC",
     identifierValue: "TEST-456",
-    procedureStage: "pending",
+    currentLocation: "detained",
+    protectionStatus: "not_in_procedure",
   });
   assert.equal(secondHelperProfileResponse.status, 200);
-  assert.equal((await secondHelperProfileResponse.json()).profiles.length, 2);
+  const helperProfiles = await secondHelperProfileResponse.json();
+  assert.equal(helperProfiles.profiles.length, 2);
+  assert.ok(helperProfiles.profiles.some((profile) => profile.currentLocation === "detained" && profile.protectionStatus === "not_in_procedure"));
+
+  const contextUpdateResponse = await post("/api/portal", {
+    action: "update_context",
+    profileId,
+    currentLocation: "detained",
+    protectionStatus: "in_procedure",
+  });
+  assert.equal(contextUpdateResponse.status, 200);
+  const contextUpdatedDashboard = await contextUpdateResponse.json();
+  const contextUpdatedProfile = contextUpdatedDashboard.profiles.find((profile) => profile.id === profileId);
+  assert.equal(contextUpdatedProfile.currentLocation, "detained");
+  assert.equal(contextUpdatedProfile.protectionStatus, "in_procedure");
+  const profileContextHistory = await globalThis.__AZYLGO_TEST_ENV__.DB.prepare(
+    "SELECT current_location, protection_status, source FROM profile_context_history WHERE profile_id = ? ORDER BY created_at, rowid",
+  ).bind(profileId).all();
+  assert.deepEqual(profileContextHistory.results, [
+    { current_location: "at_liberty", protection_status: "in_procedure", source: "onboarding" },
+    { current_location: "detained", protection_status: "in_procedure", source: "manual" },
+  ]);
 
   const caseResponse = await post("/api/portal", {
     action: "create_case",
@@ -668,7 +698,8 @@ test("creates a protected profile, case, and task with D1-backed state", async (
     nationality: "Testowa",
     identifierKind: "TZTC",
     identifierValue: "SELF-001",
-    procedureStage: "pending",
+    currentLocation: "at_liberty",
+    protectionStatus: "not_in_procedure",
   });
   assert.equal(ownProfileResponse.status, 200);
   const ownDashboard = await ownProfileResponse.json();
@@ -681,6 +712,8 @@ test("creates a protected profile, case, and task with D1-backed state", async (
   const ownPageHtml = await ownPageResponse.text();
   assert.match(ownPageHtml, /Twoja sprawa\./i);
   assert.match(ownPageHtml, /Własna sprawa/i);
+  assert.match(ownPageHtml, /Na wolności · poza procedurą/i);
+  assert.match(ownPageHtml, /Najpierw ustalamy podstawę pobytu/i);
   assert.doesNotMatch(ownPageHtml, /Twój account code|Załóż profil osoby/i);
 
   const secondProfileResponse = await applicantPost("/api/portal", {
@@ -690,7 +723,8 @@ test("creates a protected profile, case, and task with D1-backed state", async (
     nationality: "Testowa",
     identifierKind: "TZTC",
     identifierValue: "OTHER-002",
-    procedureStage: "pending",
+    currentLocation: "at_liberty",
+    protectionStatus: "in_procedure",
   });
   assert.equal(secondProfileResponse.status, 403);
   assert.deepEqual(await secondProfileResponse.json(), { error: "Konto osobiste może mieć tylko jeden własny profil." });
@@ -720,6 +754,7 @@ test("creates a protected profile, case, and task with D1-backed state", async (
     "account.role_added",
     "profile.created",
     "profile.created",
+    "profile.context_updated",
     "case.created",
     "case.task_added",
     "case.reminder_added",

@@ -5,11 +5,19 @@ import Link from "next/link";
 import { getMessages } from "../content";
 import type { PortalDashboard } from "../../db/portal";
 import SignOutButton from "../components/SignOutButton";
+import { ContextChoiceFields, ProfileContextPanel, type ContextValue } from "./ProfileContext";
 
 const messages = getMessages("pl");
 const c = messages.account;
 
 type ActionPayload = Record<string, string>;
+type ProfileFormState = ContextValue & {
+  fullName: string;
+  birthDate: string;
+  nationality: string;
+  identifierKind: string;
+  identifierValue: string;
+};
 
 const stageLabels: Record<string, string> = {
   application: "Składanie wniosku",
@@ -52,7 +60,15 @@ export default function AccountDashboard({ initialDashboard }: { initialDashboar
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   const [copyState, setCopyState] = useState(false);
-  const [profileForm, setProfileForm] = useState({ fullName: initialDashboard.account.mode === "self" ? initialDashboard.account.displayName : "", birthDate: "", nationality: "", identifierKind: "TZTC", identifierValue: "", procedureStage: "unknown" });
+  const [profileForm, setProfileForm] = useState<ProfileFormState>({
+    fullName: initialDashboard.account.mode === "self" ? initialDashboard.account.displayName : "",
+    birthDate: "",
+    nationality: "",
+    identifierKind: "TZTC",
+    identifierValue: "",
+    currentLocation: "unknown",
+    protectionStatus: "unknown",
+  });
   const [emailForm, setEmailForm] = useState({ email: "", role: "helper" });
   const [accountCode, setAccountCode] = useState("");
   const [caseForm, setCaseForm] = useState({ caseType: "other", title: "", priority: "normal", deadlineDate: "", deadlineBasis: "", institution: "", caseNumber: "", summary: "" });
@@ -86,9 +102,21 @@ export default function AccountDashboard({ initialDashboard }: { initialDashboar
     if (updated) {
       const created = updated.profiles.find((profile) => !previousIds.has(profile.id));
       if (created) setSelectedId(created.id);
-      setProfileForm({ fullName: isSelf ? dashboard.account.displayName : "", birthDate: "", nationality: "", identifierKind: "TZTC", identifierValue: "", procedureStage: "unknown" });
+      setProfileForm({
+        fullName: isSelf ? dashboard.account.displayName : "",
+        birthDate: "",
+        nationality: "",
+        identifierKind: "TZTC",
+        identifierValue: "",
+        currentLocation: "unknown",
+        protectionStatus: "unknown",
+      });
       setShowNewProfile(false);
     }
+  }
+
+  async function updateContext(profileId: string, value: ContextValue) {
+    return Boolean(await send("update_context", { profileId, ...value }));
   }
 
   async function addEmail(event: React.FormEvent) {
@@ -171,12 +199,44 @@ export default function AccountDashboard({ initialDashboard }: { initialDashboar
 
         <div className="account-toolbar"><h2>{isSelf ? "Twój profil" : c.profilesTitle}</h2>{dashboard.canCreateProfiles && <button type="button" className="case-primary" onClick={() => setShowNewProfile((current) => !current)}>{isSelf ? "Uzupełnij swój profil" : c.newProfile}<span>+</span></button>}</div>
 
-        {showNewProfile && <form className="account-form-panel" onSubmit={createProfile}><h2>{isSelf ? "Uzupełnij swój profil" : c.newProfile}</h2><p>{isSelf ? "To będzie jedyny profil osoby w Twoim koncie. Wpisz własne dane dokładnie tak, jak w dokumentach." : c.newProfileLead}</p><div className="case-form-grid two"><label className="case-field"><span>{isSelf ? "Imię i nazwisko" : c.fullName} *</span><input required autoComplete="name" maxLength={140} value={profileForm.fullName} onChange={(event) => setProfileForm({ ...profileForm, fullName: event.target.value })} /></label><label className="case-field"><span>{c.birthDate} *</span><input required type="date" min="1900-01-01" value={profileForm.birthDate} onChange={(event) => setProfileForm({ ...profileForm, birthDate: event.target.value })} /></label><label className="case-field"><span>{c.nationality} *</span><input required maxLength={80} value={profileForm.nationality} onChange={(event) => setProfileForm({ ...profileForm, nationality: event.target.value })} /></label><label className="case-field"><span>{c.identifierKind} *</span><select value={profileForm.identifierKind} onChange={(event) => setProfileForm({ ...profileForm, identifierKind: event.target.value })}><option value="TZTC">TZTC</option><option value="DPU">Numer DPU</option><option value="SYSTEM">Numer systemowy</option><option value="OTHER">Inny</option></select></label><label className="case-field"><span>{c.identifierValue} *</span><input required maxLength={80} value={profileForm.identifierValue} onChange={(event) => setProfileForm({ ...profileForm, identifierValue: event.target.value })} /></label><label className="case-field"><span>{c.procedureStage} *</span><select value={profileForm.procedureStage} onChange={(event) => setProfileForm({ ...profileForm, procedureStage: event.target.value })}>{Object.entries(stageLabels).map(([value, label]) => <option value={value} key={value}>{label}</option>)}</select></label></div><button type="submit" className="case-primary" disabled={Boolean(busy)}>{busy === "create_profile" ? c.loading : isSelf ? "Zapisz mój profil" : c.createProfile}<span>→</span></button></form>}
+        {showNewProfile && (
+          <form className="account-form-panel onboarding-form" onSubmit={createProfile}>
+            <div className="onboarding-form-heading">
+              <p className="navigator-eyebrow">{c.onboarding.eyebrow}</p>
+              <h2>{isSelf ? c.onboarding.selfTitle : c.onboarding.helperTitle}</h2>
+              <p>{isSelf ? c.onboarding.selfLead : c.onboarding.helperLead}</p>
+            </div>
+            <section className="onboarding-identity-block">
+              <div><span>1</span><h3>{c.onboarding.identityTitle}</h3><p>{c.onboarding.identityLead}</p></div>
+              <div className="case-form-grid two">
+                <label className="case-field"><span>{isSelf ? "Imię i nazwisko" : c.fullName} *</span><input required autoComplete="name" maxLength={140} value={profileForm.fullName} onChange={(event) => setProfileForm({ ...profileForm, fullName: event.target.value })} /></label>
+                <label className="case-field"><span>{c.birthDate} *</span><input required type="date" min="1900-01-01" value={profileForm.birthDate} onChange={(event) => setProfileForm({ ...profileForm, birthDate: event.target.value })} /></label>
+                <label className="case-field"><span>{c.nationality} *</span><input required maxLength={80} value={profileForm.nationality} onChange={(event) => setProfileForm({ ...profileForm, nationality: event.target.value })} /></label>
+                <label className="case-field"><span>{c.identifierKind} *</span><select value={profileForm.identifierKind} onChange={(event) => setProfileForm({ ...profileForm, identifierKind: event.target.value, identifierValue: event.target.value === "NONE" ? "" : profileForm.identifierValue })}><option value="TZTC">TZTC</option><option value="DPU">Numer DPU</option><option value="SYSTEM">Numer systemowy</option><option value="OTHER">Inny</option><option value="NONE">{c.noIdentifier}</option></select></label>
+                {profileForm.identifierKind !== "NONE" && <label className="case-field"><span>{c.identifierValue} *</span><input required maxLength={80} value={profileForm.identifierValue} onChange={(event) => setProfileForm({ ...profileForm, identifierValue: event.target.value })} /></label>}
+              </div>
+            </section>
+            <ContextChoiceFields
+              value={{ currentLocation: profileForm.currentLocation, protectionStatus: profileForm.protectionStatus }}
+              onChange={(value) => setProfileForm({ ...profileForm, ...value })}
+              idPrefix="new-profile"
+              self={isSelf}
+            />
+            <button type="submit" className="case-primary" disabled={Boolean(busy) || profileForm.currentLocation === "unknown" || profileForm.protectionStatus === "unknown"}>{busy === "create_profile" ? c.loading : isSelf ? c.onboarding.saveProfileSelf : c.onboarding.saveProfileHelper}<span>→</span></button>
+          </form>
+        )}
 
         {error && <p className="case-error account-error">{error}</p>}
 
-        {!dashboard.profiles.length ? !showNewProfile && <div className="account-empty"><p>{isSelf ? "Uzupełnij swój profil, aby rozpocząć." : c.noProfiles}</p></div> : <div className={`account-grid${isSelf ? " account-grid-self" : ""}`}>{!isSelf && <div className="profile-list" role="list">{dashboard.profiles.map((profile) => <button type="button" key={profile.id} className={selected?.id === profile.id ? "selected" : ""} onClick={() => setSelectedId(profile.id)}><span><strong>{profile.fullName}</strong><small>{profile.birthDate} · {profile.identifierKind}: {profile.identifierValue}</small></span><em>{accessRoleLabels[profile.accessRole]}</em></button>)}</div>}
-          {selected && <article className="profile-detail"><div className="profile-person-header"><span>{isSelf ? "Twój profil" : accessRoleLabels[selected.accessRole]}</span><h2>{selected.fullName}</h2><p>{selected.birthDate} · {selected.nationality}</p><strong>{selected.identifierKind}: {selected.identifierValue}</strong><small>{stageLabels[selected.procedureStage]}</small></div>
+        {!dashboard.profiles.length ? !showNewProfile && <div className="account-empty"><p>{isSelf ? "Uzupełnij swój profil, aby rozpocząć." : c.noProfiles}</p></div> : <div className={`account-grid${isSelf ? " account-grid-self" : ""}`}>{!isSelf && <div className="profile-list" role="list">{dashboard.profiles.map((profile) => <button type="button" key={profile.id} className={selected?.id === profile.id ? "selected" : ""} onClick={() => setSelectedId(profile.id)}><span><strong>{profile.fullName}</strong><small>{profile.birthDate} · {profile.identifierKind === "NONE" ? c.noIdentifier : `${profile.identifierKind}: ${profile.identifierValue}`}</small></span><em>{accessRoleLabels[profile.accessRole]}</em></button>)}</div>}
+          {selected && <article className="profile-detail"><div className="profile-person-header"><span>{isSelf ? "Twój profil" : accessRoleLabels[selected.accessRole]}</span><h2>{selected.fullName}</h2><p>{selected.birthDate} · {selected.nationality}</p><strong>{selected.identifierKind === "NONE" ? c.noIdentifier : `${selected.identifierKind}: ${selected.identifierValue}`}</strong><small>{selected.protectionStatus === "not_in_procedure" ? c.onboarding.outsideProcedureTitle : stageLabels[selected.procedureStage]}</small></div>
+            <ProfileContextPanel
+              key={`${selected.id}-${selected.currentLocation}-${selected.protectionStatus}`}
+              profileId={selected.id}
+              initialValue={{ currentLocation: selected.currentLocation, protectionStatus: selected.protectionStatus }}
+              self={isSelf}
+              onSave={updateContext}
+            />
             <section className="profile-cases"><div className="profile-cases-heading"><h3>{isSelf ? "Twoje sprawy" : c.casesTitle}</h3><button type="button" className="case-secondary" onClick={() => setShowNewCase((current) => !current)}>{c.newCase}</button></div>
               {showNewCase && <form className="new-case-form" onSubmit={createCase}><p>{c.newCaseLead}</p><div className="case-form-grid two"><label className="case-field"><span>{c.caseType} *</span><select value={caseForm.caseType} onChange={(event) => setCaseForm({ ...caseForm, caseType: event.target.value })}>{Object.entries(caseTypeLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label><label className="case-field"><span>{c.casePriority} *</span><select value={caseForm.priority} onChange={(event) => setCaseForm({ ...caseForm, priority: event.target.value })}>{Object.entries(casePriorityLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label><label className="case-field"><span>{c.caseTitle} *</span><input required maxLength={180} value={caseForm.title} onChange={(event) => setCaseForm({ ...caseForm, title: event.target.value })} /></label><label className="case-field"><span>{c.deadlineDate}</span><input type="date" value={caseForm.deadlineDate} onChange={(event) => setCaseForm({ ...caseForm, deadlineDate: event.target.value })} /></label><label className="case-field"><span>{c.deadlineBasis}</span><input maxLength={240} placeholder={c.deadlineBasisPlaceholder} value={caseForm.deadlineBasis} onChange={(event) => setCaseForm({ ...caseForm, deadlineBasis: event.target.value })} /></label><label className="case-field"><span>{c.institution}</span><input maxLength={160} value={caseForm.institution} onChange={(event) => setCaseForm({ ...caseForm, institution: event.target.value })} /></label><label className="case-field"><span>{c.caseNumber}</span><input maxLength={100} value={caseForm.caseNumber} onChange={(event) => setCaseForm({ ...caseForm, caseNumber: event.target.value })} /></label><label className="case-field"><span>{c.caseSummary}</span><textarea maxLength={3000} value={caseForm.summary} onChange={(event) => setCaseForm({ ...caseForm, summary: event.target.value })} /></label></div><button className="case-primary" type="submit" disabled={Boolean(busy)}>{busy === "create_case" ? c.loading : c.createCase}<span>→</span></button></form>}
               {selected.cases.length === 0 ? <p className="profile-cases-empty">{c.noCases}</p> : <div className="profile-case-list">{selected.cases.map((portalCase) => <Link key={portalCase.id} href={`/konto/sprawa/${portalCase.id}`} className={`profile-case priority-${portalCase.priority}`}><span>{caseTypeLabels[portalCase.caseType]}</span><strong>{portalCase.title}</strong><small>{caseStatusLabels[portalCase.status]} · {casePriorityLabels[portalCase.priority]}</small><em>{portalCase.deadlineDate || c.queueDeadlineMissing} · {withValue(c.tasksOpen, "count", portalCase.openTaskCount)} · {withValue(c.documentsMissing, "count", portalCase.missingDocumentCount)}</em><b>{c.openCase} →</b></Link>)}</div>}

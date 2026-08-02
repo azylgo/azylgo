@@ -15,6 +15,12 @@ testów i przyszłych wersji językowych.
 - Konto osoby prowadzącej własną sprawę ma dokładnie jeden profil osoby. Nie może
   tworzyć ani otwierać profili innych ludzi, również przez bezpośrednie wywołanie
   API.
+- Sytuację osoby opisują dwie niezależne osie: aktualne miejsce pobytu
+  (`detencja` albo `na wolności`) oraz status ochrony międzynarodowej
+  (`w procedurze` albo `poza procedurą`). Detencja nie jest etapem procedury.
+- Każda zmiana tych dwóch osi jest zapisywana w historii. Wyjście z detencji nie
+  może automatycznie zamknąć procedury, a przyjęcie wniosku nie może automatycznie
+  zmienić miejsca pobytu.
 - Krewny, znajomy, wolontariusz i prawnik nie są odrębnymi typami kont. W produkcie
   są osobami pomagającymi. Zakres ich rzeczywistych uprawnień wynika z dostępu do
   konkretnego profilu albo członkostwa w organizacji.

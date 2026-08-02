@@ -8,13 +8,15 @@ import {
   PortalActionError,
   revokeAccess,
   rotateAccountCode,
+  updateProfileContext,
 } from "../../../db/portal";
 import { getPortalUser } from "../../../lib/portal-auth";
 
 export const dynamic = "force-dynamic";
 
-const IDENTIFIER_KINDS = new Set(["TZTC", "DPU", "SYSTEM", "OTHER"]);
-const PROCEDURE_STAGES = new Set(["application", "pending", "centre", "detention", "refusal", "appeal", "closed", "unknown"]);
+const IDENTIFIER_KINDS = new Set(["TZTC", "DPU", "SYSTEM", "OTHER", "NONE"]);
+const CURRENT_LOCATIONS = new Set(["at_liberty", "detained"]);
+const PROTECTION_STATUSES = new Set(["in_procedure", "not_in_procedure"]);
 const CASE_TYPES = new Set(["payments", "negative_decision", "detention", "complex", "correspondence", "documents", "housing", "other"]);
 const CASE_PRIORITIES = new Set(["critical", "urgent", "normal", "low"]);
 
@@ -104,11 +106,33 @@ export async function POST(request: Request) {
       const nationality = text(payload.nationality, 80);
       const identifierKind = text(payload.identifierKind, 16).toUpperCase();
       const identifierValue = text(payload.identifierValue, 80);
-      const procedureStage = text(payload.procedureStage, 30);
-      if (!fullName || !validDate(birthDate) || !nationality || !IDENTIFIER_KINDS.has(identifierKind) || !identifierValue || !PROCEDURE_STAGES.has(procedureStage)) {
+      const currentLocation = text(payload.currentLocation, 24);
+      const protectionStatus = text(payload.protectionStatus, 24);
+      if (!fullName || !validDate(birthDate) || !nationality || !IDENTIFIER_KINDS.has(identifierKind)
+        || (identifierKind !== "NONE" && !identifierValue)
+        || !CURRENT_LOCATIONS.has(currentLocation) || !PROTECTION_STATUSES.has(protectionStatus)) {
         return jsonError("Uzupełnij poprawnie wszystkie dane profilu.");
       }
-      await createPersonProfile(user, { fullName, birthDate, nationality, identifierKind, identifierValue, procedureStage });
+      await createPersonProfile(user, {
+        fullName,
+        birthDate,
+        nationality,
+        identifierKind,
+        identifierValue: identifierKind === "NONE" ? "" : identifierValue,
+        currentLocation: currentLocation as "at_liberty" | "detained",
+        protectionStatus: protectionStatus as "in_procedure" | "not_in_procedure",
+      });
+    } else if (action === "update_context") {
+      const profileId = text(payload.profileId, 64);
+      const currentLocation = text(payload.currentLocation, 24);
+      const protectionStatus = text(payload.protectionStatus, 24);
+      if (!profileId || !CURRENT_LOCATIONS.has(currentLocation) || !PROTECTION_STATUSES.has(protectionStatus)) {
+        return jsonError("Wybierz miejsce pobytu i status procedury.");
+      }
+      await updateProfileContext(user, profileId, {
+        currentLocation: currentLocation as "at_liberty" | "detained",
+        protectionStatus: protectionStatus as "in_procedure" | "not_in_procedure",
+      });
     } else if (action === "create_case") {
       const profileId = text(payload.profileId, 64);
       const caseType = text(payload.caseType, 30);

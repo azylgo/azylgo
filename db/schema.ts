@@ -77,11 +77,33 @@ export const personProfiles = sqliteTable("person_profiles", {
   identifierKind: text("identifier_kind").notNull(),
   identifierValue: text("identifier_value").notNull(),
   procedureStage: text("procedure_stage").notNull().default("unknown"),
+  currentLocation: text("current_location").notNull().default("unknown"),
+  protectionStatus: text("protection_status").notNull().default("unknown"),
+  contextUpdatedAt: text("context_updated_at"),
   createdByAccountId: text("created_by_account_id").notNull().references(() => accounts.id),
   createdAt: text("created_at").notNull().default(sql`CURRENT_TIMESTAMP`),
   updatedAt: text("updated_at").notNull().default(sql`CURRENT_TIMESTAMP`),
   deletedAt: text("deleted_at"),
-}, (table) => [index("profile_creator_idx").on(table.createdByAccountId, table.deletedAt)]);
+}, (table) => [
+  index("profile_creator_idx").on(table.createdByAccountId, table.deletedAt),
+  check("profile_current_location_check", sql`${table.currentLocation} IN ('unknown', 'at_liberty', 'detained')`),
+  check("profile_protection_status_check", sql`${table.protectionStatus} IN ('unknown', 'in_procedure', 'not_in_procedure')`),
+]);
+
+export const profileContextHistory = sqliteTable("profile_context_history", {
+  id: text("id").primaryKey(),
+  profileId: text("profile_id").notNull().references(() => personProfiles.id),
+  currentLocation: text("current_location").notNull(),
+  protectionStatus: text("protection_status").notNull(),
+  source: text("source").notNull().default("manual"),
+  changedByAccountId: text("changed_by_account_id").notNull().references(() => accounts.id),
+  createdAt: text("created_at").notNull().default(sql`CURRENT_TIMESTAMP`),
+}, (table) => [
+  index("profile_context_history_idx").on(table.profileId, table.createdAt),
+  check("profile_context_location_check", sql`${table.currentLocation} IN ('at_liberty', 'detained')`),
+  check("profile_context_protection_check", sql`${table.protectionStatus} IN ('in_procedure', 'not_in_procedure')`),
+  check("profile_context_source_check", sql`${table.source} IN ('onboarding', 'manual')`),
+]);
 
 export const portalCases = sqliteTable("portal_cases", {
   id: text("id").primaryKey(),

@@ -25,6 +25,8 @@ export type PortalAccount = {
 
 export type AccountRole = "applicant" | "helper" | "volunteer" | "lawyer" | "organization_staff" | "system_admin";
 export type AccountMode = "self" | "helper";
+export type CurrentLocation = "unknown" | "at_liberty" | "detained";
+export type ProtectionStatus = "unknown" | "in_procedure" | "not_in_procedure";
 
 export type PortalProfile = {
   id: string;
@@ -34,6 +36,9 @@ export type PortalProfile = {
   identifierKind: string;
   identifierValue: string;
   procedureStage: string;
+  currentLocation: CurrentLocation;
+  protectionStatus: ProtectionStatus;
+  contextUpdatedAt: string | null;
   createdAt: string;
   accessRole: "creator" | "owner" | "helper" | "representative";
   emailAccess: Array<{ id: string; email: string; role: string; status: string }>;
@@ -155,6 +160,9 @@ type ProfileRow = {
   identifier_kind: string;
   identifier_value: string;
   procedure_stage: string;
+  current_location: CurrentLocation;
+  protection_status: ProtectionStatus;
+  context_updated_at: string | null;
   created_at: string;
   access_role?: PortalProfile["accessRole"];
 };
@@ -219,11 +227,25 @@ const SCHEMA_STATEMENTS = [
     identifier_kind TEXT NOT NULL,
     identifier_value TEXT NOT NULL,
     procedure_stage TEXT NOT NULL DEFAULT 'unknown',
+    current_location TEXT NOT NULL DEFAULT 'unknown' CHECK (current_location IN ('unknown', 'at_liberty', 'detained')),
+    protection_status TEXT NOT NULL DEFAULT 'unknown' CHECK (protection_status IN ('unknown', 'in_procedure', 'not_in_procedure')),
+    context_updated_at TEXT,
     created_by_account_id TEXT NOT NULL,
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
     deleted_at TEXT,
     FOREIGN KEY (created_by_account_id) REFERENCES accounts(id)
+  )`,
+  `CREATE TABLE IF NOT EXISTS profile_context_history (
+    id TEXT PRIMARY KEY,
+    profile_id TEXT NOT NULL,
+    current_location TEXT NOT NULL CHECK (current_location IN ('at_liberty', 'detained')),
+    protection_status TEXT NOT NULL CHECK (protection_status IN ('in_procedure', 'not_in_procedure')),
+    source TEXT NOT NULL DEFAULT 'manual' CHECK (source IN ('onboarding', 'manual')),
+    changed_by_account_id TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (profile_id) REFERENCES person_profiles(id),
+    FOREIGN KEY (changed_by_account_id) REFERENCES accounts(id)
   )`,
   `CREATE TABLE IF NOT EXISTS portal_cases (
     id TEXT PRIMARY KEY,
@@ -415,6 +437,7 @@ const SCHEMA_STATEMENTS = [
     FOREIGN KEY (account_id) REFERENCES accounts(id)
   )`,
   "CREATE INDEX IF NOT EXISTS profile_creator_idx ON person_profiles(created_by_account_id, deleted_at)",
+  "CREATE INDEX IF NOT EXISTS profile_context_history_idx ON profile_context_history(profile_id, created_at)",
   "CREATE INDEX IF NOT EXISTS account_role_lookup_idx ON account_roles(role, account_id)",
   "CREATE INDEX IF NOT EXISTS organization_member_account_idx ON organization_memberships(account_id, status)",
   "CREATE INDEX IF NOT EXISTS case_profile_status_idx ON portal_cases(profile_id, status)",
@@ -457,6 +480,16 @@ export async function ensurePortalSchema() {
   const accountColumns = await db.prepare("PRAGMA table_info(accounts)").all<{ name: string }>();
   if (!accountColumns.results.some((column) => column.name === "auth_user_id")) {
     await db.prepare("ALTER TABLE accounts ADD COLUMN auth_user_id TEXT").run();
+  }
+  const profileColumns = await db.prepare("PRAGMA table_info(person_profiles)").all<{ name: string }>();
+  if (!profileColumns.results.some((column) => column.name === "current_location")) {
+    await db.prepare("ALTER TABLE person_profiles ADD COLUMN current_location TEXT NOT NULL DEFAULT 'unknown' CHECK (current_location IN ('unknown', 'at_liberty', 'detained'))").run();
+  }
+  if (!profileColumns.results.some((column) => column.name === "protection_status")) {
+    await db.prepare("ALTER TABLE person_profiles ADD COLUMN protection_status TEXT NOT NULL DEFAULT 'unknown' CHECK (protection_status IN ('unknown', 'in_procedure', 'not_in_procedure'))").run();
+  }
+  if (!profileColumns.results.some((column) => column.name === "context_updated_at")) {
+    await db.prepare("ALTER TABLE person_profiles ADD COLUMN context_updated_at TEXT").run();
   }
   await db.prepare(
     "CREATE UNIQUE INDEX IF NOT EXISTS accounts_auth_user_unique ON accounts(auth_user_id) WHERE auth_user_id IS NOT NULL",
@@ -686,6 +719,9 @@ async function hydrateProfile(db: D1Database, row: ProfileRow): Promise<PortalPr
     identifierKind: row.identifier_kind,
     identifierValue: row.identifier_value,
     procedureStage: row.procedure_stage,
+    currentLocation: row.current_location,
+    protectionStatus: row.protection_status,
+    contextUpdatedAt: row.context_updated_at,
     createdAt: row.created_at,
     accessRole,
     emailAccess,
@@ -735,7 +771,8 @@ export async function getDashboard(user: PortalUser): Promise<PortalDashboard> {
   const rows = new Map<string, ProfileRow>();
 
   const created = await db.prepare(
-    `SELECT id, full_name, birth_date, nationality, identifier_kind, identifier_value, procedure_stage, created_at,
+    `SELECT id, full_name, birth_date, nationality, identifier_kind, identifier_value, procedure_stage,
+      current_location, protection_status, context_updated_at, created_at,
       'creator' AS access_role
      FROM person_profiles WHERE created_by_account_id = ? AND deleted_at IS NULL
      ORDER BY created_at, id${account.mode === "self" ? " LIMIT 1" : ""}`,
@@ -744,7 +781,8 @@ export async function getDashboard(user: PortalUser): Promise<PortalDashboard> {
 
   if (account.mode === "helper" && account.emailVerified) {
     const emailProfiles = await db.prepare(
-      `SELECT p.id, p.full_name, p.birth_date, p.nationality, p.identifier_kind, p.identifier_value, p.procedure_stage, p.created_at,
+      `SELECT p.id, p.full_name, p.birth_date, p.nationality, p.identifier_kind, p.identifier_value, p.procedure_stage,
+        p.current_location, p.protection_status, p.context_updated_at, p.created_at,
         e.role AS access_role
        FROM person_profiles p
        JOIN profile_email_access e ON e.profile_id = p.id
@@ -755,7 +793,8 @@ export async function getDashboard(user: PortalUser): Promise<PortalDashboard> {
 
   if (account.mode === "helper") {
     const representativeProfiles = await db.prepare(
-      `SELECT p.id, p.full_name, p.birth_date, p.nationality, p.identifier_kind, p.identifier_value, p.procedure_stage, p.created_at,
+      `SELECT p.id, p.full_name, p.birth_date, p.nationality, p.identifier_kind, p.identifier_value, p.procedure_stage,
+        p.current_location, p.protection_status, p.context_updated_at, p.created_at,
         'representative' AS access_role
        FROM person_profiles p
        JOIN profile_access_grants g ON g.profile_id = p.id
@@ -1331,7 +1370,8 @@ export async function createPersonProfile(
     nationality: string;
     identifierKind: string;
     identifierValue: string;
-    procedureStage: string;
+    currentLocation: Exclude<CurrentLocation, "unknown">;
+    protectionStatus: Exclude<ProtectionStatus, "unknown">;
   },
 ) {
   const { account } = await ensureAccount(user);
@@ -1343,22 +1383,76 @@ export async function createPersonProfile(
     if (existing) throw new PortalActionError("Konto osobiste może mieć tylko jeden własny profil.", 403);
   }
   const id = crypto.randomUUID();
-  await db.prepare(
-    `INSERT INTO person_profiles
-      (id, full_name, birth_date, nationality, identifier_kind, identifier_value, procedure_stage, created_by_account_id)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-  ).bind(
-    id,
-    input.fullName,
-    input.birthDate,
-    input.nationality,
-    input.identifierKind,
-    input.identifierValue,
-    input.procedureStage,
-    account.id,
-  ).run();
-  await audit(db, account.id, "profile.created", id, id, { identifierKind: input.identifierKind });
+  const procedureStage = input.protectionStatus === "in_procedure" ? "pending" : "unknown";
+  await db.batch([
+    db.prepare(
+      `INSERT INTO person_profiles
+        (id, full_name, birth_date, nationality, identifier_kind, identifier_value, procedure_stage,
+         current_location, protection_status, context_updated_at, created_by_account_id)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP, ?)`,
+    ).bind(
+      id,
+      input.fullName,
+      input.birthDate,
+      input.nationality,
+      input.identifierKind,
+      input.identifierValue,
+      procedureStage,
+      input.currentLocation,
+      input.protectionStatus,
+      account.id,
+    ),
+    db.prepare(
+      `INSERT INTO profile_context_history
+        (id, profile_id, current_location, protection_status, source, changed_by_account_id)
+       VALUES (?, ?, ?, ?, 'onboarding', ?)`,
+    ).bind(crypto.randomUUID(), id, input.currentLocation, input.protectionStatus, account.id),
+  ]);
+  await audit(db, account.id, "profile.created", id, id, {
+    identifierKind: input.identifierKind,
+    currentLocation: input.currentLocation,
+    protectionStatus: input.protectionStatus,
+  });
   return id;
+}
+
+export async function updateProfileContext(
+  user: PortalUser,
+  profileId: string,
+  input: {
+    currentLocation: Exclude<CurrentLocation, "unknown">;
+    protectionStatus: Exclude<ProtectionStatus, "unknown">;
+  },
+) {
+  const { account, representative } = await ensureAccount(user);
+  if (!(await canAccessProfile(account, representative.id, profileId))) {
+    throw new PortalActionError("Nie masz dostępu do sytuacji tej osoby.", 403);
+  }
+  const db = portalDb();
+  const current = await db.prepare(
+    "SELECT current_location, protection_status FROM person_profiles WHERE id = ? AND deleted_at IS NULL",
+  ).bind(profileId).first<{ current_location: CurrentLocation; protection_status: ProtectionStatus }>();
+  if (!current) throw new PortalActionError("Nie znaleziono profilu osoby.", 404);
+  if (current.current_location === input.currentLocation && current.protection_status === input.protectionStatus) return;
+
+  await db.batch([
+    db.prepare(
+      `UPDATE person_profiles
+       SET current_location = ?, protection_status = ?, context_updated_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP
+       WHERE id = ?`,
+    ).bind(input.currentLocation, input.protectionStatus, profileId),
+    db.prepare(
+      `INSERT INTO profile_context_history
+        (id, profile_id, current_location, protection_status, source, changed_by_account_id)
+       VALUES (?, ?, ?, ?, 'manual', ?)`,
+    ).bind(crypto.randomUUID(), profileId, input.currentLocation, input.protectionStatus, account.id),
+  ]);
+  await audit(db, account.id, "profile.context_updated", profileId, profileId, {
+    previousLocation: current.current_location,
+    previousProtectionStatus: current.protection_status,
+    currentLocation: input.currentLocation,
+    protectionStatus: input.protectionStatus,
+  });
 }
 
 export async function addEmailAccess(
