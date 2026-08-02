@@ -58,7 +58,8 @@ export default function Home() {
           <a href="#bezpieczenstwo">Bezpieczeństwo</a>
         </nav>
         <div className="header-actions">
-          <span className="build-badge">AzylGo v1.1</span>
+          <a className="header-login" href="/logowanie">Zaloguj się</a>
+          <a className="header-register" href="/rejestracja">Utwórz konto</a>
           <button className="language-button" type="button" aria-label="Język strony: polski">
             PL
           </button>
@@ -78,8 +79,8 @@ export default function Home() {
             prostym, uporządkowanym językiem.
           </p>
           <div className="hero-actions">
-            <a className="button button-primary" href="/navigator">
-              Uruchom Navigator <span aria-hidden="true">→</span>
+            <a className="button button-primary" href="/rejestracja">
+              Utwórz bezpłatne konto <span aria-hidden="true">→</span>
             </a>
             <a className="text-link" href="#jak-dziala">
               Jak to działa
@@ -92,7 +93,7 @@ export default function Home() {
 
         <div className="demo-shell" id="demo">
           <div className="demo-topline">
-            <span>AZYLGO V1.1</span>
+            <span>AZYLGO V1.2</span>
             <span>PL</span>
           </div>
           <h2>Co się stało?</h2>
@@ -115,7 +116,7 @@ export default function Home() {
             <p className="answer-eyebrow">{issue.eyebrow}</p>
             <h3>{issue.title}</h3>
             <p>{issue.text}</p>
-            <a className="answer-action" href={issue.id === "complex" ? "/sprawa/kompleksowa" : `/navigator?issue=${issue.id}`}>
+            <a className="answer-action" href="/rejestracja">
               {issue.action} <span aria-hidden="true">→</span>
             </a>
           </div>
@@ -283,14 +284,14 @@ export default function Home() {
         </div>
         <div className="pilot-status">
           <span>STATUS</span>
-          <strong>Sześć modułów działa</strong>
+          <strong>Sześć modułów w bezpiecznym panelu</strong>
           <div className="pilot-status-links">
-            <a href="/sprawa/pieniadze">Brak wypłaty i zmiana adresu →</a>
-            <a href="/sprawa/negatywna-decyzja">Negatywna decyzja i pilny termin →</a>
-            <a href="/sprawa/detencja">Detencja i pilne ryzyko →</a>
-            <a href="/sprawa/kompleksowa">Kilka problemów — pełny plan →</a>
+            <a href="/logowanie?returnTo=/sprawa/pieniadze">Brak wypłaty i zmiana adresu →</a>
+            <a href="/logowanie?returnTo=/sprawa/negatywna-decyzja">Negatywna decyzja i pilny termin →</a>
+            <a href="/logowanie?returnTo=/sprawa/detencja">Detencja i pilne ryzyko →</a>
+            <a href="/logowanie?returnTo=/sprawa/kompleksowa">Kilka problemów — pełny plan →</a>
             <a href="/pomoc">Pomoc praktyczna →</a>
-            <a href="/sprawa/pismo-ogolne">Generator pisma →</a>
+            <a href="/logowanie?returnTo=/sprawa/pismo-ogolne">Generator pisma →</a>
           </div>
         </div>
       </section>

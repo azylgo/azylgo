@@ -3,7 +3,7 @@ export const pl = {
     home: "Strona główna",
     navigator: "Navigator",
     practicalHelp: "Pomoc praktyczna",
-    version: "AzylGo v1.1 · Polski",
+    version: "AzylGo v1.2 · Polski",
     privacyTitle: "Dane zostają w tej przeglądarce",
     privacyText:
       "Odpowiedzi nie są zapisywane ani wysyłane do AzylGo. Znikną po odświeżeniu lub zamknięciu strony.",
@@ -279,12 +279,7 @@ export const pl = {
     officialSources: "Zweryfikowane dane kontaktowe organów",
   },
   account: {
-    version: "AzylGo v1.1 · analiza dokumentów",
-    closedEyebrow: "BEZPIECZNY PANEL",
-    closedTitle: "Konto AzylGo jest w zamkniętej wersji pilotażowej.",
-    closedLead:
-      "Publiczne instrukcje pozostają dostępne bez logowania. Profile osób i upoważnienia działają wyłącznie za chronioną bramą AzylGo, aby na publicznym adresie nie dało się podrobić nagłówka z e-mailem.",
-    closedAction: "Wróć do publicznego portalu",
+    version: "AzylGo · bezpieczne konto",
     dashboardEyebrow: "PANEL PEŁNOMOCNIKA",
     dashboardTitle: "Osoby, którym pomagasz.",
     dashboardLead:
@@ -368,7 +363,7 @@ export const pl = {
     accessTitle: "Dostęp do profilu",
     addEmailTitle: "Dodaj dostęp przez e-mail",
     addEmailText:
-      "Osoba logująca się tym e-mailem zobaczy profil. Nie wysyłamy wiadomości — to Ty odpowiadasz za poprawność adresu i zgodę osoby.",
+      "Dostęp przez e-mail zadziała dopiero po potwierdzeniu adresu przez właściciela konta. Bezpieczniejszą drogą dla pełnomocnika jest account code i podpisane upoważnienie.",
     email: "Adres e-mail",
     emailRole: "Zakres dostępu",
     ownerRole: "Właściciel — może nadawać i odwoływać dostęp",
@@ -389,16 +384,16 @@ export const pl = {
     revokeQuestion: "Na pewno odwołać ten dostęp?",
     loading: "Zapisuję…",
     generalError: "Nie udało się wykonać operacji. Spróbuj ponownie.",
-    securityTitle: "Zasady bezpieczeństwa tego pilotażu",
+    securityTitle: "Zasady bezpieczeństwa konta",
     securityPoints: [
       "Account code ma ponad 120 bitów losowości i nie jest hasłem.",
-      "Każdy zapis wymaga zalogowanego konta i żądania z tej samej strony.",
+      "Sesja działa w chronionym cookie HttpOnly, a każdy zapis wymaga zalogowanego konta i żądania z tej samej strony.",
       "Pliki są sprawdzane po rzeczywistej zawartości, nie tylko po nazwie.",
-      "Publiczny Worker nie ufa nagłówkom logowania i nie udostępnia panelu.",
+      "Role konta nie dają automatycznie dostępu do profili innych osób — wymagane jest osobne upoważnienie.",
     ],
   },
   caseWorkspace: {
-    version: "AzylGo v1.1 · OCR dokumentów",
+    version: "AzylGo v1.2 · OCR dokumentów",
     backToAccount: "Wróć do panelu",
     profileLabel: "PROFIL OSOBY",
     caseLabel: "KARTA SPRAWY",

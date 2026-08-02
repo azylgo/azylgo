@@ -1,0 +1,53 @@
+# AzylGo — zatwierdzone decyzje produktowe
+
+Ten dokument zapisuje decyzje, które mają pozostać niezmienne między kolejnymi
+wersjami portalu. Opis jest celowo konkretny: służy jako wymaganie dla kodu,
+testów i przyszłych wersji językowych.
+
+## Dostęp i konta
+
+- Rejestracja jest publiczna. Nie ma flagi zamkniętej bety, allowlisty ani kodów
+  zaproszeń wymaganych do utworzenia konta.
+- `azylgo.pl` pozostaje publiczną stroną informacyjną. Dane osoby, sprawy,
+  dokumenty, terminy i interaktywne procesy są dostępne wyłącznie po zalogowaniu.
+- `app.azylgo.pl` jest aplikacją. System ma jeden mechanizm logowania i wiele ról,
+  a nie osobne konta dla osób poszukujących ochrony, wolontariuszy, prawników i
+  organizacji.
+- Konto, profil osoby oraz profil pełnomocnika są trzema odrębnymi bytami.
+- Pełnomocnika można powiązać z profilem osoby za pomocą trudnego do odgadnięcia
+  account code. Sam kod nie daje dostępu. Aktywacja wymaga przesłania podpisanego,
+  sfotografowanego albo zeskanowanego upoważnienia.
+- Dostęp przypisany do adresu e-mail może działać dopiero po zweryfikowaniu tego
+  adresu przez system. Samo wpisanie cudzego adresu przy rejestracji nie może dać
+  dostępu do profilu.
+- Duplikatów profili osoby nie łączymy automatycznie. Przyszły panel administratora
+  ma otrzymać kontrolowaną funkcję scalania z historią operacji.
+
+## Wspólny komputer i język
+
+- Przy pierwszej wizycie pokazujemy pełnoekranowy wybór języka. Nazwy języków są
+  zapisane we własnych alfabetach użytkowników. Język przeglądarki jest jedynie
+  podpowiedzią, nie automatyczną decyzją.
+- Na osobistym urządzeniu wybrany język jest zapisywany w koncie użytkownika.
+- Aplikacja oferuje jawny tryb wspólnego komputera. Sam komputer stacjonarny ani
+  polski lub angielski język systemu nie są dowodem, że urządzenie znajduje się w
+  detencji.
+- W trybie wspólnego komputera dokładnie po 60 sekundach braku aktywności system
+  wykonuje pełne wylogowanie — nie blokadę ekranu.
+- Pełne wylogowanie unieważnia sesję po stronie serwera oraz usuwa z urządzenia
+  cookie sesyjne, dane `localStorage`, dane `sessionStorage`, bufor formularzy i
+  zapamiętany język.
+- Po wylogowaniu pojawia się od nowa pełnoekranowy wybór języka. Dostęp do sprawy
+  wymaga ponownego logowania.
+- Roboczy formularz może być automatycznie zapisany po stronie serwera przed
+  wylogowaniem, ale po wylogowaniu nie wolno ujawnić jego treści następnej osobie.
+- Każda aktywność użytkownika odnawia licznik 60 sekund. Odliczanie działa również
+  po zmianie karty i nie może zależeć wyłącznie od widocznego timera w interfejsie.
+
+## Języki
+
+- Pierwszy etap portalu powstaje wyłącznie po polsku.
+- W wersji językowej wszystkie teksty interfejsu, komunikaty błędów, etykiety,
+  instrukcje i treści procesów muszą korzystać z kluczy tłumaczeń. Dodanie języka
+  nie może wymagać zmiany logiki aplikacji.
+

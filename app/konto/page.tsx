@@ -25,10 +25,10 @@ export default async function AccountPage() {
       <main className="account-page">
         <Header />
         <section className="account-closed">
-          <p className="navigator-eyebrow">{c.closedEyebrow}</p>
-          <h1>{c.closedTitle}</h1>
-          <p>{c.closedLead}</p>
-          <Link className="button button-primary" href="/">{c.closedAction}<span aria-hidden="true">→</span></Link>
+          <p className="navigator-eyebrow">PANEL AZYLGO</p>
+          <h1>Zaloguj się, aby otworzyć swoje sprawy.</h1>
+          <p>Konto chroni profile osób, dokumenty, terminy i udzielone dostępy. Publiczne informacje pozostają dostępne bez logowania.</p>
+          <div className="account-login-actions"><Link className="button button-primary" href="/logowanie">Zaloguj się<span aria-hidden="true">→</span></Link><Link className="button button-secondary" href="/rejestracja">Utwórz konto</Link></div>
         </section>
       </main>
     );

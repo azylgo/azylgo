@@ -3,11 +3,59 @@ import { check, index, integer, sqliteTable, text, uniqueIndex } from "drizzle-o
 
 export const accounts = sqliteTable("accounts", {
   id: text("id").primaryKey(),
+  authUserId: text("auth_user_id"),
   email: text("email").notNull(),
   displayName: text("display_name").notNull(),
   createdAt: text("created_at").notNull().default(sql`CURRENT_TIMESTAMP`),
   lastSeenAt: text("last_seen_at").notNull().default(sql`CURRENT_TIMESTAMP`),
-}, (table) => [uniqueIndex("accounts_email_unique").on(table.email)]);
+}, (table) => [
+  uniqueIndex("accounts_auth_user_unique").on(table.authUserId),
+  uniqueIndex("accounts_email_unique").on(table.email),
+]);
+
+export const accountRoles = sqliteTable("account_roles", {
+  id: text("id").primaryKey(),
+  accountId: text("account_id").notNull().references(() => accounts.id),
+  role: text("role").notNull(),
+  source: text("source").notNull().default("self"),
+  createdAt: text("created_at").notNull().default(sql`CURRENT_TIMESTAMP`),
+}, (table) => [
+  uniqueIndex("account_role_unique").on(table.accountId, table.role),
+  index("account_role_lookup_idx").on(table.role, table.accountId),
+  check("account_role_check", sql`${table.role} IN ('applicant', 'helper', 'volunteer', 'lawyer', 'organization_staff', 'system_admin')`),
+  check("account_role_source_check", sql`${table.source} IN ('self', 'organization', 'admin')`),
+]);
+
+export const organizations = sqliteTable("organizations", {
+  id: text("id").primaryKey(),
+  name: text("name").notNull(),
+  slug: text("slug").notNull(),
+  kind: text("kind").notNull().default("foundation"),
+  status: text("status").notNull().default("active"),
+  createdByAccountId: text("created_by_account_id").notNull().references(() => accounts.id),
+  createdAt: text("created_at").notNull().default(sql`CURRENT_TIMESTAMP`),
+  updatedAt: text("updated_at").notNull().default(sql`CURRENT_TIMESTAMP`),
+}, (table) => [
+  uniqueIndex("organization_slug_unique").on(table.slug),
+  check("organization_kind_check", sql`${table.kind} IN ('foundation', 'ngo', 'law_office', 'volunteer_group', 'other')`),
+  check("organization_status_check", sql`${table.status} IN ('active', 'suspended', 'archived')`),
+]);
+
+export const organizationMemberships = sqliteTable("organization_memberships", {
+  id: text("id").primaryKey(),
+  organizationId: text("organization_id").notNull().references(() => organizations.id),
+  accountId: text("account_id").notNull().references(() => accounts.id),
+  role: text("role").notNull(),
+  status: text("status").notNull().default("active"),
+  createdByAccountId: text("created_by_account_id").notNull().references(() => accounts.id),
+  createdAt: text("created_at").notNull().default(sql`CURRENT_TIMESTAMP`),
+  revokedAt: text("revoked_at"),
+}, (table) => [
+  uniqueIndex("organization_member_unique").on(table.organizationId, table.accountId),
+  index("organization_member_account_idx").on(table.accountId, table.status),
+  check("organization_member_role_check", sql`${table.role} IN ('owner', 'admin', 'lawyer', 'volunteer', 'case_worker', 'viewer')`),
+  check("organization_member_status_check", sql`${table.status} IN ('active', 'suspended', 'revoked')`),
+]);
 
 export const representativeProfiles = sqliteTable("representative_profiles", {
   id: text("id").primaryKey(),

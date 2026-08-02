@@ -4,6 +4,7 @@ import { useMemo, useState } from "react";
 import Link from "next/link";
 import { getMessages } from "../content";
 import type { PortalDashboard } from "../../db/portal";
+import SignOutButton from "../components/SignOutButton";
 
 const messages = getMessages("pl");
 const c = messages.account;
@@ -31,6 +32,14 @@ const accessRoleLabels: Record<string, string> = {
 const caseTypeLabels: Record<string, string> = c.caseTypes;
 const caseStatusLabels: Record<string, string> = c.caseStatuses;
 const casePriorityLabels: Record<string, string> = c.casePriorities;
+const accountRoleLabels: Record<string, string> = {
+  applicant: "Własna sprawa",
+  helper: "Osoba wspierająca",
+  volunteer: "Wolontariusz",
+  lawyer: "Prawnik",
+  organization_staff: "Członek organizacji",
+  system_admin: "Administrator systemu",
+};
 
 function withValue(template: string, key: string, value: string | number) {
   return template.replace(`{${key}}`, String(value));
@@ -158,7 +167,7 @@ export default function AccountDashboard({ initialDashboard }: { initialDashboar
     <div className="account-shell">
       <aside className="account-sidebar">
         <Link className="navigator-home-link" href="/"><span aria-hidden="true">←</span> Strona główna</Link>
-        <div className="account-identity"><span>ZALOGOWANE KONTO</span><strong>{dashboard.account.displayName}</strong><small>{dashboard.account.email}</small></div>
+        <div className="account-identity"><span>ZALOGOWANE KONTO</span><strong>{dashboard.account.displayName}</strong><small>{dashboard.account.email}</small><div className="account-role-list">{dashboard.account.roles.map((role) => <em key={role}>{accountRoleLabels[role] || role}</em>)}</div><SignOutButton /></div>
         <div className="account-code-card"><span>{c.accountCodeTitle}</span><code>{dashboard.representative.accountCode}</code><p>{c.accountCodeText}</p><div><button type="button" onClick={copyCode}>{copyState ? c.copiedCode : c.copyCode}</button><button type="button" onClick={rotateCode}>{c.rotateCode}</button></div></div>
       </aside>
 

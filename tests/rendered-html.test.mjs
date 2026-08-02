@@ -36,10 +36,24 @@ test("renders development preview metadata", async () => {
   );
   assert.equal(response.headers.get("x-content-type-options"), "nosniff");
   assert.equal(response.headers.get("x-frame-options"), "DENY");
+  assert.equal(response.headers.get("cross-origin-opener-policy"), "same-origin");
   assert.match(await response.text(), developmentPreviewMeta);
 });
 
-test("renders the Navigator alpha route with its privacy promise", async () => {
+test("marks authenticated surfaces as private and enables HSTS on HTTPS", async () => {
+  const workerUrl = new URL("../dist/server/index.js", import.meta.url);
+  workerUrl.searchParams.set("private-cache-test", `${process.pid}-${Date.now()}`);
+  const { default: worker } = await import(workerUrl.href);
+  const response = await worker.fetch(
+    new Request("https://app.azylgo.pl/konto", { headers: { accept: "text/html" } }),
+    { ASSETS: { fetch: async () => new Response("Not found", { status: 404 }) } },
+    { waitUntil() {}, passThroughOnException() {} },
+  );
+  assert.equal(response.headers.get("cache-control"), "private, no-store, max-age=0");
+  assert.equal(response.headers.get("strict-transport-security"), "max-age=31536000; includeSubDomains");
+});
+
+test("requires an account before opening Navigator", async () => {
   const workerUrl = new URL("../dist/server/index.js", import.meta.url);
   workerUrl.searchParams.set("navigator-test", `${process.pid}-${Date.now()}`);
   const { default: worker } = await import(workerUrl.href);
@@ -59,15 +73,11 @@ test("renders the Navigator alpha route with its privacy promise", async () => {
     },
   );
 
-  assert.equal(response.status, 200);
-  assert.match(response.headers.get("content-type") ?? "", /^text\/html\b/i);
-  const html = await response.text();
-  assert.match(html, /Navigator alpha/i);
-  assert.match(html, /Bez zapisywania danych/i);
-  assert.match(html, /Nie przyszły pieniądze/i);
+  assert.equal(response.status, 307);
+  assert.equal(response.headers.get("location"), "http://localhost/logowanie?returnTo=/navigator");
 });
 
-test("renders the address and payment document generator", async () => {
+test("protects the address and payment document generator", async () => {
   const workerUrl = new URL("../dist/server/index.js", import.meta.url);
   workerUrl.searchParams.set("case-test", `${process.pid}-${Date.now()}`);
   const { default: worker } = await import(workerUrl.href);
@@ -87,23 +97,20 @@ test("renders the address and payment document generator", async () => {
     },
   );
 
-  assert.equal(response.status, 200);
-  const html = await response.text();
-  assert.match(html, /Zmień adres i wyjaśnij brak wypłaty/i);
-  assert.match(html, /Dane nie opuszczają tej strony/i);
-  assert.match(html, /dwa pisma/i);
+  assert.equal(response.status, 307);
+  assert.equal(response.headers.get("location"), "http://localhost/logowanie?returnTo=/navigator");
 });
 
-test("renders the detention urgent module", async () => {
+test("protects the detention urgent module", async () => {
   const workerUrl = new URL("../dist/server/index.js", import.meta.url);
   workerUrl.searchParams.set("detention-test", `${process.pid}-${Date.now()}`);
   const { default: worker } = await import(workerUrl.href);
   const response = await worker.fetch(new Request("http://localhost/sprawa/detencja"), { ASSETS: { fetch: async () => new Response("Not found", { status: 404 }) } }, { waitUntil() {}, passThroughOnException() {} });
-  assert.equal(response.status, 200);
-  assert.match(await response.text(), /Jestem w detencji/i);
+  assert.equal(response.status, 307);
+  assert.equal(response.headers.get("location"), "http://localhost/logowanie?returnTo=/navigator");
 });
 
-test("renders the urgent negative-decision module", async () => {
+test("protects the urgent negative-decision module", async () => {
   const workerUrl = new URL("../dist/server/index.js", import.meta.url);
   workerUrl.searchParams.set("decision-test", `${process.pid}-${Date.now()}`);
   const { default: worker } = await import(workerUrl.href);
@@ -123,14 +130,11 @@ test("renders the urgent negative-decision module", async () => {
     },
   );
 
-  assert.equal(response.status, 200);
-  const html = await response.text();
-  assert.match(html, /Negatywna decyzja/i);
-  assert.match(html, /Dane nie opuszczają tej strony/i);
-  assert.match(html, /Termin może już biec/i);
+  assert.equal(response.status, 307);
+  assert.equal(response.headers.get("location"), "http://localhost/logowanie?returnTo=/navigator");
 });
 
-test("renders the full complex-situation dispatcher", async () => {
+test("protects the full complex-situation dispatcher", async () => {
   const workerUrl = new URL("../dist/server/index.js", import.meta.url);
   workerUrl.searchParams.set("complex-test", `${process.pid}-${Date.now()}`);
   const { default: worker } = await import(workerUrl.href);
@@ -139,11 +143,8 @@ test("renders the full complex-situation dispatcher", async () => {
     { ASSETS: { fetch: async () => new Response("Not found", { status: 404 }) } },
     { waitUntil() {}, passThroughOnException() {} },
   );
-  assert.equal(response.status, 200);
-  const html = await response.text();
-  assert.match(html, /Mam kilka problemów naraz/i);
-  assert.match(html, /Dane zostają w tej przeglądarce/i);
-  assert.match(html, /plan według pilności/i);
+  assert.equal(response.status, 307);
+  assert.equal(response.headers.get("location"), "http://localhost/logowanie?returnTo=/navigator");
 });
 
 test("renders the Polish practical-help hub", async () => {
@@ -162,7 +163,26 @@ test("renders the Polish practical-help hub", async () => {
   assert.match(html, /Muszę wysłać pismo/i);
 });
 
-test("renders the general Polish letter generator", async () => {
+test("renders open registration and sign-in pages", async () => {
+  const workerUrl = new URL("../dist/server/index.js", import.meta.url);
+  workerUrl.searchParams.set("auth-pages-test", `${process.pid}-${Date.now()}`);
+  const { default: worker } = await import(workerUrl.href);
+  const runtimeEnv = { ASSETS: { fetch: async () => new Response("Not found", { status: 404 }) } };
+  const ctx = { waitUntil() {}, passThroughOnException() {} };
+
+  const registration = await worker.fetch(new Request("http://localhost/rejestracja"), runtimeEnv, ctx);
+  assert.equal(registration.status, 200);
+  const registrationHtml = await registration.text();
+  assert.match(registrationHtml, /OTWARTA REJESTRACJA/i);
+  assert.match(registrationHtml, /Prowadzę swoją sprawę/i);
+  assert.match(registrationHtml, /Jestem prawnikiem/i);
+
+  const login = await worker.fetch(new Request("http://localhost/logowanie"), runtimeEnv, ctx);
+  assert.equal(login.status, 200);
+  assert.match(await login.text(), /Zaloguj się do AzylGo/i);
+});
+
+test("protects the general Polish letter generator", async () => {
   const workerUrl = new URL("../dist/server/index.js", import.meta.url);
   workerUrl.searchParams.set("letter-test", `${process.pid}-${Date.now()}`);
   const { default: worker } = await import(workerUrl.href);
@@ -171,14 +191,11 @@ test("renders the general Polish letter generator", async () => {
     { ASSETS: { fetch: async () => new Response("Not found", { status: 404 }) } },
     { waitUntil() {}, passThroughOnException() {} },
   );
-  assert.equal(response.status, 200);
-  const html = await response.text();
-  assert.match(html, /Przygotuj proste pismo do organu/i);
-  assert.match(html, /Nie używaj tego formularza zamiast odwołania/i);
-  assert.match(html, /Wpisane dane pozostają w pamięci tej strony/i);
+  assert.equal(response.status, 307);
+  assert.equal(response.headers.get("location"), "http://localhost/logowanie?returnTo=/navigator");
 });
 
-test("keeps the account portal closed on the public Worker host", async () => {
+test("ignores spoofed identity headers and offers real account authentication", async () => {
   const workerUrl = new URL("../dist/server/index.js", import.meta.url);
   workerUrl.searchParams.set("account-closed-test", `${process.pid}-${Date.now()}`);
   const { default: worker } = await import(workerUrl.href);
@@ -195,7 +212,8 @@ test("keeps the account portal closed on the public Worker host", async () => {
   );
   assert.equal(response.status, 200);
   const html = await response.text();
-  assert.match(html, /Konto AzylGo jest w zamkniętej wersji pilotażowej/i);
+  assert.match(html, /Zaloguj się, aby otworzyć swoje sprawy/i);
+  assert.match(html, /Utwórz konto/i);
   assert.doesNotMatch(html, /attacker@example\.org/i);
 });
 
@@ -214,7 +232,7 @@ test("rejects unauthenticated account API access before touching D1", async () =
     { waitUntil() {}, passThroughOnException() {} },
   );
   assert.equal(response.status, 401);
-  assert.deepEqual(await response.json(), { error: "Zaloguj się w bezpiecznej wersji pilotażowej." });
+  assert.deepEqual(await response.json(), { error: "Zaloguj się do AzylGo." });
 });
 
 test("rejects cross-origin account mutations", async () => {
@@ -225,6 +243,7 @@ test("rejects cross-origin account mutations", async () => {
     new Request("http://localhost/api/portal", {
       method: "POST",
       headers: {
+        host: "app.azylgo.pl",
         "content-type": "application/json",
         origin: "https://evil.example",
         "sec-fetch-site": "cross-site",
@@ -252,7 +271,7 @@ test("requires authentication before parsing authorization uploads", async () =>
     { waitUntil() {}, passThroughOnException() {} },
   );
   assert.equal(response.status, 401);
-  assert.deepEqual(await response.json(), { error: "Zaloguj się w bezpiecznej wersji pilotażowej." });
+  assert.deepEqual(await response.json(), { error: "Zaloguj się do AzylGo." });
 });
 
 test("requires authentication before parsing or downloading case documents", async () => {
@@ -367,6 +386,7 @@ test("creates a protected profile, case, and task with D1-backed state", async (
   });
   globalThis.__AZYLGO_TEST_ENV__ = {
     ...(await mf.getBindings()),
+    BETTER_AUTH_SECRET: "azylgo-test-secret-2026-08-02-please-never-use-in-production-7f4a",
     AI: {
       async toMarkdown(document) {
         return {
@@ -401,15 +421,58 @@ test("creates a protected profile, case, and task with D1-backed state", async (
   const { default: worker } = await import(workerUrl.href);
   const runtimeEnv = { ASSETS: { fetch: async () => new Response("Not found", { status: 404 }) } };
   const ctx = { waitUntil() {}, passThroughOnException() {} };
-  const baseHeaders = {
-    host: "pilot.chatgpt.site",
-    "oai-authenticated-user-email": "koordynator@example.org",
-    "oai-authenticated-user-full-name": "Koordynator%20Testowy",
-    "oai-authenticated-user-full-name-encoding": "percent-encoded-utf-8",
-  };
-  const post = (path, body) => worker.fetch(new Request(`https://pilot.chatgpt.site${path}`, {
+  const appOrigin = "https://app.azylgo.pl";
+
+  function sessionCookie(response) {
+    const setCookie = response.headers.get("set-cookie") ?? "";
+    const match = setCookie.match(/((?:__Secure-)?azylgo\.session_token=[^;,\s]+)/i);
+    assert.ok(match, `Expected an AzylGo session cookie, received: ${setCookie}`);
+    return match[1];
+  }
+
+  async function registerAndSignIn({ name, email, password, role }) {
+    const authPost = (path, body) => worker.fetch(new Request(`${appOrigin}/api/auth/${path}`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        origin: appOrigin,
+        "sec-fetch-site": "same-origin",
+        "cf-connecting-ip": email === "koordynator@example.org" ? "198.51.100.10" : "198.51.100.11",
+      },
+      body: JSON.stringify(body),
+    }), runtimeEnv, ctx);
+
+    const signUp = await authPost("sign-up/email", { name, email, password, callbackURL: "/konto" });
+    assert.equal(signUp.status, 200, await signUp.text());
+    const signIn = await authPost("sign-in/email", { email, password, rememberMe: true, callbackURL: "/konto" });
+    assert.equal(signIn.status, 200, await signIn.text());
+    const cookie = sessionCookie(signIn);
+
+    const onboarding = await worker.fetch(new Request(`${appOrigin}/api/portal/onboarding`, {
+      method: "POST",
+      headers: {
+        host: "app.azylgo.pl",
+        cookie,
+        "content-type": "application/json",
+        origin: appOrigin,
+        "sec-fetch-site": "same-origin",
+      },
+      body: JSON.stringify({ role }),
+    }), runtimeEnv, ctx);
+    if (onboarding.status !== 200) assert.fail(`Onboarding failed: ${onboarding.status} ${await onboarding.text()}`);
+    return { cookie, dashboard: await onboarding.json() };
+  }
+
+  const primary = await registerAndSignIn({
+    name: "Koordynator Testowy",
+    email: "koordynator@example.org",
+    password: "Correct-Horse-AzylGo-2026!",
+    role: "volunteer",
+  });
+  const baseHeaders = { cookie: primary.cookie, host: "app.azylgo.pl" };
+  const post = (path, body) => worker.fetch(new Request(`${appOrigin}${path}`, {
     method: "POST",
-    headers: { ...baseHeaders, "content-type": "application/json", origin: "https://pilot.chatgpt.site", "sec-fetch-site": "same-origin" },
+    headers: { ...baseHeaders, "content-type": "application/json", origin: appOrigin, "sec-fetch-site": "same-origin" },
     body: JSON.stringify(body),
   }), runtimeEnv, ctx);
 
@@ -477,9 +540,9 @@ test("creates a protected profile, case, and task with D1-backed state", async (
   documentForm.set("requirementId", caseDetail.requirements[0].id);
   documentForm.set("note", "Pełna decyzja testowa");
   documentForm.set("document", new File(["%PDF-1.7\nAzylGo test\n%%EOF"], "decyzja.pdf", { type: "text/plain" }));
-  const documentResponse = await worker.fetch(new Request("https://pilot.chatgpt.site/api/portal/case/document", {
+  const documentResponse = await worker.fetch(new Request(`${appOrigin}/api/portal/case/document`, {
     method: "POST",
-    headers: { ...baseHeaders, origin: "https://pilot.chatgpt.site", "sec-fetch-site": "same-origin" },
+    headers: { ...baseHeaders, origin: appOrigin, "sec-fetch-site": "same-origin" },
     body: documentForm,
   }), runtimeEnv, ctx);
   assert.equal(documentResponse.status, 200);
@@ -498,7 +561,7 @@ test("creates a protected profile, case, and task with D1-backed state", async (
   assert.equal(withAnalysis.documents[0].analysis.importantDates[0].date, "2026-08-01");
   assert.match(withAnalysis.documents[0].analysis.textPreview, /DECYZJA/);
 
-  const recognizedTextResponse = await worker.fetch(new Request(`https://pilot.chatgpt.site/api/portal/case/document/analysis?documentId=${documentId}`, {
+  const recognizedTextResponse = await worker.fetch(new Request(`${appOrigin}/api/portal/case/document/analysis?documentId=${documentId}`, {
     headers: baseHeaders,
   }), runtimeEnv, ctx);
   assert.equal(recognizedTextResponse.status, 200);
@@ -517,33 +580,51 @@ test("creates a protected profile, case, and task with D1-backed state", async (
   const withEvent = await eventResponse.json();
   assert.ok(withEvent.events.some((event) => event.title === "Rozmowa z osobą"));
 
-  const accessResponse = await post("/api/portal", {
-    action: "add_email",
-    profileId,
+  const helper = await registerAndSignIn({
+    name: "Pomocnik Testowy",
     email: "pomocnik@example.org",
+    password: "Another-Correct-AzylGo-2026!",
     role: "helper",
   });
+  const accessResponse = await post("/api/portal", {
+    action: "add_code",
+    profileId,
+    accountCode: helper.dashboard.representative.accountCode,
+  });
   assert.equal(accessResponse.status, 200);
-  const helperDashboardResponse = await worker.fetch(new Request("https://pilot.chatgpt.site/api/portal", {
-    headers: { host: "pilot.chatgpt.site", "oai-authenticated-user-email": "pomocnik@example.org" },
+  const pendingDashboard = await accessResponse.json();
+  assert.equal(pendingDashboard.pendingGrants.length, 1);
+
+  const authorizationForm = new FormData();
+  authorizationForm.set("grantId", pendingDashboard.pendingGrants[0].id);
+  authorizationForm.set("authorization", new File(["%PDF-1.7\nSigned authorization\n%%EOF"], "upowaznienie.pdf", { type: "application/pdf" }));
+  const authorizationResponse = await worker.fetch(new Request(`${appOrigin}/api/portal/authorization`, {
+    method: "POST",
+    headers: { ...baseHeaders, origin: appOrigin, "sec-fetch-site": "same-origin" },
+    body: authorizationForm,
+  }), runtimeEnv, ctx);
+  assert.equal(authorizationResponse.status, 200, await authorizationResponse.text());
+
+  const helperDashboardResponse = await worker.fetch(new Request(`${appOrigin}/api/portal`, {
+    headers: { cookie: helper.cookie, host: "app.azylgo.pl" },
   }), runtimeEnv, ctx);
   assert.equal(helperDashboardResponse.status, 200);
   const helperDashboard = await helperDashboardResponse.json();
   assert.equal(helperDashboard.profiles.length, 1);
-  assert.equal(helperDashboard.profiles[0].accessRole, "helper");
+  assert.equal(helperDashboard.profiles[0].accessRole, "representative");
   assert.equal(helperDashboard.profiles[0].cases.length, 1);
   assert.deepEqual(helperDashboard.profiles[0].emailAccess, []);
   assert.deepEqual(helperDashboard.profiles[0].representativeAccess, []);
 
-  const helperCaseResponse = await worker.fetch(new Request(`https://pilot.chatgpt.site/api/portal/case?caseId=${caseId}`, {
-    headers: { host: "pilot.chatgpt.site", "oai-authenticated-user-email": "pomocnik@example.org" },
+  const helperCaseResponse = await worker.fetch(new Request(`${appOrigin}/api/portal/case?caseId=${caseId}`, {
+    headers: { cookie: helper.cookie, host: "app.azylgo.pl" },
   }), runtimeEnv, ctx);
   assert.equal(helperCaseResponse.status, 200);
   const helperCase = await helperCaseResponse.json();
   assert.equal(helperCase.documents.length, 1);
   const helperDocumentId = helperCase.documents[0].id;
-  const downloadResponse = await worker.fetch(new Request(`https://pilot.chatgpt.site/api/portal/case/document?documentId=${helperDocumentId}`, {
-    headers: { host: "pilot.chatgpt.site", "oai-authenticated-user-email": "pomocnik@example.org" },
+  const downloadResponse = await worker.fetch(new Request(`${appOrigin}/api/portal/case/document?documentId=${helperDocumentId}`, {
+    headers: { cookie: helper.cookie, host: "app.azylgo.pl" },
   }), runtimeEnv, ctx);
   assert.equal(downloadResponse.status, 200);
   assert.equal(downloadResponse.headers.get("content-type"), "application/pdf");
@@ -552,6 +633,7 @@ test("creates a protected profile, case, and task with D1-backed state", async (
 
   const auditRows = await globalThis.__AZYLGO_TEST_ENV__.DB.prepare("SELECT action FROM audit_events ORDER BY created_at, rowid").all();
   assert.deepEqual(auditRows.results.map((row) => row.action), [
+    "account.role_added",
     "profile.created",
     "case.created",
     "case.task_added",
@@ -560,6 +642,8 @@ test("creates a protected profile, case, and task with D1-backed state", async (
     "case.document_analysis_started",
     "case.document_analyzed",
     "case.event_added",
-    "access.email_added",
+    "account.role_added",
+    "access.code_pending",
+    "access.code_activated",
   ]);
 });

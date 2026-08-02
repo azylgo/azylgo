@@ -72,7 +72,7 @@ async function currentUser() {
 
 export async function GET() {
   const user = await currentUser();
-  if (!user) return jsonError("Zaloguj się w bezpiecznej wersji pilotażowej.", 401);
+  if (!user) return jsonError("Zaloguj się do AzylGo.", 401);
   try {
     return NextResponse.json(await getDashboard(user));
   } catch (error) {
@@ -87,7 +87,7 @@ export async function POST(request: Request) {
     return jsonError("Nieprawidłowy format żądania.", 415);
   }
   const user = await currentUser();
-  if (!user) return jsonError("Zaloguj się w bezpiecznej wersji pilotażowej.", 401);
+  if (!user) return jsonError("Zaloguj się do AzylGo.", 401);
 
   let payload: Record<string, unknown>;
   try {

@@ -39,8 +39,17 @@ const CONTENT_SECURITY_POLICY = [
   "upgrade-insecure-requests",
 ].join("; ");
 
-function withSecurityHeaders(response: Response): Response {
+const PRIVATE_PATH_PREFIXES = [
+  "/api/auth/",
+  "/api/portal",
+  "/konto",
+  "/navigator",
+  "/sprawa",
+] as const;
+
+function withSecurityHeaders(request: Request, response: Response): Response {
   const headers = new Headers(response.headers);
+  const url = new URL(request.url);
   headers.set(
     "Permissions-Policy",
     "camera=(), geolocation=(), microphone=(), payment=(), usb=()",
@@ -48,6 +57,16 @@ function withSecurityHeaders(response: Response): Response {
   headers.set("Referrer-Policy", "strict-origin-when-cross-origin");
   headers.set("X-Content-Type-Options", "nosniff");
   headers.set("X-Frame-Options", "DENY");
+  headers.set("Cross-Origin-Opener-Policy", "same-origin");
+  headers.set("Cross-Origin-Resource-Policy", "same-origin");
+
+  if (url.protocol === "https:") {
+    headers.set("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
+  }
+
+  if (PRIVATE_PATH_PREFIXES.some((prefix) => url.pathname === prefix || url.pathname.startsWith(`${prefix}/`))) {
+    headers.set("Cache-Control", "private, no-store, max-age=0");
+  }
 
   if (headers.get("content-type")?.toLowerCase().includes("text/html")) {
     headers.set("Content-Security-Policy", CONTENT_SECURITY_POLICY);
@@ -117,7 +136,7 @@ const worker = {
     const url = new URL(request.url);
 
     if (url.pathname === "/api/internal/document-analysis") {
-      return withSecurityHeaders(await handleInternalDocumentAnalysis(request, env));
+      return withSecurityHeaders(request, await handleInternalDocumentAnalysis(request, env));
     }
 
     if (url.pathname === "/_vinext/image") {
@@ -129,11 +148,11 @@ const worker = {
           return result.response();
         },
       }, allowedWidths);
-      return withSecurityHeaders(response);
+      return withSecurityHeaders(request, response);
     }
 
     const response = await handler.fetch(request, env, ctx);
-    return withSecurityHeaders(response);
+    return withSecurityHeaders(request, response);
   },
 };
 

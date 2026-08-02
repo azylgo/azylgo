@@ -66,7 +66,7 @@ function safeFailure(error: unknown, operation: string) {
 
 export async function GET(request: Request) {
   const user = await getPortalUser();
-  if (!user) return jsonError("Zaloguj się w bezpiecznej wersji pilotażowej.", 401);
+  if (!user) return jsonError("Zaloguj się do AzylGo.", 401);
   const caseId = new URL(request.url).searchParams.get("caseId")?.slice(0, 64) ?? "";
   if (!validId(caseId)) return jsonError("Nieprawidłowy identyfikator sprawy.");
   try {
@@ -80,7 +80,7 @@ export async function POST(request: Request) {
   if (!isSameOrigin(request)) return jsonError("Odrzucono żądanie spoza AzylGo.", 403);
   if (!request.headers.get("content-type")?.toLowerCase().startsWith("application/json")) return jsonError("Nieprawidłowy format żądania.", 415);
   const user = await getPortalUser();
-  if (!user) return jsonError("Zaloguj się w bezpiecznej wersji pilotażowej.", 401);
+  if (!user) return jsonError("Zaloguj się do AzylGo.", 401);
 
   let payload: Record<string, unknown>;
   try {

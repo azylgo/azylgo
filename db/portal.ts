@@ -1,5 +1,5 @@
 import { env } from "cloudflare:workers";
-import type { ChatGPTUser } from "../app/chatgpt-auth";
+import type { PortalUser } from "../lib/portal-auth";
 import type { DocumentAnalysis, DocumentImportantDate } from "../lib/document-analysis";
 
 type RuntimeEnv = CloudflareEnv & { DB?: D1Database; BUCKET?: R2Bucket };
@@ -18,7 +18,11 @@ export type PortalAccount = {
   id: string;
   email: string;
   displayName: string;
+  emailVerified: boolean;
+  roles: AccountRole[];
 };
+
+export type AccountRole = "applicant" | "helper" | "volunteer" | "lawyer" | "organization_staff" | "system_admin";
 
 export type PortalProfile = {
   id: string;
@@ -128,6 +132,7 @@ export type PortalDashboard = {
 
 type AccountRow = {
   id: string;
+  auth_user_id: string | null;
   email: string;
   display_name: string;
 };
@@ -154,10 +159,45 @@ type ProfileRow = {
 const SCHEMA_STATEMENTS = [
   `CREATE TABLE IF NOT EXISTS accounts (
     id TEXT PRIMARY KEY,
+    auth_user_id TEXT,
     email TEXT NOT NULL UNIQUE COLLATE NOCASE,
     display_name TEXT NOT NULL,
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
     last_seen_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+  )`,
+  `CREATE TABLE IF NOT EXISTS account_roles (
+    id TEXT PRIMARY KEY,
+    account_id TEXT NOT NULL,
+    role TEXT NOT NULL CHECK (role IN ('applicant', 'helper', 'volunteer', 'lawyer', 'organization_staff', 'system_admin')),
+    source TEXT NOT NULL DEFAULT 'self' CHECK (source IN ('self', 'organization', 'admin')),
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE (account_id, role),
+    FOREIGN KEY (account_id) REFERENCES accounts(id)
+  )`,
+  `CREATE TABLE IF NOT EXISTS organizations (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    slug TEXT NOT NULL UNIQUE,
+    kind TEXT NOT NULL DEFAULT 'foundation' CHECK (kind IN ('foundation', 'ngo', 'law_office', 'volunteer_group', 'other')),
+    status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'suspended', 'archived')),
+    created_by_account_id TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (created_by_account_id) REFERENCES accounts(id)
+  )`,
+  `CREATE TABLE IF NOT EXISTS organization_memberships (
+    id TEXT PRIMARY KEY,
+    organization_id TEXT NOT NULL,
+    account_id TEXT NOT NULL,
+    role TEXT NOT NULL CHECK (role IN ('owner', 'admin', 'lawyer', 'volunteer', 'case_worker', 'viewer')),
+    status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'suspended', 'revoked')),
+    created_by_account_id TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    revoked_at TEXT,
+    UNIQUE (organization_id, account_id),
+    FOREIGN KEY (organization_id) REFERENCES organizations(id),
+    FOREIGN KEY (account_id) REFERENCES accounts(id),
+    FOREIGN KEY (created_by_account_id) REFERENCES accounts(id)
   )`,
   `CREATE TABLE IF NOT EXISTS representative_profiles (
     id TEXT PRIMARY KEY,
@@ -372,6 +412,8 @@ const SCHEMA_STATEMENTS = [
     FOREIGN KEY (account_id) REFERENCES accounts(id)
   )`,
   "CREATE INDEX IF NOT EXISTS profile_creator_idx ON person_profiles(created_by_account_id, deleted_at)",
+  "CREATE INDEX IF NOT EXISTS account_role_lookup_idx ON account_roles(role, account_id)",
+  "CREATE INDEX IF NOT EXISTS organization_member_account_idx ON organization_memberships(account_id, status)",
   "CREATE INDEX IF NOT EXISTS case_profile_status_idx ON portal_cases(profile_id, status)",
   "CREATE INDEX IF NOT EXISTS case_deadline_status_idx ON portal_cases(deadline_date, status)",
   "CREATE INDEX IF NOT EXISTS case_assignee_idx ON portal_cases(assigned_to_account_id, status)",
@@ -409,6 +451,13 @@ export function portalBucket(): R2Bucket {
 export async function ensurePortalSchema() {
   const db = portalDb();
   await db.batch(SCHEMA_STATEMENTS.map((statement) => db.prepare(statement)));
+  const accountColumns = await db.prepare("PRAGMA table_info(accounts)").all<{ name: string }>();
+  if (!accountColumns.results.some((column) => column.name === "auth_user_id")) {
+    await db.prepare("ALTER TABLE accounts ADD COLUMN auth_user_id TEXT").run();
+  }
+  await db.prepare(
+    "CREATE UNIQUE INDEX IF NOT EXISTS accounts_auth_user_unique ON accounts(auth_user_id) WHERE auth_user_id IS NOT NULL",
+  ).run();
 }
 
 function normalizedEmail(value: string) {
@@ -442,23 +491,34 @@ async function createRepresentative(db: D1Database, accountId: string) {
   throw new Error("Nie udało się utworzyć kodu konta.");
 }
 
-export async function ensureAccount(user: ChatGPTUser) {
+export async function ensureAccount(user: PortalUser) {
   await ensurePortalSchema();
   const db = portalDb();
   const email = normalizedEmail(user.email);
   let account = await db.prepare(
-    "SELECT id, email, display_name FROM accounts WHERE email = ? COLLATE NOCASE",
-  ).bind(email).first<AccountRow>();
+    "SELECT id, auth_user_id, email, display_name FROM accounts WHERE auth_user_id = ?",
+  ).bind(user.authUserId).first<AccountRow>();
 
   if (!account) {
-    account = { id: crypto.randomUUID(), email, display_name: user.displayName };
+    account = await db.prepare(
+      "SELECT id, auth_user_id, email, display_name FROM accounts WHERE email = ? COLLATE NOCASE",
+    ).bind(email).first<AccountRow>();
+  }
+
+  if (!account) {
+    account = { id: crypto.randomUUID(), auth_user_id: user.authUserId, email, display_name: user.displayName };
     await db.prepare(
-      "INSERT INTO accounts (id, email, display_name) VALUES (?, ?, ?)",
-    ).bind(account.id, account.email, account.display_name).run();
+      "INSERT INTO accounts (id, auth_user_id, email, display_name) VALUES (?, ?, ?, ?)",
+    ).bind(account.id, account.auth_user_id, account.email, account.display_name).run();
   } else {
+    if (account.auth_user_id && account.auth_user_id !== user.authUserId) {
+      throw new PortalActionError("Ten adres e-mail jest już połączony z innym kontem.", 409);
+    }
     await db.prepare(
-      "UPDATE accounts SET display_name = ?, last_seen_at = CURRENT_TIMESTAMP WHERE id = ?",
-    ).bind(user.displayName, account.id).run();
+      "UPDATE accounts SET auth_user_id = ?, email = ?, display_name = ?, last_seen_at = CURRENT_TIMESTAMP WHERE id = ?",
+    ).bind(user.authUserId, email, user.displayName, account.id).run();
+    account.auth_user_id = user.authUserId;
+    account.email = email;
     account.display_name = user.displayName;
   }
 
@@ -467,10 +527,34 @@ export async function ensureAccount(user: ChatGPTUser) {
   ).bind(account.id).first<RepresentativeRow>();
   if (!representative) representative = await createRepresentative(db, account.id);
 
+  const roleRows = await db.prepare(
+    "SELECT role FROM account_roles WHERE account_id = ? ORDER BY created_at, role",
+  ).bind(account.id).all<{ role: AccountRole }>();
+
   return {
-    account: { id: account.id, email: account.email, displayName: account.display_name },
+    account: {
+      id: account.id,
+      email: account.email,
+      displayName: account.display_name,
+      emailVerified: user.emailVerified,
+      roles: roleRows.results.map((row) => row.role),
+    },
     representative,
   };
+}
+
+const SELF_SERVICE_ROLES = new Set<AccountRole>(["applicant", "helper", "volunteer", "lawyer"]);
+
+export async function addSelfServiceRole(user: PortalUser, role: AccountRole) {
+  if (!SELF_SERVICE_ROLES.has(role)) {
+    throw new PortalActionError("Tej roli nie można nadać samodzielnie.", 403);
+  }
+  const { account } = await ensureAccount(user);
+  const db = portalDb();
+  await db.prepare(
+    "INSERT OR IGNORE INTO account_roles (id, account_id, role, source) VALUES (?, ?, ?, 'self')",
+  ).bind(crypto.randomUUID(), account.id, role).run();
+  await audit(db, account.id, "account.role_added", null, account.id, { role });
 }
 
 async function audit(
@@ -618,7 +702,7 @@ function jsonImportantDates(value: string | null): DocumentImportantDate[] {
   }
 }
 
-export async function getDashboard(user: ChatGPTUser): Promise<PortalDashboard> {
+export async function getDashboard(user: PortalUser): Promise<PortalDashboard> {
   const { account, representative } = await ensureAccount(user);
   const db = portalDb();
   const rows = new Map<string, ProfileRow>();
@@ -630,14 +714,16 @@ export async function getDashboard(user: ChatGPTUser): Promise<PortalDashboard> 
   ).bind(account.id).all<ProfileRow>();
   for (const row of created.results) rows.set(row.id, row);
 
-  const emailProfiles = await db.prepare(
-    `SELECT p.id, p.full_name, p.birth_date, p.nationality, p.identifier_kind, p.identifier_value, p.procedure_stage, p.created_at,
-      e.role AS access_role
-     FROM person_profiles p
-     JOIN profile_email_access e ON e.profile_id = p.id
-     WHERE e.email = ? COLLATE NOCASE AND e.status = 'active' AND p.deleted_at IS NULL`,
-  ).bind(account.email).all<ProfileRow>();
-  for (const row of emailProfiles.results) if (!rows.has(row.id)) rows.set(row.id, row);
+  if (account.emailVerified) {
+    const emailProfiles = await db.prepare(
+      `SELECT p.id, p.full_name, p.birth_date, p.nationality, p.identifier_kind, p.identifier_value, p.procedure_stage, p.created_at,
+        e.role AS access_role
+       FROM person_profiles p
+       JOIN profile_email_access e ON e.profile_id = p.id
+       WHERE e.email = ? COLLATE NOCASE AND e.status = 'active' AND p.deleted_at IS NULL`,
+    ).bind(account.email).all<ProfileRow>();
+    for (const row of emailProfiles.results) if (!rows.has(row.id)) rows.set(row.id, row);
+  }
 
   const representativeProfiles = await db.prepare(
     `SELECT p.id, p.full_name, p.birth_date, p.nationality, p.identifier_kind, p.identifier_value, p.procedure_stage, p.created_at,
@@ -697,6 +783,7 @@ export async function getDashboard(user: ChatGPTUser): Promise<PortalDashboard> 
 }
 
 async function canAccessProfile(account: PortalAccount, representativeId: string, profileId: string) {
+  const verifiedEmail = account.emailVerified ? account.email : "";
   const row = await portalDb().prepare(
     `SELECT p.id FROM person_profiles p
      WHERE p.id = ? AND p.deleted_at IS NULL AND (
@@ -704,7 +791,7 @@ async function canAccessProfile(account: PortalAccount, representativeId: string
        OR EXISTS (SELECT 1 FROM profile_email_access e WHERE e.profile_id = p.id AND e.email = ? COLLATE NOCASE AND e.status = 'active')
        OR EXISTS (SELECT 1 FROM profile_access_grants g WHERE g.profile_id = p.id AND g.representative_id = ? AND g.status = 'active')
      ) LIMIT 1`,
-  ).bind(profileId, account.id, account.email, representativeId).first<{ id: string }>();
+  ).bind(profileId, account.id, verifiedEmail, representativeId).first<{ id: string }>();
   return Boolean(row);
 }
 
@@ -733,7 +820,7 @@ function caseEventStatement(
 }
 
 export async function createPortalCase(
-  user: ChatGPTUser,
+  user: PortalUser,
   input: { profileId: string; caseType: string; title: string; priority: string; deadlineDate: string | null; deadlineBasis: string; institution: string; caseNumber: string; summary: string },
 ) {
   const { account, representative } = await ensureAccount(user);
@@ -759,7 +846,7 @@ export async function createPortalCase(
   return id;
 }
 
-export async function getPortalCase(user: ChatGPTUser, caseId: string): Promise<PortalCaseDetail> {
+export async function getPortalCase(user: PortalUser, caseId: string): Promise<PortalCaseDetail> {
   const { account, representative } = await ensureAccount(user);
   const db = portalDb();
   const row = await db.prepare(
@@ -794,7 +881,7 @@ export async function getPortalCase(user: ChatGPTUser, caseId: string): Promise<
   if (row.profile_id && manageable) accessRole = "owner";
   const creator = await db.prepare("SELECT id FROM person_profiles WHERE id = ? AND created_by_account_id = ?").bind(row.profile_id, account.id).first<{ id: string }>();
   if (creator) accessRole = "creator";
-  if (!manageable && !creator) {
+  if (account.emailVerified && !manageable && !creator) {
     const email = await db.prepare("SELECT role FROM profile_email_access WHERE profile_id = ? AND email = ? COLLATE NOCASE AND status = 'active'").bind(row.profile_id, account.email).first<{ role: "owner" | "helper" }>();
     if (email) accessRole = email.role;
   }
@@ -889,7 +976,7 @@ export async function getPortalCase(user: ChatGPTUser, caseId: string): Promise<
 }
 
 export async function updatePortalCase(
-  user: ChatGPTUser,
+  user: PortalUser,
   caseId: string,
   input: { title: string; status: string; priority: string; deadlineDate: string | null; deadlineBasis: string; institution: string; caseNumber: string; summary: string },
 ) {
@@ -907,7 +994,7 @@ export async function updatePortalCase(
   return getPortalCase(user, caseId);
 }
 
-export async function addCaseTask(user: ChatGPTUser, caseId: string, title: string, dueDate: string | null) {
+export async function addCaseTask(user: PortalUser, caseId: string, title: string, dueDate: string | null) {
   const current = await getPortalCase(user, caseId);
   const { account } = await ensureAccount(user);
   const id = crypto.randomUUID();
@@ -921,7 +1008,7 @@ export async function addCaseTask(user: ChatGPTUser, caseId: string, title: stri
   return getPortalCase(user, caseId);
 }
 
-export async function setCaseTaskStatus(user: ChatGPTUser, caseId: string, taskId: string, status: "open" | "done") {
+export async function setCaseTaskStatus(user: PortalUser, caseId: string, taskId: string, status: "open" | "done") {
   const current = await getPortalCase(user, caseId);
   const { account } = await ensureAccount(user);
   const db = portalDb();
@@ -936,7 +1023,7 @@ export async function setCaseTaskStatus(user: ChatGPTUser, caseId: string, taskI
   return getPortalCase(user, caseId);
 }
 
-export async function addCaseReminder(user: ChatGPTUser, caseId: string, title: string, remindOn: string) {
+export async function addCaseReminder(user: PortalUser, caseId: string, title: string, remindOn: string) {
   const current = await getPortalCase(user, caseId);
   const { account } = await ensureAccount(user);
   const db = portalDb();
@@ -952,7 +1039,7 @@ export async function addCaseReminder(user: ChatGPTUser, caseId: string, title: 
   return getPortalCase(user, caseId);
 }
 
-export async function setCaseReminderStatus(user: ChatGPTUser, caseId: string, reminderId: string, status: "active" | "done") {
+export async function setCaseReminderStatus(user: PortalUser, caseId: string, reminderId: string, status: "active" | "done") {
   const current = await getPortalCase(user, caseId);
   const { account } = await ensureAccount(user);
   const db = portalDb();
@@ -966,7 +1053,7 @@ export async function setCaseReminderStatus(user: ChatGPTUser, caseId: string, r
   return getPortalCase(user, caseId);
 }
 
-export async function addCaseRequirement(user: ChatGPTUser, caseId: string, label: string) {
+export async function addCaseRequirement(user: PortalUser, caseId: string, label: string) {
   const current = await getPortalCase(user, caseId);
   const { account } = await ensureAccount(user);
   const db = portalDb();
@@ -979,7 +1066,7 @@ export async function addCaseRequirement(user: ChatGPTUser, caseId: string, labe
 }
 
 export async function setCaseRequirementStatus(
-  user: ChatGPTUser,
+  user: PortalUser,
   caseId: string,
   requirementId: string,
   status: "missing" | "requested" | "received" | "verified" | "not_applicable",
@@ -997,7 +1084,7 @@ export async function setCaseRequirementStatus(
 }
 
 export async function addCaseEvent(
-  user: ChatGPTUser,
+  user: PortalUser,
   caseId: string,
   input: { eventType: string; title: string; description: string; occurredAt: string },
 ) {
@@ -1017,7 +1104,7 @@ export async function addCaseEvent(
 }
 
 export async function saveCaseModuleResult(
-  user: ChatGPTUser,
+  user: PortalUser,
   caseId: string,
   input: { moduleType: string; title: string; summary: string; resultJson: string },
 ) {
@@ -1039,7 +1126,7 @@ export async function saveCaseModuleResult(
 }
 
 export async function registerCaseDocument(
-  user: ChatGPTUser,
+  user: PortalUser,
   caseId: string,
   file: { objectKey: string; originalFilename: string; contentType: string; sizeBytes: number; category: string; note: string; requirementId: string | null },
 ) {
@@ -1073,7 +1160,7 @@ export async function registerCaseDocument(
   return getPortalCase(user, caseId);
 }
 
-export async function getCaseDocument(user: ChatGPTUser, documentId: string): Promise<CaseDocumentRecord> {
+export async function getCaseDocument(user: PortalUser, documentId: string): Promise<CaseDocumentRecord> {
   const { account, representative } = await ensureAccount(user);
   const db = portalDb();
   const document = await db.prepare(
@@ -1095,7 +1182,7 @@ export async function getCaseDocument(user: ChatGPTUser, documentId: string): Pr
   };
 }
 
-export async function startCaseDocumentAnalysis(user: ChatGPTUser, documentId: string) {
+export async function startCaseDocumentAnalysis(user: PortalUser, documentId: string) {
   const document = await getCaseDocument(user, documentId);
   const { account } = await ensureAccount(user);
   const db = portalDb();
@@ -1112,7 +1199,7 @@ export async function startCaseDocumentAnalysis(user: ChatGPTUser, documentId: s
 }
 
 export async function completeCaseDocumentAnalysis(
-  user: ChatGPTUser,
+  user: PortalUser,
   documentId: string,
   input: { provider: string; extractedObjectKey: string; extractedText: string; analysis: DocumentAnalysis },
 ) {
@@ -1154,7 +1241,7 @@ export async function completeCaseDocumentAnalysis(
 }
 
 export async function failCaseDocumentAnalysis(
-  user: ChatGPTUser,
+  user: PortalUser,
   documentId: string,
   status: "failed" | "unavailable",
   reason: string,
@@ -1169,7 +1256,7 @@ export async function failCaseDocumentAnalysis(
   await audit(db, account.id, `case.document_analysis_${status}`, document.profileId, document.id);
 }
 
-export async function getCaseDocumentAnalysisText(user: ChatGPTUser, documentId: string) {
+export async function getCaseDocumentAnalysisText(user: PortalUser, documentId: string) {
   const document = await getCaseDocument(user, documentId);
   const row = await portalDb().prepare(
     `SELECT extracted_object_key FROM case_document_analyses
@@ -1180,18 +1267,19 @@ export async function getCaseDocumentAnalysisText(user: ChatGPTUser, documentId:
 }
 
 export async function canManageProfile(account: PortalAccount, profileId: string) {
+  const verifiedEmail = account.emailVerified ? account.email : "";
   const row = await portalDb().prepare(
     `SELECT p.id FROM person_profiles p
      LEFT JOIN profile_email_access e ON e.profile_id = p.id AND e.email = ? COLLATE NOCASE
      WHERE p.id = ? AND p.deleted_at IS NULL
        AND (p.created_by_account_id = ? OR (e.status = 'active' AND e.role = 'owner'))
      LIMIT 1`,
-  ).bind(account.email, profileId, account.id).first<{ id: string }>();
+  ).bind(verifiedEmail, profileId, account.id).first<{ id: string }>();
   return Boolean(row);
 }
 
 export async function createPersonProfile(
-  user: ChatGPTUser,
+  user: PortalUser,
   input: {
     fullName: string;
     birthDate: string;
@@ -1223,7 +1311,7 @@ export async function createPersonProfile(
 }
 
 export async function addEmailAccess(
-  user: ChatGPTUser,
+  user: PortalUser,
   profileId: string,
   emailValue: string,
   role: "owner" | "helper",
@@ -1249,7 +1337,7 @@ export async function addEmailAccess(
   return id;
 }
 
-export async function addRepresentativeByCode(user: ChatGPTUser, profileId: string, codeValue: string) {
+export async function addRepresentativeByCode(user: PortalUser, profileId: string, codeValue: string) {
   const { account, representative: ownRepresentative } = await ensureAccount(user);
   if (!(await canManageProfile(account, profileId))) throw new PortalActionError("Nie masz prawa nadawać dostępu do tego profilu.", 403);
   const db = portalDb();
@@ -1290,7 +1378,7 @@ export async function addRepresentativeByCode(user: ChatGPTUser, profileId: stri
   return { grantId, representativeName: representative.display_name ?? "Pełnomocnik" };
 }
 
-export async function revokeAccess(user: ChatGPTUser, profileId: string, accessId: string, accessType: "email" | "code") {
+export async function revokeAccess(user: PortalUser, profileId: string, accessId: string, accessType: "email" | "code") {
   const { account } = await ensureAccount(user);
   if (!(await canManageProfile(account, profileId))) throw new PortalActionError("Nie masz prawa odwołać tego dostępu.", 403);
   const db = portalDb();
@@ -1308,7 +1396,7 @@ export async function revokeAccess(user: ChatGPTUser, profileId: string, accessI
   await audit(db, account.id, `access.${accessType}_revoked`, profileId, accessId);
 }
 
-export async function rotateAccountCode(user: ChatGPTUser) {
+export async function rotateAccountCode(user: PortalUser) {
   const { account, representative } = await ensureAccount(user);
   const db = portalDb();
   for (let attempt = 0; attempt < 4; attempt += 1) {
@@ -1327,7 +1415,7 @@ export async function rotateAccountCode(user: ChatGPTUser) {
 }
 
 export async function activateGrantWithDocument(
-  user: ChatGPTUser,
+  user: PortalUser,
   grantId: string,
   file: { objectKey: string; originalFilename: string; contentType: string; sizeBytes: number },
 ) {

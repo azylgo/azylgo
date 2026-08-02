@@ -41,7 +41,7 @@ function extensionFor(contentType: string) {
 export async function POST(request: Request) {
   if (!isSameOrigin(request)) return jsonError("Odrzucono żądanie spoza AzylGo.", 403);
   const user = await getPortalUser();
-  if (!user) return jsonError("Zaloguj się w bezpiecznej wersji pilotażowej.", 401);
+  if (!user) return jsonError("Zaloguj się do AzylGo.", 401);
   if (!request.headers.get("content-type")?.toLowerCase().startsWith("multipart/form-data")) {
     return jsonError("Nieprawidłowy format dokumentu.", 415);
   }
