@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useMemo, useState } from "react";
 import SaveCaseResult from "../../components/SaveCaseResult";
-import { getMessages } from "../../content";
+import { formatMessage, getMessages } from "../../content";
 
 type Answer = "yes" | "no" | "unknown" | "";
 type Step = "start" | "safety" | "procedure" | "support" | "result";
@@ -104,7 +104,7 @@ export default function ComplexCasePage() {
     if (["lost", "searching"].includes(form.work)) next48.push(c.workAction);
     if (form.officialLetter === "no" && form.deadline !== "yes") next48.push(c.genericLetterAction);
 
-    if (!today.length) today.push("Zachowaj dokumenty i potwierdź, czy nie biegnie żaden termin. Jeżeli sytuacja się zmieni, wróć do tego planu.");
+    if (!today.length) today.push(c.noImmediateAction);
     if (!next48.length) next48.push(c.documentsLater);
 
     return { today: [...new Set(today)], next48: [...new Set(next48)], later: [...new Set(later)] };
@@ -128,21 +128,21 @@ export default function ComplexCasePage() {
   }
 
   const summaryRows = [
-    ["Nocleg dziś", answerLabel(form.housing)],
-    ["Jedzenie i podstawowe środki", answerLabel(form.food)],
-    ["Pilne zagrożenie zdrowia lub życia", answerLabel(form.emergency)],
-    ["Detencja", answerLabel(form.detention)],
-    ["Planowana deportacja / przekazanie", answerLabel(form.removal)],
-    ["Etap sprawy", c.stages[form.stage as keyof typeof c.stages] || common.unknown],
-    ["Pismo lub decyzja", answerLabel(form.officialLetter)],
-    ["Znany biegnący termin", answerLabel(form.deadline)],
-    ["Dokumenty", c.documents[form.documentState as keyof typeof c.documents] || common.unknown],
-    ["Praca", c.workOptions[form.work as keyof typeof c.workOptions] || common.unknown],
-    ["Świadczenie", c.paymentOptions[form.payments as keyof typeof c.paymentOptions] || common.unknown],
-    ["Aktualny adres w urzędzie", answerLabel(form.address)],
+    [c.summaryLabels.housing, answerLabel(form.housing)],
+    [c.summaryLabels.food, answerLabel(form.food)],
+    [c.summaryLabels.emergency, answerLabel(form.emergency)],
+    [c.summaryLabels.detention, answerLabel(form.detention)],
+    [c.summaryLabels.removal, answerLabel(form.removal)],
+    [c.summaryLabels.procedure, c.stages[form.stage as keyof typeof c.stages] || common.unknown],
+    [c.summaryLabels.letter, answerLabel(form.officialLetter)],
+    [c.summaryLabels.deadline, answerLabel(form.deadline)],
+    [c.summaryLabels.documents, c.documents[form.documentState as keyof typeof c.documents] || common.unknown],
+    [c.summaryLabels.work, c.workOptions[form.work as keyof typeof c.workOptions] || common.unknown],
+    [c.summaryLabels.payments, c.paymentOptions[form.payments as keyof typeof c.paymentOptions] || common.unknown],
+    [c.summaryLabels.address, answerLabel(form.address)],
   ];
   const moduleHref = (path: string) => linkedCaseId ? `${path}?caseId=${encodeURIComponent(linkedCaseId)}` : path;
-  const resultSummary = `${c.today}: ${plan.today.join(" · ")} | ${c.next48}: ${plan.next48.join(" · ")}${form.note ? ` | Notatka: ${form.note}` : ""}`;
+  const resultSummary = formatMessage(c.resultSummary, { today: c.today, todayItems: plan.today.join(" · "), next: c.next48, nextItems: plan.next48.join(" · "), note: form.note ? formatMessage(c.resultNote, { note: form.note }) : "" });
 
   return (
     <main className="case-page complex-case-page">
@@ -152,7 +152,7 @@ export default function ComplexCasePage() {
         </Link>
         <div className="navigator-header-meta">
           <span>{common.version}</span>
-          <span className="language-static">PL</span>
+          <span className="language-static">{common.languageShort}</span>
         </div>
       </header>
 
@@ -182,7 +182,7 @@ export default function ComplexCasePage() {
                 <p>{c.audience}</p>
               </div>
               <div className="case-output-list">
-                <h2>Co powstanie</h2>
+                <h2>{c.creates}</h2>
                 {c.outputs.map((output, index) => (
                   <div key={output}><span>0{index + 1}</span><p>{output}</p></div>
                 ))}
@@ -194,7 +194,7 @@ export default function ComplexCasePage() {
           {step === "safety" && (
             <div className="case-form-screen">
               <button type="button" className="navigator-back" onClick={() => setStep("start")}>← {common.back}</button>
-              <p className="navigator-eyebrow">01 · BEZPIECZEŃSTWO</p>
+              <p className="navigator-eyebrow">{c.stepLabels.safety}</p>
               <h1>{c.safetyTitle}</h1>
               <p className="case-lead">{c.safetyLead}</p>
               <div className="case-question-stack">
@@ -212,7 +212,7 @@ export default function ComplexCasePage() {
           {step === "procedure" && (
             <div className="case-form-screen">
               <button type="button" className="navigator-back" onClick={() => setStep("safety")}>← {common.back}</button>
-              <p className="navigator-eyebrow">02 · PROCEDURA</p>
+              <p className="navigator-eyebrow">{c.stepLabels.procedure}</p>
               <h1>{c.procedureTitle}</h1>
               <p className="case-lead">{c.procedureLead}</p>
               <div className="case-question-stack">
@@ -229,7 +229,7 @@ export default function ComplexCasePage() {
           {step === "support" && (
             <div className="case-form-screen">
               <button type="button" className="navigator-back" onClick={() => setStep("procedure")}>← {common.back}</button>
-              <p className="navigator-eyebrow">03 · CODZIENNA SYTUACJA</p>
+              <p className="navigator-eyebrow">{c.stepLabels.support}</p>
               <h1>{c.supportTitle}</h1>
               <p className="case-lead">{c.supportLead}</p>
               <div className="case-question-stack">
@@ -254,14 +254,14 @@ export default function ComplexCasePage() {
                 <section className="priority-card priority-later"><p>{c.later}</p><ol>{plan.later.map((item) => <li key={item}>{item}</li>)}</ol></section>
               </div>
               <div className="module-links">
-                {(form.detention === "yes" || form.removal === "yes") && <Link href={moduleHref("/sprawa/detencja")} className="result-prepare result-prepare-urgent">Pilny moduł detencji →</Link>}
-                {form.stage === "refusal" && <Link href={moduleHref("/sprawa/negatywna-decyzja")} className="result-prepare result-prepare-urgent">Moduł negatywnej decyzji →</Link>}
-                {["stopped", "never"].includes(form.payments) && <Link href={moduleHref("/sprawa/pieniadze")} className="result-prepare">Moduł braku wypłaty →</Link>}
-                <Link href={moduleHref("/sprawa/pismo-ogolne")} className="result-prepare">Przygotuj pismo →</Link>
-                <Link href="/pomoc" className="result-prepare result-help">Pomoc praktyczna →</Link>
+                {(form.detention === "yes" || form.removal === "yes") && <Link href={moduleHref("/sprawa/detencja")} className="result-prepare result-prepare-urgent">{c.moduleLinks.detention} →</Link>}
+                {form.stage === "refusal" && <Link href={moduleHref("/sprawa/negatywna-decyzja")} className="result-prepare result-prepare-urgent">{c.moduleLinks.decision} →</Link>}
+                {["stopped", "never"].includes(form.payments) && <Link href={moduleHref("/sprawa/pieniadze")} className="result-prepare">{c.moduleLinks.payments} →</Link>}
+                <Link href={moduleHref("/sprawa/pismo-ogolne")} className="result-prepare">{c.moduleLinks.letter} →</Link>
+                <Link href="/pomoc" className="result-prepare result-help">{c.moduleLinks.help} →</Link>
               </div>
               <div className="case-complete-actions"><button type="button" className="case-primary" onClick={() => window.print()}>{common.print}</button></div>
-              <SaveCaseResult moduleType="complex" title="Pełny plan sytuacji" summary={resultSummary} result={{ answers: form, plan }} />
+              <SaveCaseResult moduleType="complex" title={c.saveTitle} summary={resultSummary} result={{ answers: form, plan }} />
               <button type="button" className="case-reset" onClick={restart}>{common.restart}</button>
             </div>
           )}
@@ -272,12 +272,12 @@ export default function ComplexCasePage() {
         <div className="generated-documents">
           <article className="sending-instruction lawyer-handoff">
             <p className="document-warning">{c.handoff.toUpperCase()}</p>
-            <h2>AzylGo — plan sytuacji według pilności</h2>
+            <h2>{c.documentTitle}</h2>
             <h3>{c.today}</h3><ol>{plan.today.map((item) => <li key={item}>{item}</li>)}</ol>
             <h3>{c.next48}</h3><ol>{plan.next48.map((item) => <li key={item}>{item}</li>)}</ol>
-            <h3>Odpowiedzi</h3><div className="handoff-grid">{summaryRows.map(([label, value]) => <p key={label}><strong>{label}:</strong><br />{value}</p>)}</div>
-            <h3>Dodatkowa informacja</h3><p className="preserve-lines">{form.note || "Brak dodatkowej notatki."}</p>
-            <p className="draft-footer-warning">Podsumowanie porządkuje informacje. Nie zastępuje pomocy ratunkowej, medycznej ani indywidualnej porady prawnej.</p>
+            <h3>{c.answersTitle}</h3><div className="handoff-grid">{summaryRows.map(([label, value]) => <p key={label}><strong>{label}:</strong><br />{value}</p>)}</div>
+            <h3>{c.additionalTitle}</h3><p className="preserve-lines">{form.note || c.noNote}</p>
+            <p className="draft-footer-warning">{c.footerWarning}</p>
           </article>
         </div>
       )}

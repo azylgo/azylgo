@@ -2,28 +2,27 @@
 
 import { useState } from "react";
 import Link from "next/link";
+import { formatMessage, getMessages } from "../content";
 
 type Mode = "sign-in" | "sign-up";
 type SelfServiceRole = "applicant" | "helper";
 
-const roleOptions: Array<{ value: SelfServiceRole; title: string; description: string }> = [
-  { value: "applicant", title: "Prowadzę swoją sprawę", description: "Będę widzieć wyłącznie swój profil, dokumenty, terminy i kolejne kroki." },
-  { value: "helper", title: "Pomagam innym osobom", description: "Będę pracować z profilami, które utworzę albo do których otrzymam dostęp." },
-];
+const c = getMessages("pl").auth.form;
+const roleOptions = c.roles as ReadonlyArray<{ value: SelfServiceRole; title: string; description: string }>;
 
 function safeError(response: Response, payload: unknown) {
   if (response.status === 429) {
     const retryAfter = Number(response.headers.get("x-retry-after") || 60);
-    return `Za dużo prób. Spróbuj ponownie za około ${Math.max(1, Math.ceil(retryAfter / 60))} min.`;
+    return formatMessage(c.errors.tooMany, { minutes: Math.max(1, Math.ceil(retryAfter / 60)) });
   }
   if (response.status === 401 || response.status === 400 || response.status === 422) {
-    return "Nie udało się zalogować. Sprawdź adres e-mail i hasło.";
+    return c.errors.credentials;
   }
   if (typeof payload === "object" && payload !== null && "message" in payload) {
     const message = String((payload as { message: unknown }).message);
     if (message.length > 0 && message.length < 180) return message;
   }
-  return "Usługa jest chwilowo niedostępna. Spróbuj ponownie później.";
+  return c.errors.unavailable;
 }
 
 async function authRequest(path: string, body: Record<string, unknown>) {
@@ -59,11 +58,11 @@ export default function AuthForm({ mode, returnTo = "/konto" }: { mode: Mode; re
     setError("");
 
     if (isSignUp && password !== confirmPassword) {
-      setError("Hasła nie są takie same.");
+      setError(c.errors.mismatch);
       return;
     }
     if (password.length < 12) {
-      setError("Hasło musi mieć co najmniej 12 znaków.");
+      setError(c.errors.shortPassword);
       return;
     }
 
@@ -92,12 +91,12 @@ export default function AuthForm({ mode, returnTo = "/konto" }: { mode: Mode; re
           headers: { "content-type": "application/json" },
           body: JSON.stringify({ role }),
         });
-        if (!onboarding.ok) throw new Error("Konto powstało, ale nie udało się zapisać wybranej roli. Spróbuj ponownie.");
+        if (!onboarding.ok) throw new Error(c.errors.roleSave);
       }
 
       window.location.assign(returnTo);
     } catch (requestError) {
-      setError(requestError instanceof Error ? requestError.message : "Nie udało się wykonać operacji.");
+      setError(requestError instanceof Error ? requestError.message : c.errors.generic);
     } finally {
       setBusy(false);
     }
@@ -108,11 +107,11 @@ export default function AuthForm({ mode, returnTo = "/konto" }: { mode: Mode; re
       {isSignUp && (
         <>
           <label className="auth-field">
-            <span>Imię i nazwisko</span>
+            <span>{c.name}</span>
             <input required minLength={2} maxLength={100} autoComplete="name" value={name} onChange={(event) => setName(event.target.value)} />
           </label>
           <fieldset className="auth-roles">
-            <legend>Jak będziesz korzystać z AzylGo?</legend>
+            <legend>{c.useQuestion}</legend>
             {roleOptions.map((option) => (
               <label key={option.value} className={role === option.value ? "selected" : ""}>
                 <input type="radio" name="role" value={option.value} checked={role === option.value} onChange={() => setRole(option.value)} />
@@ -124,29 +123,29 @@ export default function AuthForm({ mode, returnTo = "/konto" }: { mode: Mode; re
       )}
 
       <label className="auth-field">
-        <span>Adres e-mail</span>
+        <span>{c.email}</span>
         <input required type="email" maxLength={254} autoComplete="email" inputMode="email" value={email} onChange={(event) => setEmail(event.target.value)} />
       </label>
       <label className="auth-field">
-        <span>Hasło</span>
+        <span>{c.password}</span>
         <input required type="password" minLength={12} maxLength={128} autoComplete={isSignUp ? "new-password" : "current-password"} value={password} onChange={(event) => setPassword(event.target.value)} />
-        {isSignUp && <small>Minimum 12 znaków. Użyj unikalnego hasła, którego nie stosujesz w innych serwisach.</small>}
+        {isSignUp && <small>{c.passwordHint}</small>}
       </label>
       {isSignUp && (
         <label className="auth-field">
-          <span>Powtórz hasło</span>
+          <span>{c.repeatPassword}</span>
           <input required type="password" minLength={12} maxLength={128} autoComplete="new-password" value={confirmPassword} onChange={(event) => setConfirmPassword(event.target.value)} />
         </label>
       )}
 
       {error && <p className="auth-error" role="alert">{error}</p>}
       <button className="button button-primary auth-submit" type="submit" disabled={busy}>
-        {busy ? "Proszę czekać…" : isSignUp ? "Utwórz konto" : "Zaloguj się"}<span aria-hidden="true">→</span>
+        {busy ? c.wait : isSignUp ? c.create : c.signIn}<span aria-hidden="true">→</span>
       </button>
 
       <p className="auth-switch">
-        {isSignUp ? "Masz już konto?" : "Nie masz jeszcze konta?"}{" "}
-        <Link href={isSignUp ? "/logowanie" : "/rejestracja"}>{isSignUp ? "Zaloguj się" : "Zarejestruj się"}</Link>
+        {isSignUp ? c.already : c.newAccount}{" "}
+        <Link href={isSignUp ? "/logowanie" : "/rejestracja"}>{isSignUp ? c.signIn : c.register}</Link>
       </p>
     </form>
   );

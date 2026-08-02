@@ -1,10 +1,13 @@
 import type { Metadata } from "next";
+import { defaultLocale, getLocale, getMessages } from "./content";
 import "./globals.css";
 
+const locale = getLocale(defaultLocale);
+const meta = getMessages(defaultLocale).home.meta;
+
 export const metadata: Metadata = {
-  title: "AzylGo - Twoje prawa. Twój wniosek. Krok po kroku.",
-  description:
-    "AzylGo pomaga osobom w procedurze ochrony zrozumieć dokumenty, pilnować terminów i przygotować następny krok.",
+  title: meta.title,
+  description: meta.description,
   other: {
     "codex-preview": "development",
   },
@@ -20,7 +23,7 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="pl">
+    <html lang={locale.htmlLang} dir={locale.direction}>
       <body>{children}</body>
     </html>
   );

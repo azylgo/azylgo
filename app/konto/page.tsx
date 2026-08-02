@@ -13,7 +13,7 @@ function Header() {
   return (
     <header className="navigator-header">
       <Link href="/" className="navigator-brand" aria-label="AzylGo"><img src="/azylgo-logo.svg" alt="AzylGo" /></Link>
-      <div className="navigator-header-meta"><span>{c.version}</span><span className="language-static">PL</span></div>
+      <div className="navigator-header-meta"><span>{c.version}</span><span className="language-static">{c.languageShort}</span></div>
     </header>
   );
 }
@@ -25,10 +25,10 @@ export default async function AccountPage() {
       <main className="account-page">
         <Header />
         <section className="account-closed">
-          <p className="navigator-eyebrow">PANEL AZYLGO</p>
-          <h1>Zaloguj się, aby otworzyć swoje sprawy.</h1>
-          <p>Konto chroni profile osób, dokumenty, terminy i udzielone dostępy. Publiczne informacje pozostają dostępne bez logowania.</p>
-          <div className="account-login-actions"><Link className="button button-primary" href="/logowanie">Zaloguj się<span aria-hidden="true">→</span></Link><Link className="button button-secondary" href="/rejestracja">Utwórz konto</Link></div>
+          <p className="navigator-eyebrow">{c.closed.eyebrow}</p>
+          <h1>{c.closed.title}</h1>
+          <p>{c.closed.lead}</p>
+          <div className="account-login-actions"><Link className="button button-primary" href="/logowanie">{c.closed.signIn}<span aria-hidden="true">→</span></Link><Link className="button button-secondary" href="/rejestracja">{c.closed.register}</Link></div>
         </section>
       </main>
     );
@@ -46,10 +46,10 @@ export default async function AccountPage() {
       <main className="account-page">
         <Header />
         <section className="account-closed">
-          <p className="navigator-eyebrow">PANEL CHWILOWO NIEDOSTĘPNY</p>
-          <h1>Nie udało się otworzyć bezpiecznego magazynu.</h1>
-          <p>Twoje dane nie zostały wyświetlone ani zapisane. Spróbuj ponownie później.</p>
-          <Link className="button button-primary" href="/">Wróć do portalu<span aria-hidden="true">→</span></Link>
+          <p className="navigator-eyebrow">{c.unavailable.eyebrow}</p>
+          <h1>{c.unavailable.title}</h1>
+          <p>{c.unavailable.lead}</p>
+          <Link className="button button-primary" href="/">{c.unavailable.back}<span aria-hidden="true">→</span></Link>
         </section>
       </main>
     );

@@ -3,62 +3,140 @@
 import Link from "next/link";
 import { useMemo, useState } from "react";
 import SaveCaseResult from "../../components/SaveCaseResult";
+import { formatMessage, getMessages } from "../../content";
 
 type Step = "start" | "situation" | "risk" | "result";
+type Answer = "yes" | "no" | "unknown" | "";
 
 type Form = {
   place: string;
   caseNumber: string;
-  courtOrder: "yes" | "no" | "unknown" | "";
-  removal: "yes" | "no" | "unknown" | "";
+  courtOrder: Answer;
+  removal: Answer;
   removalDate: string;
-  lawyer: "yes" | "no" | "";
-  health: "yes" | "no" | "";
-  emergency: "yes" | "no" | "";
-  documents: "yes" | "no" | "unknown" | "";
+  lawyer: Exclude<Answer, "unknown">;
+  health: Exclude<Answer, "unknown">;
+  emergency: Exclude<Answer, "unknown">;
+  documents: Answer;
   note: string;
 };
 
 const empty: Form = { place: "", caseNumber: "", courtOrder: "", removal: "", removalDate: "", lawyer: "", health: "", emergency: "", documents: "", note: "" };
+const c = getMessages("pl").detention;
 
 export default function DetentionPage() {
   const [step, setStep] = useState<Step>("start");
   const [form, setForm] = useState<Form>(empty);
   const [error, setError] = useState("");
+
   const set = <K extends keyof Form>(key: K, value: Form[K]) => {
     setForm((previous) => ({ ...previous, [key]: value }));
     setError("");
   };
-  const choose = (key: keyof Form, value: string) => <button type="button" className={form[key] === value ? "selected" : ""} onClick={() => set(key, value as never)}><span>{value === "yes" ? "Tak" : value === "no" ? "Nie" : "Nie wiem"}</span><span aria-hidden="true">{form[key] === value ? "✓" : "→"}</span></button>;
+
+  const choose = (key: keyof Form, value: Exclude<Answer, "">) => (
+    <button type="button" className={form[key] === value ? "selected" : ""} onClick={() => set(key, value as never)}>
+      <span>{c.choices[value]}</span><span aria-hidden="true">{form[key] === value ? "✓" : "→"}</span>
+    </button>
+  );
 
   const alerts = useMemo(() => [
-    form.emergency === "yes" && "Natychmiast powiedz funkcjonariuszowi lub personelowi, że potrzebujesz pomocy medycznej. W razie bezpośredniego zagrożenia życia dzwoń pod 112.",
-    form.removal === "yes" && "Data deportacji lub przekazania jest najwyższym priorytetem. Przekaż ją prawnikowi jeszcze dziś razem ze wszystkimi dokumentami.",
-    form.health === "yes" && "Poproś o odnotowanie objawów, badanie i kopię dokumentacji medycznej. Prawnik powinien sprawdzić, czy stan zdrowia pozwala na dalszą detencję.",
-    form.documents !== "yes" && "Poproś o kopie: postanowienia sądu, decyzji powrotowej, dokumentów sprawy i każdego pisma z datą doręczenia.",
-    form.lawyer === "no" && "Skontaktuj się dziś z organizacją lub prawnikiem. Nie czekaj na kompletną dokumentację.",
+    form.emergency === "yes" && c.alerts.emergency,
+    form.removal === "yes" && c.alerts.removal,
+    form.health === "yes" && c.alerts.health,
+    form.documents !== "yes" && c.alerts.documents,
+    form.lawyer === "no" && c.alerts.lawyer,
   ].filter(Boolean) as string[], [form]);
 
   const nextSituation = () => {
-    if (!form.place.trim() || !form.courtOrder || !form.removal || !form.lawyer) return setError("Uzupełnij miejsce pobytu i zaznacz wszystkie odpowiedzi.");
-    setError(""); setStep("risk");
+    if (!form.place.trim() || !form.courtOrder || !form.removal || !form.lawyer) return setError(c.situation.error);
+    setError("");
+    setStep("risk");
   };
+
   const nextRisk = () => {
-    if (!form.health || !form.emergency || !form.documents) return setError("Zaznacz wszystkie odpowiedzi.");
-    setError(""); setStep("result");
+    if (!form.health || !form.emergency || !form.documents) return setError(c.risk.error);
+    setError("");
+    setStep("result");
   };
-  const highestPriority = form.emergency === "yes" ? "Pomoc medyczna teraz" : form.removal === "yes" ? "Deportacja / przekazanie" : "Dokumenty i kontakt z prawnikiem";
-  const resultSummary = `Najwyższy priorytet: ${highestPriority}. Miejsce: ${form.place}. Działania: ${alerts.join(" · ")}${form.note ? ` · Notatka: ${form.note}` : ""}`;
+
+  const highestPriority = form.emergency === "yes" ? c.priorities.medical : form.removal === "yes" ? c.priorities.removal : c.priorities.documents;
+  const resultSummary = formatMessage(c.summary, {
+    priority: highestPriority,
+    place: form.place,
+    actions: alerts.join(" · "),
+    note: form.note ? formatMessage(c.summaryNote, { note: form.note }) : "",
+  });
+  const courtOrderValue = form.courtOrder === "yes" ? c.result.exists : form.courtOrder === "no" ? c.result.missing : c.result.unknown;
+  const removalValue = form.removal === "yes" ? c.choices.yes : form.removal === "no" ? c.choices.no : c.result.unknown;
+  const handoffRemovalValue = form.removal === "yes" ? c.result.planned : form.removal === "no" ? c.result.notPlanned : c.result.unknown;
 
   return <main className="case-page decision-case-page">
-    <header className="navigator-header case-header no-print"><Link href="/" className="navigator-brand" aria-label="AzylGo"><img src="/azylgo-logo.svg" alt="AzylGo" /></Link><div className="navigator-header-meta"><span>AzylGo v1.11 · Detencja</span></div></header>
-    <div className="case-layout no-print"><aside className="case-side"><Link href="/navigator?issue=detention" className="navigator-home-link"><span>←</span> Navigator</Link><div className="navigator-privacy case-privacy"><span>✓</span><div><strong>Dane nie opuszczają tej strony</strong><p>Nie zapisujemy ani nie wysyłamy odpowiedzi. Znikną po odświeżeniu lub zamknięciu strony.</p></div></div><a className="case-source" href="https://www.gov.pl/web/udsc/prawa-i-obowiazki--wnioskodawca" target="_blank" rel="noreferrer">Informacje UdSC o detencji ↗</a></aside>
+    <header className="navigator-header case-header no-print">
+      <Link href="/" className="navigator-brand" aria-label="AzylGo"><img src="/azylgo-logo.svg" alt="AzylGo" /></Link>
+      <div className="navigator-header-meta"><span>{c.version}</span></div>
+    </header>
+    <div className="case-layout no-print">
+      <aside className="case-side">
+        <Link href="/navigator?issue=detention" className="navigator-home-link"><span>←</span> {c.navigator}</Link>
+        <div className="navigator-privacy case-privacy"><span>✓</span><div><strong>{c.privacyTitle}</strong><p>{c.privacyText}</p></div></div>
+        <a className="case-source" href="https://www.gov.pl/web/udsc/prawa-i-obowiazki--wnioskodawca" target="_blank" rel="noreferrer">{c.source}</a>
+      </aside>
       <section className="case-card">
-        {step === "start" && <div className="case-start"><p className="navigator-eyebrow">PILNY MODUŁ</p><h1>Jestem w detencji.</h1><p className="case-lead">Ustalimy najpilniejsze ryzyka, dokumenty i następne kroki dla prawnika. Ten moduł nie zastępuje pomocy medycznej ani prawnej.</p><div className="case-alert"><strong>Jeżeli istnieje ryzyko samouszkodzenia, zagrożenie życia lub silny kryzys:</strong> powiedz o tym natychmiast funkcjonariuszowi lub personelowi. Poproś, aby zgłoszenie zostało odnotowane.</div><div className="case-output-list"><h2>Co powstanie</h2><div><span>01</span><p>Lista pilnych działań na dziś</p></div><div><span>02</span><p>Pakiet informacji dla prawnika lub organizacji</p></div><div><span>03</span><p>Lista dokumentów, o które trzeba poprosić</p></div></div><button className="case-primary" onClick={() => setStep("situation")}>Zacznij <span>→</span></button></div>}
-        {step === "situation" && <div className="case-form-screen"><button className="navigator-back" onClick={() => setStep("start")}>← Wstecz</button><p className="navigator-eyebrow">01</p><h1>Gdzie i w jakiej sytuacji jesteś?</h1><p className="case-lead">Nie zgaduj dat ani dokumentów. Jeżeli czegoś nie wiesz, zaznacz „Nie wiem”.</p><div className="case-form-grid"><label className="case-field"><span>Strzeżony ośrodek / areszt / miejscowość <b>*</b></span><input value={form.place} onChange={(e) => set("place", e.target.value)} /></label><label className="case-field"><span>Numer sprawy lub TZTC (jeżeli masz)</span><input value={form.caseNumber} onChange={(e) => set("caseNumber", e.target.value)} /></label></div><div className="case-question-stack"><fieldset className="case-fieldset"><legend>Czy masz postanowienie sądu o umieszczeniu lub przedłużeniu detencji? *</legend><div className="case-choices">{choose("courtOrder", "yes")}{choose("courtOrder", "no")}{choose("courtOrder", "unknown")}</div></fieldset><fieldset className="case-fieldset"><legend>Czy jest zaplanowana deportacja, przekazanie Dublin lub wyjazd? *</legend><div className="case-choices">{choose("removal", "yes")}{choose("removal", "no")}{choose("removal", "unknown")}</div></fieldset>{form.removal === "yes" && <label className="case-field"><span>Znana data deportacji / przekazania</span><input type="date" value={form.removalDate} onChange={(e) => set("removalDate", e.target.value)} /></label>}<fieldset className="case-fieldset"><legend>Czy sprawę prowadzi już prawnik lub organizacja? *</legend><div className="case-choices">{choose("lawyer", "yes")}{choose("lawyer", "no")}</div></fieldset></div>{error && <p className="case-error">{error}</p>}<button className="case-primary" onClick={nextSituation}>Dalej <span>→</span></button></div>}
-        {step === "risk" && <div className="case-form-screen"><button className="navigator-back" onClick={() => setStep("situation")}>← Wstecz</button><p className="navigator-eyebrow">02</p><h1>Zdrowie i dokumenty</h1><p className="case-lead">Te informacje pomagają ustalić, co trzeba przekazać prawnikowi od razu.</p><div className="case-question-stack"><fieldset className="case-fieldset"><legend>Czy występują problemy zdrowotne, PTSD, regularne leki albo potrzeba lekarza? *</legend><div className="case-choices">{choose("health", "yes")}{choose("health", "no")}</div></fieldset><fieldset className="case-fieldset"><legend>Czy jest teraz ryzyko samouszkodzenia, zagrożenia życia albo pilna potrzeba lekarza? *</legend><div className="case-choices">{choose("emergency", "yes")}{choose("emergency", "no")}</div></fieldset><fieldset className="case-fieldset"><legend>Czy masz kopie decyzji, postanowień sądu i pism? *</legend><div className="case-choices">{choose("documents", "yes")}{choose("documents", "no")}{choose("documents", "unknown")}</div></fieldset><label className="case-field"><span>Najważniejsze informacje dla prawnika (opcjonalnie)</span><textarea value={form.note} onChange={(e) => set("note", e.target.value)} placeholder="np. data osadzenia, leki, planowana deportacja, kontakt z rodziną" /></label></div>{error && <p className="case-error">{error}</p>}<button className="case-primary" onClick={nextRisk}>Przygotuj plan <span>→</span></button></div>}
-        {step === "result" && <div className="case-review"><p className="navigator-eyebrow">PILNE</p><h1>Plan pierwszych działań</h1><p className="case-lead">Przekaż to prawnikowi lub organizacji wraz ze zdjęciami dokumentów. Nie czekaj na idealny komplet.</p><div className="deadline-card urgent"><p>Najwyższy priorytet</p><strong>{highestPriority}</strong>{form.removalDate && <span>Znana data: {form.removalDate}</span>}</div><div className="decision-final-grid"><section><h2>Zrób teraz</h2><ol>{alerts.map((alert) => <li key={alert}>{alert}</li>)}<li>Poproś o potwierdzenie wszystkich zgłoszeń i kopie dokumentów.</li></ol></section><section><h2>Pakiet dla prawnika</h2><ul><li>Miejsce detencji: {form.place}</li><li>Numer sprawy / TZTC: {form.caseNumber || "brak"}</li><li>Postanowienie sądu: {form.courtOrder === "yes" ? "jest" : form.courtOrder === "no" ? "brak" : "nie wiadomo"}</li><li>Planowana deportacja / przekazanie: {form.removal === "yes" ? "tak" : form.removal === "no" ? "nie" : "nie wiadomo"}</li><li>Notatka: {form.note || "brak"}</li></ul></section></div><div className="decision-sources"><a href="https://www.gov.pl/web/udsc/prawa-i-obowiazki--wnioskodawca" target="_blank" rel="noreferrer">Prawa i obowiązki wnioskodawcy — UdSC ↗</a><a href="https://bip.brpo.gov.pl/pl/kategoria-tematyczna/osrodki-dla-cudzoziemcow" target="_blank" rel="noreferrer">Informacje RPO o detencji ↗</a></div><button className="case-primary" onClick={() => window.print()}>Drukuj / zapisz PDF</button><SaveCaseResult moduleType="detention" title="Plan pierwszych działań w detencji" summary={resultSummary} result={{ answers: form, alerts, highestPriority }} /><button className="navigator-back result-back" onClick={() => { setForm(empty); setStep("start"); }}>← Zacznij od nowa</button></div>}
-      </section></div>
-    {step === "result" && <div className="generated-documents"><article className="sending-instruction lawyer-handoff"><p className="document-warning">PILNE · PAKIET DO PRZEKAZANIA PRAWNIKOWI LUB ORGANIZACJI</p><h2>Detencja — podsumowanie pierwszych działań</h2><div className="handoff-grid"><p><strong>Miejsce detencji:</strong><br />{form.place}</p><p><strong>Numer sprawy / TZTC:</strong><br />{form.caseNumber || "brak"}</p><p><strong>Postanowienie sądu:</strong><br />{form.courtOrder === "yes" ? "jest" : form.courtOrder === "no" ? "brak" : "nie wiadomo"}</p><p><strong>Deportacja / przekazanie:</strong><br />{form.removal === "yes" ? "zaplanowane" : form.removal === "no" ? "niezaplanowane" : "nie wiadomo"}{form.removalDate && <><br />data: {form.removalDate}</>}</p><p><strong>Problemy zdrowotne:</strong><br />{form.health === "yes" ? "tak" : "nie"}</p><p><strong>Pilne zagrożenie:</strong><br />{form.emergency === "yes" ? "tak — natychmiastowa pomoc" : "niezgłoszone"}</p></div><h3>Działania do wykonania teraz</h3><ol>{alerts.map((alert) => <li key={alert}>{alert}</li>)}<li>Poproś o potwierdzenie wszystkich zgłoszeń i kopie dokumentów.</li></ol><h3>Najważniejsza notatka</h3><p className="preserve-lines">{form.note || "Brak dodatkowej notatki."}</p><p className="draft-footer-warning">Ten dokument porządkuje pilne informacje. Nie zastępuje badania lekarskiego, pomocy ratunkowej ani indywidualnej porady prawnej.</p></article></div>}
+        {step === "start" && <div className="case-start">
+          <p className="navigator-eyebrow">{c.start.eyebrow}</p><h1>{c.start.title}</h1><p className="case-lead">{c.start.lead}</p>
+          <div className="case-alert"><strong>{c.start.alertTitle}</strong> {c.start.alertText}</div>
+          <div className="case-output-list"><h2>{c.start.creates}</h2>{c.start.outputs.map((output, index) => <div key={output}><span>{String(index + 1).padStart(2, "0")}</span><p>{output}</p></div>)}</div>
+          <button className="case-primary" onClick={() => setStep("situation")}>{c.start.action} <span>→</span></button>
+        </div>}
+
+        {step === "situation" && <div className="case-form-screen">
+          <button className="navigator-back" onClick={() => setStep("start")}>← {getMessages("pl").common.back}</button><p className="navigator-eyebrow">01</p><h1>{c.situation.title}</h1><p className="case-lead">{c.situation.lead}</p>
+          <div className="case-form-grid">
+            <label className="case-field"><span>{c.situation.place} <b>*</b></span><input value={form.place} onChange={(event) => set("place", event.target.value)} /></label>
+            <label className="case-field"><span>{c.situation.caseNumber}</span><input value={form.caseNumber} onChange={(event) => set("caseNumber", event.target.value)} /></label>
+          </div>
+          <div className="case-question-stack">
+            <fieldset className="case-fieldset"><legend>{c.situation.courtOrder} *</legend><div className="case-choices">{choose("courtOrder", "yes")}{choose("courtOrder", "no")}{choose("courtOrder", "unknown")}</div></fieldset>
+            <fieldset className="case-fieldset"><legend>{c.situation.removal} *</legend><div className="case-choices">{choose("removal", "yes")}{choose("removal", "no")}{choose("removal", "unknown")}</div></fieldset>
+            {form.removal === "yes" && <label className="case-field"><span>{c.situation.removalDate}</span><input type="date" value={form.removalDate} onChange={(event) => set("removalDate", event.target.value)} /></label>}
+            <fieldset className="case-fieldset"><legend>{c.situation.lawyer} *</legend><div className="case-choices">{choose("lawyer", "yes")}{choose("lawyer", "no")}</div></fieldset>
+          </div>
+          {error && <p className="case-error">{error}</p>}<button className="case-primary" onClick={nextSituation}>{getMessages("pl").common.next} <span>→</span></button>
+        </div>}
+
+        {step === "risk" && <div className="case-form-screen">
+          <button className="navigator-back" onClick={() => setStep("situation")}>← {getMessages("pl").common.back}</button><p className="navigator-eyebrow">02</p><h1>{c.risk.title}</h1><p className="case-lead">{c.risk.lead}</p>
+          <div className="case-question-stack">
+            <fieldset className="case-fieldset"><legend>{c.risk.health} *</legend><div className="case-choices">{choose("health", "yes")}{choose("health", "no")}</div></fieldset>
+            <fieldset className="case-fieldset"><legend>{c.risk.emergency} *</legend><div className="case-choices">{choose("emergency", "yes")}{choose("emergency", "no")}</div></fieldset>
+            <fieldset className="case-fieldset"><legend>{c.risk.documents} *</legend><div className="case-choices">{choose("documents", "yes")}{choose("documents", "no")}{choose("documents", "unknown")}</div></fieldset>
+            <label className="case-field"><span>{c.risk.note}</span><textarea value={form.note} onChange={(event) => set("note", event.target.value)} placeholder={c.risk.notePlaceholder} /></label>
+          </div>
+          {error && <p className="case-error">{error}</p>}<button className="case-primary" onClick={nextRisk}>{c.risk.action} <span>→</span></button>
+        </div>}
+
+        {step === "result" && <div className="case-review">
+          <p className="navigator-eyebrow">{c.result.eyebrow}</p><h1>{c.result.title}</h1><p className="case-lead">{c.result.lead}</p>
+          <div className="deadline-card urgent"><p>{c.result.highestPriority}</p><strong>{highestPriority}</strong>{form.removalDate && <span>{formatMessage(c.result.knownDate, { date: form.removalDate })}</span>}</div>
+          <div className="decision-final-grid"><section><h2>{c.result.actNow}</h2><ol>{alerts.map((alert) => <li key={alert}>{alert}</li>)}<li>{c.result.confirmReports}</li></ol></section><section><h2>{c.result.lawyerPack}</h2><ul><li>{c.result.place}: {form.place}</li><li>{c.result.caseNumber}: {form.caseNumber || c.result.missing}</li><li>{c.result.courtOrder}: {courtOrderValue}</li><li>{c.result.removal}: {removalValue}</li><li>{c.result.note}: {form.note || c.result.missing}</li></ul></section></div>
+          <div className="decision-sources"><a href="https://www.gov.pl/web/udsc/prawa-i-obowiazki--wnioskodawca" target="_blank" rel="noreferrer">{c.result.udscSource}</a><a href="https://bip.brpo.gov.pl/pl/kategoria-tematyczna/osrodki-dla-cudzoziemcow" target="_blank" rel="noreferrer">{c.result.ombudsmanSource}</a></div>
+          <button className="case-primary" onClick={() => window.print()}>{c.result.print}</button>
+          <SaveCaseResult moduleType="detention" title={c.result.saveTitle} summary={resultSummary} result={{ answers: form, alerts, highestPriority }} />
+          <button className="navigator-back result-back" onClick={() => { setForm(empty); setStep("start"); }}>← {c.result.restart}</button>
+        </div>}
+      </section>
+    </div>
+
+    {step === "result" && <div className="generated-documents"><article className="sending-instruction lawyer-handoff">
+      <p className="document-warning">{c.handoff.warning}</p><h2>{c.handoff.title}</h2>
+      <div className="handoff-grid">
+        <p><strong>{c.handoff.place}:</strong><br />{form.place}</p><p><strong>{c.handoff.caseNumber}:</strong><br />{form.caseNumber || c.result.missing}</p>
+        <p><strong>{c.handoff.courtOrder}:</strong><br />{courtOrderValue}</p><p><strong>{c.handoff.removal}:</strong><br />{handoffRemovalValue}{form.removalDate && <><br />{formatMessage(c.handoff.date, { date: form.removalDate })}</>}</p>
+        <p><strong>{c.handoff.health}:</strong><br />{form.health === "yes" ? c.handoff.yes : c.handoff.no}</p><p><strong>{c.handoff.emergency}:</strong><br />{form.emergency === "yes" ? c.handoff.emergencyYes : c.handoff.emergencyNone}</p>
+      </div>
+      <h3>{c.handoff.actions}</h3><ol>{alerts.map((alert) => <li key={alert}>{alert}</li>)}<li>{c.result.confirmReports}</li></ol>
+      <h3>{c.handoff.note}</h3><p className="preserve-lines">{form.note || c.handoff.noNote}</p><p className="draft-footer-warning">{c.handoff.warningFooter}</p>
+    </article></div>}
   </main>;
 }

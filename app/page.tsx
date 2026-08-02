@@ -1,45 +1,10 @@
 "use client";
 
 import { useState } from "react";
+import { getMessages } from "./content";
 
-const issueOptions = [
-  {
-    id: "decision",
-    label: "Mam negatywną decyzję",
-    eyebrow: "PILNY TERMIN",
-    tone: "urgent",
-    title: "Najpierw ustal datę doręczenia.",
-    text: "Od tej daty może biec termin na odwołanie. Poprosimy o wszystkie strony decyzji i kopertę.",
-    action: "Sprawdź, ile zostało czasu",
-  },
-  {
-    id: "money",
-    label: "Nie przyszły pieniądze",
-    eyebrow: "ŚWIADCZENIE",
-    tone: "progress",
-    title: "Sprawdzimy trzy możliwe przyczyny.",
-    text: "Wniosek o pomoc, aktualny adres i korespondencję. Zacznij od daty ostatniej wypłaty.",
-    action: "Rozpocznij sprawdzenie",
-  },
-  {
-    id: "detention",
-    label: "Jestem w detencji",
-    eyebrow: "BEZPIECZEŃSTWO",
-    tone: "warning",
-    title: "Najpierw sprawdzimy pilne ryzyko.",
-    text: "Czy grozi Ci deportacja, potrzebujesz lekarza albo nie możesz skontaktować się z bliskimi lub prawnikiem?",
-    action: "Odpowiedz na pilne pytania",
-  },
-  {
-    id: "complex",
-    label: "Mam kilka problemów naraz",
-    eyebrow: "PLAN DZIAŁANIA",
-    tone: "progress",
-    title: "Ustalimy, co trzeba zrobić najpierw.",
-    text: "Sprawdzimy nocleg, środki do życia, dokumenty, pisma i biegnące terminy.",
-    action: "Ułóż mój plan",
-  },
-] as const;
+const c = getMessages("pl").home;
+const issueOptions = c.demo.issues;
 
 export default function Home() {
   const [activeIssue, setActiveIssue] = useState(0);
@@ -48,57 +13,47 @@ export default function Home() {
   return (
     <main>
       <header className="site-header">
-        <a className="brand" href="#top" aria-label="AzylGo - strona główna">
+        <a className="brand" href="#top" aria-label={c.navigation.brandAria}>
           <img src="/azylgo-logo.svg" alt="AzylGo" />
         </a>
-        <nav className="desktop-nav" aria-label="Główna nawigacja">
-          <a href="#jak-dziala">Jak działa</a>
-          <a href="/pomoc">Pomoc praktyczna</a>
-          <a href="#dla-kogo">Dla kogo</a>
-          <a href="#bezpieczenstwo">Bezpieczeństwo</a>
+        <nav className="desktop-nav" aria-label={c.navigation.aria}>
+          <a href="#jak-dziala">{c.navigation.how}</a>
+          <a href="/pomoc">{c.navigation.practicalHelp}</a>
+          <a href="#dla-kogo">{c.navigation.audience}</a>
+          <a href="#bezpieczenstwo">{c.navigation.safety}</a>
         </nav>
         <div className="header-actions">
-          <a className="header-login" href="/logowanie">Zaloguj się</a>
-          <a className="header-register" href="/rejestracja">Utwórz konto</a>
-          <button className="language-button" type="button" aria-label="Język strony: polski">
-            PL
+          <a className="header-login" href="/logowanie">{c.navigation.signIn}</a>
+          <a className="header-register" href="/rejestracja">{c.navigation.register}</a>
+          <button className="language-button" type="button" aria-label={c.navigation.languageAria}>
+            {c.navigation.languageShort}
           </button>
         </div>
       </header>
 
       <section className="hero" id="top">
         <div className="hero-copy">
-          <p className="kicker">NIEZALEŻNE NARZĘDZIE DLA OSÓB W PROCEDURZE OCHRONY</p>
+          <p className="kicker">{c.hero.eyebrow}</p>
           <h1>
-            Twoje prawa.<br />
-            Twój wniosek.<br />
-            <span>Krok po kroku.</span>
+            {c.hero.titleLineOne}<br />
+            {c.hero.titleLineTwo}<br />
+            <span>{c.hero.titleAccent}</span>
           </h1>
-          <p className="hero-lead">
-            AzylGo pomaga zrozumieć dokument, zauważyć pilny termin i przygotować następny krok
-            prostym, uporządkowanym językiem.
-          </p>
+          <p className="hero-lead">{c.hero.lead}</p>
           <div className="hero-actions">
             <a className="button button-primary" href="/rejestracja">
-              Utwórz bezpłatne konto <span aria-hidden="true">→</span>
+              {c.hero.register} <span aria-hidden="true">→</span>
             </a>
-            <a className="text-link" href="#jak-dziala">
-              Jak to działa
-            </a>
+            <a className="text-link" href="#jak-dziala">{c.hero.how}</a>
           </div>
-          <p className="independence-note">
-            AzylGo nie jest stroną rządową, Strażą Graniczną ani Urzędem do Spraw Cudzoziemców.
-          </p>
+          <p className="independence-note">{c.hero.independence}</p>
         </div>
 
         <div className="demo-shell" id="demo">
-          <div className="demo-topline">
-            <span>AZYLGO V1.3</span>
-            <span>PL</span>
-          </div>
-          <h2>Co się stało?</h2>
-          <p className="demo-intro">Wybierz zdanie najbliższe Twojej sytuacji.</p>
-          <div className="issue-list" role="list" aria-label="Przykładowe sytuacje">
+          <div className="demo-topline"><span>{c.demo.version}</span><span>{c.navigation.languageShort}</span></div>
+          <h2>{c.demo.title}</h2>
+          <p className="demo-intro">{c.demo.lead}</p>
+          <div className="issue-list" role="list" aria-label={c.demo.listAria}>
             {issueOptions.map((option, index) => (
               <button
                 className={index === activeIssue ? "issue-button active" : "issue-button"}
@@ -107,8 +62,7 @@ export default function Home() {
                 type="button"
                 aria-pressed={index === activeIssue}
               >
-                <span>{option.label}</span>
-                <span aria-hidden="true">→</span>
+                <span>{option.label}</span><span aria-hidden="true">→</span>
               </button>
             ))}
           </div>
@@ -116,186 +70,69 @@ export default function Home() {
             <p className="answer-eyebrow">{issue.eyebrow}</p>
             <h3>{issue.title}</h3>
             <p>{issue.text}</p>
-            <a className="answer-action" href="/rejestracja">
-              {issue.action} <span aria-hidden="true">→</span>
-            </a>
+            <a className="answer-action" href="/rejestracja">{issue.action} <span aria-hidden="true">→</span></a>
           </div>
-          <p className="demo-disclaimer">Odpowiedzi nie są zapisywane ani wysyłane do AzylGo.</p>
+          <p className="demo-disclaimer">{c.demo.disclaimer}</p>
         </div>
       </section>
 
-      <div className="route-strip" aria-label="Zasada działania AzylGo">
-        <span className="route-node">1</span>
-        <span className="route-line" />
-        <p>Mniej chaosu. Jeden konkretny następny krok.</p>
-        <span className="route-line" />
-        <span className="route-node route-node-final">✓</span>
+      <div className="route-strip" aria-label={c.route.aria}>
+        <span className="route-node">1</span><span className="route-line" />
+        <p>{c.route.text}</p>
+        <span className="route-line" /><span className="route-node route-node-final">✓</span>
       </div>
 
       <section className="content-section how-section" id="jak-dziala">
         <div className="section-heading">
-          <p className="section-label">JAK DZIAŁA AZYLGO</p>
-          <h2>Nie musisz znać całej procedury.</h2>
-          <p>
-            Musisz wiedzieć, co zrobić teraz. System zaczyna od Twojej sytuacji, nie od nazwy
-            formularza ani numeru artykułu.
-          </p>
+          <p className="section-label">{c.how.eyebrow}</p><h2>{c.how.title}</h2><p>{c.how.lead}</p>
         </div>
-        <div className="steps" aria-label="Trzy kroki działania">
-          <article className="step">
-            <span>01</span>
-            <h3>Powiedz, co się stało</h3>
-            <p>Napisz lub nagraj krótką wiadomość po polsku. Jedno zdanie wystarczy na początek.</p>
-          </article>
-          <article className="step">
-            <span>02</span>
-            <h3>Dodaj dokument</h3>
-            <p>System poprosi tylko o potrzebne strony, sprawdzi dane i zauważy możliwy termin.</p>
-          </article>
-          <article className="step">
-            <span>03</span>
-            <h3>Zrób następny krok</h3>
-            <p>Otrzymasz wyjaśnienie, listę działań albo dokument po polsku gotowy do sprawdzenia.</p>
-          </article>
+        <div className="steps" aria-label={c.how.stepsAria}>
+          {c.how.steps.map((step) => (
+            <article className="step" key={step.number}><span>{step.number}</span><h3>{step.title}</h3><p>{step.text}</p></article>
+          ))}
         </div>
       </section>
 
       <section className="capabilities-section">
-        <div className="capabilities-intro">
-          <p className="section-label">OD PROBLEMU DO DZIAŁANIA</p>
-          <h2>Jedna sytuacja może oznaczać kilka spraw.</h2>
-        </div>
+        <div className="capabilities-intro"><p className="section-label">{c.capabilities.eyebrow}</p><h2>{c.capabilities.title}</h2></div>
         <div className="capability-list">
-          <article>
-            <span>→</span>
-            <div>
-              <h3>Wyjaśnij dokument</h3>
-              <p>Co urząd zdecydował, co to oznacza i czego brakuje.</p>
-            </div>
-          </article>
-          <article>
-            <span>!</span>
-            <div>
-              <h3>Zauważ ryzyko</h3>
-              <p>Termin, detencja, brak noclegu, zdrowie albo inne pilne zagrożenie.</p>
-            </div>
-          </article>
-          <article>
-            <span>⌁</span>
-            <div>
-              <h3>Przygotuj dokument</h3>
-              <p>Odpowiadasz krok po kroku. Pismo powstaje po polsku.</p>
-            </div>
-          </article>
-          <article>
-            <span>✓</span>
-            <div>
-              <h3>Przekaż właściwej osobie</h3>
-              <p>Osoba pomagająca otrzymuje dostęp tylko w uzgodnionym zakresie.</p>
-            </div>
-          </article>
+          {c.capabilities.items.map((item) => (
+            <article key={item.title}><span>{item.mark}</span><div><h3>{item.title}</h3><p>{item.text}</p></div></article>
+          ))}
         </div>
       </section>
 
       <section className="audience-section" id="dla-kogo">
-        <div className="audience-heading">
-          <p className="section-label mint-label">DLA KOGO</p>
-          <h2>Dwa proste sposoby korzystania.</h2>
-          <p>
-            Prowadzisz własną sprawę albo pomagasz innym. Zawód i rodzaj relacji nie zmieniają
-            sposobu działania konta.
-          </p>
-        </div>
+        <div className="audience-heading"><p className="section-label mint-label">{c.audience.eyebrow}</p><h2>{c.audience.title}</h2><p>{c.audience.lead}</p></div>
         <div className="audience-grid">
-          <article>
-            <span>01</span>
-            <h3>Prowadzę swoją sprawę</h3>
-            <p>Jedno konto, jeden własny profil i wyłącznie własne dokumenty, terminy oraz działania.</p>
-          </article>
-          <article>
-            <span>02</span>
-            <h3>Pomagam innym osobom</h3>
-            <p>Możesz prowadzić utworzone lub powierzone profile. Dostęp do każdego z nich jest nadawany osobno.</p>
-          </article>
+          {c.audience.items.map((item) => (
+            <article key={item.number}><span>{item.number}</span><h3>{item.title}</h3><p>{item.text}</p></article>
+          ))}
         </div>
       </section>
 
       <section className="language-section" aria-labelledby="language-title">
-        <div>
-          <p className="section-label">NAJPIERW POLSKI</p>
-          <h2 id="language-title">Jedna dopracowana wersja.</h2>
-          <p className="language-roadmap">
-            Najpierw budujemy pełny, sprawdzony portal po polsku. Kolejne języki dodamy dopiero
-            po ustabilizowaniu procedur, dokumentów i sposobu pracy z prawnikami.
-          </p>
-        </div>
-        <div className="language-list" aria-label="Zakres pierwszej wersji">
-          <span>Interfejs po polsku</span>
-          <span>Pisma po polsku</span>
-          <span>Procedury w Polsce</span>
-        </div>
+        <div><p className="section-label">{c.language.eyebrow}</p><h2 id="language-title">{c.language.title}</h2><p className="language-roadmap">{c.language.lead}</p></div>
+        <div className="language-list" aria-label={c.language.scopeAria}>{c.language.items.map((item) => <span key={item}>{item}</span>)}</div>
       </section>
 
       <section className="safety-section" id="bezpieczenstwo">
-        <div className="safety-icon" aria-hidden="true">
-          <img src="/icon-lock.svg" alt="" />
-        </div>
+        <div className="safety-icon" aria-hidden="true"><img src="/icon-lock.svg" alt="" /></div>
         <div className="safety-copy">
-          <p className="section-label">ZAUFANIE I BEZPIECZEŃSTWO</p>
-          <h2>Twoja historia nie jest ceną za pomoc.</h2>
-          <p className="safety-lead">
-            AzylGo projektujemy dla danych, których ujawnienie może realnie zaszkodzić. Zbieramy
-            tylko to, co potrzebne, pokazujemy kto ma dostęp i zostawiamy kontrolę użytkownikowi.
-          </p>
-          <div className="safety-points">
-            <article>
-              <h3>Niezależność</h3>
-              <p>Portal wyraźnie odróżnia się od urzędu, Straży Granicznej i kancelarii.</p>
-            </article>
-            <article>
-              <h3>Kontrola dostępu</h3>
-              <p>Pełnomocnik i organizacja widzą tylko dane objęte udzielonym dostępem.</p>
-            </article>
-            <article>
-              <h3>Bez ukrytych zgód</h3>
-              <p>Użytkownik może poprawić, pobrać i usunąć swoje dane zgodnie z ustalonymi zasadami.</p>
-            </article>
-            <article>
-              <h3>Człowiek przy ważnej decyzji</h3>
-              <p>AI przygotowuje i porządkuje. Dokumenty o wysokiej stawce sprawdza specjalista.</p>
-            </article>
-          </div>
+          <p className="section-label">{c.safety.eyebrow}</p><h2>{c.safety.title}</h2><p className="safety-lead">{c.safety.lead}</p>
+          <div className="safety-points">{c.safety.items.map((item) => <article key={item.title}><h3>{item.title}</h3><p>{item.text}</p></article>)}</div>
         </div>
       </section>
 
       <section className="pilot-section">
-        <div>
-          <p className="section-label pilot-label">DZIAŁAJĄCE MODUŁY</p>
-          <h2>Od problemu do gotowego pakietu.</h2>
-          <p>
-            Odpowiedz krok po kroku. AzylGo sprawdzi pilność, uporządkuje dane i przygotuje
-            następny krok po polsku.
-          </p>
-        </div>
+        <div><p className="section-label pilot-label">{c.modules.eyebrow}</p><h2>{c.modules.title}</h2><p>{c.modules.lead}</p></div>
         <div className="pilot-status">
-          <span>STATUS</span>
-          <strong>Sześć modułów w bezpiecznym panelu</strong>
-          <div className="pilot-status-links">
-            <a href="/logowanie?returnTo=/sprawa/pieniadze">Brak wypłaty i zmiana adresu →</a>
-            <a href="/logowanie?returnTo=/sprawa/negatywna-decyzja">Negatywna decyzja i pilny termin →</a>
-            <a href="/logowanie?returnTo=/sprawa/detencja">Detencja i pilne ryzyko →</a>
-            <a href="/logowanie?returnTo=/sprawa/kompleksowa">Kilka problemów — pełny plan →</a>
-            <a href="/pomoc">Pomoc praktyczna →</a>
-            <a href="/logowanie?returnTo=/sprawa/pismo-ogolne">Generator pisma →</a>
-          </div>
+          <span>{c.modules.statusLabel}</span><strong>{c.modules.status}</strong>
+          <div className="pilot-status-links">{c.modules.links.map((link) => <a href={link.href} key={link.href}>{link.label} →</a>)}</div>
         </div>
       </section>
 
-      <footer>
-        <img src="/azylgo-logo.svg" alt="AzylGo" />
-        <p>System jest skomplikowany. Interfejs nie musi być.</p>
-        <p className="footer-meta">AzylGo.pl · projekt niezależny · 2026</p>
-      </footer>
+      <footer><img src="/azylgo-logo.svg" alt="AzylGo" /><p>{c.footer.slogan}</p><p className="footer-meta">{c.footer.meta}</p></footer>
     </main>
   );
 }

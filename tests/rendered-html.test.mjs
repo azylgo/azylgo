@@ -5,6 +5,35 @@ import test from "node:test";
 const developmentPreviewMeta =
   /<meta(?=[^>]*\bname=["']codex-preview["'])(?=[^>]*\bcontent=["']development["'])[^>]*>/i;
 
+test("keeps locale packs complete, keyed and ready for RTL", async () => {
+  const { availableLocales, defaultLocale, getLocale, listMessageKeys, localeParity, resolveLocale, translate } = await import("../app/content/index.ts");
+  assert.equal(defaultLocale, "pl");
+  assert.deepEqual(availableLocales, ["pl"]);
+  assert.equal(resolveLocale("pl-PL"), "pl");
+  assert.equal(resolveLocale("ar"), "pl");
+  assert.equal(getLocale("pl").direction, "ltr");
+  assert.equal(translate("auth.form.errors.tooMany", { minutes: 2 }), "Za dużo prób. Spróbuj ponownie za około 2 min.");
+  const keys = listMessageKeys();
+  assert.ok(keys.length > 1200, `Expected a complete Polish pack, received ${keys.length} leaves`);
+  assert.equal(new Set(keys).size, keys.length);
+  assert.ok(keys.includes("negativeDecision.appeal.opening"));
+  assert.ok(keys.includes("payments.document.arrearsBody"));
+  for (const locale of availableLocales) assert.deepEqual(localeParity(locale), { missing: [], extra: [] });
+});
+
+test("keeps former inline multilingual modules Polish-only and dictionary-backed", async () => {
+  const files = await Promise.all([
+    "../app/navigator/page.tsx",
+    "../app/sprawa/pieniadze/page.tsx",
+    "../app/sprawa/negatywna-decyzja/page.tsx",
+  ].map((path) => readFile(new URL(path, import.meta.url), "utf8")));
+  for (const source of files) {
+    assert.doesNotMatch(source, /type Language\s*=/);
+    assert.doesNotMatch(source, /[А-Яа-яЁё]/);
+    assert.match(source, /getMessages\("pl"\)/);
+  }
+});
+
 test("keeps every interview work-plan key in the Polish language dictionary", async () => {
   const [{ interviewPlanCatalogKeys }, { interviewPlanPl }, { interviewDefinition }] = await Promise.all([
     import("../lib/interview-plan.ts"),

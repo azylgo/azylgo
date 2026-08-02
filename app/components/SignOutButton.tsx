@@ -1,6 +1,9 @@
 "use client";
 
 import { useState } from "react";
+import { getMessages } from "../content";
+
+const c = getMessages("pl").account;
 
 export default function SignOutButton() {
   const [busy, setBusy] = useState(false);
@@ -15,5 +18,5 @@ export default function SignOutButton() {
     }
   }
 
-  return <button type="button" className="account-signout" onClick={signOut} disabled={busy}>{busy ? "Wylogowuję…" : "Wyloguj się"}</button>;
+  return <button type="button" className="account-signout" onClick={signOut} disabled={busy}>{busy ? c.signingOut : c.signOut}</button>;
 }

@@ -2,6 +2,9 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import AuthForm from "../components/AuthForm";
 import { getPortalUser } from "../../lib/portal-auth";
+import { getMessages } from "../content";
+
+const c = getMessages("pl").auth;
 
 export const dynamic = "force-dynamic";
 
@@ -15,9 +18,9 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
   const params = await searchParams;
   return (
     <main className="auth-page">
-      <header className="auth-header"><Link href="/" aria-label="AzylGo"><img src="/azylgo-logo.svg" alt="AzylGo" /></Link><span>PL</span></header>
+      <header className="auth-header"><Link href="/" aria-label="AzylGo"><img src="/azylgo-logo.svg" alt="AzylGo" /></Link><span>{c.languageShort}</span></header>
       <section className="auth-card">
-        <div className="auth-intro"><p className="navigator-eyebrow">BEZPIECZNY PANEL</p><h1>Zaloguj się do AzylGo.</h1><p>Otwórz swoje profile, dokumenty, terminy i sprawy powierzone Ci przez inne osoby.</p></div>
+        <div className="auth-intro"><p className="navigator-eyebrow">{c.login.eyebrow}</p><h1>{c.login.title}</h1><p>{c.login.lead}</p></div>
         <AuthForm mode="sign-in" returnTo={safeReturnTo(params.returnTo)} />
       </section>
     </main>

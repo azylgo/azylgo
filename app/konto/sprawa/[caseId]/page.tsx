@@ -14,7 +14,7 @@ function Header() {
   return (
     <header className="navigator-header">
       <Link href="/" className="navigator-brand" aria-label="AzylGo"><img src="/azylgo-logo.svg" alt="AzylGo" /></Link>
-      <div className="navigator-header-meta"><span>{c.version}</span><span className="language-static">PL</span></div>
+      <div className="navigator-header-meta"><span>{c.version}</span><span className="language-static">{c.languageShort}</span></div>
     </header>
   );
 }

@@ -1,11 +1,24 @@
 import { interviewPl } from "./interview-pl";
+import { authPl } from "./auth-pl";
+import { detentionPl } from "./detention-pl";
+import { homePl } from "./home-pl";
+import { navigatorPl } from "./navigator-pl";
+import { negativeDecisionPl } from "./negative-decision-pl";
+import { paymentsPl } from "./payments-pl";
 
 export const pl = {
+  home: homePl,
+  auth: authPl,
+  detention: detentionPl,
+  navigator: navigatorPl,
+  payments: paymentsPl,
+  negativeDecision: negativeDecisionPl,
   common: {
+    languageShort: "PL",
     home: "Strona główna",
     navigator: "Navigator",
     practicalHelp: "Pomoc praktyczna",
-    version: "AzylGo v1.11 · Polski",
+    version: "AzylGo v1.12 · Polski",
     privacyTitle: "Dane zostają w tej przeglądarce",
     privacyText:
       "Odpowiedzi nie są zapisywane ani wysyłane do AzylGo. Znikną po odświeżeniu lub zamknięciu strony.",
@@ -29,6 +42,8 @@ export const pl = {
       "Właściwy moduł AzylGo dla każdej sprawy",
       "Podsumowanie do przekazania prawnikowi lub organizacji",
     ],
+    creates: "Co powstanie",
+    stepLabels: { safety: "01 · BEZPIECZEŃSTWO", procedure: "02 · PROCEDURA", support: "03 · CODZIENNA SYTUACJA" },
     start: "Ułóż pełny plan",
     safetyTitle: "Czy dziś jesteś bezpieczny(-a)?",
     safetyLead: "Zaczynamy od sytuacji, w których nie można czekać na pismo ani odpowiedź urzędu.",
@@ -115,6 +130,17 @@ export const pl = {
       "Zrób jedną listę numerów spraw, dat doręczenia, ważności dokumentów i brakujących załączników.",
     trustedContactLater:
       "Wybierz jedną zaufaną osobę lub organizację i przekaż jej ten plan wraz ze zdjęciami dokumentów.",
+    noImmediateAction: "Zachowaj dokumenty i potwierdź, czy nie biegnie żaden termin. Jeżeli sytuacja się zmieni, wróć do tego planu.",
+    moduleLinks: { detention: "Pilny moduł detencji", decision: "Moduł negatywnej decyzji", payments: "Moduł braku wypłaty", letter: "Przygotuj pismo", help: "Pomoc praktyczna" },
+    saveTitle: "Pełny plan sytuacji",
+    documentTitle: "AzylGo — plan sytuacji według pilności",
+    answersTitle: "Odpowiedzi",
+    additionalTitle: "Dodatkowa informacja",
+    noNote: "Brak dodatkowej notatki.",
+    footerWarning: "Podsumowanie porządkuje informacje. Nie zastępuje pomocy ratunkowej, medycznej ani indywidualnej porady prawnej.",
+    summaryLabels: { safety: "Bezpieczeństwo", housing: "Nocleg", food: "Jedzenie i środki", emergency: "Pilne zdrowie / życie", detention: "Detencja", removal: "Deportacja / przekazanie", procedure: "Etap procedury", letter: "Pismo lub decyzja", deadline: "Znany termin", documents: "Dokumenty", work: "Praca", payments: "Świadczenie", address: "Aktualny adres w urzędzie" },
+    resultSummary: "{today}: {todayItems} | {next}: {nextItems}{note}",
+    resultNote: " | Notatka: {note}",
   },
   help: {
     eyebrow: "POMOC PRAKTYCZNA",
@@ -123,6 +149,10 @@ export const pl = {
       "Krótkie instrukcje dla codziennych sytuacji. Wybierz problem, przygotuj wskazane informacje i wykonaj pierwszy krok.",
     urgentNote:
       "Bezpośrednie zagrożenie życia lub zdrowia: 112. Pilny termin z decyzji: nie czekaj na odpowiedź z ogólnej infolinii — przejdź do właściwego modułu i skontaktuj się z prawnikiem.",
+    important: "Ważne:",
+    complexAction: "Mam kilka problemów naraz",
+    letterAction: "Przygotuj pismo",
+    instructionsAria: "Instrukcje praktyczne",
     now: "Co zrobić teraz",
     prepare: "Co przygotować",
     avoid: "Czego nie robić",
@@ -230,6 +260,15 @@ export const pl = {
         action: "Zapytaj o stan sprawy",
       },
     ],
+    official: {
+      eyebrow: "KONTAKT URZĘDOWY",
+      title: "Sprawdź adres przed wysłaniem.",
+      lead: "Dane kontaktowe mogą się zmienić. Generator AzylGo korzysta z aktualnych stron organów, ale przed pilną wysyłką zawsze sprawdź adres i właściwy sposób złożenia.",
+      udsc: "Kontakt i biuro podawcze UdSC ↗",
+      board: "Kontakt Rady do Spraw Uchodźców ↗",
+    },
+    footer: "Najpierw bezpieczeństwo. Potem termin. Następnie reszta.",
+    footerMeta: "AzylGo.pl · projekt niezależny · 2026",
   },
   letter: {
     eyebrow: "GENERATOR PISMA",
@@ -279,20 +318,84 @@ export const pl = {
       "Jeżeli biegnie termin, potwierdź właściwy sposób wniesienia pisma z prawnikiem.",
     ],
     officialSources: "Zweryfikowane dane kontaktowe organów",
+    warningLabel: "Uwaga:",
+    authorityAddressPlaceholder: "ulica, kod pocztowy, miejscowość",
+    sources: {
+      udscOffice: "Biuro podawcze UdSC ↗",
+      boardContact: "Kontakt Rady ↗",
+      udscCurrent: "Aktualny adres UdSC ↗",
+      boardCurrent: "Aktualny adres Rady ↗",
+    },
+    officialAuthorities: {
+      udsc: { name: "Szef Urzędu do Spraw Cudzoziemców", address: "ul. Taborowa 33\n02-699 Warszawa" },
+      board: { name: "Rada do Spraw Uchodźców", address: "Al. Ujazdowskie 1/3\n00-583 Warszawa" },
+    },
+    subjects: {
+      status: "Prośba o informację o stanie sprawy",
+      copies: "Prośba o dostęp do akt i przekazanie kopii dokumentów",
+      loss: "Zgłoszenie utraty dokumentu i prośba o instrukcję",
+      explanation: "Prośba o pisemną informację o dalszych czynnościach",
+    },
+    generated: {
+      caseReference: "Sprawa / numer TZTC: {number}.",
+      unknownCase: "Nie znam numeru sprawy; proszę o jej identyfikację na podstawie podanych danych.",
+      bodies: {
+        status: "Zwracam się z uprzejmą prośbą o przekazanie informacji o aktualnym stanie mojej sprawy, wykonanych czynnościach oraz o tym, czy organ oczekuje ode mnie dodatkowych dokumentów lub wyjaśnień. {caseReference}",
+        copies: "Zwracam się z uprzejmą prośbą o informację, w jaki sposób mogę zapoznać się z aktami sprawy, oraz o przekazanie kopii wskazanych niżej dokumentów, o ile jest to możliwe. {caseReference}",
+        loss: "Niniejszym informuję o utracie dokumentu opisanego poniżej. Proszę o przekazanie pisemnej instrukcji dotyczącej dalszego postępowania, wymaganych załączników oraz sposobu uzyskania dokumentu zastępczego lub nowego dokumentu. {caseReference}",
+        explanation: "Zwracam się z uprzejmą prośbą o pisemną informację, jakie dalsze czynności powinienem(-am) wykonać, jakie dokumenty złożyć oraz gdzie i w jakim terminie należy to zrobić. {caseReference}",
+      },
+      birthDate: "data urodzenia", nationality: "obywatelstwo", caseNumber: "nr sprawy / TZTC", response: "Proszę o skierowanie odpowiedzi na wskazany wyżej aktualny adres do korespondencji.", signature: "podpis",
+      summary: "{subject}. Adresat: {recipient}. {details}",
+    },
   },
   account: {
-    version: "AzylGo v1.11 · kolejki zespołów",
+    languageShort: "PL",
+    version: "AzylGo v1.12 · klucze językowe",
     dashboardEyebrow: "PANEL PEŁNOMOCNIKA",
     dashboardTitle: "Osoby, którym pomagasz.",
     dashboardLead:
       "Widzisz wyłącznie profile utworzone przez Ciebie, przypisane do Twojego e-maila albo udostępnione Twojemu profilowi pełnomocnika.",
     privacy:
       "Dane profili są przechowywane w prywatnej bazie. Podpisane upoważnienia trafiają do niepublicznego magazynu i nie mają publicznego adresu.",
+    home: "Strona główna",
+    signedIn: "ZALOGOWANE KONTO",
+    selfRole: "Własna sprawa",
+    helperRoleShort: "Pomagam innym",
+    selfEyebrow: "TWOJE KONTO",
+    selfTitle: "Twoja sprawa.",
+    selfLead: "W tym koncie widzisz wyłącznie swój profil, swoje dokumenty, terminy i kolejne kroki. Nie możesz tworzyć profili innych osób.",
+    privateStore: "Prywatny magazyn danych",
+    signOut: "Wyloguj się",
+    signingOut: "Wylogowuję…",
+    selfProfile: "Twój profil",
+    completeSelfProfile: "Uzupełnij swój profil",
+    completeSelfProfileLead: "Uzupełnij swój profil, aby rozpocząć.",
+    selfCases: "Twoje sprawy",
+    helperNoGrant: "Możesz pracować z danymi tej osoby, ale nie możesz nadawać dalszego dostępu.",
+    representativeCodeLabel: "Account code ···{suffix}",
+    pendingGrantLabel: "{name} · kod ···{suffix}",
+    identifierKinds: { TZTC: "TZTC", DPU: "Numer DPU", SYSTEM: "Numer systemowy", OTHER: "Inny" },
+    procedureStages: { application: "Składanie wniosku", pending: "Sprawa w toku", centre: "Otwarty ośrodek", detention: "Detencja", refusal: "Negatywna decyzja", appeal: "Po odwołaniu", closed: "Sprawa zamknięta", unknown: "Nie wiem" },
+    closed: {
+      eyebrow: "PANEL AZYLGO",
+      title: "Zaloguj się, aby otworzyć swoje sprawy.",
+      lead: "Konto chroni profile osób, dokumenty, terminy i udzielone dostępy. Publiczne informacje pozostają dostępne bez logowania.",
+      signIn: "Zaloguj się",
+      register: "Utwórz konto",
+    },
+    unavailable: {
+      eyebrow: "PANEL CHWILOWO NIEDOSTĘPNY",
+      title: "Nie udało się otworzyć bezpiecznego magazynu.",
+      lead: "Twoje dane nie zostały wyświetlone ani zapisane. Spróbuj ponownie później.",
+      back: "Wróć do portalu",
+    },
     accountCodeTitle: "Twój account code",
     accountCodeText:
       "Przekaż ten kod osobie, która chce dodać Cię do konkretnego profilu. Kod tylko odnajduje Twój profil pełnomocnika — nie służy do logowania i sam nie daje dostępu.",
     copyCode: "Kopiuj kod",
     copiedCode: "Skopiowano",
+    copyCodeError: "Nie udało się skopiować kodu. Zaznacz go i skopiuj ręcznie.",
     rotateCode: "Zmień kod",
     rotateWarning:
       "Stary kod przestanie działać przy nowych upoważnieniach. Już aktywne dostępy pozostaną bez zmian.",
@@ -618,7 +721,8 @@ export const pl = {
     ],
   },
   caseWorkspace: {
-    version: "AzylGo v1.11 · odpowiedzialność w zespole",
+    languageShort: "PL",
+    version: "AzylGo v1.12 · klucze językowe",
     backToAccount: "Wróć do panelu",
     profileLabel: "PROFIL OSOBY",
     caseLabel: "KARTA SPRAWY",

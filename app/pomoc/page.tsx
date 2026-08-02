@@ -13,7 +13,7 @@ export default function PracticalHelpPage() {
         </Link>
         <div className="navigator-header-meta">
           <span>{messages.common.version}</span>
-          <span className="language-static">PL</span>
+          <span className="language-static">{messages.common.languageShort}</span>
         </div>
       </header>
 
@@ -22,14 +22,14 @@ export default function PracticalHelpPage() {
         <p className="navigator-eyebrow">{c.eyebrow}</p>
         <h1>{c.title}</h1>
         <p className="help-lead">{c.lead}</p>
-        <div className="case-alert"><strong>Ważne:</strong> {c.urgentNote}</div>
+        <div className="case-alert"><strong>{c.important}</strong> {c.urgentNote}</div>
         <div className="help-hero-actions">
-          <Link className="button button-primary" href="/sprawa/kompleksowa">Mam kilka problemów naraz <span>→</span></Link>
-          <Link className="text-link" href="/sprawa/pismo-ogolne">Przygotuj pismo</Link>
+          <Link className="button button-primary" href="/sprawa/kompleksowa">{c.complexAction} <span>→</span></Link>
+          <Link className="text-link" href="/sprawa/pismo-ogolne">{c.letterAction}</Link>
         </div>
       </section>
 
-      <section className="help-grid" aria-label="Instrukcje praktyczne">
+      <section className="help-grid" aria-label={c.instructionsAria}>
         {c.items.map((item) => (
           <details className="help-card" key={item.id}>
             <summary>
@@ -50,17 +50,17 @@ export default function PracticalHelpPage() {
       </section>
 
       <section className="help-official">
-        <div><p className="section-label">KONTAKT URZĘDOWY</p><h2>Sprawdź adres przed wysłaniem.</h2><p>Dane kontaktowe mogą się zmienić. Generator AzylGo korzysta z aktualnych stron organów, ale przed pilną wysyłką zawsze sprawdź adres i właściwy sposób złożenia.</p></div>
+        <div><p className="section-label">{c.official.eyebrow}</p><h2>{c.official.title}</h2><p>{c.official.lead}</p></div>
         <div className="decision-sources">
-          <a href="https://www.gov.pl/web/udsc/biuro-podawcze" target="_blank" rel="noreferrer">Kontakt i biuro podawcze UdSC ↗</a>
-          <a href="https://www.gov.pl/web/rada-ds-uchodzcow/dane-kontaktowe" target="_blank" rel="noreferrer">Kontakt Rady do Spraw Uchodźców ↗</a>
+          <a href="https://www.gov.pl/web/udsc/biuro-podawcze" target="_blank" rel="noreferrer">{c.official.udsc}</a>
+          <a href="https://www.gov.pl/web/rada-ds-uchodzcow/dane-kontaktowe" target="_blank" rel="noreferrer">{c.official.board}</a>
         </div>
       </section>
 
       <footer>
         <img src="/azylgo-logo.svg" alt="AzylGo" />
-        <p>Najpierw bezpieczeństwo. Potem termin. Następnie reszta.</p>
-        <p className="footer-meta">AzylGo.pl · projekt niezależny · 2026</p>
+        <p>{c.footer}</p>
+        <p className="footer-meta">{c.footerMeta}</p>
       </footer>
     </main>
   );

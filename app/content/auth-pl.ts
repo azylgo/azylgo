@@ -1,0 +1,42 @@
+export const authPl = {
+  languageShort: "PL",
+  login: {
+    eyebrow: "BEZPIECZNY PANEL",
+    title: "Zaloguj się do AzylGo.",
+    lead: "Otwórz swoje profile, dokumenty, terminy i sprawy powierzone Ci przez inne osoby.",
+  },
+  registration: {
+    eyebrow: "OTWARTA REJESTRACJA",
+    title: "Jedno konto. Różne role.",
+    lead: "Załóż konto dla siebie. Profil konkretnej osoby możesz utworzyć później — dla siebie albo dla kogoś, komu pomagasz.",
+    trustTitle: "Co oddzielamy",
+    trustText: "Konto służy do logowania. Profil osoby zawiera dane jej sprawy. Dostęp pełnomocnika jest osobnym, odwoływalnym połączeniem.",
+  },
+  form: {
+    roles: [
+      { value: "applicant", title: "Prowadzę swoją sprawę", description: "Będę widzieć wyłącznie swój profil, dokumenty, terminy i kolejne kroki." },
+      { value: "helper", title: "Pomagam innym osobom", description: "Będę pracować z profilami, które utworzę albo do których otrzymam dostęp." },
+    ],
+    useQuestion: "Jak będziesz korzystać z AzylGo?",
+    name: "Imię i nazwisko",
+    email: "Adres e-mail",
+    password: "Hasło",
+    passwordHint: "Minimum 12 znaków. Użyj unikalnego hasła, którego nie stosujesz w innych serwisach.",
+    repeatPassword: "Powtórz hasło",
+    wait: "Proszę czekać…",
+    create: "Utwórz konto",
+    signIn: "Zaloguj się",
+    already: "Masz już konto?",
+    newAccount: "Nie masz jeszcze konta?",
+    register: "Zarejestruj się",
+    errors: {
+      tooMany: "Za dużo prób. Spróbuj ponownie za około {minutes} min.",
+      credentials: "Nie udało się zalogować. Sprawdź adres e-mail i hasło.",
+      unavailable: "Usługa jest chwilowo niedostępna. Spróbuj ponownie później.",
+      mismatch: "Hasła nie są takie same.",
+      shortPassword: "Hasło musi mieć co najmniej 12 znaków.",
+      roleSave: "Konto powstało, ale nie udało się zapisać wybranej roli. Spróbuj ponownie.",
+      generic: "Nie udało się wykonać operacji.",
+    },
+  },
+} as const;
