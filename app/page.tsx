@@ -58,7 +58,7 @@ export default function Home() {
           <a href="#bezpieczenstwo">Bezpieczeństwo</a>
         </nav>
         <div className="header-actions">
-          <span className="build-badge">AzylGo v0.6</span>
+          <span className="build-badge">AzylGo v1.0</span>
           <button className="language-button" type="button" aria-label="Język strony: polski">
             PL
           </button>
