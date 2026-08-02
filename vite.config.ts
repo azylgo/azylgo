@@ -8,6 +8,8 @@ const SITE_CREATOR_PLACEHOLDER_DATABASE_ID =
 
 const { d1, r2 } = hostingConfig;
 
+const isCloudflareWorkersBuild = process.env.WORKERS_CI === "1";
+
 // macOS Seatbelt blocks FSEvents, so Codex previews need polling for HMR.
 const isCodexSeatbeltSandbox = process.env.CODEX_SANDBOX === "seatbelt";
 
@@ -27,6 +29,29 @@ const localBindingConfig = {
         {
           binding: r2,
           bucket_name: "site-creator-r2",
+        },
+      ]
+    : [],
+};
+
+// Workers Builds provisions account-owned resources from draft bindings. Keep
+// the Sites placeholders only for local/Sites builds; they are not real
+// production resource identifiers in the user's Cloudflare account.
+const productionBindingConfig = {
+  main: "./worker/index.ts",
+  d1_databases: d1
+    ? [
+        {
+          binding: d1,
+          database_name: "azylgo-portal",
+        },
+      ]
+    : [],
+  r2_buckets: r2
+    ? [
+        {
+          binding: r2,
+          bucket_name: "azylgo-documents",
         },
       ]
     : [],
@@ -56,7 +81,9 @@ export default defineConfig(async () => {
       cloudflare({
         viteEnvironment: { name: "rsc", childEnvironments: ["ssr"] },
         inspectorPort: false,
-        config: localBindingConfig,
+        config: isCloudflareWorkersBuild
+          ? productionBindingConfig
+          : localBindingConfig,
       }),
     ],
   };
