@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useMemo, useState } from "react";
+import SaveCaseResult from "../../components/SaveCaseResult";
 
 type Language = "pl" | "en" | "ru";
 type Screen = "start" | "identity" | "address" | "payment" | "review" | "documents";
@@ -33,7 +34,7 @@ type CaseData = {
 
 const copy = {
   pl: {
-    status: "Generator dokumentów alpha",
+    status: "AzylGo v1.0 · dokumenty",
     home: "Navigator",
     privacy: "Dane nie opuszczają tej strony",
     privacyText: "Nie zapisujemy ani nie wysyłamy wpisanych danych. Znikną po zamknięciu lub odświeżeniu strony.",
@@ -173,6 +174,7 @@ export default function MoneyCasePage() {
     if (data.requestArrears !== "no") return "arrears";
     return "address";
   }, [data.paymentStatus, data.requestArrears]);
+  const resultSummary = `Przygotowano zawiadomienie o adresie: ${fullAddress(data)}. Świadczenie: ${data.paymentStatus || "nieustalone"}. Adres dla świadczeń zgłoszony: ${data.socialAddressReported || "nieustalone"}. Wniosek o zaległość: ${data.requestArrears || "nieustalone"}.`;
 
   function setField<K extends keyof CaseData>(field: K, value: CaseData[K]) {
     setData((current) => ({ ...current, [field]: value }));
@@ -343,6 +345,7 @@ export default function MoneyCasePage() {
             <div className="case-complete">
               <p className="navigator-eyebrow">✓ {t.status}</p><h1>{t.documentsTitle}</h1><p className="case-lead">{t.documentsLead}</p>
               <div className="case-complete-actions"><button type="button" className="case-primary" onClick={() => window.print()}>{t.print}<span aria-hidden="true">↗</span></button><button type="button" className="case-secondary" onClick={goBack}>← {t.back}</button></div>
+              <SaveCaseResult moduleType="payments" title="Pisma o adresie i świadczeniu" summary={resultSummary} result={{ answers: data, generated: ["address_notification", socialLetterKind] }} />
               <div className="case-final-grid"><section><h2>{t.checklist}</h2><ol><li>{t.checkOne}</li><li>{t.checkTwo}</li><li>{t.checkThree}</li><li>{t.checkFour}</li></ol></section><section className="case-warning-final"><h2>Alpha</h2><p>{t.verifyHuman}</p>{data.paymentStatus === "never" && <p>{t.neverNote}</p>}</section></div>
               <button type="button" className="case-reset" onClick={restart}>{t.restart}</button>
             </div>
