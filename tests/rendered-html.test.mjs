@@ -290,7 +290,7 @@ test("keeps case details and case API closed on the public Worker host", async (
   assert.equal(api.status, 401);
 });
 
-test("applies the full D1 migration chain and backfills existing cases", async (t) => {
+test("applies the full D1 migration chain, backfills cases and stores module results", async (t) => {
   const { Miniflare } = await import("miniflare");
   const mf = new Miniflare({
     modules: true,
@@ -312,10 +312,14 @@ test("applies the full D1 migration chain and backfills existing cases", async (
   await DB.prepare("INSERT INTO person_profiles (id, full_name, birth_date, nationality, identifier_kind, identifier_value, created_by_account_id) VALUES ('profile-old', 'Osoba istniejąca', '1990-01-01', 'Testowa', 'TZTC', 'OLD-1', 'account-old')").run();
   await DB.prepare("INSERT INTO portal_cases (id, profile_id, case_type, title, created_by_account_id) VALUES ('case-old', 'profile-old', 'negative_decision', 'Istniejąca sprawa', 'account-old')").run();
   await applyMigration("0002_rare_wendigo.sql");
+  await applyMigration("0003_familiar_shocker.sql");
+  await DB.prepare("INSERT INTO case_module_results (id, case_id, module_type, title, summary, result_json, created_by_account_id) VALUES ('result-old', 'case-old', 'negative_decision', 'Pilny plan', 'Termin wymaga sprawdzenia', '{}', 'account-old')").run();
   const requirements = await DB.prepare("SELECT COUNT(*) AS count FROM case_document_requirements WHERE case_id = 'case-old'").first();
   const events = await DB.prepare("SELECT COUNT(*) AS count FROM case_events WHERE case_id = 'case-old' AND title = 'system.case_created'").first();
+  const moduleResults = await DB.prepare("SELECT COUNT(*) AS count FROM case_module_results WHERE case_id = 'case-old'").first();
   assert.equal(Number(requirements.count), 5);
   assert.equal(Number(events.count), 1);
+  assert.equal(Number(moduleResults.count), 1);
 });
 
 test("creates a protected profile, case, and task with D1-backed state", async (t) => {
