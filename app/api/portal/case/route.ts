@@ -1,8 +1,13 @@
 import { NextResponse } from "next/server";
 import {
+  addCaseEvent,
+  addCaseReminder,
+  addCaseRequirement,
   addCaseTask,
   getPortalCase,
   PortalActionError,
+  setCaseReminderStatus,
+  setCaseRequirementStatus,
   setCaseTaskStatus,
   updatePortalCase,
 } from "../../../../db/portal";
@@ -12,6 +17,7 @@ export const dynamic = "force-dynamic";
 
 const CASE_STATUSES = new Set(["new", "active", "waiting_person", "waiting_authority", "needs_lawyer", "completed", "archived"]);
 const CASE_PRIORITIES = new Set(["critical", "urgent", "normal", "low"]);
+const EVENT_TYPES = new Set(["note", "contact", "deadline"]);
 
 function jsonError(message: string, status = 400) {
   return NextResponse.json({ error: message }, { status });
@@ -45,9 +51,14 @@ function validId(value: string) {
   return /^[a-zA-Z0-9-]{8,64}$/.test(value);
 }
 
+function requirementStatus(value: string): "missing" | "requested" | "received" | "verified" | "not_applicable" | null {
+  if (value === "missing" || value === "requested" || value === "received" || value === "verified" || value === "not_applicable") return value;
+  return null;
+}
+
 function safeFailure(error: unknown, operation: string) {
   if (error instanceof PortalActionError) return jsonError(error.message, error.status);
-  console.error(operation, error);
+  console.error(JSON.stringify({ message: operation, error: error instanceof Error ? error.message : String(error) }));
   return jsonError("Nie udało się zapisać sprawy. Spróbuj ponownie później.", 503);
 }
 
@@ -106,6 +117,37 @@ export async function POST(request: Request) {
       const status = text(payload.status, 10);
       if (!validId(taskId) || (status !== "open" && status !== "done")) return jsonError("Nieprawidłowe zadanie.");
       return NextResponse.json(await setCaseTaskStatus(user, caseId, taskId, status));
+    }
+    if (action === "add_reminder") {
+      const title = text(payload.title, 220);
+      const remindOn = text(payload.remindOn, 10);
+      if (!title || !validDate(remindOn)) return jsonError("Podaj poprawną treść i datę przypomnienia.");
+      return NextResponse.json(await addCaseReminder(user, caseId, title, remindOn));
+    }
+    if (action === "set_reminder_status") {
+      const reminderId = text(payload.reminderId, 64);
+      const status = text(payload.status, 10);
+      if (!validId(reminderId) || (status !== "active" && status !== "done")) return jsonError("Nieprawidłowe przypomnienie.");
+      return NextResponse.json(await setCaseReminderStatus(user, caseId, reminderId, status));
+    }
+    if (action === "add_requirement") {
+      const label = text(payload.label, 180);
+      if (!label) return jsonError("Wpisz nazwę potrzebnego dokumentu.");
+      return NextResponse.json(await addCaseRequirement(user, caseId, label));
+    }
+    if (action === "set_requirement_status") {
+      const requirementId = text(payload.requirementId, 64);
+      const status = requirementStatus(text(payload.status, 24));
+      if (!validId(requirementId) || !status) return jsonError("Nieprawidłowa pozycja checklisty.");
+      return NextResponse.json(await setCaseRequirementStatus(user, caseId, requirementId, status));
+    }
+    if (action === "add_event") {
+      const eventType = text(payload.eventType, 20);
+      const title = text(payload.title, 180);
+      const description = text(payload.description, 2000);
+      const occurredOn = text(payload.occurredOn, 10);
+      if (!EVENT_TYPES.has(eventType) || !title || !validDate(occurredOn)) return jsonError("Uzupełnij poprawnie zdarzenie.");
+      return NextResponse.json(await addCaseEvent(user, caseId, { eventType, title, description, occurredAt: `${occurredOn}T12:00:00Z` }));
     }
     return jsonError("Nieznana operacja.");
   } catch (error) {
