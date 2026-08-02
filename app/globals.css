@@ -2012,6 +2012,56 @@ footer p {
   color: var(--azyl-ink);
 }
 
+.case-save-result {
+  align-items: center;
+  background: #edf4ff;
+  border: 1px solid rgba(23, 107, 255, 0.24);
+  border-radius: 16px;
+  display: flex;
+  gap: 20px;
+  justify-content: space-between;
+  margin-top: 24px;
+  padding: 18px 20px;
+}
+
+.case-save-result strong,
+.case-save-result p {
+  display: block;
+  margin: 0;
+}
+
+.case-save-result p {
+  color: #496276;
+  font-size: 13px;
+  line-height: 1.5;
+  margin-top: 5px;
+}
+
+.case-save-result small {
+  color: var(--deadline-red);
+  display: block;
+  margin-top: 7px;
+}
+
+.case-save-result button,
+.case-save-result a {
+  background: var(--route-blue);
+  border: 0;
+  border-radius: 11px;
+  color: var(--white);
+  cursor: pointer;
+  flex: 0 0 auto;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 850;
+  padding: 12px 16px;
+}
+
+.case-save-result button:disabled {
+  cursor: wait;
+  opacity: 0.65;
+}
+
 .help-page {
   background:
     radial-gradient(circle at 92% 5%, rgba(33, 214, 163, 0.15), transparent 27rem),
@@ -3727,6 +3777,7 @@ footer p {
 }
 
 .case-reminders-panel,
+.case-modules-panel,
 .case-documents-panel,
 .case-timeline-panel {
   background: var(--white);
@@ -3743,11 +3794,133 @@ footer p {
 }
 
 .case-reminders-panel h2,
+.case-modules-panel h2,
 .case-documents-panel h2,
 .case-timeline-panel h2 {
   font-size: 26px;
   letter-spacing: -0.03em;
   margin: 0;
+}
+
+.case-modules-panel > header > p:not(.navigator-eyebrow),
+.case-saved-results > div:first-child > p {
+  color: #5c7284;
+  line-height: 1.6;
+  margin: 10px 0 24px;
+}
+
+.case-module-links {
+  display: grid;
+  gap: 10px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.case-module-links > a {
+  align-items: start;
+  background: #f3f6f8;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  display: grid;
+  gap: 13px;
+  grid-template-columns: 34px minmax(0, 1fr);
+  padding: 18px;
+  transition: border-color 160ms ease, transform 160ms ease;
+}
+
+.case-module-links > a:hover,
+.case-module-links > a:focus-visible {
+  border-color: var(--route-blue);
+  outline: none;
+  transform: translateY(-2px);
+}
+
+.case-module-links > a > span {
+  align-items: center;
+  background: var(--route-blue);
+  border-radius: 50%;
+  color: var(--white);
+  display: flex;
+  font-weight: 900;
+  height: 34px;
+  justify-content: center;
+  width: 34px;
+}
+
+.case-module-links strong {
+  display: block;
+  font-size: 15px;
+}
+
+.case-module-links p {
+  color: #526b7e;
+  font-size: 12px;
+  line-height: 1.5;
+  margin: 6px 0 0;
+}
+
+.case-saved-results {
+  border-top: 1px solid var(--border);
+  margin-top: 30px;
+  padding-top: 28px;
+}
+
+.case-saved-results h3 {
+  font-size: 20px;
+  margin: 0;
+}
+
+.case-saved-results article {
+  align-items: start;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  display: grid;
+  gap: 14px;
+  grid-template-columns: 30px minmax(0, 1fr);
+  margin-top: 9px;
+  padding: 16px;
+}
+
+.case-saved-results article > span {
+  align-items: center;
+  background: var(--safe-mint);
+  border-radius: 50%;
+  display: flex;
+  font-weight: 900;
+  height: 30px;
+  justify-content: center;
+  width: 30px;
+}
+
+.case-saved-results small,
+.case-saved-results strong,
+.case-saved-results em {
+  display: block;
+}
+
+.case-saved-results small {
+  color: var(--route-blue);
+  font-size: 10px;
+  font-weight: 850;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+
+.case-saved-results strong {
+  margin-top: 6px;
+}
+
+.case-saved-results article p {
+  color: #496276;
+  font-size: 13px;
+  line-height: 1.55;
+  margin: 7px 0;
+  white-space: pre-wrap;
+}
+
+.case-saved-results em {
+  color: #708393;
+  font-size: 11px;
+  font-style: normal;
 }
 
 .case-reminders-panel > div:first-child > p,
@@ -4164,6 +4337,7 @@ footer p {
   .case-workspace-side,
   .case-tasks-panel > form,
   .case-operations-grid,
+  .case-module-links,
   .case-documents-grid,
   .case-timeline-heading,
   .case-timeline-heading > form {
@@ -4192,10 +4366,21 @@ footer p {
   .case-edit-panel,
   .case-tasks-panel,
   .case-reminders-panel,
+  .case-modules-panel,
   .case-documents-panel,
   .case-timeline-panel {
     border-radius: 20px;
     padding: 28px 20px;
+  }
+
+  .case-save-result {
+    align-items: stretch;
+    display: grid;
+  }
+
+  .case-save-result button,
+  .case-save-result a {
+    text-align: center;
   }
 
   .case-documents-panel > header {
