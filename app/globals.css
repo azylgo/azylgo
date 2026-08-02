@@ -4130,16 +4130,19 @@ footer p {
 }
 
 .case-document-list article {
-  align-items: center;
   border: 1px solid var(--border);
-  border-radius: 13px;
+  border-radius: 18px;
+  padding: 16px;
+}
+
+.case-document-heading {
+  align-items: center;
   display: grid;
   gap: 13px;
   grid-template-columns: 34px minmax(0, 1fr) auto;
-  padding: 14px 16px;
 }
 
-.case-document-list article > span {
+.case-document-heading > span {
   align-items: center;
   background: rgba(33, 214, 163, 0.18);
   border-radius: 10px;
@@ -4176,6 +4179,179 @@ footer p {
   color: var(--route-blue);
   font-size: 12px;
   font-weight: 850;
+}
+
+.case-analysis-action {
+  align-items: center;
+  background: #f3f7fa;
+  border-radius: 14px;
+  display: flex;
+  gap: 18px;
+  justify-content: space-between;
+  margin-top: 15px;
+  padding: 14px;
+}
+
+.case-analysis-action > div > strong {
+  font-size: 13px;
+}
+
+.case-analysis-action > div > p {
+  line-height: 1.5;
+  margin: 5px 0 0;
+  max-width: 720px;
+}
+
+.case-analysis-action .case-secondary {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+
+.case-analysis-status {
+  align-items: center;
+  background: #eef4f8;
+  border-left: 4px solid #8aa1b3;
+  border-radius: 10px;
+  display: flex;
+  gap: 12px;
+  margin-top: 12px;
+  padding: 10px 12px;
+}
+
+.case-analysis-status strong {
+  font-size: 12px;
+}
+
+.case-analysis-status p {
+  margin: 0;
+}
+
+.case-analysis-status.status-ready,
+.case-analysis-status.status-needs_review {
+  background: rgba(33, 214, 163, 0.12);
+  border-color: #1aab80;
+}
+
+.case-analysis-status.status-failed,
+.case-analysis-status.status-unavailable {
+  background: #fff4ef;
+  border-color: var(--deadline-red);
+}
+
+.case-analysis-result {
+  border-top: 1px solid var(--border);
+  margin-top: 16px;
+  padding-top: 16px;
+}
+
+.case-analysis-warning {
+  align-items: flex-start;
+  background: #fff6dc;
+  border: 1px solid #efcf72;
+  border-radius: 12px;
+  color: #5b4612 !important;
+  display: flex;
+  font-size: 12px !important;
+  gap: 9px;
+  line-height: 1.55;
+  margin: 0 0 16px !important;
+  padding: 12px;
+}
+
+.case-analysis-warning span {
+  align-items: center;
+  background: #f3c84e;
+  border-radius: 50%;
+  display: inline-flex;
+  flex: 0 0 22px;
+  font-weight: 900;
+  height: 22px;
+  justify-content: center;
+}
+
+.case-analysis-facts {
+  display: grid;
+  gap: 9px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.case-analysis-facts > div {
+  background: #f5f7f8;
+  border-radius: 10px;
+  padding: 11px 12px;
+}
+
+.case-analysis-facts > div.wide {
+  grid-column: 1 / -1;
+}
+
+.case-analysis-facts span {
+  color: #617687;
+  display: block;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  margin-bottom: 5px;
+  text-transform: uppercase;
+}
+
+.case-analysis-facts strong {
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.case-analysis-section {
+  margin-top: 16px;
+}
+
+.case-analysis-section h4 {
+  font-size: 13px;
+  margin: 0 0 7px;
+}
+
+.case-analysis-section > p,
+.case-analysis-section li {
+  color: #385267;
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.case-analysis-section ul {
+  margin: 0;
+  padding-left: 20px;
+}
+
+.case-analysis-section li + li {
+  margin-top: 6px;
+}
+
+.case-analysis-section li small {
+  color: #617687;
+  display: block;
+  font-style: italic;
+  line-height: 1.45;
+  margin-top: 2px;
+}
+
+.case-analysis-section.alert {
+  background: #fff7f2;
+  border-radius: 10px;
+  padding: 12px;
+}
+
+.case-analysis-section.preview > p {
+  background: var(--azyl-ink);
+  border-radius: 10px;
+  color: #e3edf4;
+  max-height: 180px;
+  overflow: auto;
+  padding: 12px;
+  white-space: pre-wrap;
+}
+
+.case-analysis-download {
+  display: inline-block;
+  margin-top: 16px;
 }
 
 .case-private-file-note {
@@ -4392,15 +4568,29 @@ footer p {
   }
 
   .case-requirements > label,
-  .case-document-list article,
+  .case-document-heading,
   .case-reminder-list article {
     align-items: start;
     grid-template-columns: 1fr;
   }
 
-  .case-document-list article > span,
+  .case-document-heading > span,
   .case-reminder-list article > span {
     display: none;
+  }
+
+  .case-analysis-action {
+    align-items: stretch;
+    display: grid;
+  }
+
+  .case-analysis-action .case-secondary {
+    white-space: normal;
+    width: 100%;
+  }
+
+  .case-analysis-facts {
+    grid-template-columns: 1fr;
   }
 
   .case-reminder-list button {
