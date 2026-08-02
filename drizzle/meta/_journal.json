@@ -15,6 +15,13 @@
       "when": 1785627198366,
       "tag": "0001_glorious_titanium_man",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "6",
+      "when": 1785628630683,
+      "tag": "0002_rare_wendigo",
+      "breakpoints": true
     }
   ]
 }
