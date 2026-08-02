@@ -71,6 +71,13 @@
       "when": 1785659442752,
       "tag": "0009_brainy_santa_claus",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "6",
+      "when": 1785664177651,
+      "tag": "0010_broad_maelstrom",
+      "breakpoints": true
     }
   ]
 }

@@ -53,6 +53,46 @@ function deadlineText(daysLeft: number | null, status: string, hasDate: boolean)
   return withValue(c.queueDays, "days", daysLeft);
 }
 
+function DailyQueueGroup({
+  title,
+  lead,
+  items,
+  isSelf,
+  tone,
+}: {
+  title: string;
+  lead: string;
+  items: PortalDashboard["dailyQueue"]["today"];
+  isSelf: boolean;
+  tone: string;
+}) {
+  return (
+    <section className={`daily-queue-group ${tone}`}>
+      <header><div><h3>{title}</h3><p>{lead}</p></div><span>{items.length}</span></header>
+      {items.length === 0 ? <p className="daily-queue-empty">{c.dailyQueue.empty}</p> : (
+        <div className="daily-queue-items">
+          {items.map((item) => (
+            <Link key={item.id} href={`/konto/sprawa/${item.id}`}>
+              <span className={`priority-dot ${item.deadlineStatus === "verified" && item.daysLeft !== null && item.daysLeft <= 2 ? "deadline-critical" : `priority-${item.priority}`}`} aria-hidden="true" />
+              <div>
+                <strong>{item.title}</strong>
+                <small>{isSelf ? caseStatusLabels[item.status] : `${item.profileName} · ${caseStatusLabels[item.status]}`}</small>
+                <em>
+                  {deadlineText(item.daysLeft, item.deadlineStatus, Boolean(item.deadlineDate))}
+                  {item.dueTaskCount > 0 ? ` · ${withValue(c.dailyQueue.tasksDue, "count", item.dueTaskCount)}` : ""}
+                  {item.dueReminderCount > 0 ? ` · ${withValue(c.dailyQueue.remindersDue, "count", item.dueReminderCount)}` : ""}
+                  {item.dueTaskCount === 0 && item.nextTaskDate ? ` · ${withValue(c.dailyQueue.nextTask, "date", item.nextTaskDate)}` : ""}
+                </em>
+              </div>
+              <b aria-hidden="true">→</b>
+            </Link>
+          ))}
+        </div>
+      )}
+    </section>
+  );
+}
+
 export default function AccountDashboard({ initialDashboard }: { initialDashboard: PortalDashboard }) {
   const [dashboard, setDashboard] = useState(initialDashboard);
   const isSelf = dashboard.account.mode === "self";
@@ -190,6 +230,23 @@ export default function AccountDashboard({ initialDashboard }: { initialDashboar
     }
   }
 
+  async function markNotification(notificationId: string) {
+    await send("mark_notification_read", { notificationId });
+  }
+
+  async function openNotification(notificationId: string, caseId: string) {
+    const notification = dashboard.notifications.find((item) => item.id === notificationId);
+    if (notification && !notification.readAt) await markNotification(notificationId);
+    window.location.assign(`/konto/sprawa/${caseId}`);
+  }
+
+  const dailyQueueGroups = [
+    { key: "today", tone: "today", title: c.dailyQueue.todayTitle, lead: c.dailyQueue.todayLead, items: dashboard.dailyQueue.today },
+    { key: "next", tone: "next", title: c.dailyQueue.nextTitle, lead: c.dailyQueue.nextLead, items: dashboard.dailyQueue.nextSevenDays },
+    { key: "verify", tone: "verify", title: c.dailyQueue.verifyTitle, lead: c.dailyQueue.verifyLead, items: dashboard.dailyQueue.needsVerification },
+    { key: "later", tone: "later", title: c.dailyQueue.laterTitle, lead: c.dailyQueue.laterLead, items: dashboard.dailyQueue.later },
+  ];
+
   return (
     <div className="account-shell">
       <aside className="account-sidebar">
@@ -201,7 +258,52 @@ export default function AccountDashboard({ initialDashboard }: { initialDashboar
       <section className="account-main">
         <div className="account-heading"><p className="navigator-eyebrow">{isSelf ? "TWOJE KONTO" : c.dashboardEyebrow}</p><h1>{isSelf ? "Twoja sprawa." : c.dashboardTitle}</h1><p>{isSelf ? "W tym koncie widzisz wyłącznie swój profil, swoje dokumenty, terminy i kolejne kroki. Nie możesz tworzyć profili innych osób." : c.dashboardLead}</p><div className="navigator-privacy"><span>✓</span><div><strong>Prywatny magazyn danych</strong><p>{c.privacy}</p></div></div></div>
 
-        <section className="work-queue"><p className="navigator-eyebrow">{isSelf ? "TWOJE TERMINY" : c.queueEyebrow}</p><h2>{isSelf ? "Co wymaga Twojej uwagi" : c.queueTitle}</h2>{dashboard.workQueue.length === 0 ? <p className="work-queue-empty">{isSelf ? "Nie masz teraz otwartych spraw wymagających działania." : c.queueEmpty}</p> : <div>{dashboard.workQueue.map((item) => <Link href={`/konto/sprawa/${item.id}`} key={item.id} className={`work-queue-item priority-${item.priority}`}><span className="work-queue-priority">{casePriorityLabels[item.priority]}</span><strong>{item.title}</strong><small>{isSelf ? caseStatusLabels[item.status] : `${item.profileName} · ${caseStatusLabels[item.status]}`}</small><em>{deadlineText(item.daysLeft, item.deadlineStatus, Boolean(item.deadlineDate))} · {withValue(c.remindersDue, "count", item.dueReminderCount)}</em></Link>)}</div>}</section>
+        <section className="account-notification-center">
+          <header>
+            <div>
+              <p className="navigator-eyebrow">{c.notifications.eyebrow}</p>
+              <h2>{c.notifications.title}</h2>
+              <p>{c.notifications.lead}</p>
+            </div>
+            <div className="notification-count">
+              <strong>{dashboard.unreadNotificationCount}</strong>
+              <span>{withValue(c.notifications.unread, "count", dashboard.unreadNotificationCount)}</span>
+            </div>
+          </header>
+          {dashboard.notifications.length === 0 ? <p className="notification-empty">{c.notifications.empty}</p> : (
+            <div className="notification-list">
+              {dashboard.notifications.slice(0, 10).map((notification) => (
+                <article key={notification.id} className={notification.readAt ? "read" : "unread"}>
+                  <span aria-hidden="true">{notification.kind === "deadline_unverified" ? "?" : "!"}</span>
+                  <div>
+                    <strong>{c.notifications.kinds[notification.kind]}</strong>
+                    <small>{isSelf ? notification.caseTitle : `${notification.profileName} · ${notification.caseTitle}`}</small>
+                    {notification.dueOn && <em>{withValue(c.notifications.dueOn, "date", notification.dueOn)}</em>}
+                  </div>
+                  <div>
+                    {!notification.readAt && <button type="button" onClick={() => markNotification(notification.id)} disabled={Boolean(busy)}>{c.notifications.markRead}</button>}
+                    <button type="button" onClick={() => openNotification(notification.id, notification.caseId)}>{c.notifications.openCase} →</button>
+                  </div>
+                </article>
+              ))}
+            </div>
+          )}
+          {dashboard.unreadNotificationCount > 0 && (
+            <button className="notification-mark-all" type="button" onClick={() => send("mark_all_notifications_read")} disabled={Boolean(busy)}>
+              {c.notifications.markAllRead}
+            </button>
+          )}
+        </section>
+
+        <section className="daily-queue">
+          <header>
+            <div><p className="navigator-eyebrow">{c.dailyQueue.eyebrow}</p><h2>{c.dailyQueue.title}</h2><p>{c.dailyQueue.lead}</p></div>
+            <time>{withValue(c.dailyQueue.generatedOn, "date", dashboard.dailyQueue.generatedOn)}</time>
+          </header>
+          <div className="daily-queue-grid">
+            {dailyQueueGroups.map(({ key, ...group }) => <DailyQueueGroup key={key} {...group} isSelf={isSelf} />)}
+          </div>
+        </section>
 
         <div className="account-toolbar"><h2>{isSelf ? "Twój profil" : c.profilesTitle}</h2>{dashboard.canCreateProfiles && <button type="button" className="case-primary" onClick={() => setShowNewProfile((current) => !current)}>{isSelf ? "Uzupełnij swój profil" : c.newProfile}<span>+</span></button>}</div>
 

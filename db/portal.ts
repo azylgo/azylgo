@@ -108,6 +108,8 @@ export type PortalCaseSummary = {
   assignedToName: string | null;
   openTaskCount: number;
   taskCount: number;
+  dueTaskCount: number;
+  nextTaskDate: string | null;
   dueReminderCount: number;
   nextReminderDate: string | null;
   missingDocumentCount: number;
@@ -182,7 +184,37 @@ export type CaseDocumentRecord = {
   sizeBytes: number;
 };
 
-export type PortalWorkItem = PortalCaseSummary & { profileName: string; daysLeft: number | null };
+export type PortalWorkItem = PortalCaseSummary & {
+  profileName: string;
+  daysLeft: number | null;
+  taskDaysLeft: number | null;
+};
+
+export type PortalNotificationKind = "reminder_due" | "task_due" | "deadline_unverified";
+
+function isPortalNotificationKind(value: string): value is PortalNotificationKind {
+  return value === "reminder_due" || value === "task_due" || value === "deadline_unverified";
+}
+
+export type PortalNotification = {
+  id: string;
+  kind: PortalNotificationKind;
+  profileId: string;
+  profileName: string;
+  caseId: string;
+  caseTitle: string;
+  dueOn: string | null;
+  readAt: string | null;
+  createdAt: string;
+};
+
+export type PortalDailyQueue = {
+  generatedOn: string;
+  today: PortalWorkItem[];
+  nextSevenDays: PortalWorkItem[];
+  needsVerification: PortalWorkItem[];
+  later: PortalWorkItem[];
+};
 
 export type PendingGrant = {
   id: string;
@@ -200,6 +232,9 @@ export type PortalDashboard = {
   profiles: PortalProfile[];
   pendingGrants: PendingGrant[];
   workQueue: PortalWorkItem[];
+  dailyQueue: PortalDailyQueue;
+  notifications: PortalNotification[];
+  unreadNotificationCount: number;
 };
 
 type AccountRow = {
@@ -461,6 +496,20 @@ const SCHEMA_STATEMENTS = [
     FOREIGN KEY (case_id) REFERENCES portal_cases(id),
     FOREIGN KEY (created_by_account_id) REFERENCES accounts(id)
   )`,
+  `CREATE TABLE IF NOT EXISTS account_notifications (
+    id TEXT PRIMARY KEY,
+    account_id TEXT NOT NULL,
+    profile_id TEXT NOT NULL,
+    case_id TEXT NOT NULL,
+    source_key TEXT NOT NULL,
+    kind TEXT NOT NULL CHECK (kind IN ('reminder_due', 'task_due', 'deadline_unverified')),
+    due_on TEXT,
+    read_at TEXT,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (account_id) REFERENCES accounts(id),
+    FOREIGN KEY (profile_id) REFERENCES person_profiles(id),
+    FOREIGN KEY (case_id) REFERENCES portal_cases(id)
+  )`,
   `CREATE TABLE IF NOT EXISTS case_events (
     id TEXT PRIMARY KEY,
     case_id TEXT NOT NULL,
@@ -583,6 +632,8 @@ const SCHEMA_STATEMENTS = [
   "CREATE UNIQUE INDEX IF NOT EXISTS case_requirement_template_unique ON case_document_requirements(case_id, template_key) WHERE template_key IS NOT NULL",
   "CREATE INDEX IF NOT EXISTS case_reminder_due_idx ON case_reminders(status, remind_on)",
   "CREATE INDEX IF NOT EXISTS case_reminder_case_idx ON case_reminders(case_id, status)",
+  "CREATE INDEX IF NOT EXISTS account_notification_inbox_idx ON account_notifications(account_id, read_at, created_at)",
+  "CREATE INDEX IF NOT EXISTS account_notification_case_idx ON account_notifications(case_id, created_at)",
   "CREATE INDEX IF NOT EXISTS case_event_case_idx ON case_events(case_id, occurred_at)",
   "CREATE INDEX IF NOT EXISTS case_module_result_case_idx ON case_module_results(case_id, created_at)",
   "CREATE INDEX IF NOT EXISTS case_interview_status_idx ON case_interviews(status, updated_at)",
@@ -654,6 +705,15 @@ export async function ensurePortalSchema() {
   ).run();
   await db.prepare(
     "CREATE UNIQUE INDEX IF NOT EXISTS case_reminder_source_unique ON case_reminders(case_id, source_key) WHERE source_key IS NOT NULL",
+  ).run();
+  await db.prepare(
+    "CREATE UNIQUE INDEX IF NOT EXISTS account_notification_source_unique ON account_notifications(account_id, source_key)",
+  ).run();
+  await db.prepare(
+    "CREATE INDEX IF NOT EXISTS account_notification_inbox_idx ON account_notifications(account_id, read_at, created_at)",
+  ).run();
+  await db.prepare(
+    "CREATE INDEX IF NOT EXISTS account_notification_case_idx ON account_notifications(case_id, created_at)",
   ).run();
   await db.prepare(
     "CREATE UNIQUE INDEX IF NOT EXISTS accounts_auth_user_unique ON accounts(auth_user_id) WHERE auth_user_id IS NOT NULL",
@@ -826,6 +886,8 @@ async function casesForProfile(db: D1Database, profileId: string): Promise<Porta
       a.display_name AS assigned_to_name, verifier.display_name AS deadline_verified_by_name,
       (SELECT COUNT(*) FROM case_tasks t WHERE t.case_id = c.id) AS task_count,
       (SELECT COUNT(*) FROM case_tasks t WHERE t.case_id = c.id AND t.status = 'open') AS open_task_count,
+      (SELECT COUNT(*) FROM case_tasks t WHERE t.case_id = c.id AND t.status = 'open' AND t.due_date IS NOT NULL AND t.due_date <= date('now')) AS due_task_count,
+      (SELECT MIN(t.due_date) FROM case_tasks t WHERE t.case_id = c.id AND t.status = 'open' AND t.due_date IS NOT NULL) AS next_task_date,
       (SELECT COUNT(*) FROM case_reminders r WHERE r.case_id = c.id AND r.status = 'active' AND r.remind_on <= date('now')) AS due_reminder_count,
       (SELECT MIN(r.remind_on) FROM case_reminders r WHERE r.case_id = c.id AND r.status = 'active') AS next_reminder_date,
       (SELECT COUNT(*) FROM case_document_requirements q WHERE q.case_id = c.id AND q.status IN ('missing', 'requested')) AS missing_document_count,
@@ -843,7 +905,7 @@ async function casesForProfile(db: D1Database, profileId: string): Promise<Porta
     deadline_date: string | null; deadline_basis: string | null; deadline_status: DeadlineStatus; deadline_source: DeadlineSource | null;
     deadline_verified_at: string | null; deadline_verified_by_name: string | null; institution: string | null;
     case_number: string | null; summary: string; assigned_to_name: string | null;
-    task_count: number; open_task_count: number | null; updated_at: string;
+    task_count: number; open_task_count: number | null; due_task_count: number; next_task_date: string | null; updated_at: string;
     due_reminder_count: number; next_reminder_date: string | null; missing_document_count: number;
     requirement_count: number; satisfied_requirement_count: number;
   }>();
@@ -866,6 +928,8 @@ async function casesForProfile(db: D1Database, profileId: string): Promise<Porta
     assignedToName: row.assigned_to_name,
     taskCount: Number(row.task_count ?? 0),
     openTaskCount: Number(row.open_task_count ?? 0),
+    dueTaskCount: Number(row.due_task_count ?? 0),
+    nextTaskDate: row.next_task_date,
     dueReminderCount: Number(row.due_reminder_count ?? 0),
     nextReminderDate: row.next_reminder_date,
     missingDocumentCount: Number(row.missing_document_count ?? 0),
@@ -969,6 +1033,136 @@ function jsonImportantDates(value: string | null): DocumentImportantDate[] {
   }
 }
 
+function utcDateKey(value = new Date()) {
+  return new Date(Date.UTC(value.getUTCFullYear(), value.getUTCMonth(), value.getUTCDate())).toISOString().slice(0, 10);
+}
+
+function sortedWorkItems(items: PortalWorkItem[]) {
+  const priority = { critical: 0, urgent: 1, normal: 2, low: 3 } as Record<string, number>;
+  return [...items].sort((a, b) =>
+    (priority[a.priority] ?? 4) - (priority[b.priority] ?? 4)
+    || (a.dueReminderCount > 0 || a.dueTaskCount > 0 ? 0 : 1) - (b.dueReminderCount > 0 || b.dueTaskCount > 0 ? 0 : 1)
+    || (a.daysLeft ?? a.taskDaysLeft ?? Number.MAX_SAFE_INTEGER) - (b.daysLeft ?? b.taskDaysLeft ?? Number.MAX_SAFE_INTEGER)
+    || a.title.localeCompare(b.title, "pl"));
+}
+
+function dailyQueueFor(items: PortalWorkItem[], generatedOn: string): PortalDailyQueue {
+  const today: PortalWorkItem[] = [];
+  const nextSevenDays: PortalWorkItem[] = [];
+  const needsVerification: PortalWorkItem[] = [];
+  const later: PortalWorkItem[] = [];
+  for (const item of items) {
+    if (item.dueReminderCount > 0 || item.dueTaskCount > 0 || (item.daysLeft !== null && item.daysLeft <= 0)) {
+      today.push(item);
+    } else if ((item.daysLeft !== null && item.daysLeft <= 7)
+      || (item.taskDaysLeft !== null && item.taskDaysLeft <= 7)) {
+      nextSevenDays.push(item);
+    } else if (item.deadlineStatus !== "verified" && Boolean(item.deadlineDate)) {
+      needsVerification.push(item);
+    } else {
+      later.push(item);
+    }
+  }
+  return {
+    generatedOn,
+    today: sortedWorkItems(today).slice(0, 8),
+    nextSevenDays: sortedWorkItems(nextSevenDays).slice(0, 8),
+    needsVerification: sortedWorkItems(needsVerification).slice(0, 8),
+    later: sortedWorkItems(later).slice(0, 8),
+  };
+}
+
+async function materializeAccountNotifications(
+  db: D1Database,
+  accountId: string,
+  items: PortalWorkItem[],
+  today: string,
+) {
+  const statements: D1PreparedStatement[] = [];
+  for (const item of items) {
+    if (item.dueReminderCount > 0) {
+      statements.push(db.prepare(
+        `INSERT OR IGNORE INTO account_notifications
+          (id, account_id, profile_id, case_id, source_key, kind, due_on)
+         VALUES (?, ?, ?, ?, ?, 'reminder_due', ?)`,
+      ).bind(crypto.randomUUID(), accountId, item.profileId, item.id, `daily.${today}.${item.id}.reminders`, item.nextReminderDate));
+    }
+    if (item.dueTaskCount > 0) {
+      statements.push(db.prepare(
+        `INSERT OR IGNORE INTO account_notifications
+          (id, account_id, profile_id, case_id, source_key, kind, due_on)
+         VALUES (?, ?, ?, ?, ?, 'task_due', ?)`,
+      ).bind(crypto.randomUUID(), accountId, item.profileId, item.id, `daily.${today}.${item.id}.tasks`, item.nextTaskDate));
+    }
+    if (item.deadlineStatus !== "verified" && item.deadlineDate) {
+      statements.push(db.prepare(
+        `INSERT OR IGNORE INTO account_notifications
+          (id, account_id, profile_id, case_id, source_key, kind, due_on)
+         VALUES (?, ?, ?, ?, ?, 'deadline_unverified', ?)`,
+      ).bind(
+        crypto.randomUUID(),
+        accountId,
+        item.profileId,
+        item.id,
+        `deadline.unverified.${item.id}.${item.deadlineDate}`,
+        item.deadlineDate,
+      ));
+    }
+  }
+  for (let index = 0; index < statements.length; index += 50) {
+    await db.batch(statements.slice(index, index + 50));
+  }
+}
+
+async function notificationsForAccount(
+  db: D1Database,
+  accountId: string,
+  items: PortalWorkItem[],
+): Promise<PortalNotification[]> {
+  if (!items.length) return [];
+  const caseMap = new Map(items.map((item) => [item.id, item]));
+  type NotificationRow = {
+    id: string;
+    profile_id: string;
+    case_id: string;
+    kind: string;
+    due_on: string | null;
+    read_at: string | null;
+    created_at: string;
+  };
+  const rows: NotificationRow[] = [];
+  for (let index = 0; index < items.length; index += 80) {
+    const chunk = items.slice(index, index + 80);
+    const placeholders = chunk.map(() => "?").join(", ");
+    const result = await db.prepare(
+      `SELECT id, profile_id, case_id, kind, due_on, read_at, created_at
+       FROM account_notifications
+       WHERE account_id = ? AND case_id IN (${placeholders})
+       ORDER BY CASE WHEN read_at IS NULL THEN 0 ELSE 1 END, created_at DESC
+       LIMIT 30`,
+    ).bind(accountId, ...chunk.map((item) => item.id)).all<NotificationRow>();
+    rows.push(...result.results);
+  }
+  rows.sort((a, b) => Number(Boolean(a.read_at)) - Number(Boolean(b.read_at))
+    || b.created_at.localeCompare(a.created_at)
+    || a.id.localeCompare(b.id));
+  return rows.slice(0, 30).flatMap((row) => {
+    const item = caseMap.get(row.case_id);
+    if (!item || !isPortalNotificationKind(row.kind)) return [];
+    return [{
+      id: row.id,
+      kind: row.kind,
+      profileId: row.profile_id,
+      profileName: item.profileName,
+      caseId: row.case_id,
+      caseTitle: item.title,
+      dueOn: row.due_on,
+      readAt: row.read_at,
+      createdAt: row.created_at,
+    }];
+  });
+}
+
 export async function getDashboard(user: PortalUser): Promise<PortalDashboard> {
   const { account, representative } = await ensureAccount(user);
   const db = portalDb();
@@ -1028,6 +1222,19 @@ export async function getDashboard(user: PortalUser): Promise<PortalDashboard> {
     status: string;
   }>();
 
+  const generatedOn = utcDateKey();
+  const workItems = sortedWorkItems(profiles
+    .flatMap((profile) => profile.cases
+      .filter((portalCase) => portalCase.status !== "completed")
+      .map((portalCase) => ({
+        ...portalCase,
+        profileName: profile.fullName,
+        daysLeft: verifiedDeadlineDays(portalCase.deadlineDate, portalCase.deadlineStatus === "verified"),
+        taskDaysLeft: verifiedDeadlineDays(portalCase.nextTaskDate, true),
+      }))));
+  await materializeAccountNotifications(db, account.id, workItems, generatedOn);
+  const notifications = await notificationsForAccount(db, account.id, workItems);
+
   return {
     account,
     representative: account.mode === "helper" ? { id: representative.id, accountCode: representative.account_code } : null,
@@ -1041,23 +1248,26 @@ export async function getDashboard(user: PortalUser): Promise<PortalDashboard> {
       codeSuffix: row.account_code.slice(-5),
       status: row.status,
     })),
-    workQueue: profiles
-      .flatMap((profile) => profile.cases
-        .filter((portalCase) => portalCase.status !== "completed")
-        .map((portalCase) => ({
-          ...portalCase,
-          profileName: profile.fullName,
-          daysLeft: verifiedDeadlineDays(portalCase.deadlineDate, portalCase.deadlineStatus === "verified"),
-        })))
-      .sort((a, b) => {
-        const priority = { critical: 0, urgent: 1, normal: 2, low: 3 } as Record<string, number>;
-        return (priority[a.priority] ?? 4) - (priority[b.priority] ?? 4)
-          || (a.dueReminderCount > 0 ? 0 : 1) - (b.dueReminderCount > 0 ? 0 : 1)
-          || (a.daysLeft ?? Number.MAX_SAFE_INTEGER) - (b.daysLeft ?? Number.MAX_SAFE_INTEGER)
-          || a.title.localeCompare(b.title, "pl");
-      })
-      .slice(0, 12),
+    workQueue: workItems.slice(0, 12),
+    dailyQueue: dailyQueueFor(workItems, generatedOn),
+    notifications,
+    unreadNotificationCount: notifications.filter((notification) => !notification.readAt).length,
   };
+}
+
+export async function markNotificationRead(user: PortalUser, notificationId: string) {
+  const { account } = await ensureAccount(user);
+  const result = await portalDb().prepare(
+    "UPDATE account_notifications SET read_at = COALESCE(read_at, CURRENT_TIMESTAMP) WHERE id = ? AND account_id = ?",
+  ).bind(notificationId, account.id).run();
+  if (!result.meta.changes) throw new PortalActionError("Nie znaleziono powiadomienia.", 404);
+}
+
+export async function markAllNotificationsRead(user: PortalUser) {
+  const { account } = await ensureAccount(user);
+  await portalDb().prepare(
+    "UPDATE account_notifications SET read_at = CURRENT_TIMESTAMP WHERE account_id = ? AND read_at IS NULL",
+  ).bind(account.id).run();
 }
 
 async function canAccessProfile(account: PortalAccount, representativeId: string, profileId: string) {
@@ -1284,6 +1494,8 @@ export async function getPortalCase(user: PortalUser, caseId: string): Promise<P
        WHERE ppc.case_id = c.id AND ppc.profile_id = c.profile_id LIMIT 1) AS problem_key,
       (SELECT COUNT(*) FROM case_tasks t WHERE t.case_id = c.id) AS task_count,
       (SELECT COUNT(*) FROM case_tasks t WHERE t.case_id = c.id AND t.status = 'open') AS open_task_count,
+      (SELECT COUNT(*) FROM case_tasks t WHERE t.case_id = c.id AND t.status = 'open' AND t.due_date IS NOT NULL AND t.due_date <= date('now')) AS due_task_count,
+      (SELECT MIN(t.due_date) FROM case_tasks t WHERE t.case_id = c.id AND t.status = 'open' AND t.due_date IS NOT NULL) AS next_task_date,
       (SELECT COUNT(*) FROM case_reminders r WHERE r.case_id = c.id AND r.status = 'active' AND r.remind_on <= date('now')) AS due_reminder_count,
       (SELECT MIN(r.remind_on) FROM case_reminders r WHERE r.case_id = c.id AND r.status = 'active') AS next_reminder_date,
       (SELECT COUNT(*) FROM case_document_requirements q WHERE q.case_id = c.id AND q.status IN ('missing', 'requested')) AS missing_document_count,
@@ -1299,6 +1511,7 @@ export async function getPortalCase(user: PortalUser, caseId: string): Promise<P
     deadline_date: string | null; deadline_basis: string | null; deadline_status: DeadlineStatus; deadline_source: DeadlineSource | null;
     deadline_verified_at: string | null; deadline_verified_by_name: string | null; institution: string | null; case_number: string | null;
     summary: string; updated_at: string; assigned_to_name: string | null; task_count: number; open_task_count: number | null;
+    due_task_count: number; next_task_date: string | null;
     due_reminder_count: number; next_reminder_date: string | null; missing_document_count: number;
     requirement_count: number; satisfied_requirement_count: number;
     full_name: string; birth_date: string; nationality: string; identifier_kind: string; identifier_value: string; procedure_stage: string;
@@ -1384,7 +1597,8 @@ export async function getPortalCase(user: PortalUser, caseId: string): Promise<P
     deadlineVerifiedAt: row.deadline_verified_at,
     deadlineVerifiedByName: row.deadline_verified_by_name,
     institution: row.institution, caseNumber: row.case_number, summary: row.summary,
-    assignedToName: row.assigned_to_name, taskCount: Number(row.task_count ?? 0), openTaskCount: Number(row.open_task_count ?? 0), updatedAt: row.updated_at,
+    assignedToName: row.assigned_to_name, taskCount: Number(row.task_count ?? 0), openTaskCount: Number(row.open_task_count ?? 0),
+    dueTaskCount: Number(row.due_task_count ?? 0), nextTaskDate: row.next_task_date, updatedAt: row.updated_at,
     dueReminderCount: Number(row.due_reminder_count ?? 0), nextReminderDate: row.next_reminder_date,
     missingDocumentCount: Number(row.missing_document_count ?? 0), requirementCount: Number(row.requirement_count ?? 0),
     satisfiedRequirementCount: Number(row.satisfied_requirement_count ?? 0),

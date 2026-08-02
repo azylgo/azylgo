@@ -34,7 +34,7 @@ type CaseData = {
 
 const copy = {
   pl: {
-    status: "AzylGo v1.8 · dokumenty",
+    status: "AzylGo v1.9 · dokumenty",
     home: "Navigator",
     privacy: "Dane nie opuszczają tej strony",
     privacyText: "Nie zapisujemy ani nie wysyłamy wpisanych danych. Znikną po zamknięciu lub odświeżeniu strony.",

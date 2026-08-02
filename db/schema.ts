@@ -280,6 +280,23 @@ export const caseReminders = sqliteTable("case_reminders", {
   check("case_reminder_status_check", sql`${table.status} IN ('active', 'done')`),
 ]);
 
+export const accountNotifications = sqliteTable("account_notifications", {
+  id: text("id").primaryKey(),
+  accountId: text("account_id").notNull().references(() => accounts.id),
+  profileId: text("profile_id").notNull().references(() => personProfiles.id),
+  caseId: text("case_id").notNull().references(() => portalCases.id),
+  sourceKey: text("source_key").notNull(),
+  kind: text("kind").notNull(),
+  dueOn: text("due_on"),
+  readAt: text("read_at"),
+  createdAt: text("created_at").notNull().default(sql`CURRENT_TIMESTAMP`),
+}, (table) => [
+  uniqueIndex("account_notification_source_unique").on(table.accountId, table.sourceKey),
+  index("account_notification_inbox_idx").on(table.accountId, table.readAt, table.createdAt),
+  index("account_notification_case_idx").on(table.caseId, table.createdAt),
+  check("account_notification_kind_check", sql`${table.kind} IN ('reminder_due', 'task_due', 'deadline_unverified')`),
+]);
+
 export const caseEvents = sqliteTable("case_events", {
   id: text("id").primaryKey(),
   caseId: text("case_id").notNull().references(() => portalCases.id),

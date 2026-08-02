@@ -134,3 +134,25 @@ testów i przyszłych wersji językowych.
 - Potwierdzenie w AzylGo pozostaje roboczym mechanizmem organizacji sprawy, a nie
   opinią prawną. Interfejs stale przypomina o fikcji doręczenia, błędnym pouczeniu,
   pełnomocniku, świętach i szczególnych zasadach proceduralnych.
+
+## Powiadomienia i dzienna kolejka
+
+- Wbudowane centrum powiadomień jest podstawowym kanałem operacyjnym. Nie obiecujemy
+  wysyłki e-mail ani push, dopóki nie istnieje skonfigurowany dostawca, jawna zgoda
+  użytkownika i możliwość wycofania tej zgody.
+- Powiadomienie przechowuje stabilny rodzaj zdarzenia i powiązania z kontem,
+  profilem oraz sprawą. Nie zapisuje przetłumaczonego tytułu osoby ani sprawy;
+  aktualna treść jest pobierana dopiero po ponownym sprawdzeniu dostępu.
+- Po odebraniu dostępu do profilu dawne powiadomienie nie może ujawnić nazwy osoby,
+  tytułu sprawy ani terminu. Zapytanie skrzynki obejmuje wyłącznie sprawy nadal
+  dostępne dla zalogowanego konta.
+- Dla zaległych zadań i aktywnych przypomnień powstaje najwyżej jedno powiadomienie
+  dziennie na konto i sprawę. Roboczy, niepotwierdzony termin ma jedno trwałe
+  powiadomienie dla danej daty. Powtórne otwarcie panelu nie tworzy duplikatów.
+- Oznaczenie jako przeczytane nie usuwa powiadomienia i nie zmienia zadania,
+  przypomnienia ani terminu źródłowego.
+- Dzienna kolejka dzieli aktualne sprawy na: dzisiaj i zaległe, najbliższe siedem
+  dni, terminy robocze do sprawdzenia oraz pozostałe otwarte sprawy. Liczbę dni
+  pokazujemy wyłącznie dla terminu potwierdzonego; zadania mają osobną datę pracy.
+- Przyszłe kanały wysyłki mają korzystać z tych samych stabilnych zdarzeń i zasad
+  idempotencji. Dodanie kanału nie może zmienić logiki spraw ani tłumaczeń.

@@ -393,6 +393,7 @@ test("applies the full D1 migration chain, backfills cases and stores module res
   await applyMigration("0007_large_morg.sql");
   await applyMigration("0008_dark_jocasta.sql");
   await applyMigration("0009_brainy_santa_claus.sql");
+  await applyMigration("0010_broad_maelstrom.sql");
   await DB.prepare("INSERT INTO case_module_results (id, case_id, module_type, title, summary, result_json, created_by_account_id) VALUES ('result-old', 'case-old', 'negative_decision', 'Pilny plan', 'Termin wymaga sprawdzenia', '{}', 'account-old')").run();
   const requirements = await DB.prepare("SELECT COUNT(*) AS count FROM case_document_requirements WHERE case_id = 'case-old'").first();
   const events = await DB.prepare("SELECT COUNT(*) AS count FROM case_events WHERE case_id = 'case-old' AND title = 'system.case_created'").first();
@@ -407,6 +408,8 @@ test("applies the full D1 migration chain, backfills cases and stores module res
   const taskColumns = await DB.prepare("PRAGMA table_info(case_tasks)").all();
   const caseColumns = await DB.prepare("PRAGMA table_info(portal_cases)").all();
   const reminderColumns = await DB.prepare("PRAGMA table_info(case_reminders)").all();
+  const notificationColumns = await DB.prepare("PRAGMA table_info(account_notifications)").all();
+  const notificationIndexes = await DB.prepare("PRAGMA index_list(account_notifications)").all();
   assert.equal(Number(requirements.count), 5);
   assert.equal(Number(events.count), 1);
   assert.equal(Number(moduleResults.count), 1);
@@ -421,6 +424,11 @@ test("applies the full D1 migration chain, backfills cases and stores module res
   assert.ok(caseColumns.results.some((column) => column.name === "deadline_status"));
   assert.ok(caseColumns.results.some((column) => column.name === "deadline_verified_by_account_id"));
   assert.ok(reminderColumns.results.some((column) => column.name === "source_key"));
+  assert.deepEqual(notificationColumns.results.map((column) => column.name), [
+    "id", "account_id", "profile_id", "case_id", "source_key", "kind", "due_on", "read_at", "created_at",
+  ]);
+  assert.ok(notificationIndexes.results.some((index) => index.name === "account_notification_source_unique" && index.unique === 1));
+  assert.ok(notificationIndexes.results.some((index) => index.name === "account_notification_inbox_idx"));
 });
 
 test("creates a protected profile, case, and task with D1-backed state", async (t) => {
@@ -668,6 +676,41 @@ test("creates a protected profile, case, and task with D1-backed state", async (
   assert.ok(manuallyCreatedCase);
   assert.equal(manuallyCreatedCase.deadlineStatus, "unverified");
   assert.equal(manuallyCreatedCase.daysLeft, null);
+
+  const deadlineNotification = withCase.notifications.find((notification) =>
+    notification.caseId === manuallyCreatedCase.id && notification.kind === "deadline_unverified");
+  assert.ok(deadlineNotification);
+  assert.equal(deadlineNotification.readAt, null);
+  assert.ok(withCase.dailyQueue.needsVerification.some((portalCase) => portalCase.id === manuallyCreatedCase.id));
+  const notificationCountBeforeRefresh = await globalThis.__AZYLGO_TEST_ENV__.DB.prepare(
+    "SELECT COUNT(*) AS count FROM account_notifications WHERE account_id = ? AND source_key = ?",
+  ).bind(withCase.account.id, `deadline.unverified.${manuallyCreatedCase.id}.2026-08-05`).first();
+  assert.equal(Number(notificationCountBeforeRefresh.count), 1);
+
+  const refreshedDashboardResponse = await worker.fetch(new Request(`${appOrigin}/api/portal`, { headers: baseHeaders }), runtimeEnv, ctx);
+  assert.equal(refreshedDashboardResponse.status, 200);
+  const refreshedDashboard = await refreshedDashboardResponse.json();
+  assert.equal(refreshedDashboard.notifications.filter((notification) => notification.caseId === manuallyCreatedCase.id && notification.kind === "deadline_unverified").length, 1);
+
+  const readNotificationResponse = await post("/api/portal", {
+    action: "mark_notification_read",
+    notificationId: deadlineNotification.id,
+  });
+  assert.equal(readNotificationResponse.status, 200);
+  const dashboardAfterRead = await readNotificationResponse.json();
+  assert.ok(dashboardAfterRead.notifications.find((notification) => notification.id === deadlineNotification.id)?.readAt);
+
+  const oversizedPortalResponse = await worker.fetch(new Request(`${appOrigin}/api/portal`, {
+    method: "POST",
+    headers: { ...baseHeaders, "content-type": "application/json", origin: appOrigin, "sec-fetch-site": "same-origin" },
+    body: JSON.stringify({ action: "mark_notification_read", notificationId: "x", padding: "x".repeat(100_000) }),
+  }), runtimeEnv, ctx);
+  assert.equal(oversizedPortalResponse.status, 413);
+
+  const markAllNotificationsResponse = await post("/api/portal", { action: "mark_all_notifications_read" });
+  assert.equal(markAllNotificationsResponse.status, 200);
+  const dashboardAfterMarkAll = await markAllNotificationsResponse.json();
+  assert.equal(dashboardAfterMarkAll.unreadNotificationCount, 0);
 
   const caseId = manuallyCreatedCase.id;
   const firstInterviewResponse = await post("/api/portal/case", {
@@ -941,6 +984,26 @@ test("creates a protected profile, case, and task with D1-backed state", async (
   assert.match(downloadResponse.headers.get("content-disposition") ?? "", /attachment/);
   assert.match(await downloadResponse.text(), /^%PDF-1\.7/);
 
+  assert.ok(helperDashboard.notifications.some((notification) => notification.caseId === caseId));
+  const revokeHelperResponse = await post("/api/portal", {
+    action: "revoke_access",
+    profileId,
+    accessId: pendingDashboard.pendingGrants[0].id,
+    accessType: "code",
+  });
+  assert.equal(revokeHelperResponse.status, 200);
+  const revokedHelperDashboardResponse = await worker.fetch(new Request(`${appOrigin}/api/portal`, {
+    headers: { cookie: helper.cookie, host: "app.azylgo.pl" },
+  }), runtimeEnv, ctx);
+  assert.equal(revokedHelperDashboardResponse.status, 200);
+  const revokedHelperDashboard = await revokedHelperDashboardResponse.json();
+  assert.equal(revokedHelperDashboard.profiles.length, 0);
+  assert.deepEqual(revokedHelperDashboard.notifications, []);
+  const revokedHelperCaseResponse = await worker.fetch(new Request(`${appOrigin}/api/portal/case?caseId=${caseId}`, {
+    headers: { cookie: helper.cookie, host: "app.azylgo.pl" },
+  }), runtimeEnv, ctx);
+  assert.equal(revokedHelperCaseResponse.status, 403);
+
   const applicant = await registerAndSignIn({
     name: "Wnioskodawca Testowy",
     email: "wnioskodawca@example.org",
@@ -981,6 +1044,8 @@ test("creates a protected profile, case, and task with D1-backed state", async (
   assert.match(ownPageHtml, /Na wolności · poza procedurą/i);
   assert.match(ownPageHtml, /Najpierw ustalamy podstawę pobytu/i);
   assert.match(ownPageHtml, /Z czym potrzebujesz pomocy\?/i);
+  assert.match(ownPageHtml, /Centrum powiadomień/i);
+  assert.match(ownPageHtml, /Dzienna kolejka działań/i);
   assert.doesNotMatch(ownPageHtml, /Twój account code|Załóż profil osoby/i);
 
   const secondProfileResponse = await applicantPost("/api/portal", {
@@ -1048,6 +1113,7 @@ test("creates a protected profile, case, and task with D1-backed state", async (
     "account.role_added",
     "access.code_pending",
     "access.code_activated",
+    "access.code_revoked",
     "account.role_added",
     "profile.created",
   ]);

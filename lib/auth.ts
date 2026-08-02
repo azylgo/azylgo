@@ -27,9 +27,6 @@ const TRUSTED_ORIGINS = [
   "http://127.0.0.1:*",
 ] as const;
 
-let authInstance: ReturnType<typeof betterAuth> | null = null;
-let migrationPromise: Promise<void> | null = null;
-
 function runtimeEnv(): AuthRuntimeEnv {
   return env as AuthRuntimeEnv;
 }
@@ -39,19 +36,11 @@ export function authRuntimeAvailable(): boolean {
   return Boolean(runtime.DB && runtime.BETTER_AUTH_SECRET && runtime.BETTER_AUTH_SECRET.length >= 32);
 }
 
-export function getAuth() {
-  if (authInstance) return authInstance;
-
-  const runtime = runtimeEnv();
-  if (!runtime.DB) throw new Error("Brak bezpiecznego magazynu danych DB.");
-  if (!runtime.BETTER_AUTH_SECRET || runtime.BETTER_AUTH_SECRET.length < 32) {
-    throw new Error("Brak bezpiecznego klucza sesji BETTER_AUTH_SECRET.");
-  }
-
-  authInstance = betterAuth({
+function createAuth(database: D1Database, secret: string) {
+  return betterAuth({
     appName: "AzylGo",
-    database: runtime.DB,
-    secret: runtime.BETTER_AUTH_SECRET,
+    database,
+    secret,
     baseURL: {
       allowedHosts: [...AUTH_HOSTS],
       protocol: "auto",
@@ -96,8 +85,27 @@ export function getAuth() {
     },
     telemetry: { enabled: false },
   });
+}
 
-  return authInstance;
+type AuthInstance = ReturnType<typeof createAuth>;
+
+let authInstance: AuthInstance | null = null;
+let migrationPromise: Promise<void> | null = null;
+
+export function getAuth(): AuthInstance {
+  if (authInstance) return authInstance;
+
+  const runtime = runtimeEnv();
+  const database = runtime.DB;
+  const secret = runtime.BETTER_AUTH_SECRET;
+  if (!database) throw new Error("Brak bezpiecznego magazynu danych DB.");
+  if (!secret || secret.length < 32) {
+    throw new Error("Brak bezpiecznego klucza sesji BETTER_AUTH_SECRET.");
+  }
+
+  const instance = createAuth(database, secret);
+  authInstance = instance;
+  return instance;
 }
 
 export async function ensureAuthReady() {

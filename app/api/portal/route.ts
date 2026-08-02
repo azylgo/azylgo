@@ -5,6 +5,8 @@ import {
   createPortalCase,
   createPersonProfile,
   getDashboard,
+  markAllNotificationsRead,
+  markNotificationRead,
   PortalActionError,
   revokeAccess,
   rotateAccountCode,
@@ -74,6 +76,38 @@ async function currentUser() {
   return getPortalUser();
 }
 
+async function boundedJson(request: Request, maxBytes = 96_000) {
+  const declaredLength = Number(request.headers.get("content-length") ?? "0");
+  if (Number.isFinite(declaredLength) && declaredLength > maxBytes) {
+    throw new PortalActionError("Żądanie jest zbyt duże.", 413);
+  }
+  if (!request.body) throw new PortalActionError("Nie udało się odczytać danych.", 400);
+  const reader = request.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > maxBytes) {
+      await reader.cancel();
+      throw new PortalActionError("Żądanie jest zbyt duże.", 413);
+    }
+    chunks.push(value);
+  }
+  const bytes = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  const parsed: unknown = JSON.parse(new TextDecoder().decode(bytes));
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new PortalActionError("Nie udało się odczytać danych.", 400);
+  }
+  return parsed as Record<string, unknown>;
+}
+
 export async function GET() {
   const user = await currentUser();
   if (!user) return jsonError("Zaloguj się do AzylGo.", 401);
@@ -95,8 +129,9 @@ export async function POST(request: Request) {
 
   let payload: Record<string, unknown>;
   try {
-    payload = await request.json() as Record<string, unknown>;
-  } catch {
+    payload = await boundedJson(request);
+  } catch (error) {
+    if (error instanceof PortalActionError) return jsonError(error.message, error.status);
     return jsonError("Nie udało się odczytać danych.");
   }
 
@@ -145,7 +180,7 @@ export async function POST(request: Request) {
         || problemKeys.length === 0
         || problemKeys.length > 23
         || new Set(problemKeys).size !== problemKeys.length
-        || problemKeys.some((key) => !isTriageProblemKey(key))
+        || !problemKeys.every(isTriageProblemKey)
         || (knownDeadline && !validCaseDate(knownDeadline))) {
         return jsonError("Wybierz problemy i sprawdź podany termin.");
       }
@@ -189,6 +224,12 @@ export async function POST(request: Request) {
       await revokeAccess(user, profileId, accessId, accessType);
     } else if (action === "rotate_code") {
       await rotateAccountCode(user);
+    } else if (action === "mark_notification_read") {
+      const notificationId = text(payload.notificationId, 64);
+      if (!/^[a-zA-Z0-9-]{8,64}$/.test(notificationId)) return jsonError("Nieprawidłowe powiadomienie.");
+      await markNotificationRead(user, notificationId);
+    } else if (action === "mark_all_notifications_read") {
+      await markAllNotificationsRead(user);
     } else {
       return jsonError("Nieznana operacja.");
     }
