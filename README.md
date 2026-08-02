@@ -15,6 +15,10 @@ The Sites lifecycle CLI runs the locked dependency install before returning this
 `wrangler.jsonc` is the source of truth for direct Cloudflare deployment. It
 builds the Vinext Worker, serves hashed browser assets through the `ASSETS`
 binding, and enables Workers observability. No secrets belong in that file.
+When Cloudflare Workers Builds sets `WORKERS_CI=1`, the Vite build emits draft
+bindings for the account-owned `azylgo-portal` D1 database and
+`azylgo-documents` R2 bucket. Wrangler provisions them on the first deployment;
+local and Sites builds keep using isolated placeholder resources.
 
 `install:ci` is intentionally a single, non-retrying `npm ci`. It refuses a concurrent install for the same project, consumes a matching image-seeded npm cache with `--prefer-offline` while retaining registry fallback for a missing cache object, otherwise downloads and verifies the complete vinext tarball recorded in `package-lock.json`, limits npm to one socket, and terminates a stalled install. `build` applies a short timeout and then validates the Sites artifact. These helpers target Linux and use GNU `timeout`; they are not native macOS scripts.
 
