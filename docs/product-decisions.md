@@ -8,8 +8,10 @@ testów i przyszłych wersji językowych.
 
 - Rejestracja jest publiczna. Nie ma flagi zamkniętej bety, allowlisty ani kodów
   zaproszeń wymaganych do utworzenia konta.
-- `azylgo.pl` pozostaje publiczną stroną informacyjną. Dane osoby, sprawy,
-  dokumenty, terminy i interaktywne procesy są dostępne wyłącznie po zalogowaniu.
+- `azylgo.pl` pozostaje publiczną stroną informacyjną. Publiczny Navigator może
+  wykonać wyłącznie bezstanowe rozpoznanie bezpieczeństwa i problemu. Dane osoby,
+  zapis sprawy, dokumenty, terminy i procesy trwałe są dostępne wyłącznie po
+  zalogowaniu.
 - `app.azylgo.pl` jest aplikacją. System ma jeden mechanizm logowania. Przy
   rejestracji wybiera się tylko: „prowadzę swoją sprawę” albo „pomagam innym”.
 - Konto osoby prowadzącej własną sprawę ma dokładnie jeden profil osoby. Nie może
@@ -63,6 +65,26 @@ testów i przyszłych wersji językowych.
   nie może wymagać zmiany logiki aplikacji.
 
 ## Pierwsze rozpoznanie problemów
+
+### Publiczne rozpoznanie bez konta
+
+- Przed zwykłym wyborem problemu Navigator zawsze pyta o bezpośrednie zagrożenie,
+  możliwą szybką deportację lub przewiezienie, pilny albo nieznany termin,
+  bezpieczny nocleg oraz leki, jedzenie i bezpieczny transport na najbliższe 24
+  godziny.
+- Publiczne rozpoznanie nie przyjmuje imienia, numeru sprawy, tekstu swobodnego ani
+  dokumentów. Nie wywołuje API, nie zapisuje odpowiedzi na serwerze, w cookies,
+  `localStorage`, `sessionStorage` ani w adresie URL. Odświeżenie lub zamknięcie
+  strony usuwa stan.
+- Odpowiedź wskazująca bezpośrednie zagrożenie natychmiast przerywa pytania i
+  pokazuje jeden pierwszy krok. Niepewność dotycząca deportacji, terminu, noclegu
+  albo podstawowych środków nie jest automatycznie uznawana za brak ryzyka.
+- Rejestracja i logowanie pojawiają się dopiero po przekazaniu natychmiastowego
+  kroku. Są wymagane do zapisu sprawy, dokumentów, terminów, wywiadu i pracy nad
+  pismami, ale nie do uzyskania pierwszej informacji bezpieczeństwa.
+- Każdy komunikat prawny lub bezpieczeństwa wskazuje oficjalne źródło i datę jego
+  ostatniego sprawdzenia. Navigator nie oblicza terminu prawnego, nie zastępuje
+  prawnika, lekarza ani służb ratunkowych i nie gwarantuje wyniku.
 
 - Po ustawieniu miejsca pobytu i statusu procedury użytkownik przechodzi przez
   pogrupowane pierwsze rozpoznanie. Problemy są pokazane w czterech blokach:
