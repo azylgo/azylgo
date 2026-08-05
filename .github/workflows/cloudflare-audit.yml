@@ -94,4 +94,5 @@ jobs:
             } >> "$GITHUB_STEP_SUMMARY"
           done
 
+          cat "$GITHUB_STEP_SUMMARY"
           echo "Cloudflare audit completed."
