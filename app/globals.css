@@ -984,6 +984,80 @@ footer p {
   max-width: 780px;
 }
 
+.navigator-welcome {
+  max-width: 920px;
+}
+
+.navigator-trust-list {
+  display: grid;
+  gap: 12px;
+  list-style: none;
+  margin: 36px 0 0;
+  max-width: 760px;
+  padding: 0;
+}
+
+.navigator-trust-list li {
+  align-items: start;
+  color: #344f63;
+  display: grid;
+  font-size: 15px;
+  gap: 12px;
+  grid-template-columns: 24px 1fr;
+  line-height: 1.55;
+}
+
+.navigator-trust-list li::before {
+  align-items: center;
+  background: var(--safe-mint);
+  border-radius: 50%;
+  color: var(--azyl-ink);
+  content: "✓";
+  display: flex;
+  font-size: 11px;
+  font-weight: 900;
+  height: 22px;
+  justify-content: center;
+  margin-top: 1px;
+  width: 22px;
+}
+
+.navigator-primary-action {
+  align-items: center;
+  background: var(--route-blue);
+  border: 0;
+  border-radius: 14px;
+  color: var(--white);
+  cursor: pointer;
+  display: inline-flex;
+  font: inherit;
+  font-size: 16px;
+  font-weight: 850;
+  gap: 18px;
+  justify-content: center;
+  margin-top: 38px;
+  min-height: 54px;
+  padding: 14px 20px;
+}
+
+.navigator-primary-action:hover,
+.navigator-primary-action:focus-visible {
+  box-shadow: 0 0 0 4px rgba(23, 107, 255, 0.2);
+  outline: none;
+}
+
+.navigator-service-note {
+  color: #607587;
+  font-size: 12px;
+  line-height: 1.55;
+  margin: 18px 0 0;
+  max-width: 620px;
+}
+
+.navigator-start > .navigator-back {
+  margin-bottom: 42px;
+}
+
 .navigator-issue-grid {
   display: grid;
   gap: 14px;
@@ -1168,6 +1242,54 @@ footer p {
   outline: none;
 }
 
+.safety-primary-step {
+  background: #edf4ff;
+  border: 1px solid rgba(23, 107, 255, 0.24);
+  border-radius: 18px;
+  margin-top: 42px;
+  max-width: 860px;
+  padding: 25px;
+}
+
+.navigator-safety-result.urgent .safety-primary-step {
+  background: #fff2f1;
+  border-color: rgba(217, 45, 32, 0.25);
+}
+
+.safety-primary-step h2,
+.safety-signals h2,
+.result-sources h2 {
+  font-size: 13px;
+  letter-spacing: 0.06em;
+  margin: 0 0 14px;
+  text-transform: uppercase;
+}
+
+.safety-primary-step p {
+  font-size: 18px;
+  font-weight: 760;
+  line-height: 1.55;
+  margin: 0;
+}
+
+.safety-signals {
+  margin-top: 28px;
+  max-width: 860px;
+}
+
+.safety-signals ul {
+  display: grid;
+  gap: 9px;
+  margin: 0;
+  padding-inline-start: 22px;
+}
+
+.safety-signals li {
+  color: #415c70;
+  font-size: 14px;
+  line-height: 1.55;
+}
+
 .result-columns {
   display: grid;
   gap: 18px;
@@ -1234,6 +1356,81 @@ footer p {
   padding: 8px 12px;
 }
 
+.result-sources {
+  border-top: 1px solid var(--border);
+  margin-top: 28px;
+  max-width: 900px;
+  padding-top: 24px;
+}
+
+.result-sources ul {
+  display: grid;
+  gap: 12px;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.result-sources li {
+  align-items: start;
+  display: grid;
+  gap: 4px;
+}
+
+.result-sources a {
+  color: var(--route-blue);
+  font-size: 13px;
+  font-weight: 800;
+  line-height: 1.45;
+  width: fit-content;
+}
+
+.result-sources a:hover,
+.result-sources a:focus-visible {
+  text-decoration-thickness: 2px;
+  text-underline-offset: 3px;
+}
+
+.result-sources time {
+  color: #6f8495;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.safety-continue {
+  margin-top: 30px;
+}
+
+.navigator-secondary-action {
+  background: transparent;
+  border: 0;
+  color: #526b7e;
+  cursor: pointer;
+  display: block;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 800;
+  margin-top: 18px;
+  padding: 6px 0;
+  text-align: start;
+}
+
+.navigator-secondary-action:hover,
+.navigator-secondary-action:focus-visible {
+  color: var(--route-blue);
+  outline: none;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.result-account-note {
+  color: #526b7e;
+  font-size: 13px;
+  line-height: 1.55;
+  margin: 26px 0 0;
+  max-width: 720px;
+}
+
 .result-share {
   display: flex;
   flex-wrap: wrap;
@@ -1267,10 +1464,9 @@ footer p {
   gap: 14px;
 }
 
-.result-whatsapp {
+.result-register {
   background: var(--safe-mint);
   color: var(--azyl-ink);
-  gap: 10px;
 }
 
 .result-share button:hover,
@@ -2572,6 +2768,14 @@ footer p {
     font-size: clamp(36px, 11vw, 50px);
   }
 
+  .navigator-primary-action {
+    width: 100%;
+  }
+
+  .navigator-trust-list {
+    margin-top: 30px;
+  }
+
   .navigator-issue-grid,
   .result-columns {
     grid-template-columns: 1fr;
@@ -2613,6 +2817,14 @@ footer p {
   .result-columns section,
   .result-documents {
     padding: 20px;
+  }
+
+  .safety-primary-step {
+    padding: 20px;
+  }
+
+  .safety-primary-step p {
+    font-size: 16px;
   }
 
   .result-share {
