@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { getMessages } from "./content";
 
 const c = getMessages("pl").home;
@@ -20,11 +21,11 @@ export default function Home() {
               <span className="language-chevron" aria-hidden="true">⌄</span>
             </summary>
             <div className="language-popover">
-              <a href="/" aria-current="page">
+              <Link href="/" aria-current="page">
                 <span className="language-cue" aria-hidden="true">🇵🇱</span>
                 <span><strong>{c.navigation.polish}</strong><small>{c.navigation.languageShort}</small></span>
                 <span aria-hidden="true">✓</span>
-              </a>
+              </Link>
               <a href="/logowanie" lang="ar" dir="rtl">
                 <span className="language-code" aria-hidden="true">AR</span>
                 <span><strong>{c.navigation.arabic}</strong><small>{c.navigation.arabicNote}</small></span>
