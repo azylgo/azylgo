@@ -7714,6 +7714,25 @@ footer p {
   display: block;
 }
 
+.auth-subroles {
+  background: #f7fafc;
+  border: 1px solid #dbe5ec;
+  border-radius: 16px;
+  margin-top: -8px;
+  padding: 16px;
+}
+
+.auth-subroles > label {
+  background: var(--white);
+}
+
+.auth-role-note {
+  color: #496276;
+  font-size: 12px;
+  line-height: 1.55;
+  margin: 4px 2px 0;
+}
+
 .auth-roles strong {
   font-size: 14px;
 }
