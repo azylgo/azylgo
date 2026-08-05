@@ -6,6 +6,9 @@ on:
       - agent/cloudflare-audit
     paths:
       - .github/workflows/cloudflare-audit.yml
+  pull_request:
+    branches:
+      - main
   workflow_dispatch:
 
 permissions:
@@ -13,6 +16,7 @@ permissions:
 
 jobs:
   audit:
+    if: github.event_name != 'pull_request' || github.head_ref == 'agent/cloudflare-audit'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
