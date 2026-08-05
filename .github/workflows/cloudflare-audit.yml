@@ -66,11 +66,32 @@ jobs:
             else
               echo "- Workers: unavailable with current permissions" >> "$GITHUB_STEP_SUMMARY"
             fi
+            if cf_get "/accounts/${account_id}/workers/domains" > "$workdir/worker-domains.json"; then
+              worker_domains_count="$(jq -r '.result | length' "$workdir/worker-domains.json")"
+              echo "- Worker custom domains: ${worker_domains_count}" >> "$GITHUB_STEP_SUMMARY"
+            else
+              echo "- Worker custom domains: unavailable with current permissions" >> "$GITHUB_STEP_SUMMARY"
+            fi
           done
 
           jq -r '.result[]?.id' "$workdir/zones.json" | while read -r zone_id; do
             cf_get "/zones/${zone_id}/settings" > "$workdir/settings.json"
             cf_get "/zones/${zone_id}/dns_records?per_page=100" > "$workdir/dns.json"
+
+            dnssec_status="unavailable"
+            if cf_get "/zones/${zone_id}/dnssec" > "$workdir/dnssec.json"; then
+              dnssec_status="$(jq -r '.result.status // "unknown"' "$workdir/dnssec.json")"
+            fi
+
+            worker_routes="unavailable"
+            if cf_get "/zones/${zone_id}/workers/routes" > "$workdir/routes.json"; then
+              worker_routes="$(jq -r '.result | length' "$workdir/routes.json")"
+            fi
+
+            waf_managed="not deployed"
+            if cf_get "/zones/${zone_id}/rulesets/phases/http_request_firewall_managed/entrypoint" > "$workdir/waf.json"; then
+              waf_managed="$(jq -r '.result.rules | length' "$workdir/waf.json") deployment rule(s)"
+            fi
 
             setting() {
               jq -r --arg id "$1" '.result[]? | select(.id == $id) | .value' "$workdir/settings.json"
@@ -92,6 +113,13 @@ jobs:
             dns_total="$(jq -r '.result | length' "$workdir/dns.json")"
             dns_proxied="$(jq -r '[.result[]? | select(.proxied == true)] | length' "$workdir/dns.json")"
             dns_unproxied="$(jq -r '[.result[]? | select(.proxied == false)] | length' "$workdir/dns.json")"
+            dns_web_unproxied="$(jq -r '[.result[]? | select((.type == "A" or .type == "AAAA" or .type == "CNAME") and .proxied == false)] | length' "$workdir/dns.json")"
+            dns_type_counts="$(jq -r '[.result[]?.type] | group_by(.) | map("\(.[0])=\(length)") | join(", ")' "$workdir/dns.json")"
+            hsts_enabled="$(jq -r '.result[]? | select(.id == "security_header") | .value.strict_transport_security.enabled // false' "$workdir/settings.json")"
+            hsts_subdomains="$(jq -r '.result[]? | select(.id == "security_header") | .value.strict_transport_security.include_subdomains // false' "$workdir/settings.json")"
+            hsts_preload="$(jq -r '.result[]? | select(.id == "security_header") | .value.strict_transport_security.preload // false' "$workdir/settings.json")"
+            ct_monitoring="$(setting certificate_transparency_monitoring)"
+            [ -n "$ct_monitoring" ] || ct_monitoring="unavailable"
 
             {
               echo
@@ -109,6 +137,13 @@ jobs:
               echo "- Browser integrity check: $(setting browser_check)"
               echo "- Development mode: $(setting development_mode)"
               echo "- DNS records: ${dns_total} total, ${dns_proxied} proxied, ${dns_unproxied} DNS-only"
+              echo "- DNS record types: ${dns_type_counts}"
+              echo "- Unproxied web records: ${dns_web_unproxied}"
+              echo "- DNSSEC: ${dnssec_status}"
+              echo "- Worker routes: ${worker_routes}"
+              echo "- WAF managed rules: ${waf_managed}"
+              echo "- HSTS: enabled=${hsts_enabled}, include_subdomains=${hsts_subdomains}, preload=${hsts_preload}"
+              echo "- Certificate Transparency monitoring: ${ct_monitoring}"
             } >> "$GITHUB_STEP_SUMMARY"
           done
 
