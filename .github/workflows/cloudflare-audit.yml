@@ -190,6 +190,7 @@ jobs:
               echo "- DNS records: ${dns_total} total, ${dns_proxied} proxied, ${dns_unproxied} DNS-only"
               echo "- DNS record types: ${dns_type_counts}"
               echo "- Unproxied web records: ${dns_web_unproxied}"
+              jq -r '.result[]? | select((.type == "A" or .type == "AAAA" or .type == "CNAME") and .proxied == false) | "- DNS-only web record: \(.name) | \(.type) | \(.content)"' "$workdir/dns.json"
               echo "- DNSSEC: ${dnssec_status}"
               if [ -f "$workdir/dnssec.json" ]; then
                 echo "- DNSSEC DS key tag: $(jq -r '.result.key_tag // "unavailable"' "$workdir/dnssec.json")"
