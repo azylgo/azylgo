@@ -18,12 +18,18 @@ export const authPl = {
     trustText: "Rejestracja nie daje automatycznie dostępu do danych innej osoby. Klient lub właściciel sprawy osobno wskazuje, kto i co może zobaczyć.",
   },
   form: {
-    roles: [
-      { value: "applicant", title: "Prowadzę swoją sprawę", description: "Będę widzieć swój profil, dokumenty, terminy, przypomnienia i kolejne kroki." },
-      { value: "helper", title: "Jestem pełnomocnikiem lub pomagam innej osobie", description: "Będę pracować ze sprawami, które utworzę albo do których otrzymam wyraźny dostęp." },
-      { value: "lawyer", title: "Jestem prawnikiem", description: "Otworzę panel do współpracy z klientami. Rejestracja nie potwierdza automatycznie uprawnień zawodowych." },
+    paths: [
+      { value: "own-case", title: "Prowadzę swoją sprawę", description: "Będę widzieć swój profil, dokumenty, terminy, przypomnienia i kolejne kroki." },
+      { value: "helping", title: "Pomagam innej osobie", description: "Jako prawnik, pełnomocnik albo po prostu osoba pomagająca." },
     ],
     useQuestion: "Jak będziesz korzystać z AzylGo?",
+    helpingQuestion: "W jakiej roli pomagasz?",
+    helpingKinds: [
+      { value: "lawyer", title: "Jestem prawnikiem", description: "Pomagam klientom jako prawnik." },
+      { value: "representative", title: "Jestem pełnomocnikiem", description: "Mam pełnomocnictwo do prowadzenia sprawy konkretnej osoby." },
+      { value: "helper", title: "Po prostu pomagam", description: "Wspieram inną osobę, ale nie jestem jej pełnomocnikiem." },
+    ],
+    accessNote: "Ten wybór nie otwiera cudzej sprawy. Dostęp otrzymasz osobno od konkretnej osoby.",
     givenNames: "Imię / imiona",
     givenNamesHint: "Wpisz wszystkie imiona tak, jak chcesz je widzieć w koncie.",
     familyNames: "Nazwisko / nazwiska",
