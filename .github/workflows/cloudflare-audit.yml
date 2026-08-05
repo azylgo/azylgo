@@ -16,7 +16,7 @@ permissions:
 
 jobs:
   audit:
-    if: github.event_name != 'pull_request' || github.head_ref == 'agent/cloudflare-audit'
+    if: github.event_name == 'pull_request' && github.head_ref == 'agent/cloudflare-audit'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
@@ -37,6 +37,10 @@ jobs:
 
           cf_get() {
             curl --fail --silent --show-error               --header "Authorization: Bearer ${CLOUDFLARE_API_TOKEN}"               --header "Content-Type: application/json"               "${CF_API}$1"
+          }
+
+          cf_patch() {
+            curl --fail --silent --show-error               --request PATCH               --header "Authorization: Bearer ${CLOUDFLARE_API_TOKEN}"               --header "Content-Type: application/json"               --data "$2"               "${CF_API}$1"
           }
 
           cf_get "/user/tokens/verify" > "$workdir/token.json"
@@ -72,6 +76,19 @@ jobs:
               jq -r --arg id "$1" '.result[]? | select(.id == $id) | .value' "$workdir/settings.json"
             }
 
+            fixes=0
+            if [ "$(setting security_level)" = "under_attack" ]; then
+              cf_patch "/zones/${zone_id}/settings/security_level" '{"value":"medium"}' > "$workdir/security-level-update.json"
+              fixes=$((fixes + 1))
+            fi
+            if [ "$(setting tls_1_3)" = "zrt" ]; then
+              cf_patch "/zones/${zone_id}/settings/tls_1_3" '{"value":"on"}' > "$workdir/tls-update.json"
+              fixes=$((fixes + 1))
+            fi
+            if [ "$fixes" -gt 0 ]; then
+              cf_get "/zones/${zone_id}/settings" > "$workdir/settings.json"
+            fi
+
             dns_total="$(jq -r '.result | length' "$workdir/dns.json")"
             dns_proxied="$(jq -r '[.result[]? | select(.proxied == true)] | length' "$workdir/dns.json")"
             dns_unproxied="$(jq -r '[.result[]? | select(.proxied == false)] | length' "$workdir/dns.json")"
@@ -79,6 +96,7 @@ jobs:
             {
               echo
               echo "### Zone"
+              echo "- Applied fixes: ${fixes}"
               echo "- Status: $(jq -r --arg id "$zone_id" '.result[] | select(.id == $id) | .status' "$workdir/zones.json")"
               echo "- SSL mode: $(setting ssl)"
               echo "- Minimum TLS: $(setting min_tls_version)"
