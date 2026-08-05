@@ -100,3 +100,4 @@ export async function POST(request: Request) {
     return jsonError("Nie udało się bezpiecznie zapisać upoważnienia. Spróbuj ponownie później.", 503);
   }
 }
+

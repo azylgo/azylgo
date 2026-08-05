@@ -101,3 +101,4 @@ WHERE NOT EXISTS (
   SELECT 1 FROM `case_document_requirements` q
   WHERE q.`case_id` = c.`id` AND q.`template_key` = d.`template_key`
 );
+

@@ -3,7 +3,9 @@
 import Link from "next/link";
 import { useMemo, useState } from "react";
 import SaveCaseResult from "../../components/SaveCaseResult";
+import { LegalAssuranceNotice } from "../../components/LegalAssuranceNotice";
 import { formatMessage, getMessages } from "../../content";
+import { LEGAL_SOURCES } from "../../../lib/legal-assurance";
 
 type Screen = "start" | "identity" | "address" | "payment" | "review" | "documents";
 
@@ -174,7 +176,7 @@ export default function MoneyCasePage() {
         <aside className="case-side">
           <Link href="/navigator?issue=money" className="navigator-home-link"><span aria-hidden="true">←</span> {t.home}</Link>
           <div className="navigator-privacy case-privacy"><span aria-hidden="true">✓</span><div><strong>{t.privacy}</strong><p>{t.privacyText}</p></div></div>
-          <a className="case-source" href="https://www.gov.pl/web/udsc/pomoc-socjalna3" target="_blank" rel="noreferrer">{t.source} ↗</a>
+          <a className="case-source" href={LEGAL_SOURCES.udscSocialBenefit.url} target="_blank" rel="noreferrer">{t.source} ↗</a>
         </aside>
 
         <section className="case-card">
@@ -255,6 +257,7 @@ export default function MoneyCasePage() {
           {screen === "documents" && (
             <div className="case-complete">
               <p className="navigator-eyebrow">✓ {t.status}</p><h1>{t.documentsTitle}</h1><p className="case-lead">{t.documentsLead}</p>
+              <LegalAssuranceNotice policyId="payments" />
               <div className="case-complete-actions"><button type="button" className="case-primary" onClick={() => window.print()}>{t.print}<span aria-hidden="true">↗</span></button><button type="button" className="case-secondary" onClick={goBack}>← {t.back}</button></div>
               <SaveCaseResult moduleType="payments" title={t.saveTitle} summary={resultSummary} result={{ answers: data, generated: ["address_notification", socialLetterKind] }} />
               <div className="case-final-grid"><section><h2>{t.checklist}</h2><ol><li>{t.checkOne}</li><li>{t.checkTwo}</li><li>{t.checkThree}</li><li>{t.checkFour}</li></ol></section><section className="case-warning-final"><h2>{t.reviewLabel}</h2><p>{t.verifyHuman}</p>{data.paymentStatus === "never" && <p>{t.neverNote}</p>}</section></div>

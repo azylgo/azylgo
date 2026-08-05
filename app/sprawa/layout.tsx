@@ -7,3 +7,4 @@ export default async function CaseModulesLayout({ children }: { children: React.
   if (!await getPortalUser()) redirect("/logowanie?returnTo=/navigator");
   return children;
 }
+

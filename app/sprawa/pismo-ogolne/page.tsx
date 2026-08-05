@@ -5,6 +5,7 @@ import { useSearchParams } from "next/navigation";
 import { useState } from "react";
 import SaveCaseResult from "../../components/SaveCaseResult";
 import { formatMessage, getMessages } from "../../content";
+import { LEGAL_SOURCES } from "../../../lib/legal-assurance";
 
 type LetterType = "status" | "copies" | "loss" | "explanation";
 type Authority = "udsc" | "board" | "border" | "other";
@@ -102,8 +103,8 @@ export default function GeneralLetterPage() {
           <Link href="/pomoc" className="navigator-home-link"><span aria-hidden="true">←</span> {messages.common.practicalHelp}</Link>
           <div className="navigator-privacy case-privacy"><span aria-hidden="true">✓</span><div><strong>{messages.common.privacyTitle}</strong><p>{c.privacy}</p></div></div>
           <div className="decision-sources letter-side-sources">
-            <a href="https://www.gov.pl/web/udsc/biuro-podawcze" target="_blank" rel="noreferrer">{c.sources.udscOffice}</a>
-            <a href="https://www.gov.pl/web/rada-ds-uchodzcow/dane-kontaktowe" target="_blank" rel="noreferrer">{c.sources.boardContact}</a>
+            <a href={LEGAL_SOURCES.udscOffice.url} target="_blank" rel="noreferrer">{c.sources.udscOffice}</a>
+            <a href={LEGAL_SOURCES.boardContact.url} target="_blank" rel="noreferrer">{c.sources.boardContact}</a>
           </div>
         </aside>
 
@@ -156,7 +157,7 @@ export default function GeneralLetterPage() {
             <h2>{c.sendingTitle}</h2>
             <ol>{c.checklist.map((item) => <li key={item}>{item}</li>)}</ol>
             <p className="document-warning">{c.warning}</p>
-            <div className="decision-sources"><a href="https://www.gov.pl/web/udsc/biuro-podawcze" target="_blank" rel="noreferrer">{c.sources.udscCurrent}</a><a href="https://www.gov.pl/web/rada-ds-uchodzcow/dane-kontaktowe" target="_blank" rel="noreferrer">{c.sources.boardCurrent}</a></div>
+            <div className="decision-sources"><a href={LEGAL_SOURCES.udscOffice.url} target="_blank" rel="noreferrer">{c.sources.udscCurrent}</a><a href={LEGAL_SOURCES.boardContact.url} target="_blank" rel="noreferrer">{c.sources.boardCurrent}</a></div>
             <SaveCaseResult moduleType="correspondence" title={subjects[form.letterType]} summary={formatMessage(c.generated.summary, { subject: subjects[form.letterType], recipient: recipient.name, details: form.details })} result={{ form, subject: subjects[form.letterType], recipient }} />
             <button type="button" className="case-primary no-print" onClick={() => window.print()}>{messages.common.print}</button>
           </article>

@@ -60,3 +60,4 @@ NODE
 fi
 
 echo "Validated Sites artifact: ESM Worker default.fetch and hosting manifest are present."
+

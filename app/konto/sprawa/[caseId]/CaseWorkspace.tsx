@@ -431,3 +431,4 @@ export default function CaseWorkspace({ initialCase }: { initialCase: PortalCase
     </div>
   );
 }
+

@@ -318,3 +318,4 @@ export async function analyzeDocumentWithAi(
 
   return { extractedText, analysis, provider: DOCUMENT_ANALYSIS_PROVIDER };
 }
+

@@ -13,3 +13,4 @@ To add a language:
 
 Do not branch component logic by language. Interpolation uses named placeholders (`{date}`,
 `{count}`), and layout uses CSS logical properties so RTL does not require a second stylesheet.
+

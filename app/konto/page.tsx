@@ -57,3 +57,4 @@ export default async function AccountPage() {
 
   return <main className="account-page"><Header /><AccountDashboard initialDashboard={dashboard} /></main>;
 }
+

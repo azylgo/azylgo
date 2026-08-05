@@ -5,8 +5,30 @@ import test from "node:test";
 const developmentPreviewMeta =
   /<meta(?=[^>]*\bname=["']codex-preview["'])(?=[^>]*\bcontent=["']development["'])[^>]*>/i;
 
+test("publishes a dependency-aware health check for pilot monitoring", async () => {
+  const workerUrl = new URL("../dist/server/index.js", import.meta.url);
+  workerUrl.searchParams.set("health-test", `${process.pid}-${Date.now()}`);
+  const { default: worker } = await import(workerUrl.href);
+  const ctx = { waitUntil() {}, passThroughOnException() {} };
+  const assets = { fetch: async () => new Response("Not found", { status: 404 }) };
+
+  const ready = await worker.fetch(new Request("https://app.azylgo.pl/healthz"), {
+    ASSETS: assets,
+    DB: { prepare() {} },
+    BUCKET: { get() {} },
+  }, ctx);
+  assert.equal(ready.status, 200);
+  assert.equal(ready.headers.get("cache-control"), "no-store");
+  assert.equal(ready.headers.get("x-azylgo-release"), "v1.17.1");
+  assert.deepEqual(await ready.json(), { status: "ok", service: "azylgo", release: "v1.17.1" });
+
+  const degraded = await worker.fetch(new Request("https://app.azylgo.pl/healthz"), { ASSETS: assets }, ctx);
+  assert.equal(degraded.status, 503);
+  assert.equal((await degraded.json()).status, "degraded");
+});
+
 test("keeps locale packs complete, keyed and ready for RTL", async () => {
-  const { availableLocales, defaultLocale, getLocale, listMessageKeys, localeParity, resolveLocale, translate } = await import("../app/content/index.ts");
+  const { availableLocales, availableNavigatorLocales, defaultLocale, getLocale, getNavigatorLocale, listMessageKeys, localeParity, resolveLocale, translate } = await import("../app/content/index.ts");
   assert.equal(defaultLocale, "pl");
   assert.deepEqual(availableLocales, ["pl"]);
   assert.equal(resolveLocale("pl-PL"), "pl");
@@ -19,6 +41,14 @@ test("keeps locale packs complete, keyed and ready for RTL", async () => {
   assert.ok(keys.includes("negativeDecision.appeal.opening"));
   assert.ok(keys.includes("payments.document.arrearsBody"));
   for (const locale of availableLocales) assert.deepEqual(localeParity(locale), { missing: [], extra: [] });
+  assert.deepEqual(availableNavigatorLocales, ["pl", "ar"]);
+  assert.equal(getNavigatorLocale("pl").direction, "ltr");
+  assert.equal(getNavigatorLocale("ar").direction, "rtl");
+  assert.equal(getNavigatorLocale("ar").htmlLang, "ar");
+  assert.deepEqual(
+    listMessageKeys(getNavigatorLocale("ar").messages),
+    listMessageKeys(getNavigatorLocale("pl").messages),
+  );
 });
 
 test("keeps guest safety triage deterministic and language-independent", async () => {
@@ -59,8 +89,9 @@ test("keeps guest safety triage deterministic and language-independent", async (
 });
 
 test("keeps the public Navigator stateless and its official sources review-dated", async () => {
-  const [{ navigatorPl }, navigatorSource] = await Promise.all([
+  const [{ navigatorPl }, { navigatorAr }, navigatorSource] = await Promise.all([
     import("../app/content/navigator-pl.ts"),
+    import("../app/content/navigator-ar.ts"),
     readFile(new URL("../app/navigator/page.tsx", import.meta.url), "utf8"),
   ]);
   for (const forbidden of [/\bfetch\s*\(/, /localStorage/, /sessionStorage/, /document\.cookie/, /wa\.me/, /useSearchParams/]) {
@@ -72,11 +103,14 @@ test("keeps the public Navigator stateless and its official sources review-dated
     assert.equal(url.hostname, "www.gov.pl");
     assert.equal(source.reviewedAt, "2026-08-05");
   }
+  assert.deepEqual(
+    Object.fromEntries(Object.entries(navigatorAr.sources).map(([key, source]) => [key, [source.href, source.reviewedAt]])),
+    Object.fromEntries(Object.entries(navigatorPl.sources).map(([key, source]) => [key, [source.href, source.reviewedAt]])),
+  );
 });
 
-test("keeps former inline multilingual modules Polish-only and dictionary-backed", async () => {
+test("keeps protected legal modules Polish-only and dictionary-backed", async () => {
   const files = await Promise.all([
-    "../app/navigator/page.tsx",
     "../app/sprawa/pieniadze/page.tsx",
     "../app/sprawa/negatywna-decyzja/page.tsx",
   ].map((path) => readFile(new URL(path, import.meta.url), "utf8")));
@@ -85,6 +119,9 @@ test("keeps former inline multilingual modules Polish-only and dictionary-backed
     assert.doesNotMatch(source, /[А-Яа-яЁё]/);
     assert.match(source, /getMessages\("pl"\)/);
   }
+  const navigatorSource = await readFile(new URL("../app/navigator/page.tsx", import.meta.url), "utf8");
+  assert.match(navigatorSource, /getNavigatorLocale\(locale\)/);
+  assert.doesNotMatch(navigatorSource, /type Language\s*=/);
 });
 
 test("keeps every interview work-plan key in the Polish language dictionary", async () => {
@@ -112,6 +149,25 @@ test("keeps verified-deadline sources and automatic reminders language-keyed", a
   assert.deepEqual(plan.map((item) => item.remindOn), ["2026-08-06", "2026-08-13", "2026-08-17", "2026-08-19", "2026-08-20"]);
   assert.deepEqual(plan.filter((item) => !polishSource.includes(`"${item.labelKey}":`)), []);
   assert.equal(new Set(plan.map((item) => item.sourceKey)).size, plan.length);
+});
+
+test("centralizes official sources and requires human review for high-risk modules", async () => {
+  const { HUMAN_REVIEW_POLICIES, LEGAL_SOURCES } = await import("../lib/legal-assurance.ts");
+  assert.ok(Object.keys(LEGAL_SOURCES).length >= 13);
+  for (const source of Object.values(LEGAL_SOURCES)) {
+    const url = new URL(source.url);
+    assert.equal(url.protocol, "https:");
+    assert.ok(["www.gov.pl", "bip.brpo.gov.pl"].includes(url.hostname));
+    assert.match(source.reviewedAt, /^\d{4}-\d{2}-\d{2}$/);
+    assert.ok(source.reviewOwner);
+    assert.ok(source.reviewEveryDays > 0);
+  }
+  assert.equal(HUMAN_REVIEW_POLICIES.negativeDecision.level, "required");
+  assert.equal(HUMAN_REVIEW_POLICIES.detention.level, "required");
+  assert.equal(HUMAN_REVIEW_POLICIES.documentAnalysis.level, "required");
+  for (const policy of Object.values(HUMAN_REVIEW_POLICIES)) {
+    assert.deepEqual(policy.sourceIds.filter((sourceId) => !LEGAL_SOURCES[sourceId]), []);
+  }
 });
 
 test("renders development preview metadata", async () => {
@@ -146,7 +202,16 @@ test("renders development preview metadata", async () => {
   assert.equal(response.headers.get("x-content-type-options"), "nosniff");
   assert.equal(response.headers.get("x-frame-options"), "DENY");
   assert.equal(response.headers.get("cross-origin-opener-policy"), "same-origin");
-  assert.match(await response.text(), developmentPreviewMeta);
+  const html = await response.text();
+  assert.match(html, developmentPreviewMeta);
+  assert.match(html, /<meta[^>]+name=["']azylgo-release["'][^>]+content=["']v1\.17\.1["']/i);
+  assert.match(html, /href=["']#main-content["'][^>]*>Przejdź do głównej treści</i);
+  assert.match(html, /id=["']main-content["'][^>]+tabindex=["']-1["']/i);
+  assert.match(html, /AzylGo jest dla osób, które już są w Polsce/i);
+  assert.match(html, /Nie pomagamy wjechać do Polski ani przekroczyć granicy/i);
+  assert.match(html, /DLA PRAWNIKÓW, FUNDACJI I ORGANIZACJI/i);
+  assert.doesNotMatch(html, /<form\b|<input\b|<textarea\b/i);
+  assert.doesNotMatch(html, /href=["'][^"']*\/navigator/i);
 });
 
 test("marks authenticated surfaces as private and enables HSTS on HTTPS", async () => {
@@ -162,7 +227,7 @@ test("marks authenticated surfaces as private and enables HSTS on HTTPS", async 
   assert.equal(response.headers.get("strict-transport-security"), "max-age=31536000; includeSubDomains");
 });
 
-test("opens the stateless Navigator without an account and never publicly caches it", async () => {
+test("protects Navigator behind an account", async () => {
   const workerUrl = new URL("../dist/server/index.js", import.meta.url);
   workerUrl.searchParams.set("navigator-test", `${process.pid}-${Date.now()}`);
   const { default: worker } = await import(workerUrl.href);
@@ -182,12 +247,10 @@ test("opens the stateless Navigator without an account and never publicly caches
     },
   );
 
-  assert.equal(response.status, 200);
+  assert.equal(response.status, 307);
   assert.equal(response.headers.get("cache-control"), "private, no-store, max-age=0");
   assert.equal(response.headers.get("strict-transport-security"), "max-age=31536000; includeSubDomains");
-  const html = await response.text();
-  assert.match(html, /Pomoc bez konta/);
-  assert.match(html, /Bez przesyłania dokumentów, tworzenia konta i zapisywania odpowiedzi/);
+  assert.equal(response.headers.get("location"), "https://app.azylgo.pl/logowanie?returnTo=/navigator");
 });
 
 test("protects the address and payment document generator", async () => {
@@ -286,14 +349,18 @@ test("renders open registration and sign-in pages", async () => {
   const registration = await worker.fetch(new Request("http://localhost/rejestracja"), runtimeEnv, ctx);
   assert.equal(registration.status, 200);
   const registrationHtml = await registration.text();
-  assert.match(registrationHtml, /OTWARTA REJESTRACJA/i);
+  assert.match(registrationHtml, /UTWÓRZ BEZPIECZNE KONTO/i);
+  assert.match(registrationHtml, /Imię \/ imiona/i);
+  assert.match(registrationHtml, /Nazwisko \/ nazwiska/i);
   assert.match(registrationHtml, /Prowadzę swoją sprawę/i);
-  assert.match(registrationHtml, /Pomagam innym osobom/i);
-  assert.doesNotMatch(registrationHtml, /Jestem prawnikiem|wolontariusz|bliskiej osobie/i);
+  assert.match(registrationHtml, /Jestem pełnomocnikiem lub pomagam innej osobie/i);
+  assert.match(registrationHtml, /Jestem prawnikiem/i);
 
   const login = await worker.fetch(new Request("http://localhost/logowanie"), runtimeEnv, ctx);
   assert.equal(login.status, 200);
-  assert.match(await login.text(), /Zaloguj się do AzylGo/i);
+  const loginHtml = await login.text();
+  assert.match(loginHtml, /Wróć do swoich spraw/i);
+  assert.match(loginHtml, /Ważne daty i przypomnienia/i);
 });
 
 test("protects the general Polish letter generator", async () => {

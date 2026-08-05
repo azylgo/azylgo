@@ -524,3 +524,4 @@ export function pruneHiddenInterviewAnswers(definition: InterviewDefinition, ans
     return question && isInterviewQuestionVisible(question, answers);
   }));
 }
+

@@ -112,3 +112,4 @@ export const interviewPlanPl = {
     "interview.other_evidence": "Inne dokumenty i dowody opisane w wywiadzie",
   },
 } as const;
+

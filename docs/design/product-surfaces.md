@@ -19,17 +19,18 @@ Do not lead with technology. Lead with the user's task.
 
 ### Purpose
 
-The public site explains what AzylGo does, who it helps, why it can be trusted and what the person can do without registering.
+The public site explains what AzylGo does, who it helps, why it can be trusted and what becomes available after registration. It is informational: it does not run Navigator, collect case answers, record voice, upload documents or begin case work.
 
 ### Required story
 
 1. Plain product promise.
 2. Concrete examples of help.
 3. How it works, step by step.
-4. Difference between guest and account features.
+4. Clear boundary between public information and account-protected product work.
 5. Privacy and independence from public authorities.
 6. Collaboration value: connect a lawyer or helper, exchange documents and track the case in one place.
-7. One primary action and a practical no-registration alternative.
+7. Account creation as the primary action and sign-in as the secondary action.
+8. A clear in-Poland scope boundary and a dedicated offer for lawyers, representatives, foundations and organizations.
 
 ### Design character
 
@@ -43,9 +44,9 @@ The public site explains what AzylGo does, who it helps, why it can be trusted a
 
 Use concrete labels such as:
 
-- `Sprawdź swoją sytuację`
 - `Załóż bezpieczne konto`
-- `Zobacz pomoc praktyczną`
+- `Zaloguj się`
+- `Utwórz konto prawnika lub pełnomocnika`
 
 Avoid `Rozpocznij podróż`, `Odkryj możliwości` and other vague marketing language.
 
@@ -73,14 +74,15 @@ Make the first instruction useful even on a weak connection and without JavaScri
 
 ### Purpose
 
-The Navigator is a stateless triage and orientation tool. It checks immediate safety, urgent legal action and basic needs before ordinary issue diagnosis.
+The Navigator is an account-protected triage and orientation tool. It checks immediate safety, urgent legal action and basic needs before ordinary issue diagnosis. Under the current architecture its answers remain in memory and are not added to a case automatically.
 
 ### Non-negotiable boundaries
 
-- Do not ask for identity.
-- Do not accept or upload documents.
-- Do not call an API or persist answers in cookies, local storage or browser storage unless the product owner explicitly changes this architecture.
-- State that answers disappear after refresh/close.
+- Require an authenticated account before the flow begins.
+- Do not ask again for identity that is already available from the account unless the current task requires confirmation.
+- Do not accept or upload documents inside the Navigator.
+- Do not persist Navigator answers in cookies or browser storage unless the product owner explicitly changes this architecture.
+- State clearly when Navigator answers are not yet saved to the case.
 - Do not present the result as individualized legal advice.
 - Always allow `Nie wiem` when uncertainty is realistic.
 
@@ -100,7 +102,7 @@ The Navigator is a stateless triage and orientation tool. It checks immediate sa
 - State why each item appears.
 - Include exact next steps and relevant module links.
 - Show sources and the limitation of the result.
-- Do not automatically create an account or save the answers.
+- Do not automatically save the answers to a case.
 
 ## Registration and sign-in
 
@@ -111,6 +113,8 @@ Explain the value and trust boundary before asking for credentials.
 ### Registration principles
 
 - Keep the first step minimal.
+- Collect given name(s) and family name(s) in separate fields and allow multiple names in each.
+- Let the person clearly choose whether they manage their own case, act as a representative/helper or register as a lawyer.
 - Explain what an account enables: saved cases, documents, deadlines, reminders and collaboration.
 - Do not imply that registration is required for emergency or basic public information.
 - Password and authentication requirements are visible before submit.

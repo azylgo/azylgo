@@ -437,3 +437,4 @@ export const codeLookupAttempts = sqliteTable("code_lookup_attempts", {
   success: integer("success", { mode: "boolean" }).notNull().default(false),
   attemptedAt: text("attempted_at").notNull().default(sql`CURRENT_TIMESTAMP`),
 }, (table) => [index("code_attempt_idx").on(table.accountId, table.attemptedAt)]);
+

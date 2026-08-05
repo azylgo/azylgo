@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   evaluateGuestSafety,
   ISSUE_SOURCE_IDS,
@@ -12,20 +12,14 @@ import {
   type GuestSafetySignalKey,
   type NavigatorSourceId,
 } from "../../lib/guest-triage";
-import { getMessages } from "../content";
-import type { NavigatorIssueId as IssueId, NavigatorResultLevel as ResultLevel } from "../content/navigator-pl";
+import { availableNavigatorLocales, getNavigatorLocale, type NavigatorLocale } from "../content";
+import type { navigatorPl, NavigatorIssueId as IssueId, NavigatorResultLevel as ResultLevel } from "../content/navigator-pl";
 
 type Option = { value: string; label: string };
 type Question = { id: string; label: string; hint?: string; options: readonly Option[] };
 type SafetyQuestion = { id: GuestSafetyKey; label: string; hint?: string; options: readonly Option[] };
 type NavigatorResult = { level: ResultLevel; title: string; lead: string; findings: string[]; actions: string[]; documents: string[] };
 type Screen = "welcome" | "safety" | "safetyResult" | "start" | "questions" | "result";
-
-const c = getMessages("pl").navigator;
-const issues = c.issues;
-const questions = c.questions as Record<IssueId, readonly Question[]>;
-const safetyQuestions = c.safety.questions as readonly SafetyQuestion[];
-const r = c.results;
 
 const issueRoutes: Record<IssueId, string> = {
   money: "/sprawa/pieniadze",
@@ -38,7 +32,7 @@ function unique(items: string[]) {
   return Array.from(new Set(items));
 }
 
-function buildResult(issue: IssueId, answers: Record<string, string>): NavigatorResult {
+function buildResult(issue: IssueId, answers: Record<string, string>, r: (typeof navigatorPl)["results"]): NavigatorResult {
   if (issue === "money") {
     const findings: string[] = [];
     const actions: string[] = [];
@@ -98,6 +92,42 @@ function findOptionLabel(question: Question, value: string) {
 }
 
 export default function NavigatorPage() {
+  const [locale, setLocale] = useState<NavigatorLocale | null>(null);
+
+  if (!locale) {
+    return <main className="navigator-page language-gate-page">
+      <header className="navigator-header">
+        <Link href="/" className="navigator-brand" aria-label="AzylGo"><img src="/azylgo-logo.svg" alt="AzylGo" /></Link>
+      </header>
+      <section className="language-gate" aria-labelledby="language-gate-title">
+        <div className="language-gate-wave" aria-hidden="true">👋</div>
+        <p className="navigator-eyebrow">AzylGo Navigator</p>
+        <h1 id="language-gate-title">Wybierz język · اختر اللغة</h1>
+        <p>Wybierz język krótkiego rozpoznania sytuacji. لا نستخدم الأعلام لاختيار اللغة.</p>
+        <div className="language-gate-options">
+          {availableNavigatorLocales.map((item) => {
+            const option = getNavigatorLocale(item);
+            return <button key={item} type="button" lang={option.htmlLang} dir={option.direction} onClick={() => setLocale(item)}>
+              <strong>{option.label}</strong>
+              <span>{item === "pl" ? "Przejdź dalej" : "متابعة"}</span>
+            </button>;
+          })}
+        </div>
+        <p className="language-gate-note">Nazwy języków są pokazane bez flag. Wybór nie jest zapisywany na urządzeniu.</p>
+      </section>
+    </main>;
+  }
+
+  return <NavigatorExperience key={locale} locale={locale} onChangeLanguage={() => setLocale(null)} />;
+}
+
+function NavigatorExperience({ locale, onChangeLanguage }: { locale: NavigatorLocale; onChangeLanguage: () => void }) {
+  const localeConfig = getNavigatorLocale(locale);
+  const c = localeConfig.messages;
+  const issues = c.issues;
+  const questions = c.questions as Record<IssueId, readonly Question[]>;
+  const safetyQuestions = c.safety.questions as readonly SafetyQuestion[];
+  const r = c.results;
   const [screen, setScreen] = useState<Screen>("welcome");
   const [safetyStep, setSafetyStep] = useState(0);
   const [safetyAnswers, setSafetyAnswers] = useState<GuestSafetyAnswers>({});
@@ -109,7 +139,19 @@ export default function NavigatorPage() {
   const currentQuestion = activeQuestions[step];
   const currentSafetyQuestion = safetyQuestions[safetyStep];
   const safetyResult = useMemo(() => evaluateGuestSafety(safetyAnswers), [safetyAnswers]);
-  const result = useMemo(() => issue ? buildResult(issue, answers) : null, [answers, issue]);
+  const result = issue ? buildResult(issue, answers, r) : null;
+
+  useEffect(() => {
+    const root = document.documentElement;
+    const previousLang = root.lang;
+    const previousDir = root.dir;
+    root.lang = localeConfig.htmlLang;
+    root.dir = localeConfig.direction;
+    return () => {
+      root.lang = previousLang;
+      root.dir = previousDir;
+    };
+  }, [localeConfig.direction, localeConfig.htmlLang]);
 
   function moveToTop() {
     window.scrollTo({ top: 0, behavior: "smooth" });
@@ -208,7 +250,7 @@ export default function NavigatorPage() {
         const source = c.sources[sourceId];
         return <li key={sourceId}>
           <a href={source.href} target="_blank" rel="noreferrer">{source.label} <span aria-hidden="true">↗</span></a>
-          <time dateTime={source.reviewedAt}>{c.ui.sourceReviewed}</time>
+          <time dateTime={source.reviewedAt}>{c.ui.sourceReviewed}: {source.reviewedAt}</time>
         </li>;
       })}</ul>
     </section>;
@@ -228,10 +270,10 @@ export default function NavigatorPage() {
         ? c.sources.socialAssistance.href
         : null;
 
-  return <main className="navigator-page">
+  return <main className="navigator-page" lang={localeConfig.htmlLang} dir={localeConfig.direction}>
     <header className="navigator-header">
       <Link href="/" className="navigator-brand" aria-label="AzylGo"><img src="/azylgo-logo.svg" alt="AzylGo" /></Link>
-      <div className="navigator-header-meta"><span>{c.ui.status}</span><span className="language-static">{c.ui.languageShort}</span></div>
+      <div className="navigator-header-meta"><span>{c.ui.status}</span><button type="button" className="language-static language-change" onClick={onChangeLanguage} aria-label={c.ui.changeLanguage}>{c.ui.languageShort}<span aria-hidden="true">⌄</span></button></div>
     </header>
     <section className="navigator-workspace" aria-live="polite">
       <div className="navigator-side">
@@ -239,6 +281,7 @@ export default function NavigatorPage() {
         <p className="navigator-version">{c.ui.version}</p>
         <div className="navigator-privacy"><span aria-hidden="true">✓</span><div><strong>{c.ui.privacyTitle}</strong><p>{c.ui.privacyText}</p></div></div>
         <p className="navigator-human-note">{c.ui.humanNote}</p>
+        {locale !== "pl" && <p className="navigator-language-boundary">{c.ui.officialDocumentsPolish}</p>}
       </div>
       <div className="navigator-card">
         {screen === "welcome" && <div className="navigator-welcome">

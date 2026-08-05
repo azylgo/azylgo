@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { getMessages } from "../content";
+import { LEGAL_SOURCES } from "../../lib/legal-assurance";
 
 const messages = getMessages("pl");
 const c = messages.help;
@@ -52,8 +53,8 @@ export default function PracticalHelpPage() {
       <section className="help-official">
         <div><p className="section-label">{c.official.eyebrow}</p><h2>{c.official.title}</h2><p>{c.official.lead}</p></div>
         <div className="decision-sources">
-          <a href="https://www.gov.pl/web/udsc/biuro-podawcze" target="_blank" rel="noreferrer">{c.official.udsc}</a>
-          <a href="https://www.gov.pl/web/rada-ds-uchodzcow/dane-kontaktowe" target="_blank" rel="noreferrer">{c.official.board}</a>
+          <a href={LEGAL_SOURCES.udscOffice.url} target="_blank" rel="noreferrer">{c.official.udsc}</a>
+          <a href={LEGAL_SOURCES.boardContact.url} target="_blank" rel="noreferrer">{c.official.board}</a>
         </div>
       </section>
 

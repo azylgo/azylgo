@@ -5,3 +5,4 @@ ALTER TABLE `portal_cases` ADD `deadline_source` text CHECK (`deadline_source` I
 ALTER TABLE `portal_cases` ADD `deadline_verified_at` text;--> statement-breakpoint
 ALTER TABLE `portal_cases` ADD `deadline_verified_by_account_id` text REFERENCES `accounts`(`id`);--> statement-breakpoint
 CREATE INDEX `case_verified_deadline_idx` ON `portal_cases` (`deadline_status`,`deadline_date`,`status`);
+

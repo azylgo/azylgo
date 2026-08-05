@@ -214,3 +214,4 @@ export async function GET(request: Request) {
     return jsonError("Nie udało się pobrać rozpoznanego tekstu.", 503);
   }
 }
+

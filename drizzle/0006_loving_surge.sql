@@ -46,3 +46,4 @@ CREATE TABLE `profile_intake_items` (
 --> statement-breakpoint
 CREATE UNIQUE INDEX `profile_intake_problem_unique` ON `profile_intake_items` (`intake_id`,`problem_key`);--> statement-breakpoint
 CREATE INDEX `profile_intake_item_problem_idx` ON `profile_intake_items` (`profile_id`,`problem_key`,`created_at`);
+

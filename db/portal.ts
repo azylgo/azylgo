@@ -904,7 +904,7 @@ export async function ensureAccount(user: PortalUser) {
   };
 }
 
-const SELF_SERVICE_ROLES = new Set<AccountRole>(["applicant", "helper"]);
+const SELF_SERVICE_ROLES = new Set<AccountRole>(["applicant", "helper", "lawyer"]);
 const HELPER_ROLES = new Set<AccountRole>(["helper", "volunteer", "lawyer", "organization_staff", "system_admin"]);
 
 function accountMode(roles: AccountRole[]): AccountMode {

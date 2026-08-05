@@ -371,3 +371,4 @@ export default function AccountDashboard({ initialDashboard }: { initialDashboar
     </div>
   );
 }
+

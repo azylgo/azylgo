@@ -30,3 +30,4 @@ export async function getPortalUser(): Promise<PortalUser | null> {
     return null;
   }
 }
+

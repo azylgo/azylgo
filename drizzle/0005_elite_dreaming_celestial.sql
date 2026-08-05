@@ -16,3 +16,4 @@ CREATE TABLE `profile_context_history` (
 	CONSTRAINT "profile_context_source_check" CHECK("profile_context_history"."source" IN ('onboarding', 'manual'))
 );--> statement-breakpoint
 CREATE INDEX `profile_context_history_idx` ON `profile_context_history` (`profile_id`,`created_at`);
+

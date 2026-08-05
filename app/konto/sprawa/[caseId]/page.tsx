@@ -46,3 +46,4 @@ export default async function CasePage({ params }: { params: Promise<{ caseId: s
 
   return <main className="account-page"><Header /><CaseWorkspace initialCase={portalCase} /></main>;
 }
+

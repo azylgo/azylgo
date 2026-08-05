@@ -5,7 +5,7 @@ import Link from "next/link";
 import { formatMessage, getMessages } from "../content";
 
 type Mode = "sign-in" | "sign-up";
-type SelfServiceRole = "applicant" | "helper";
+type SelfServiceRole = "applicant" | "helper" | "lawyer";
 
 const c = getMessages("pl").auth.form;
 const roleOptions = c.roles as ReadonlyArray<{ value: SelfServiceRole; title: string; description: string }>;
@@ -42,13 +42,22 @@ async function authRequest(path: string, body: Record<string, unknown>) {
   return payload;
 }
 
-export default function AuthForm({ mode, returnTo = "/konto" }: { mode: Mode; returnTo?: string }) {
+export default function AuthForm({
+  mode,
+  returnTo = "/konto",
+  initialRole = "applicant",
+}: {
+  mode: Mode;
+  returnTo?: string;
+  initialRole?: SelfServiceRole;
+}) {
   const isSignUp = mode === "sign-up";
-  const [name, setName] = useState("");
+  const [givenNames, setGivenNames] = useState("");
+  const [familyNames, setFamilyNames] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
-  const [role, setRole] = useState<SelfServiceRole>("applicant");
+  const [role, setRole] = useState<SelfServiceRole>(initialRole);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
@@ -61,6 +70,10 @@ export default function AuthForm({ mode, returnTo = "/konto" }: { mode: Mode; re
       setError(c.errors.mismatch);
       return;
     }
+    if (isSignUp && (!givenNames.trim() || !familyNames.trim())) {
+      setError(c.errors.namesRequired);
+      return;
+    }
     if (password.length < 12) {
       setError(c.errors.shortPassword);
       return;
@@ -70,7 +83,7 @@ export default function AuthForm({ mode, returnTo = "/konto" }: { mode: Mode; re
     try {
       if (isSignUp) {
         await authRequest("sign-up/email", {
-          name: name.trim(),
+          name: `${givenNames.trim()} ${familyNames.trim()}`,
           email: email.trim().toLowerCase(),
           password,
           callbackURL: "/konto",
@@ -106,10 +119,18 @@ export default function AuthForm({ mode, returnTo = "/konto" }: { mode: Mode; re
     <form className="auth-form" onSubmit={submit} noValidate>
       {isSignUp && (
         <>
-          <label className="auth-field">
-            <span>{c.name}</span>
-            <input required minLength={2} maxLength={100} autoComplete="name" value={name} onChange={(event) => setName(event.target.value)} />
-          </label>
+          <div className="auth-name-grid">
+            <label className="auth-field">
+              <span>{c.givenNames}</span>
+              <input required maxLength={100} autoComplete="given-name" value={givenNames} onChange={(event) => setGivenNames(event.target.value)} />
+              <small>{c.givenNamesHint}</small>
+            </label>
+            <label className="auth-field">
+              <span>{c.familyNames}</span>
+              <input required maxLength={100} autoComplete="family-name" value={familyNames} onChange={(event) => setFamilyNames(event.target.value)} />
+              <small>{c.familyNamesHint}</small>
+            </label>
+          </div>
           <fieldset className="auth-roles">
             <legend>{c.useQuestion}</legend>
             {roleOptions.map((option) => (

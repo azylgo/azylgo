@@ -136,3 +136,4 @@ export async function GET(request: Request) {
     return safeFailure(error, "portal.case.document.download");
   }
 }
+

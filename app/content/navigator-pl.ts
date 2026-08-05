@@ -1,3 +1,5 @@
+import { LEGAL_SOURCES } from "../../lib/legal-assurance";
+
 export type NavigatorIssueId = "money" | "decision" | "detention" | "complex";
 export type NavigatorResultLevel = "urgent" | "important" | "standard";
 
@@ -16,7 +18,12 @@ export const navigatorPl = {
     languageShort: "PL",
     backHome: "Strona główna",
     status: "Navigator",
-    version: "AzylGo v1.13 · Polski",
+    version: "AzylGo v1.15 · Polski",
+    chooseLanguage: "Wybierz język",
+    chooseLanguageLead: "Wybierz język, w którym chcesz przejść krótkie rozpoznanie sytuacji.",
+    languageNote: "Nazwy języków pokazujemy bez flag. Wybór dotyczy tylko tej otwartej strony i nie jest zapisywany.",
+    changeLanguage: "Zmień język",
+    officialDocumentsPolish: "Oficjalne dokumenty i chronione moduły konta są obecnie dostępne po polsku.",
     welcomeEyebrow: "Pomoc bez konta",
     welcomeTitle: "Najpierw sprawdźmy, czy coś wymaga działania teraz.",
     welcomeLead: "Pięć krótkich pytań pomaga wychwycić bezpośrednie zagrożenie, pilny termin, ryzyko deportacji albo brak bezpiecznego noclegu i podstawowych środków.",
@@ -41,7 +48,7 @@ export const navigatorPl = {
     actions: "Co zrobić teraz",
     documents: "Co przygotować",
     sources: "Źródła oficjalne",
-    sourceReviewed: "Sprawdzone 5 sierpnia 2026",
+    sourceReviewed: "Sprawdzone",
     sourceOpen: "Otwórz źródło",
     copy: "Kopiuj podsumowanie",
     copied: "Skopiowano",
@@ -232,38 +239,38 @@ export const navigatorPl = {
   sources: {
     emergency112: {
       label: "Numer alarmowy 112 — oficjalne informacje",
-      href: "https://www.gov.pl/web/numer-alarmowy-112/numer-alarmowy",
-      reviewedAt: "2026-08-05",
+      href: LEGAL_SOURCES.emergency112.url,
+      reviewedAt: LEGAL_SOURCES.emergency112.reviewedAt,
     },
     freeLegalHelp: {
       label: "Nieodpłatna pomoc prawna — informacje i zapisy",
-      href: "https://www.gov.pl/web/nieodplatna-pomoc",
-      reviewedAt: "2026-08-05",
+      href: LEGAL_SOURCES.freeLegalHelp.url,
+      reviewedAt: LEGAL_SOURCES.freeLegalHelp.reviewedAt,
     },
     udscDecision: {
       label: "Urząd do Spraw Cudzoziemców — decyzja w sprawie ochrony",
-      href: "https://www.gov.pl/web/udsc/decyzja",
-      reviewedAt: "2026-08-05",
+      href: LEGAL_SOURCES.udscDecision.url,
+      reviewedAt: LEGAL_SOURCES.udscDecision.reviewedAt,
     },
     udscLegalAid: {
       label: "Urząd do Spraw Cudzoziemców — nieodpłatna pomoc prawna",
-      href: "https://www.gov.pl/web/udsc/informacje-ogolne",
-      reviewedAt: "2026-08-05",
+      href: LEGAL_SOURCES.udscLegalAid.url,
+      reviewedAt: LEGAL_SOURCES.udscLegalAid.reviewedAt,
     },
     udscRights: {
       label: "Urząd do Spraw Cudzoziemców — prawa i obowiązki wnioskodawcy",
-      href: "https://www.gov.pl/web/udsc/prawa-i-obowiazki--wnioskodawca",
-      reviewedAt: "2026-08-05",
+      href: LEGAL_SOURCES.udscRights.url,
+      reviewedAt: LEGAL_SOURCES.udscRights.reviewedAt,
     },
     socialAssistance: {
       label: "Pomoc społeczna — oficjalne informacje",
-      href: "https://www.gov.pl/web/gov/skorzystaj-z-pomocy-spolecznej",
-      reviewedAt: "2026-08-05",
+      href: LEGAL_SOURCES.socialAssistance.url,
+      reviewedAt: LEGAL_SOURCES.socialAssistance.reviewedAt,
     },
     udscSocialSupport: {
       label: "Urząd do Spraw Cudzoziemców — pomoc socjalna w procedurze",
-      href: "https://www.gov.pl/web/udsc/pomoc-socjalna-w-trakcie-procedury-uchodzczej",
-      reviewedAt: "2026-08-05",
+      href: LEGAL_SOURCES.udscSocialSupport.url,
+      reviewedAt: LEGAL_SOURCES.udscSocialSupport.reviewedAt,
     },
   },
 } as const;

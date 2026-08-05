@@ -3,7 +3,9 @@
 import Link from "next/link";
 import { useMemo, useState } from "react";
 import SaveCaseResult from "../../components/SaveCaseResult";
+import { LegalAssuranceNotice } from "../../components/LegalAssuranceNotice";
 import { formatMessage, getMessages } from "../../content";
+import { LEGAL_SOURCES } from "../../../lib/legal-assurance";
 
 type Step = "start" | "situation" | "risk" | "result";
 type Answer = "yes" | "no" | "unknown" | "";
@@ -80,7 +82,7 @@ export default function DetentionPage() {
       <aside className="case-side">
         <Link href="/navigator?issue=detention" className="navigator-home-link"><span>←</span> {c.navigator}</Link>
         <div className="navigator-privacy case-privacy"><span>✓</span><div><strong>{c.privacyTitle}</strong><p>{c.privacyText}</p></div></div>
-        <a className="case-source" href="https://www.gov.pl/web/udsc/prawa-i-obowiazki--wnioskodawca" target="_blank" rel="noreferrer">{c.source}</a>
+        <a className="case-source" href={LEGAL_SOURCES.udscRights.url} target="_blank" rel="noreferrer">{c.source}</a>
       </aside>
       <section className="case-card">
         {step === "start" && <div className="case-start">
@@ -118,9 +120,10 @@ export default function DetentionPage() {
 
         {step === "result" && <div className="case-review">
           <p className="navigator-eyebrow">{c.result.eyebrow}</p><h1>{c.result.title}</h1><p className="case-lead">{c.result.lead}</p>
+          <LegalAssuranceNotice policyId="detention" />
           <div className="deadline-card urgent"><p>{c.result.highestPriority}</p><strong>{highestPriority}</strong>{form.removalDate && <span>{formatMessage(c.result.knownDate, { date: form.removalDate })}</span>}</div>
           <div className="decision-final-grid"><section><h2>{c.result.actNow}</h2><ol>{alerts.map((alert) => <li key={alert}>{alert}</li>)}<li>{c.result.confirmReports}</li></ol></section><section><h2>{c.result.lawyerPack}</h2><ul><li>{c.result.place}: {form.place}</li><li>{c.result.caseNumber}: {form.caseNumber || c.result.missing}</li><li>{c.result.courtOrder}: {courtOrderValue}</li><li>{c.result.removal}: {removalValue}</li><li>{c.result.note}: {form.note || c.result.missing}</li></ul></section></div>
-          <div className="decision-sources"><a href="https://www.gov.pl/web/udsc/prawa-i-obowiazki--wnioskodawca" target="_blank" rel="noreferrer">{c.result.udscSource}</a><a href="https://bip.brpo.gov.pl/pl/kategoria-tematyczna/osrodki-dla-cudzoziemcow" target="_blank" rel="noreferrer">{c.result.ombudsmanSource}</a></div>
+          <div className="decision-sources"><a href={LEGAL_SOURCES.udscRights.url} target="_blank" rel="noreferrer">{c.result.udscSource}</a><a href={LEGAL_SOURCES.ombudsmanDetention.url} target="_blank" rel="noreferrer">{c.result.ombudsmanSource}</a></div>
           <button className="case-primary" onClick={() => window.print()}>{c.result.print}</button>
           <SaveCaseResult moduleType="detention" title={c.result.saveTitle} summary={resultSummary} result={{ answers: form, alerts, highestPriority }} />
           <button className="navigator-back result-back" onClick={() => { setForm(empty); setStep("start"); }}>← {c.result.restart}</button>

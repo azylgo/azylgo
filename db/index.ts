@@ -14,3 +14,4 @@ export function getDb() {
 
   return drizzle(db, { schema });
 }
+

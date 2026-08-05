@@ -69,7 +69,7 @@ Consequences:
 ## D-005 — Guest Navigator remains stateless
 
 **Date:** 2026-08-05  
-**Status:** accepted
+**Status:** superseded by D-011
 
 The public guest Navigator performs safety-first orientation without collecting identity, accepting documents, calling an API or persisting answers in cookies or browser storage under the current architecture.
 
@@ -153,3 +153,18 @@ Consequences:
 - forms, case work and collaboration prioritize task hierarchy over marketing expression;
 - neither surface may imitate a government portal or generic enterprise dashboard;
 - a concept uses the same status, deadline and permission vocabulary across public explanation, product UI and notifications.
+
+## D-011 — Public landing is informational and product work requires an account
+
+**Date:** 2026-08-05  
+**Status:** accepted
+
+The public landing explains AzylGo, its audience, limits and account value. It does not run Navigator, collect case answers, record voice, upload documents or begin case work. Navigator and all case functionality require registration or sign-in.
+
+Consequences:
+
+- the primary public action is account creation and sign-in is the secondary action;
+- essential emergency and practical public information may remain reachable without an account, but case triage and stored work do not start on the landing;
+- the landing states that AzylGo is for people already in Poland and does not organize entry, transport, border crossing or help at the border;
+- lawyers, representatives, foundations and organizations receive a dedicated product explanation and registration route;
+- a professional role claim does not verify credentials or grant access to a client's data without separate authorization.

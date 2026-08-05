@@ -258,3 +258,4 @@ export const interviewPl = {
     assign_specialist: "Przypisz właściwą osobę, organizację albo moduł AzylGo.",
   },
 } as const;
+

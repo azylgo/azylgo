@@ -20,7 +20,7 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
     <main className="auth-page">
       <header className="auth-header"><Link href="/" aria-label="AzylGo"><img src="/azylgo-logo.svg" alt="AzylGo" /></Link><span>{c.languageShort}</span></header>
       <section className="auth-card">
-        <div className="auth-intro"><p className="navigator-eyebrow">{c.login.eyebrow}</p><h1>{c.login.title}</h1><p>{c.login.lead}</p></div>
+        <div className="auth-intro"><p className="navigator-eyebrow">{c.login.eyebrow}</p><h1>{c.login.title}</h1><p>{c.login.lead}</p><ul className="auth-login-benefits">{c.login.benefits.map((item) => <li key={item}><span aria-hidden="true">✓</span>{item}</li>)}</ul></div>
         <AuthForm mode="sign-in" returnTo={safeReturnTo(params.returnTo)} />
       </section>
     </main>

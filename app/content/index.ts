@@ -1,4 +1,6 @@
 import { pl } from "./pl";
+import { navigatorAr } from "./navigator-ar";
+import { navigatorPl } from "./navigator-pl";
 
 type DeepStrings<T> = {
   [Key in keyof T]: T[Key] extends string
@@ -10,6 +12,34 @@ type DeepStrings<T> = {
 
 export type MessageSchema = DeepStrings<typeof pl>;
 export type TextDirection = "ltr" | "rtl";
+
+export const navigatorLocaleRegistry = {
+  pl: {
+    label: "Polski",
+    shortLabel: "PL",
+    direction: "ltr",
+    htmlLang: "pl",
+    messages: navigatorPl,
+  },
+  ar: {
+    label: "العربية",
+    shortLabel: "AR",
+    direction: "rtl",
+    htmlLang: "ar",
+    messages: navigatorAr,
+  },
+} as const;
+
+export type NavigatorLocale = keyof typeof navigatorLocaleRegistry;
+export const availableNavigatorLocales = Object.keys(navigatorLocaleRegistry) as NavigatorLocale[];
+
+export function isNavigatorLocale(value: string | null | undefined): value is NavigatorLocale {
+  return Boolean(value && value in navigatorLocaleRegistry);
+}
+
+export function getNavigatorLocale(locale: NavigatorLocale) {
+  return navigatorLocaleRegistry[locale];
+}
 
 export const localeRegistry = {
   pl: {

@@ -7,6 +7,7 @@ import {
   MAX_ANALYSIS_FILE_BYTES,
   verifyDocumentAnalysisRequest,
 } from "../lib/document-analysis";
+import { AZYLGO_RELEASE } from "../lib/release";
 
 type Env = CloudflareEnv & {
   AI?: Ai;
@@ -90,6 +91,21 @@ function internalJson(body: Record<string, unknown>, status: number) {
   });
 }
 
+function healthResponse(request: Request, env: Env) {
+  const ready = Boolean(env.DB && env.BUCKET);
+  const body = request.method === "HEAD"
+    ? null
+    : JSON.stringify({ status: ready ? "ok" : "degraded", service: "azylgo", release: AZYLGO_RELEASE });
+  return new Response(body, {
+    status: ready ? 200 : 503,
+    headers: {
+      "content-type": "application/json; charset=utf-8",
+      "cache-control": "no-store",
+      "x-azylgo-release": AZYLGO_RELEASE,
+    },
+  });
+}
+
 async function handleInternalDocumentAnalysis(request: Request, env: Env) {
   if (request.method !== "POST") return internalJson({ error: "Method not allowed." }, 405);
   const contentLength = Number(request.headers.get("content-length") ?? 0);
@@ -134,6 +150,10 @@ async function handleInternalDocumentAnalysis(request: Request, env: Env) {
 const worker = {
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const url = new URL(request.url);
+
+    if (url.pathname === "/healthz" && (request.method === "GET" || request.method === "HEAD")) {
+      return withSecurityHeaders(request, healthResponse(request, env));
+    }
 
     if (url.pathname === "/api/internal/document-analysis") {
       return withSecurityHeaders(request, await handleInternalDocumentAnalysis(request, env));

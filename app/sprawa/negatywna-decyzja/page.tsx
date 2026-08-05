@@ -3,7 +3,9 @@
 import Link from "next/link";
 import { useMemo, useState } from "react";
 import SaveCaseResult from "../../components/SaveCaseResult";
+import { LegalAssuranceNotice } from "../../components/LegalAssuranceNotice";
 import { formatMessage, getMessages } from "../../content";
+import { LEGAL_SOURCES } from "../../../lib/legal-assurance";
 
 type Screen = "start" | "identity" | "decision" | "completeness" | "story" | "result";
 
@@ -204,7 +206,7 @@ export default function NegativeDecisionPage() {
         <aside className="case-side">
           <Link href="/navigator?issue=decision" className="navigator-home-link"><span aria-hidden="true">←</span> {t.home}</Link>
           <div className="navigator-privacy case-privacy"><span aria-hidden="true">✓</span><div><strong>{t.privacy}</strong><p>{t.privacyText}</p></div></div>
-          <a className="case-source" href="https://www.gov.pl/web/rada-ds-uchodzcow/odwolanie-od-decyzji-szefa-urzedu-ds-cudzoziemcow" target="_blank" rel="noreferrer">{t.source} ↗</a>
+          <a className="case-source" href={LEGAL_SOURCES.boardAppeal.url} target="_blank" rel="noreferrer">{t.source} ↗</a>
         </aside>
 
         <section className="case-card">
@@ -233,10 +235,11 @@ export default function NegativeDecisionPage() {
           {screen === "story" && <div className="case-form-screen"><button type="button" className="navigator-back" onClick={goBack}>← {t.back}</button><p className="navigator-eyebrow">04</p><h1>{t.storyTitle}</h1><p className="case-lead">{t.storyLead}</p><div className="case-question-stack"><fieldset className="case-fieldset"><legend>{t.understood} *</legend>{choices("understood", [{ value: "yes", label: t.yes }, { value: "partly", label: t.partly }, { value: "no", label: t.no }, { value: "unknown", label: t.unknown }])}</fieldset><fieldset className="case-fieldset"><legend>{t.interpreterProblems} *</legend>{choices("interpreterProblems", yesNoUnknown)}</fieldset><fieldset className="case-fieldset"><legend>{t.transcriptErrors} *</legend>{choices("transcriptErrors", yesNoUnknown)}</fieldset><fieldset className="case-fieldset"><legend>{t.newFacts} *</legend>{choices("newFacts", yesNoUnknown)}</fieldset><fieldset className="case-fieldset"><legend>{t.newEvidence} *</legend>{choices("newEvidence", yesNoUnknown)}</fieldset>{textarea("returnRisk", t.returnRisk)}{textarea("decisionErrors", t.decisionErrors)}{textarea("newFactsDetails", t.newFactsDetails)}{textarea("evidenceList", t.evidenceList)}</div>{error && <p className="case-error" role="alert">{error}</p>}<button type="button" className="case-primary" onClick={() => go("result")}>{t.analyse}<span aria-hidden="true">→</span></button></div>}
 
           {screen === "result" && <div className="case-complete"><p className="navigator-eyebrow">05 · {t.status}</p><h1>{t.resultTitle}</h1><p className="case-lead">{t.resultLead}</p>
+            <LegalAssuranceNotice policyId="negativeDecision" />
             <section className={`deadline-card ${daysLeft !== null && daysLeft <= 2 ? "urgent" : ""}`}><p>{t.deadline}</p>{deadline ? <><strong>{formatDate(deadline)}</strong><span>{daysLeft === 0 ? t.dueToday : daysLeft !== null && daysLeft < 0 ? t.likelyLate : `${daysLeft} ${t.daysLeft}`}</span><small>{t.deadlineRule}</small></> : <><strong>{t.noCalculation}</strong><span>{t.ambiguousDelivery}</span></>}<small>{t.verifyDeadline}</small>{daysLeft !== null && daysLeft < 0 && <small>{t.restoration}</small>}</section>
             <div className="case-final-grid decision-final-grid"><section><h2>{t.missingTitle}</h2>{missing.length ? <ul>{missing.map((item) => <li key={item}>{item}</li>)}</ul> : <p>{t.completeDeclared}</p>}</section><section className="case-warning-final"><h2>{t.actionsTitle}</h2><ol>{actions.map((item) => <li key={item}>{item}</li>)}</ol></section></div>
             <div className="case-complete-actions"><button type="button" className="case-primary" onClick={() => window.print()}>{t.print}<span aria-hidden="true">↗</span></button><button type="button" className="case-secondary" onClick={goBack}>← {t.back}</button></div>
-            <div className="decision-sources"><a href="https://www.gov.pl/web/udsc/nieodplatna-pomoc-prawna" target="_blank" rel="noreferrer">{t.freeHelp} ↗</a><a href="https://www.gov.pl/web/rada-ds-uchodzcow/odwolanie-od-decyzji-szefa-urzedu-ds-cudzoziemcow" target="_blank" rel="noreferrer">{t.officialAppeal} ↗</a></div>
+            <div className="decision-sources"><a href={LEGAL_SOURCES.udscFreeLegalAid.url} target="_blank" rel="noreferrer">{t.freeHelp} ↗</a><a href={LEGAL_SOURCES.boardAppeal.url} target="_blank" rel="noreferrer">{t.officialAppeal} ↗</a></div>
             {!canDraft && <p className="case-alert amber">{t.draftUnavailable}</p>}<SaveCaseResult moduleType="negative_decision" title={t.saveTitle} summary={resultSummary} result={{ answers: data, missing, actions, deadline: deadline ? dateKey(deadline) : null, daysLeft, canDraft }} /><button type="button" className="case-reset" onClick={reset}>{t.restart}</button>
           </div>}
         </section>

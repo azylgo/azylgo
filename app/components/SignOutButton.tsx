@@ -20,3 +20,4 @@ export default function SignOutButton() {
 
   return <button type="button" className="account-signout" onClick={signOut} disabled={busy}>{busy ? c.signingOut : c.signOut}</button>;
 }
+

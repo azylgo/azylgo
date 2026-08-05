@@ -268,22 +268,23 @@ Do not repeatedly run expensive full builds after each small edit when repositor
 
 - [ ] First screen says what AzylGo helps a person do.
 - [ ] Examples are concrete and human-readable.
-- [ ] Account and guest capabilities are distinguished.
+- [ ] Public information and account-protected capabilities are distinguished.
 - [ ] Independence and privacy are explained specifically.
 - [ ] Lawyer/helper collaboration is described in simple product language.
-- [ ] One primary CTA exists, with a no-registration alternative.
+- [ ] Account creation is the primary CTA and sign-in is the secondary action.
 - [ ] Images avoid pity, trauma and false official association.
 - [ ] Product screenshots use fictional data and supported functionality.
 
-## Guest Navigator review checklist
+## Navigator review checklist
 
+- [ ] An active account/session is required before the flow begins.
 - [ ] Immediate safety appears first.
 - [ ] No identity or document upload is requested.
 - [ ] No answers are persisted or sent under the current architecture.
 - [ ] `Nie wiem` is available where uncertainty is legitimate.
 - [ ] Results are ranked by urgency.
 - [ ] Sources and limitations are visible.
-- [ ] Account creation is optional and does not silently save guest answers.
+- [ ] Navigator answers are not silently saved to a case.
 - [ ] Copy/print/share occurs only after an explicit action.
 
 ## Collaboration review checklist

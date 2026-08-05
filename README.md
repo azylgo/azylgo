@@ -7,11 +7,44 @@ Worker with Static Assets.
 
 ## Current Release
 
-`v1.13` adds a public, stateless guest Navigator. It always checks immediate
+`v1.17.1` makes the public entry account-first. The landing page is an
+informational product story for people who are already in Poland and need help
+with an international-protection or residence matter. It explains letters,
+deadlines, documents, case organization and controlled collaboration, while
+all actual case work—including Navigator—starts only after registration or
+sign-in. It also adds a dedicated offer for lawyers, representatives,
+foundations and human-rights organizations, clarifies that AzylGo does not help
+people enter Poland or operate at the border, and separates given names from
+family names during registration.
+
+`v1.17` introduced the new plain-language visual and product-story foundation
+for the public landing. `v1.17.1` supersedes its temporary guest-entry model.
+
+`v1.16` prepared the existing product for a controlled pilot. It added a
+dependency-aware, no-store `/healthz` endpoint, consistent release
+identification, keyboard skip navigation, visible global focus treatment,
+reduced-motion support, expanded route and privacy regression coverage, and a
+compact pilot operations runbook. The release adds no new legal rule and does
+not weaken any authentication boundary.
+
+`v1.13` added a public, stateless guest Navigator. It always checks immediate
 safety, urgent legal action and basic needs before ordinary issue diagnosis. It
 does not request identity, accept documents, call an API or persist answers in
 cookies or browser storage. Saved cases, documents, interviews, deadlines,
 reminders and document preparation remain authenticated surfaces.
+
+`v1.14` adds a real no-flag language gate to the public Navigator and a complete
+Arabic locale for that guest flow. The interface switches `lang` and `dir`,
+mirrors directional controls, keeps answers stateless, and makes the current
+Polish-only boundary for official documents and protected account modules
+explicit. The full authenticated application remains Polish until its legal
+and operational translations are reviewed.
+
+`v1.15` centralizes every official legal and safety source in one reviewed
+registry. Each record has an authority, review date, review owner and review
+cadence. High-risk negative-decision, detention and document-analysis workflows
+now have an explicit mandatory human-review policy; routine payment documents
+show a separate pre-send verification gate.
 
 ## Prerequisites
 
@@ -36,7 +69,8 @@ Scripts that need writable project-scoped home, npm, XDG, and temporary paths us
 
 ## Included Shape
 
-- public information, practical help and stateless guest triage under `app/`
+- public product information and practical-help references under `app/`
+- account-protected Navigator and case triage
 - authenticated account, profile, case, document, interview, deadline, reminder,
   notification and team workflows
 - `lib/auth.ts` configures Better Auth sign-in and server-side sessions
