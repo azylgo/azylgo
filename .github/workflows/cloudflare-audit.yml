@@ -43,6 +43,10 @@ jobs:
             curl --fail --silent --show-error               --request PATCH               --header "Authorization: Bearer ${CLOUDFLARE_API_TOKEN}"               --header "Content-Type: application/json"               --data "$2"               "${CF_API}$1"
           }
 
+          cf_post() {
+            curl --fail --silent --show-error               --request POST               --header "Authorization: Bearer ${CLOUDFLARE_API_TOKEN}"               --header "Content-Type: application/json"               --data "$2"               "${CF_API}$1"
+          }
+
           cf_get "/user/tokens/verify" > "$workdir/token.json"
           cf_get "/accounts?per_page=50" > "$workdir/accounts.json"
           cf_get "/zones?per_page=50" > "$workdir/zones.json"
@@ -91,6 +95,36 @@ jobs:
             waf_managed="not deployed"
             if cf_get "/zones/${zone_id}/rulesets/phases/http_request_firewall_managed/entrypoint" > "$workdir/waf.json"; then
               waf_managed="$(jq -r '.result.rules | length' "$workdir/waf.json") deployment rule(s)"
+            else
+              account_id="$(jq -r --arg id "$zone_id" '.result[] | select(.id == $id) | .account.id' "$workdir/zones.json")"
+              if cf_get "/accounts/${account_id}/rulesets?per_page=100" > "$workdir/account-rulesets.json"; then
+                free_ruleset_id="$(jq -r '.result[]? | select(.name == "Cloudflare Free Managed Ruleset") | .id' "$workdir/account-rulesets.json" | head -n 1)"
+                if [ -n "$free_ruleset_id" ]; then
+                  waf_payload="$(jq -n --arg id "$free_ruleset_id" '{
+                    name: "AzylGo managed WAF",
+                    description: "Execute Cloudflare Free Managed Ruleset",
+                    kind: "zone",
+                    phase: "http_request_firewall_managed",
+                    rules: [{
+                      action: "execute",
+                      action_parameters: {id: $id},
+                      expression: "true",
+                      description: "Execute Cloudflare Free Managed Ruleset",
+                      enabled: true
+                    }]
+                  }')"
+                  if cf_post "/zones/${zone_id}/rulesets" "$waf_payload" > "$workdir/waf-create.json"; then
+                    cf_get "/zones/${zone_id}/rulesets/phases/http_request_firewall_managed/entrypoint" > "$workdir/waf.json"
+                    waf_managed="$(jq -r '.result.rules | length' "$workdir/waf.json") deployment rule(s), enabled now"
+                  else
+                    waf_managed="not deployed; API rejected deployment"
+                  fi
+                else
+                  waf_managed="not deployed; Free Managed Ruleset unavailable"
+                fi
+              else
+                waf_managed="not deployed; token cannot list managed rulesets"
+              fi
             fi
 
             setting() {
@@ -120,6 +154,12 @@ jobs:
             hsts_preload="$(jq -r '.result[]? | select(.id == "security_header") | .value.strict_transport_security.preload // false' "$workdir/settings.json")"
             ct_monitoring="$(setting certificate_transparency_monitoring)"
             [ -n "$ct_monitoring" ] || ct_monitoring="unavailable"
+            registrar="$(jq -r --arg id "$zone_id" '.result[] | select(.id == $id) | .original_registrar // "unavailable"' "$workdir/zones.json")"
+            production_custom_domain="missing"
+            if [ -f "$workdir/worker-domains.json" ]; then
+              production_custom_domain="$(jq -r '[.result[]? | select(.hostname == "app.azylgo.pl")] | if length > 0 then "configured" else "missing" end' "$workdir/worker-domains.json")"
+            fi
+            production_dns="$(jq -r '[.result[]? | select(.name == "app.azylgo.pl") | {type, proxied}] | if length == 0 then "missing" else map("\(.type), proxied=\(.proxied)") | join("; ") end' "$workdir/dns.json")"
 
             {
               echo
@@ -140,6 +180,9 @@ jobs:
               echo "- DNS record types: ${dns_type_counts}"
               echo "- Unproxied web records: ${dns_web_unproxied}"
               echo "- DNSSEC: ${dnssec_status}"
+              echo "- Registrar: ${registrar}"
+              echo "- Production custom domain: ${production_custom_domain}"
+              echo "- Production DNS: ${production_dns}"
               echo "- Worker routes: ${worker_routes}"
               echo "- WAF managed rules: ${waf_managed}"
               echo "- HSTS: enabled=${hsts_enabled}, include_subdomains=${hsts_subdomains}, preload=${hsts_preload}"
