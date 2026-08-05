@@ -176,6 +176,7 @@ jobs:
               echo "### Zone"
               echo "- Applied fixes: ${fixes}"
               echo "- Status: $(jq -r --arg id "$zone_id" '.result[] | select(.id == $id) | .status' "$workdir/zones.json")"
+              echo "- Plan: $(jq -r --arg id "$zone_id" '.result[] | select(.id == $id) | .plan.name // "unknown"' "$workdir/zones.json")"
               echo "- SSL mode: $(setting ssl)"
               echo "- Minimum TLS: $(setting min_tls_version)"
               echo "- TLS 1.3: $(setting tls_1_3)"
