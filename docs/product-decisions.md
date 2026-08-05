@@ -23,9 +23,11 @@ testów i przyszłych wersji językowych.
 - Każda zmiana tych dwóch osi jest zapisywana w historii. Wyjście z detencji nie
   może automatycznie zamknąć procedury, a przyjęcie wniosku nie może automatycznie
   zmienić miejsca pobytu.
-- Krewny, znajomy, wolontariusz i prawnik nie są odrębnymi typami kont. W produkcie
-  są osobami pomagającymi. Zakres ich rzeczywistych uprawnień wynika z dostępu do
-  konkretnego profilu albo członkostwa w organizacji.
+- W formularzu rejestracji krewny, znajomy, wolontariusz, pełnomocnik i prawnik
+  wybierają jeden wspólny sposób korzystania: „pomagam innym”. Następne pytanie
+  pozwala opisać rolę prostymi słowami: prawnik, pełnomocnik albo osoba pomagająca
+  bez pełnomocnictwa. Zakres rzeczywistych uprawnień nadal wynika wyłącznie z
+  dostępu do konkretnego profilu albo członkostwa w organizacji.
 - Konto, profil osoby oraz profil pełnomocnika są trzema odrębnymi bytami.
 - Pełnomocnika można powiązać z profilem osoby za pomocą trudnego do odgadnięcia
   account code. Sam kod nie daje dostępu. Aktywacja wymaga przesłania podpisanego,
