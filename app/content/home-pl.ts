@@ -26,7 +26,7 @@ export const homePl = {
     independence: "AzylGo nie jest stroną rządową, Strażą Graniczną ani Urzędem do Spraw Cudzoziemców.",
   },
   demo: {
-    version: "AZYLGO V1.12",
+    version: "AZYLGO V1.13",
     title: "Co się stało?",
     lead: "Wybierz zdanie najbliższe Twojej sytuacji.",
     listAria: "Przykładowe sytuacje",

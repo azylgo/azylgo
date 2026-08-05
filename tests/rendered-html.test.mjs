@@ -21,6 +21,59 @@ test("keeps locale packs complete, keyed and ready for RTL", async () => {
   for (const locale of availableLocales) assert.deepEqual(localeParity(locale), { missing: [], extra: [] });
 });
 
+test("keeps guest safety triage deterministic and language-independent", async () => {
+  const { evaluateGuestSafety } = await import("../lib/guest-triage.ts");
+  assert.deepEqual(evaluateGuestSafety({ immediateDanger: "yes" }), {
+    level: "critical",
+    signals: ["immediateDanger"],
+    primaryAction: "callEmergency",
+    sourceIds: ["emergency112"],
+  });
+
+  const urgent = evaluateGuestSafety({
+    immediateDanger: "no",
+    removalSoon: "unknown",
+    deadlineSoon: "no",
+    safeTonight: "no",
+    essentials: "yes",
+  });
+  assert.equal(urgent.level, "urgent");
+  assert.equal(urgent.primaryAction, "contactSocialHelp");
+  assert.deepEqual(urgent.signals, ["uncertainRemoval", "noSafeSleep"]);
+  assert.deepEqual(urgent.sourceIds, ["udscLegalAid", "freeLegalHelp", "socialAssistance", "udscSocialSupport"]);
+
+  assert.deepEqual(evaluateGuestSafety({
+    immediateDanger: "no",
+    removalSoon: "no",
+    deadlineSoon: "no",
+    safeTonight: "yes",
+    essentials: "yes",
+  }), {
+    level: "clear",
+    signals: ["none"],
+    primaryAction: "continueDiagnosis",
+    sourceIds: [],
+  });
+
+  assert.equal(evaluateGuestSafety({ immediateDanger: "preferNot" }).primaryAction, "callEmergency");
+});
+
+test("keeps the public Navigator stateless and its official sources review-dated", async () => {
+  const [{ navigatorPl }, navigatorSource] = await Promise.all([
+    import("../app/content/navigator-pl.ts"),
+    readFile(new URL("../app/navigator/page.tsx", import.meta.url), "utf8"),
+  ]);
+  for (const forbidden of [/\bfetch\s*\(/, /localStorage/, /sessionStorage/, /document\.cookie/, /wa\.me/, /useSearchParams/]) {
+    assert.doesNotMatch(navigatorSource, forbidden);
+  }
+  for (const source of Object.values(navigatorPl.sources)) {
+    const url = new URL(source.href);
+    assert.equal(url.protocol, "https:");
+    assert.equal(url.hostname, "www.gov.pl");
+    assert.equal(source.reviewedAt, "2026-08-05");
+  }
+});
+
 test("keeps former inline multilingual modules Polish-only and dictionary-backed", async () => {
   const files = await Promise.all([
     "../app/navigator/page.tsx",
@@ -109,13 +162,13 @@ test("marks authenticated surfaces as private and enables HSTS on HTTPS", async 
   assert.equal(response.headers.get("strict-transport-security"), "max-age=31536000; includeSubDomains");
 });
 
-test("requires an account before opening Navigator", async () => {
+test("opens the stateless Navigator without an account and never publicly caches it", async () => {
   const workerUrl = new URL("../dist/server/index.js", import.meta.url);
   workerUrl.searchParams.set("navigator-test", `${process.pid}-${Date.now()}`);
   const { default: worker } = await import(workerUrl.href);
 
   const response = await worker.fetch(
-    new Request("http://localhost/navigator", {
+    new Request("https://app.azylgo.pl/navigator", {
       headers: { accept: "text/html" },
     }),
     {
@@ -129,8 +182,12 @@ test("requires an account before opening Navigator", async () => {
     },
   );
 
-  assert.equal(response.status, 307);
-  assert.equal(response.headers.get("location"), "http://localhost/logowanie?returnTo=/navigator");
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get("cache-control"), "private, no-store, max-age=0");
+  assert.equal(response.headers.get("strict-transport-security"), "max-age=31536000; includeSubDomains");
+  const html = await response.text();
+  assert.match(html, /Pomoc bez konta/);
+  assert.match(html, /Bez przesyłania dokumentów, tworzenia konta i zapisywania odpowiedzi/);
 });
 
 test("protects the address and payment document generator", async () => {
