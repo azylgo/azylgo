@@ -191,6 +191,12 @@ jobs:
               echo "- DNS record types: ${dns_type_counts}"
               echo "- Unproxied web records: ${dns_web_unproxied}"
               echo "- DNSSEC: ${dnssec_status}"
+              if [ -f "$workdir/dnssec.json" ]; then
+                echo "- DNSSEC DS key tag: $(jq -r '.result.key_tag // "unavailable"' "$workdir/dnssec.json")"
+                echo "- DNSSEC DS algorithm: $(jq -r '.result.algorithm // "unavailable"' "$workdir/dnssec.json")"
+                echo "- DNSSEC DS digest type: $(jq -r '.result.digest_type // "unavailable"' "$workdir/dnssec.json")"
+                echo "- DNSSEC DS digest: $(jq -r '.result.digest // "unavailable"' "$workdir/dnssec.json")"
+              fi
               echo "- Registrar: ${registrar}"
               echo "- Production custom domain: ${production_custom_domain}"
               echo "- Production DNS: ${production_dns}"
