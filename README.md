@@ -1,7 +1,17 @@
-# AzylGo landing page
+# AzylGo application
 
-The AzylGo landing page runs on [vinext](https://github.com/cloudflare/vinext)
-and is deployable as a Cloudflare Worker with Static Assets.
+AzylGo is a mobile-first, multilingual-ready application for safely organizing
+immigration and international-protection matters in Poland. It runs on
+[vinext](https://github.com/cloudflare/vinext) and is deployable as a Cloudflare
+Worker with Static Assets.
+
+## Current Release
+
+`v1.13` adds a public, stateless guest Navigator. It always checks immediate
+safety, urgent legal action and basic needs before ordinary issue diagnosis. It
+does not request identity, accept documents, call an API or persist answers in
+cookies or browser storage. Saved cases, documents, interviews, deadlines,
+reminders and document preparation remain authenticated surfaces.
 
 ## Prerequisites
 
@@ -26,12 +36,15 @@ Scripts that need writable project-scoped home, npm, XDG, and temporary paths us
 
 ## Included Shape
 
-- edit site code under `app/`
+- public information, practical help and stateless guest triage under `app/`
+- authenticated account, profile, case, document, interview, deadline, reminder,
+  notification and team workflows
 - `lib/auth.ts` configures Better Auth sign-in and server-side sessions
+- `lib/guest-triage.ts` contains language-independent guest safety rules
 - `.openai/hosting.json` declares optional Sites D1 and R2 bindings
 - `vite.config.ts` simulates declared bindings for local development
 - `db/index.ts` reads the D1 binding from the Cloudflare Worker environment
-- `db/schema.ts` starts intentionally empty
+- `db/schema.ts` defines the application-owned D1 model
 - `examples/d1/` contains an optional D1 example surface
 - `drizzle.config.ts` supports local migration generation when needed
 
