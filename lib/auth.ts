@@ -13,6 +13,7 @@ const AUTH_HOSTS = [
   "app.azylgo.pl",
   "azylgo.viachaslaupanasiuk95.workers.dev",
   "azylgo-landing.viachaslaupanasiuk95.chatgpt.site",
+  "azylgo-app.panasiuk95.chatgpt.site",
   "localhost",
   "127.0.0.1",
 ] as const;
@@ -23,6 +24,7 @@ const TRUSTED_ORIGINS = [
   "https://app.azylgo.pl",
   "https://azylgo.viachaslaupanasiuk95.workers.dev",
   "https://azylgo-landing.viachaslaupanasiuk95.chatgpt.site",
+  "https://azylgo-app.panasiuk95.chatgpt.site",
   "http://localhost:*",
   "http://127.0.0.1:*",
 ] as const;
