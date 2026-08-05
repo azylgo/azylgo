@@ -98,8 +98,17 @@ jobs:
               waf_managed="$(jq -r '.result.rules | length' "$workdir/waf.json") deployment rule(s)"
             else
               account_id="$(jq -r --arg id "$zone_id" '.result[] | select(.id == $id) | .account.id' "$workdir/zones.json")"
-              if cf_get "/accounts/${account_id}/rulesets?per_page=100" > "$workdir/account-rulesets.json"; then
-                free_ruleset_id="$(jq -r '.result[]? | select(.name == "Cloudflare Free Managed Ruleset") | .id' "$workdir/account-rulesets.json" | head -n 1)"
+              rulesets_file="$workdir/available-rulesets.json"
+              rulesets_source="account"
+              if ! cf_get "/accounts/${account_id}/rulesets?per_page=100" > "$rulesets_file"; then
+                rulesets_source="zone"
+                if ! cf_get "/zones/${zone_id}/rulesets?per_page=100" > "$rulesets_file"; then
+                  rulesets_source="unavailable"
+                fi
+              fi
+
+              if [ "$rulesets_source" != "unavailable" ]; then
+                free_ruleset_id="$(jq -r '.result[]? | select(.name == "Cloudflare Free Managed Ruleset") | .id' "$rulesets_file" | head -n 1)"
                 if [ -n "$free_ruleset_id" ]; then
                   waf_payload="$(jq -n --arg id "$free_ruleset_id" '{
                     name: "AzylGo managed WAF",
@@ -121,7 +130,7 @@ jobs:
                     waf_managed="not deployed; API rejected deployment"
                   fi
                 else
-                  waf_managed="not deployed; Free Managed Ruleset unavailable"
+                  waf_managed="not deployed; Free Managed Ruleset unavailable from ${rulesets_source} scope"
                 fi
               else
                 waf_managed="not deployed; token cannot list managed rulesets"
