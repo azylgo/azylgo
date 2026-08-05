@@ -6,9 +6,12 @@ import { formatMessage, getMessages } from "../content";
 
 type Mode = "sign-in" | "sign-up";
 type SelfServiceRole = "applicant" | "helper" | "lawyer";
+type RegistrationPath = "own-case" | "helping";
+type HelpingKind = "lawyer" | "representative" | "helper";
 
 const c = getMessages("pl").auth.form;
-const roleOptions = c.roles as ReadonlyArray<{ value: SelfServiceRole; title: string; description: string }>;
+const pathOptions = c.paths as ReadonlyArray<{ value: RegistrationPath; title: string; description: string }>;
+const helpingOptions = c.helpingKinds as ReadonlyArray<{ value: HelpingKind; title: string; description: string }>;
 
 function safeError(response: Response, payload: unknown) {
   if (response.status === 429) {
@@ -57,7 +60,8 @@ export default function AuthForm({
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
-  const [role, setRole] = useState<SelfServiceRole>(initialRole);
+  const [registrationPath, setRegistrationPath] = useState<RegistrationPath>(initialRole === "applicant" ? "own-case" : "helping");
+  const [helpingKind, setHelpingKind] = useState<HelpingKind>(initialRole === "lawyer" ? "lawyer" : "representative");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
@@ -98,6 +102,9 @@ export default function AuthForm({
       });
 
       if (isSignUp) {
+        const role: SelfServiceRole = registrationPath === "own-case"
+          ? "applicant"
+          : helpingKind === "lawyer" ? "lawyer" : "helper";
         const onboarding = await fetch("/api/portal/onboarding", {
           method: "POST",
           credentials: "same-origin",
@@ -133,13 +140,25 @@ export default function AuthForm({
           </div>
           <fieldset className="auth-roles">
             <legend>{c.useQuestion}</legend>
-            {roleOptions.map((option) => (
-              <label key={option.value} className={role === option.value ? "selected" : ""}>
-                <input type="radio" name="role" value={option.value} checked={role === option.value} onChange={() => setRole(option.value)} />
+            {pathOptions.map((option) => (
+              <label key={option.value} className={registrationPath === option.value ? "selected" : ""}>
+                <input type="radio" name="registration-path" value={option.value} checked={registrationPath === option.value} onChange={() => setRegistrationPath(option.value)} />
                 <span><strong>{option.title}</strong><small>{option.description}</small></span>
               </label>
             ))}
           </fieldset>
+          {registrationPath === "helping" && (
+            <fieldset className="auth-roles auth-subroles">
+              <legend>{c.helpingQuestion}</legend>
+              {helpingOptions.map((option) => (
+                <label key={option.value} className={helpingKind === option.value ? "selected" : ""}>
+                  <input type="radio" name="helping-kind" value={option.value} checked={helpingKind === option.value} onChange={() => setHelpingKind(option.value)} />
+                  <span><strong>{option.title}</strong><small>{option.description}</small></span>
+                </label>
+              ))}
+              <p className="auth-role-note">{c.accessNote}</p>
+            </fieldset>
+          )}
         </>
       )}
 
