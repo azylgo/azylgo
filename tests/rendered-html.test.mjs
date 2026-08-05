@@ -19,8 +19,8 @@ test("publishes a dependency-aware health check for pilot monitoring", async () 
   }, ctx);
   assert.equal(ready.status, 200);
   assert.equal(ready.headers.get("cache-control"), "no-store");
-  assert.equal(ready.headers.get("x-azylgo-release"), "v1.17.1");
-  assert.deepEqual(await ready.json(), { status: "ok", service: "azylgo", release: "v1.17.1" });
+  assert.equal(ready.headers.get("x-azylgo-release"), "v1.17.2");
+  assert.deepEqual(await ready.json(), { status: "ok", service: "azylgo", release: "v1.17.2" });
 
   const degraded = await worker.fetch(new Request("https://app.azylgo.pl/healthz"), { ASSETS: assets }, ctx);
   assert.equal(degraded.status, 503);
@@ -204,7 +204,7 @@ test("renders development preview metadata", async () => {
   assert.equal(response.headers.get("cross-origin-opener-policy"), "same-origin");
   const html = await response.text();
   assert.match(html, developmentPreviewMeta);
-  assert.match(html, /<meta[^>]+name=["']azylgo-release["'][^>]+content=["']v1\.17\.1["']/i);
+  assert.match(html, /<meta[^>]+name=["']azylgo-release["'][^>]+content=["']v1\.17\.2["']/i);
   assert.match(html, /href=["']#main-content["'][^>]*>Przejdź do głównej treści</i);
   assert.match(html, /id=["']main-content["'][^>]+tabindex=["']-1["']/i);
   assert.match(html, /AzylGo jest dla osób, które już są w Polsce/i);
@@ -353,8 +353,16 @@ test("renders open registration and sign-in pages", async () => {
   assert.match(registrationHtml, /Imię \/ imiona/i);
   assert.match(registrationHtml, /Nazwisko \/ nazwiska/i);
   assert.match(registrationHtml, /Prowadzę swoją sprawę/i);
-  assert.match(registrationHtml, /Jestem pełnomocnikiem lub pomagam innej osobie/i);
-  assert.match(registrationHtml, /Jestem prawnikiem/i);
+  assert.match(registrationHtml, /Pomagam innej osobie/i);
+  assert.match(registrationHtml, /Jako prawnik, pełnomocnik albo po prostu osoba pomagająca/i);
+
+  const professionalRegistration = await worker.fetch(new Request("http://localhost/rejestracja?role=lawyer"), runtimeEnv, ctx);
+  const professionalRegistrationHtml = await professionalRegistration.text();
+  assert.match(professionalRegistrationHtml, /W jakiej roli pomagasz/i);
+  assert.match(professionalRegistrationHtml, /Jestem prawnikiem/i);
+  assert.match(professionalRegistrationHtml, /Jestem pełnomocnikiem/i);
+  assert.match(professionalRegistrationHtml, /Po prostu pomagam/i);
+  assert.match(professionalRegistrationHtml, /nie otwiera cudzej sprawy/i);
 
   const login = await worker.fetch(new Request("http://localhost/logowanie"), runtimeEnv, ctx);
   assert.equal(login.status, 200);
