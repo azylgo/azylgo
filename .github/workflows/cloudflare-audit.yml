@@ -1,4 +1,5 @@
 name: Cloudflare audit
+# Permission refresh verified
 
 on:
   push:
