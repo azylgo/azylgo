@@ -6,9 +6,11 @@ on:
       - main
     paths:
       - .github/workflows/repair-www-domain.yml
+  workflow_dispatch:
 
 permissions:
   contents: read
+  statuses: write
 
 concurrency:
   group: repair-www-azylgo-pl
@@ -31,6 +33,7 @@ jobs:
           test -n "${CF_API_TOKEN:-}" || { echo "CLOUDFLARE_API_TOKEN is missing"; exit 1; }
 
       - name: Update only the Sites verification TXT record
+        id: repair
         shell: bash
         run: |
           set -euo pipefail
@@ -73,3 +76,24 @@ jobs:
           test "$(jq -r '.success' <<<"${verify_json}")" = "true"
           test "$(jq -r '.result | length' <<<"${verify_json}")" -eq 1
           echo "The exact Sites verification TXT record is active in Cloudflare."
+
+      - name: Publish repair result
+        if: always()
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPAIR_STATE: ${{ steps.repair.outcome == 'success' && 'success' || 'failure' }}
+        run: |
+          set -euo pipefail
+          payload="$(jq -cn \
+            --arg state "${REPAIR_STATE}" \
+            --arg context "repair-www-domain" \
+            --arg description "Scoped www.azylgo.pl TXT repair" \
+            '{state:$state,context:$context,description:$description}')"
+          curl --fail-with-body --silent --show-error \
+            -X POST \
+            -H "Authorization: Bearer ${GH_TOKEN}" \
+            -H "Accept: application/vnd.github+json" \
+            -H "X-GitHub-Api-Version: 2022-11-28" \
+            --data "${payload}" \
+            "https://api.github.com/repos/${{ github.repository }}/statuses/${{ github.sha }}" >/dev/null
