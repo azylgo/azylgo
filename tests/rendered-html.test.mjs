@@ -16,11 +16,12 @@ test("publishes a dependency-aware health check for pilot monitoring", async () 
     ASSETS: assets,
     DB: { prepare() {} },
     BUCKET: { get() {} },
+    BETTER_AUTH_SECRET: "azylgo-health-check-test-secret-2026-08-06",
   }, ctx);
   assert.equal(ready.status, 200);
   assert.equal(ready.headers.get("cache-control"), "no-store");
-  assert.equal(ready.headers.get("x-azylgo-release"), "v1.17.4");
-  assert.deepEqual(await ready.json(), { status: "ok", service: "azylgo", release: "v1.17.4" });
+  assert.equal(ready.headers.get("x-azylgo-release"), "v1.17.5");
+  assert.deepEqual(await ready.json(), { status: "ok", service: "azylgo", release: "v1.17.5" });
 
   const degraded = await worker.fetch(new Request("https://app.azylgo.pl/healthz"), { ASSETS: assets }, ctx);
   assert.equal(degraded.status, 503);
@@ -50,6 +51,13 @@ test("keeps locale packs complete, keyed and ready for RTL", async () => {
     listMessageKeys(getNavigatorLocale("ar").messages),
     listMessageKeys(getNavigatorLocale("pl").messages),
   );
+});
+
+test("creates Better Auth from the current request binding", async () => {
+  const authSource = await readFile(new URL("../lib/auth.ts", import.meta.url), "utf8");
+  assert.doesNotMatch(authSource, /let\s+authInstance\b/);
+  assert.doesNotMatch(authSource, /let\s+migrationPromise\b/);
+  assert.match(authSource, /return\s+createAuth\(database, secret\)/);
 });
 
 test("keeps guest safety triage deterministic and language-independent", async () => {
@@ -205,7 +213,7 @@ test("renders development preview metadata", async () => {
   assert.equal(response.headers.get("cross-origin-opener-policy"), "same-origin");
   const html = await response.text();
   assert.match(html, developmentPreviewMeta);
-  assert.match(html, /<meta[^>]+name=["']azylgo-release["'][^>]+content=["']v1\.17\.4["']/i);
+  assert.match(html, /<meta[^>]+name=["']azylgo-release["'][^>]+content=["']v1\.17\.5["']/i);
   assert.match(html, /href=["']#main-content["'][^>]*>Przejdź do głównej treści</i);
   assert.match(html, /id=["']main-content["'][^>]+tabindex=["']-1["']/i);
   assert.match(html, /AzylGo jest dla osób, które już są w Polsce/i);
@@ -668,7 +676,7 @@ test("creates a protected profile, case, and task with D1-backed state", async (
     return match[1];
   }
 
-  async function registerAndSignIn({ name, email, password, role }) {
+  async function registerAndSignIn({ name, email, password, role, verifyDuplicate = false }) {
     const authPost = (path, body) => worker.fetch(new Request(`${appOrigin}/api/auth/${path}`, {
       method: "POST",
       headers: {
@@ -682,10 +690,19 @@ test("creates a protected profile, case, and task with D1-backed state", async (
 
     const signUp = await authPost("sign-up/email", { name, email, password, callbackURL: "/konto" });
     assert.equal(signUp.status, 200, await signUp.text());
-    sessionCookie(signUp);
-    const signIn = await authPost("sign-in/email", { email, password, rememberMe: true, callbackURL: "/konto" });
-    assert.equal(signIn.status, 200, await signIn.text());
-    const cookie = sessionCookie(signIn);
+    const cookie = sessionCookie(signUp);
+
+    if (verifyDuplicate) {
+      const duplicate = await authPost("sign-up/email", {
+        name: `${name} ponownie`,
+        email,
+        password: `${password}-duplicate`,
+        callbackURL: "/konto",
+      });
+      const duplicatePayload = await duplicate.json();
+      assert.equal(duplicate.status, 422, JSON.stringify(duplicatePayload));
+      assert.equal(duplicatePayload.code, "USER_ALREADY_EXISTS_USE_ANOTHER_EMAIL");
+    }
 
     const onboarding = await worker.fetch(new Request(`${appOrigin}/api/portal/onboarding`, {
       method: "POST",
@@ -707,6 +724,7 @@ test("creates a protected profile, case, and task with D1-backed state", async (
     email: "koordynator@example.org",
     password: "Correct-Horse-AzylGo-2026!",
     role: "helper",
+    verifyDuplicate: true,
   });
   assert.equal(primary.dashboard.account.mode, "helper");
   const baseHeaders = { cookie: primary.cookie, host: "app.azylgo.pl" };
