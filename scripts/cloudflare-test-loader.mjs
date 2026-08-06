@@ -1,3 +1,6 @@
+import { readFile } from "node:fs/promises";
+import ts from "typescript";
+
 const CLOUDFLARE_WORKERS_STUB =
   "data:text/javascript," + encodeURIComponent(`
     export const env = new Proxy(Object.create(null), {
@@ -21,3 +24,26 @@ export async function resolve(specifier, context, nextResolve) {
   }
 }
 
+export async function load(url, context, nextLoad) {
+  if (!url.startsWith("file:") || !/\.tsx?$/.test(new URL(url).pathname)) {
+    return nextLoad(url, context);
+  }
+
+  const source = await readFile(new URL(url), "utf8");
+  const result = ts.transpileModule(source, {
+    fileName: new URL(url).pathname,
+    compilerOptions: {
+      target: ts.ScriptTarget.ES2022,
+      module: ts.ModuleKind.ESNext,
+      jsx: ts.JsxEmit.ReactJSX,
+      verbatimModuleSyntax: true,
+      sourceMap: false,
+    },
+  });
+
+  return {
+    format: "module",
+    source: result.outputText,
+    shortCircuit: true,
+  };
+}
