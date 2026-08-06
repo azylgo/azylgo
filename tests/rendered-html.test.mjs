@@ -19,8 +19,8 @@ test("publishes a dependency-aware health check for pilot monitoring", async () 
   }, ctx);
   assert.equal(ready.status, 200);
   assert.equal(ready.headers.get("cache-control"), "no-store");
-  assert.equal(ready.headers.get("x-azylgo-release"), "v1.17.2");
-  assert.deepEqual(await ready.json(), { status: "ok", service: "azylgo", release: "v1.17.2" });
+  assert.equal(ready.headers.get("x-azylgo-release"), "v1.17.4");
+  assert.deepEqual(await ready.json(), { status: "ok", service: "azylgo", release: "v1.17.4" });
 
   const degraded = await worker.fetch(new Request("https://app.azylgo.pl/healthz"), { ASSETS: assets }, ctx);
   assert.equal(degraded.status, 503);
@@ -35,6 +35,7 @@ test("keeps locale packs complete, keyed and ready for RTL", async () => {
   assert.equal(resolveLocale("ar"), "pl");
   assert.equal(getLocale("pl").direction, "ltr");
   assert.equal(translate("auth.form.errors.tooMany", { minutes: 2 }), "Za dużo prób. Spróbuj ponownie za około 2 min.");
+  assert.match(translate("auth.form.errors.accountMayExist"), /Ten adres e-mail może już być używany/i);
   const keys = listMessageKeys();
   assert.ok(keys.length > 1200, `Expected a complete Polish pack, received ${keys.length} leaves`);
   assert.equal(new Set(keys).size, keys.length);
@@ -204,7 +205,7 @@ test("renders development preview metadata", async () => {
   assert.equal(response.headers.get("cross-origin-opener-policy"), "same-origin");
   const html = await response.text();
   assert.match(html, developmentPreviewMeta);
-  assert.match(html, /<meta[^>]+name=["']azylgo-release["'][^>]+content=["']v1\.17\.2["']/i);
+  assert.match(html, /<meta[^>]+name=["']azylgo-release["'][^>]+content=["']v1\.17\.4["']/i);
   assert.match(html, /href=["']#main-content["'][^>]*>Przejdź do głównej treści</i);
   assert.match(html, /id=["']main-content["'][^>]+tabindex=["']-1["']/i);
   assert.match(html, /AzylGo jest dla osób, które już są w Polsce/i);
@@ -681,6 +682,7 @@ test("creates a protected profile, case, and task with D1-backed state", async (
 
     const signUp = await authPost("sign-up/email", { name, email, password, callbackURL: "/konto" });
     assert.equal(signUp.status, 200, await signUp.text());
+    sessionCookie(signUp);
     const signIn = await authPost("sign-in/email", { email, password, rememberMe: true, callbackURL: "/konto" });
     assert.equal(signIn.status, 200, await signIn.text());
     const cookie = sessionCookie(signIn);
