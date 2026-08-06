@@ -1,0 +1,115 @@
+name: Route AzylGo to current Sites portal
+
+on:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  route:
+    name: Update only AzylGo web routing
+    if: github.event.head_commit.message == 'Route azylgo.pl to current Sites portal'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      CLOUDFLARE_ACCOUNT_ID: "1838cabc3da8f0c0a3cc1df697d60ec3"
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+    steps:
+      - name: Route only www to the current Sites portal
+        shell: bash
+        run: |
+          if [[ -z "${CLOUDFLARE_API_TOKEN}" ]]; then
+            echo "Missing GitHub secret CLOUDFLARE_API_TOKEN." >&2
+            exit 78
+          fi
+
+          node --input-type=module <<'NODE'
+          const accountId = process.env.CLOUDFLARE_ACCOUNT_ID;
+          const token = process.env.CLOUDFLARE_API_TOKEN;
+          const apiBase = "https://api.cloudflare.com/client/v4";
+
+          async function api(path, init = {}) {
+            const response = await fetch(`${apiBase}${path}`, {
+              ...init,
+              headers: {
+                Authorization: `Bearer ${token}`,
+                "Content-Type": "application/json",
+                ...(init.headers ?? {}),
+              },
+            });
+            const payload = await response.json().catch(() => ({}));
+            if (!response.ok || payload.success === false) {
+              const details = (payload.errors ?? [])
+                .map((error) => `${error.code ?? "?"}: ${error.message ?? "unknown error"}`)
+                .join("; ");
+              throw new Error(`Cloudflare ${response.status} for ${path}: ${details || "request failed"}`);
+            }
+            return payload;
+          }
+
+          const zonesPayload = await api(
+            `/zones?name=${encodeURIComponent("azylgo.pl")}&account.id=${accountId}`,
+          );
+          const zones = (zonesPayload.result ?? []).filter((zone) => zone.name === "azylgo.pl");
+          if (zones.length !== 1) {
+            throw new Error(`Expected one azylgo.pl zone, found ${zones.length}.`);
+          }
+          const zoneId = zones[0].id;
+
+          async function recordsForName(name) {
+            const payload = await api(
+              `/zones/${zoneId}/dns_records?name=${encodeURIComponent(name)}&per_page=100`,
+            );
+            return payload.result ?? [];
+          }
+
+          async function upsertExactRecord(record) {
+            const existing = await recordsForName(record.name);
+            if (existing.length > 1) {
+              throw new Error(`Refusing to modify ${record.name}: found ${existing.length} records.`);
+            }
+            if (existing.length === 1 && existing[0].type !== record.type) {
+              throw new Error(
+                `Refusing to replace ${record.name}: expected ${record.type}, found ${existing[0].type}.`,
+              );
+            }
+
+            const body = JSON.stringify(record);
+            if (existing.length === 1) {
+              await api(`/zones/${zoneId}/dns_records/${existing[0].id}`, {
+                method: "PUT",
+                body,
+              });
+              console.log(`Updated ${record.type} ${record.name}.`);
+              return;
+            }
+
+            await api(`/zones/${zoneId}/dns_records`, { method: "POST", body });
+            console.log(`Created ${record.type} ${record.name}.`);
+          }
+
+          await upsertExactRecord({
+            type: "TXT",
+            name: "_openai-site-verification.www.azylgo.pl",
+            content: "openai-site-verification=hoFqDuhzgye5k4MVyHK81v-sIWOYiuqleTgUr0AXYvw",
+            ttl: 1,
+          });
+          await upsertExactRecord({
+            type: "TXT",
+            name: "_cf-custom-hostname.www.azylgo.pl",
+            content: "2753cf5a-85a0-428c-8d9d-86f12a1e3d59",
+            ttl: 1,
+          });
+          await upsertExactRecord({
+            type: "CNAME",
+            name: "www.azylgo.pl",
+            content: "custom-domains.chatgpt.site",
+            ttl: 1,
+            proxied: false,
+          });
+
+          console.log("www-only DNS update completed. Apex and mail records were not queried or modified.");
+          NODE
