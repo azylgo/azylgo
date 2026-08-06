@@ -128,17 +128,30 @@ jobs:
 
       - name: Deploy generated Worker configuration
         id: deploy
-        uses: cloudflare/wrangler-action@v4
-        with:
-          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          accountId: ${{ env.CLOUDFLARE_ACCOUNT_ID }}
-          wranglerVersion: "4.118.0"
-          command: >-
-            deploy
-            --config dist/server/wrangler.json
-            --keep-vars
-            --domain azylgo.pl
-            --message "GitHub ${{ github.sha }}"
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          WRANGLER_OUTPUT_FILE_PATH: ${{ runner.temp }}/wrangler-output.ndjson
+        shell: bash
+        run: |
+          npm exec -- wrangler deploy \
+            --config dist/server/wrangler.json \
+            --keep-vars \
+            --domain azylgo.pl \
+            --message "GitHub ${GITHUB_SHA}"
+
+          deployment_url="$(OUTPUT_FILE="${WRANGLER_OUTPUT_FILE_PATH}" node --input-type=module --eval '
+            import fs from "node:fs";
+            const records = fs.readFileSync(process.env.OUTPUT_FILE, "utf8")
+              .trim()
+              .split("\n")
+              .filter(Boolean)
+              .map((line) => JSON.parse(line));
+            const deploy = records.findLast((record) => record.type === "deploy");
+            const target = deploy?.targets?.find((value) => /^https:\/\//.test(value));
+            if (!target) throw new Error("Wrangler did not report a deployment target.");
+            process.stdout.write(target);
+          ')"
+          echo "deployment-url=${deployment_url}" >> "${GITHUB_OUTPUT}"
 
       - name: Verify Worker and azylgo.pl health
         env:
