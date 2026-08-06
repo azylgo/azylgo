@@ -1,1 +1,2 @@
 Temporary trigger for the controlled Cloudflare deployment diagnostic.
+Second run: verify the corrected Cloudflare account and deployment artifact.
