@@ -25,5 +25,19 @@ timeout \
   "${SITES_BUILD_TIMEOUT:-3m}" \
   "${vinext}" build
 
+generated_wrangler_config="${SITES_PROJECT_ROOT}/dist/server/wrangler.json"
+node --input-type=module - "${generated_wrangler_config}" <<'NODE'
+import { readFile, writeFile } from "node:fs/promises";
+
+const configPath = process.argv[2];
+const config = JSON.parse(await readFile(configPath, "utf8"));
+
+if (Object.hasOwn(config, "legacy_env")) {
+  delete config.legacy_env;
+  await writeFile(configPath, `${JSON.stringify(config, null, 2)}\n`);
+  console.log("Removed obsolete legacy_env from generated Wrangler configuration.");
+}
+NODE
+
 "${script_dir}/validate-artifact.sh"
 
