@@ -1,11 +1,8 @@
 name: Repair www.azylgo.pl verification once
 
 on:
-  push:
-    branches:
-      - main
-    paths:
-      - .github/workflows/repair-www-verification-once.yml
+  issues:
+    types: [opened]
 
 permissions:
   contents: read
@@ -18,7 +15,7 @@ concurrency:
 jobs:
   repair:
     name: Replace only the Sites verification TXT
-    if: github.event.head_commit.message == 'Run one-time www verification repair'
+    if: github.event.issue.title == '[ops] Run one-time www verification repair 2026-08-07' && github.event.issue.user.login == github.repository_owner
     runs-on: ubuntu-latest
     timeout-minutes: 5
     env:
