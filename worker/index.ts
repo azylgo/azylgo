@@ -11,6 +11,7 @@ import { AZYLGO_RELEASE } from "../lib/release";
 
 type Env = CloudflareEnv & {
   AI?: Ai;
+  BETTER_AUTH_SECRET?: string;
   IMAGES: {
     input(stream: ReadableStream): {
       transform(options: Record<string, unknown>): {
@@ -92,7 +93,7 @@ function internalJson(body: Record<string, unknown>, status: number) {
 }
 
 function healthResponse(request: Request, env: Env) {
-  const ready = Boolean(env.DB && env.BUCKET);
+  const ready = Boolean(env.DB && env.BUCKET && env.BETTER_AUTH_SECRET && env.BETTER_AUTH_SECRET.length >= 32);
   const body = request.method === "HEAD"
     ? null
     : JSON.stringify({ status: ready ? "ok" : "degraded", service: "azylgo", release: AZYLGO_RELEASE });
