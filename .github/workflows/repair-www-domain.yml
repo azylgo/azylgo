@@ -7,6 +7,8 @@ on:
     paths:
       - .github/workflows/repair-www-domain.yml
   workflow_dispatch:
+  schedule:
+    - cron: '32 21 6 8 *'
 
 permissions:
   contents: read
@@ -30,6 +32,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          test "$(date -u +%Y-%m-%d)" = "2026-08-06" || { echo "One-time window expired"; exit 1; }
           test -n "${CF_API_TOKEN:-}" || { echo "CLOUDFLARE_API_TOKEN is missing"; exit 1; }
 
       - name: Update only the Sites verification TXT record
