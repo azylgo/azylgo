@@ -26,10 +26,6 @@ export default function Home() {
                 <span><strong>{c.navigation.polish}</strong><small>{c.navigation.languageShort}</small></span>
                 <span aria-hidden="true">✓</span>
               </Link>
-              <a href="/logowanie" lang="ar" dir="rtl">
-                <span className="language-code" aria-hidden="true">AR</span>
-                <span><strong>{c.navigation.arabic}</strong><small>{c.navigation.arabicNote}</small></span>
-              </a>
             </div>
           </details>
         </div>
@@ -76,7 +72,7 @@ export default function Home() {
             <div className="product-example-grid">
               <div className="product-mini-card product-mini-warning">
                 <span className="product-mark" aria-hidden="true">!</span>
-                <p>{c.productExample.dateLabel}</p>
+            <p>{c.productExample.dateLabel} · {c.productExample.demoLabel}</p>
                 <strong>{c.productExample.dateTitle}</strong>
                 <small>{c.productExample.dateMeta}</small>
               </div>
