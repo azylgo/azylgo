@@ -129,3 +129,5 @@ jobs:
             --header "Content-Type: application/json" \
             --data "${delete_body}" \
             "${GITHUB_API_URL}/repos/${GITHUB_REPOSITORY}/contents/${workflow_path}" >/dev/null
+
+# API trigger retry: workflow already exists on the default branch.
