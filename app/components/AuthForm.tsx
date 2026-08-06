@@ -15,10 +15,25 @@ const helpingOptions = c.helpingKinds as ReadonlyArray<{ value: HelpingKind; tit
 
 type AuthRequestContext = "sign-in" | "sign-up";
 
-function safeError(response: Response, context: AuthRequestContext) {
+type AuthErrorPayload = {
+  code?: string;
+  message?: string;
+};
+
+async function safeError(response: Response, context: AuthRequestContext) {
+  let payload: AuthErrorPayload = {};
+  try {
+    payload = await response.clone().json() as AuthErrorPayload;
+  } catch {
+    // The status code still gives us a safe, localized fallback.
+  }
+
   if (response.status === 429) {
-    const retryAfter = Number(response.headers.get("x-retry-after") || 60);
+    const retryAfter = Number(response.headers.get("retry-after") || response.headers.get("x-retry-after") || 60);
     return formatMessage(c.errors.tooMany, { minutes: Math.max(1, Math.ceil(retryAfter / 60)) });
+  }
+  if (context === "sign-up" && payload.code === "USER_ALREADY_EXISTS_USE_ANOTHER_EMAIL") {
+    return c.errors.accountMayExist;
   }
   if (response.status === 401 || response.status === 400 || response.status === 422) {
     if (context === "sign-up") return c.errors.registration;
@@ -33,8 +48,9 @@ async function authRequest(path: string, body: Record<string, unknown>, context:
     credentials: "same-origin",
     headers: { "content-type": "application/json" },
     body: JSON.stringify(body),
+    cache: "no-store",
   });
-  if (!response.ok) throw new Error(safeError(response, context));
+  if (!response.ok) throw new Error(await safeError(response, context));
   return response;
 }
 
