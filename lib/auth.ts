@@ -53,7 +53,7 @@ function createAuth(database: D1Database, secret: string) {
       disableSignUp: false,
       minPasswordLength: 12,
       maxPasswordLength: 128,
-      autoSignIn: false,
+      autoSignIn: true,
       revokeSessionsOnPasswordReset: true,
     },
     session: {
