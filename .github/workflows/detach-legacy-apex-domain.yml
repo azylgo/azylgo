@@ -12,7 +12,7 @@ permissions:
 jobs:
   inspect:
     name: Inspect azylgo.pl Worker domain reservations
-    if: github.event.head_commit.message == 'Inspect azylgo.pl domain reservations'
+    if: github.event.head_commit.message == 'Inspect azylgo.pl exact Worker entries'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     env:
@@ -30,7 +30,7 @@ jobs:
           const token = process.env.CLOUDFLARE_API_TOKEN;
           const hostname = "azylgo.pl";
 
-          async function setStatus(state, description) {
+          async function setStatus(state, description, context = "azylgo/apex-inspect") {
             const response = await fetch(
               `https://api.github.com/repos/${process.env.GH_REPOSITORY}/statuses/${process.env.GH_SHA}`,
               {
@@ -43,7 +43,7 @@ jobs:
                 },
                 body: JSON.stringify({
                   state,
-                  context: "azylgo/apex-inspect",
+                  context,
                   description: description.replace(/\s+/g, " ").slice(0, 140),
                 }),
               },
@@ -73,7 +73,20 @@ jobs:
               exact.length === 0
                 ? "No Worker custom domain remains for azylgo.pl."
                 : `azylgo.pl entries: ${exact.map((item) => `${item.service}#${item.id}`).join(", ")}`;
-            await setStatus("success", summary);
+            if (exact.length === 0) {
+              await setStatus("success", summary, "azylgo/apex-none");
+            } else {
+              for (const item of exact) {
+                const service = String(item.service ?? "unknown")
+                  .replace(/[^a-zA-Z0-9_.-]/g, "-")
+                  .slice(0, 70);
+                await setStatus(
+                  "success",
+                  `${item.hostname} is attached to ${item.service}.`,
+                  `azylgo/apex-${service}`,
+                );
+              }
+            }
             console.log(summary);
           } catch (error) {
             const message = error instanceof Error ? error.message : String(error);
