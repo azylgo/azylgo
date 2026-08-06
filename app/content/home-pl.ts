@@ -10,11 +10,9 @@ export const homePl = {
     signIn: "Zaloguj się",
     register: "Utwórz konto",
     languageAria: "Wybierz język",
-    languageCurrent: "Polski",
+    languageCurrent: "PL",
     languageShort: "PL",
     polish: "Polski",
-    arabic: "العربية",
-    arabicNote: "Dostęp po zalogowaniu",
   },
   hero: {
     eyebrow: "DLA OSÓB, KTÓRE SĄ W POLSCE I POTRZEBUJĄ OCHRONY",
@@ -24,7 +22,7 @@ export const homePl = {
     lead:
       "AzylGo pomaga zrozumieć pisma, pilnować ważnych dat i wiedzieć, co zrobić dalej.",
     context:
-      "Po założeniu konta przechowasz dokumenty, terminy i wiadomości. Możesz też połączyć się z wybranym prawnikiem lub osobą pomagającą.",
+      "Po założeniu konta przechowasz dokumenty, terminy i zadania. Możesz też połączyć się z wybranym prawnikiem lub osobą pomagającą.",
     primary: "Utwórz konto",
     secondary: "Mam już konto",
   },
@@ -39,10 +37,10 @@ export const homePl = {
     actionTitle: "Dodaj dokument do sprawy",
     actionMeta: "W bezpiecznym koncie · około 2 minuty",
     dateLabel: "WAŻNA DATA",
-    dateTitle: "12 sierpnia 2026",
-    dateMeta: "Termin wymaga potwierdzenia",
+    dateTitle: "Data z pisma",
+    dateMeta: "Wymaga potwierdzenia przed odliczaniem",
     lawyerLabel: "OSOBA, KTÓRA CI POMAGA",
-    lawyerTitle: "Marta Kowalska prosi o dokument",
+    lawyerTitle: "Osoba pomagająca prosi o dokument",
     lawyerMeta: "Widzisz, kto prosi i co może zobaczyć",
     privacy: "Dane przykładowe. Dostęp do sprawy nadaje jej właściciel.",
   },
@@ -67,7 +65,7 @@ export const homePl = {
       {
         number: "03",
         title: "Masz porządek w sprawie",
-        text: "Dokumenty, terminy, zadania i wiadomości są w jednym miejscu.",
+        text: "Dokumenty, terminy, zadania i historia działań są w jednym miejscu.",
         detail: "Wiesz, co jest gotowe, czego brakuje i co zrobić teraz.",
       },
       {
@@ -98,7 +96,7 @@ export const homePl = {
       {
         number: "03",
         title: "Robisz następny krok",
-        text: "Widzisz zadanie na teraz, przypomnienia oraz wiadomości od prawnika lub klienta.",
+        text: "Widzisz zadanie na teraz, przypomnienia oraz ostatnie działania w sprawie.",
       },
     ],
   },
@@ -114,7 +112,7 @@ export const homePl = {
       { label: "Dostęp", value: "Jasne role i uprawnienia", status: "1 osoba" },
     ],
     activityLabel: "OSTATNIA ZMIANA",
-    activity: "Marta Kowalska poprosiła o brakującą stronę pisma.",
+    activity: "Osoba pomagająca poprosiła o brakującą stronę pisma.",
     activityMeta: "Dzisiaj, 14:20 · dane przykładowe",
   },
   audience: {
@@ -141,7 +139,7 @@ export const homePl = {
     items: [
       {
         title: "Konto chroni Twoją pracę",
-        text: "Dokumenty, terminy i wiadomości są dostępne po zalogowaniu.",
+        text: "Dokumenty, terminy i zadania są dostępne po zalogowaniu.",
       },
       {
         title: "Dostęp jest konkretny",
@@ -159,10 +157,10 @@ export const homePl = {
     eyebrow: "DLA PRAWNIKÓW, FUNDACJI I ORGANIZACJI",
     title: "Prowadź sprawy razem z klientami — bez chaosu w mailach i komunikatorach.",
     lead:
-      "Klient może połączyć Cię ze swoją sprawą. Otrzymujesz wybrane dokumenty, zostawiasz komentarze, prosisz o brakujące informacje i widzisz najważniejsze terminy.",
+      "Klient może połączyć Cię ze swoją sprawą. Widzisz udostępnione dokumenty, zadania, ważne daty i historię działań w jednym miejscu.",
     items: [
       "Klient zawsze widzi, kto ma dostęp do jego sprawy.",
-      "Prośba o dokument staje się jasnym zadaniem dla klienta.",
+      "Brakujący dokument można zapisać jako jasne zadanie.",
       "Zespół może dzielić sprawy, terminy i odpowiedzialność.",
       "Dostęp jest ograniczony do wskazanej sprawy i może zostać cofnięty.",
     ],
