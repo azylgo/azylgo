@@ -91,12 +91,9 @@ function createAuth(database: D1Database, secret: string) {
 
 type AuthInstance = ReturnType<typeof createAuth>;
 
-let authInstance: AuthInstance | null = null;
-let migrationPromise: Promise<void> | null = null;
+let authSchemaReady = false;
 
 export function getAuth(): AuthInstance {
-  if (authInstance) return authInstance;
-
   const runtime = runtimeEnv();
   const database = runtime.DB;
   const secret = runtime.BETTER_AUTH_SECRET;
@@ -105,21 +102,18 @@ export function getAuth(): AuthInstance {
     throw new Error("Brak bezpiecznego klucza sesji BETTER_AUTH_SECRET.");
   }
 
-  const instance = createAuth(database, secret);
-  authInstance = instance;
-  return instance;
+  // A D1-backed Better Auth instance must be created from the binding that
+  // belongs to the current Worker request. Caching the instance at module
+  // scope can retain request-bound I/O state across reused isolates.
+  return createAuth(database, secret);
 }
 
 export async function ensureAuthReady() {
   const auth = getAuth();
-  if (!migrationPromise) {
-    migrationPromise = getMigrations(auth.options)
-      .then(({ runMigrations }) => runMigrations())
-      .catch((error) => {
-        migrationPromise = null;
-        throw error;
-      });
+  if (!authSchemaReady) {
+    const { runMigrations } = await getMigrations(auth.options);
+    await runMigrations();
+    authSchemaReady = true;
   }
-  await migrationPromise;
   return auth;
 }
