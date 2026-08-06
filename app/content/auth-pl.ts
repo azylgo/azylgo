@@ -7,7 +7,7 @@ export const authPl = {
     benefits: [
       "Twoje sprawy i dokumenty",
       "Ważne daty i przypomnienia",
-      "Wiadomości, zadania i udostępniony dostęp",
+      "Zadania, aktywność i udostępniony dostęp",
     ],
   },
   registration: {
@@ -36,6 +36,7 @@ export const authPl = {
     familyNamesHint: "Możesz wpisać więcej niż jedno nazwisko.",
     email: "Adres e-mail",
     password: "Hasło",
+    emailHint: "Wpisz adres użyty przy rejestracji.",
     passwordHint: "Minimum 12 znaków. Użyj unikalnego hasła, którego nie stosujesz w innych serwisach.",
     repeatPassword: "Powtórz hasło",
     wait: "Proszę czekać…",
@@ -47,7 +48,13 @@ export const authPl = {
     errors: {
       tooMany: "Za dużo prób. Spróbuj ponownie za około {minutes} min.",
       credentials: "Nie udało się zalogować. Sprawdź adres e-mail i hasło.",
-      unavailable: "Usługa jest chwilowo niedostępna. Spróbuj ponownie później.",
+      registration: "Nie udało się utworzyć konta. Sprawdź wpisane dane i spróbuj ponownie.",
+      accountMayExist: "Nie udało się utworzyć nowego konta. Ten adres e-mail może już być używany. Jeśli masz konto, przejdź do logowania i wpisz wcześniejsze hasło.",
+      signInUnavailable: "Nie udało się połączyć z logowaniem. Wpisane dane pozostały w formularzu. Sprawdź połączenie i spróbuj ponownie.",
+      signUpUnavailable: "Nie udało się połączyć z rejestracją. Wpisane dane pozostały w formularzu. Sprawdź połączenie i spróbuj ponownie.",
+      emailRequired: "Wpisz adres e-mail.",
+      emailInvalid: "Sprawdź adres e-mail. Powinien zawierać nazwę, znak @ i domenę.",
+      passwordRequired: "Wpisz hasło.",
       mismatch: "Hasła nie są takie same.",
       namesRequired: "Wpisz imię lub imiona oraz nazwisko lub nazwiska w osobnych polach.",
       shortPassword: "Hasło musi mieć co najmniej 12 znaków.",
