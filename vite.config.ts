@@ -15,6 +15,9 @@ const isCodexSeatbeltSandbox = process.env.CODEX_SANDBOX === "seatbelt";
 
 const localBindingConfig = {
   main: "./worker/index.ts",
+  // The supervised agent-preview runtime currently supports this date. The
+  // production Worker keeps the newer date in wrangler.jsonc below.
+  compatibility_date: "2026-05-22",
   d1_databases: d1
     ? [
         {
@@ -39,6 +42,7 @@ const localBindingConfig = {
 // production resource identifiers in the user's Cloudflare account.
 const productionBindingConfig = {
   main: "./worker/index.ts",
+  compatibility_date: "2026-08-01",
   ai: { binding: "AI" },
   d1_databases: d1
     ? [
