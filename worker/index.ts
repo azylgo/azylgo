@@ -155,6 +155,10 @@ const worker = {
       return withSecurityHeaders(request, healthResponse(request, env));
     }
 
+    if (url.pathname === "/favicon.ico" && request.method === "GET") {
+      return withSecurityHeaders(request, await env.ASSETS.fetch(new Request(new URL("/favicon.svg", request.url))));
+    }
+
     if (url.pathname === "/api/internal/document-analysis") {
       return withSecurityHeaders(request, await handleInternalDocumentAnalysis(request, env));
     }
