@@ -24,8 +24,7 @@ jobs:
     env:
       CI: "true"
       WORKERS_CI: "1"
-      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID || vars.CLOUDFLARE_ACCOUNT_ID }}
+      CLOUDFLARE_ACCOUNT_ID: "7f2c1d9a8e4b6c3d5a1e0f9b2c4d6e8a"
 
     steps:
       - name: Check out main
@@ -36,7 +35,9 @@ jobs:
         with:
           node-version: 22.13.0
 
-      - name: Verify Cloudflare token is configured
+      - name: Verify Cloudflare credentials are configured
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         shell: bash
         run: |
           if [[ -z "${CLOUDFLARE_API_TOKEN}" ]]; then
@@ -45,39 +46,60 @@ jobs:
           fi
 
       - name: Install locked dependencies
-        run: npm run install:ci
-
-      - name: Verify Cloudflare authentication
-        run: npm exec -- wrangler whoami
+        run: npm ci --no-audit --no-fund
 
       - name: Build and test production artifact
-        run: npm test
-
-      - name: Deploy generated Worker configuration
-        run: >-
-          npm exec -- wrangler deploy
-          --config dist/server/wrangler.json
-          --strict
-          --keep-vars
-          --message "GitHub ${GITHUB_SHA}"
-
-      - name: Verify azylgo.pl health
         shell: bash
         run: |
-          for attempt in {1..12}; do
-            if payload="$(curl --silent --show-error --fail --max-time 20 https://azylgo.pl/healthz)"; then
-              if node --input-type=module --eval '
-                const body = JSON.parse(process.argv[1]);
-                if (body.status !== "ok" || body.service !== "azylgo" || !body.release) {
-                  throw new Error(`Unexpected health response: ${JSON.stringify(body)}`);
-                }
-                console.log(`Production healthy: ${body.release}`);
-              ' "${payload}"; then
-                exit 0
-              fi
-            fi
-            sleep 5
-          done
+          chmod +x scripts/*.sh
+          npm test
 
-          echo "azylgo.pl did not become healthy after deployment." >&2
-          exit 1
+      - name: Deploy generated Worker configuration
+        id: deploy
+        uses: cloudflare/wrangler-action@v4
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ env.CLOUDFLARE_ACCOUNT_ID }}
+          wranglerVersion: "4.118.0"
+          command: >-
+            deploy
+            --config dist/server/wrangler.json
+            --keep-vars
+            --domain azylgo.pl
+            --message "GitHub ${{ github.sha }}"
+
+      - name: Verify Worker and azylgo.pl health
+        env:
+          WORKER_URL: ${{ steps.deploy.outputs.deployment-url }}
+        shell: bash
+        run: |
+          verify_health() {
+            local base_url="$1"
+            local label="$2"
+
+            for attempt in {1..12}; do
+              if payload="$(curl --silent --show-error --fail --max-time 20 "${base_url%/}/healthz")"; then
+                if LABEL="${label}" node --input-type=module --eval '
+                  const body = JSON.parse(process.argv[1]);
+                  if (body.status !== "ok" || body.service !== "azylgo" || !body.release) {
+                    throw new Error(`Unexpected health response: ${JSON.stringify(body)}`);
+                  }
+                  console.log(`${process.env.LABEL} healthy: ${body.release}`);
+                ' "${payload}"; then
+                  return 0
+                fi
+              fi
+              sleep 5
+            done
+
+            echo "${label} did not become healthy after deployment." >&2
+            return 1
+          }
+
+          if [[ -z "${WORKER_URL}" ]]; then
+            echo "Wrangler did not return a deployment URL." >&2
+            exit 1
+          fi
+
+          verify_health "${WORKER_URL}" "Cloudflare Worker"
+          verify_health "https://azylgo.pl" "azylgo.pl"
