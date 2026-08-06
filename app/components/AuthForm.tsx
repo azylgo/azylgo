@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { formatMessage, getMessages } from "../content";
 
@@ -13,36 +13,29 @@ const c = getMessages("pl").auth.form;
 const pathOptions = c.paths as ReadonlyArray<{ value: RegistrationPath; title: string; description: string }>;
 const helpingOptions = c.helpingKinds as ReadonlyArray<{ value: HelpingKind; title: string; description: string }>;
 
-function safeError(response: Response, payload: unknown) {
+type AuthRequestContext = "sign-in" | "sign-up";
+
+function safeError(response: Response, context: AuthRequestContext) {
   if (response.status === 429) {
     const retryAfter = Number(response.headers.get("x-retry-after") || 60);
     return formatMessage(c.errors.tooMany, { minutes: Math.max(1, Math.ceil(retryAfter / 60)) });
   }
   if (response.status === 401 || response.status === 400 || response.status === 422) {
+    if (context === "sign-up") return c.errors.registration;
     return c.errors.credentials;
   }
-  if (typeof payload === "object" && payload !== null && "message" in payload) {
-    const message = String((payload as { message: unknown }).message);
-    if (message.length > 0 && message.length < 180) return message;
-  }
-  return c.errors.unavailable;
+  return context === "sign-up" ? c.errors.signUpUnavailable : c.errors.signInUnavailable;
 }
 
-async function authRequest(path: string, body: Record<string, unknown>) {
+async function authRequest(path: string, body: Record<string, unknown>, context: AuthRequestContext) {
   const response = await fetch(`/api/auth/${path}`, {
     method: "POST",
     credentials: "same-origin",
     headers: { "content-type": "application/json" },
     body: JSON.stringify(body),
   });
-  let payload: unknown = null;
-  try {
-    payload = await response.json();
-  } catch {
-    // A generic error below is safer than exposing an invalid upstream body.
-  }
-  if (!response.ok) throw new Error(safeError(response, payload));
-  return payload;
+  if (!response.ok) throw new Error(safeError(response, context));
+  return response;
 }
 
 export default function AuthForm({
@@ -64,12 +57,30 @@ export default function AuthForm({
   const [helpingKind, setHelpingKind] = useState<HelpingKind>(initialRole === "lawyer" ? "lawyer" : "representative");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const errorRef = useRef<HTMLParagraphElement>(null);
+
+  useEffect(() => {
+    if (error) errorRef.current?.focus();
+  }, [error]);
 
   async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (busy) return;
     setError("");
 
+    const normalizedEmail = email.trim().toLowerCase();
+    if (!normalizedEmail) {
+      setError(c.errors.emailRequired);
+      return;
+    }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)) {
+      setError(c.errors.emailInvalid);
+      return;
+    }
+    if (!password) {
+      setError(c.errors.passwordRequired);
+      return;
+    }
     if (isSignUp && password !== confirmPassword) {
       setError(c.errors.mismatch);
       return;
@@ -78,7 +89,7 @@ export default function AuthForm({
       setError(c.errors.namesRequired);
       return;
     }
-    if (password.length < 12) {
+    if (isSignUp && password.length < 12) {
       setError(c.errors.shortPassword);
       return;
     }
@@ -88,20 +99,10 @@ export default function AuthForm({
       if (isSignUp) {
         await authRequest("sign-up/email", {
           name: `${givenNames.trim()} ${familyNames.trim()}`,
-          email: email.trim().toLowerCase(),
+          email: normalizedEmail,
           password,
           callbackURL: "/konto",
-        });
-      }
-
-      await authRequest("sign-in/email", {
-        email: email.trim().toLowerCase(),
-        password,
-        rememberMe: true,
-        callbackURL: returnTo,
-      });
-
-      if (isSignUp) {
+        }, "sign-up");
         const role: SelfServiceRole = registrationPath === "own-case"
           ? "applicant"
           : helpingKind === "lawyer" ? "lawyer" : "helper";
@@ -111,10 +112,18 @@ export default function AuthForm({
           headers: { "content-type": "application/json" },
           body: JSON.stringify({ role }),
         });
+        if (onboarding.status === 401) throw new Error(c.errors.accountMayExist);
         if (!onboarding.ok) throw new Error(c.errors.roleSave);
+      } else {
+        await authRequest("sign-in/email", {
+          email: normalizedEmail,
+          password,
+          rememberMe: true,
+          callbackURL: returnTo,
+        }, "sign-in");
       }
 
-      window.location.assign(returnTo);
+      window.location.replace(returnTo);
     } catch (requestError) {
       setError(requestError instanceof Error ? requestError.message : c.errors.generic);
     } finally {
@@ -123,7 +132,7 @@ export default function AuthForm({
   }
 
   return (
-    <form className="auth-form" onSubmit={submit} noValidate>
+    <form className="auth-form" onSubmit={submit} noValidate aria-busy={busy}>
       {isSignUp && (
         <>
           <div className="auth-name-grid">
@@ -164,11 +173,12 @@ export default function AuthForm({
 
       <label className="auth-field">
         <span>{c.email}</span>
-        <input required type="email" maxLength={254} autoComplete="email" inputMode="email" value={email} onChange={(event) => setEmail(event.target.value)} />
+        <input required type="email" maxLength={254} autoComplete="email" inputMode="email" aria-describedby="auth-email-hint" value={email} onChange={(event) => setEmail(event.target.value)} />
+        {!isSignUp && <small id="auth-email-hint">{c.emailHint}</small>}
       </label>
       <label className="auth-field">
         <span>{c.password}</span>
-        <input required type="password" minLength={12} maxLength={128} autoComplete={isSignUp ? "new-password" : "current-password"} value={password} onChange={(event) => setPassword(event.target.value)} />
+        <input required type="password" minLength={isSignUp ? 12 : undefined} maxLength={128} autoComplete={isSignUp ? "new-password" : "current-password"} value={password} onChange={(event) => setPassword(event.target.value)} />
         {isSignUp && <small>{c.passwordHint}</small>}
       </label>
       {isSignUp && (
@@ -178,7 +188,7 @@ export default function AuthForm({
         </label>
       )}
 
-      {error && <p className="auth-error" role="alert">{error}</p>}
+      {error && <p className="auth-error" role="alert" tabIndex={-1} ref={errorRef}>{error}</p>}
       <button className="button button-primary auth-submit" type="submit" disabled={busy}>
         {busy ? c.wait : isSignUp ? c.create : c.signIn}<span aria-hidden="true">→</span>
       </button>
