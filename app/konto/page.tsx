@@ -1,19 +1,25 @@
 import Link from "next/link";
 import { getMessages } from "../content";
 import { getDashboard } from "../../db/portal";
+import { getV118WorkspaceState } from "../../db/v118";
 import { getPortalUser } from "../../lib/portal-auth";
 import AccountDashboard from "./AccountDashboard";
+import V118Onboarding from "./V118Onboarding";
+import V118Workspace from "./V118Workspace";
 
 export const dynamic = "force-dynamic";
 
 const messages = getMessages("pl");
 const c = messages.account;
 
-function Header() {
+function Header({ showReview = false }: { showReview?: boolean }) {
   return (
     <header className="navigator-header">
       <Link href="/" className="navigator-brand" aria-label="AzylGo"><img src="/azylgo-logo.svg" alt="AzylGo" /></Link>
-      <div className="navigator-header-meta"><span>{c.version}</span><span className="language-static">{c.languageShort}</span></div>
+      <div className="navigator-header-meta">
+        {showReview && <Link href="/konto/review">Kontrola spraw</Link>}
+        <span>{c.version}</span><span className="language-static">{c.languageShort}</span>
+      </div>
     </header>
   );
 }
@@ -55,6 +61,34 @@ export default async function AccountPage() {
     );
   }
 
-  return <main className="account-page"><Header /><AccountDashboard initialDashboard={dashboard} /></main>;
-}
+  const showReview = dashboard.account.roles.some((role) => ["lawyer", "helper", "volunteer", "organization_staff", "system_admin"].includes(role));
 
+  if (dashboard.account.mode === "self") {
+    try {
+      const v118State = await getV118WorkspaceState(user, dashboard);
+      return (
+        <main className="account-page">
+          <Header />
+          {v118State.onboardingCompleted
+            ? <V118Workspace initialState={v118State} dashboard={dashboard} />
+            : <V118Onboarding initialState={v118State} />}
+        </main>
+      );
+    } catch (error) {
+      console.error("account.v118", error);
+      return (
+        <main className="account-page">
+          <Header />
+          <section className="account-closed">
+            <p className="navigator-eyebrow">{c.unavailable.eyebrow}</p>
+            <h1>{c.unavailable.title}</h1>
+            <p>{c.unavailable.lead}</p>
+            <Link className="button button-primary" href="/konto">Spróbuj ponownie<span aria-hidden="true">→</span></Link>
+          </section>
+        </main>
+      );
+    }
+  }
+
+  return <main className="account-page"><Header showReview={showReview} /><AccountDashboard initialDashboard={dashboard} /></main>;
+}
