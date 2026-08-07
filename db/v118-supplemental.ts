@@ -60,63 +60,35 @@ export async function saveV118Supplemental(user: PortalUser, rawInput: V118Suppl
     ));
   }
 
-  if (state.onboarding?.location === "detained") {
-    statements.push(db.prepare(
-      `INSERT INTO v118_proceeding_candidates
-        (id, profile_id, candidate_key, kind, stage, confidence, review_level, status,
-         reason_keys_json, source_type, created_by_account_id)
-       VALUES (?, ?, 'detention:reported_details', 'detention', 'reported_details', 'medium', 'R3', 'candidate', ?, 'onboarding', ?)
-       ON CONFLICT(profile_id, candidate_key) DO UPDATE SET
-         stage = excluded.stage, review_level = 'R3', reason_keys_json = excluded.reason_keys_json,
-         status = CASE WHEN v118_proceeding_candidates.status = 'confirmed' THEN 'confirmed' ELSE 'candidate' END,
-         updated_at = CURRENT_TIMESTAMP`,
+  statements.push(
+    db.prepare(
+      `UPDATE v118_proceeding_candidates SET status = 'superseded', updated_at = CURRENT_TIMESTAMP
+       WHERE profile_id = ? AND candidate_key IN (
+         'detention:reported_details',
+         'return_or_transfer:reported_decision',
+         'protection_intent_not_registered:details_reported'
+       ) AND status != 'superseded'`,
+    ).bind(input.profileId),
+    db.prepare(
+      `INSERT INTO v118_review_items
+        (id, profile_id, source_key, kind, review_level, status, payload_json, created_by_account_id)
+       VALUES (?, ?, 'supplemental.high_risk', 'supplemental_reconstruction', 'R3', 'pending', ?, ?)
+       ON CONFLICT(profile_id, source_key) DO UPDATE SET
+         review_level = 'R3', status = 'pending', payload_json = excluded.payload_json,
+         decision_note = '', reviewed_by_account_id = NULL, reviewed_at = NULL, updated_at = CURRENT_TIMESTAMP`,
     ).bind(
-      crypto.randomUUID(), input.profileId,
-      JSON.stringify(["detention.latest_order_known", "detention.latest_order_date_reported", "return.decision_reported"]),
+      crypto.randomUUID(),
+      input.profileId,
+      JSON.stringify({
+        input,
+        context: {
+          detention: state.onboarding?.location === "detained",
+          intentNotAccepted: state.onboarding?.applicationStatus === "intent_not_accepted",
+        },
+      }),
       dashboard.account.id,
-    ));
-    if (input.returnDecisionReported === "yes") {
-      statements.push(db.prepare(
-        `INSERT INTO v118_proceeding_candidates
-          (id, profile_id, candidate_key, kind, stage, confidence, review_level, status,
-           reason_keys_json, source_type, created_by_account_id)
-         VALUES (?, ?, 'return_or_transfer:reported_decision', 'return_or_transfer', 'reported_decision', 'low', 'R3', 'candidate', ?, 'onboarding', ?)
-         ON CONFLICT(profile_id, candidate_key) DO UPDATE SET
-           status = CASE WHEN v118_proceeding_candidates.status = 'confirmed' THEN 'confirmed' ELSE 'candidate' END,
-           reason_keys_json = excluded.reason_keys_json, updated_at = CURRENT_TIMESTAMP`,
-      ).bind(
-        crypto.randomUUID(), input.profileId,
-        JSON.stringify(["return.decision_reported", "return.appeal_reported"]),
-        dashboard.account.id,
-      ));
-    }
-  }
-
-  if (state.onboarding?.applicationStatus === "intent_not_accepted") {
-    statements.push(db.prepare(
-      `INSERT INTO v118_proceeding_candidates
-        (id, profile_id, candidate_key, kind, stage, confidence, review_level, status,
-         reason_keys_json, source_type, created_by_account_id)
-       VALUES (?, ?, 'protection_intent_not_registered:details_reported', 'protection_intent_not_registered',
-         'details_reported', 'low', 'R3', 'candidate', ?, 'onboarding', ?)
-       ON CONFLICT(profile_id, candidate_key) DO UPDATE SET
-         status = CASE WHEN v118_proceeding_candidates.status = 'confirmed' THEN 'confirmed' ELSE 'candidate' END,
-         reason_keys_json = excluded.reason_keys_json, updated_at = CURRENT_TIMESTAMP`,
-    ).bind(
-      crypto.randomUUID(), input.profileId,
-      JSON.stringify(["protection.intent_date_reported", "protection.intent_form_reported", "protection.intent_recipient_reported", "protection.intent_evidence_reported"]),
-      dashboard.account.id,
-    ));
-  }
-
-  statements.push(db.prepare(
-    `INSERT INTO v118_review_items
-      (id, profile_id, source_key, kind, review_level, status, payload_json, created_by_account_id)
-     VALUES (?, ?, 'supplemental.high_risk', 'supplemental_reconstruction', 'R3', 'pending', ?, ?)
-     ON CONFLICT(profile_id, source_key) DO UPDATE SET
-       review_level = 'R3', status = 'pending', payload_json = excluded.payload_json,
-       decision_note = '', reviewed_by_account_id = NULL, reviewed_at = NULL, updated_at = CURRENT_TIMESTAMP`,
-  ).bind(crypto.randomUUID(), input.profileId, JSON.stringify(input), dashboard.account.id));
+    ),
+  );
 
   if (statements.length) await db.batch(statements);
   await audit(db, dashboard.account.id, input.profileId, "v118.supplemental_saved", {
