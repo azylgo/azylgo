@@ -1,5 +1,8 @@
 import { NextResponse } from "next/server";
-import { decideV118Review, listV118ReviewQueue } from "../../../../../db/v118";
+import {
+  decideV118ReviewWithEffects,
+  listV118ReviewQueueWithPolicy,
+} from "../../../../../db/v118-review-effects";
 import { PortalActionError } from "../../../../../db/portal";
 import { getPortalUser } from "../../../../../lib/portal-auth";
 import { isV118Enabled } from "../../../../../lib/v118-feature";
@@ -36,7 +39,7 @@ export async function GET() {
   const user = await getPortalUser();
   if (!user) return jsonError("Zaloguj się do AzylGo.", 401);
   try {
-    return response(await listV118ReviewQueue(user));
+    return response(await listV118ReviewQueueWithPolicy(user));
   } catch (error) {
     if (error instanceof PortalActionError) return jsonError(error.message, error.status);
     console.error(JSON.stringify({ message: "v118.review_queue_failed" }));
@@ -53,6 +56,8 @@ export async function POST(request: Request) {
   if (!request.headers.get("content-type")?.toLowerCase().startsWith("application/json")) {
     return jsonError("Nieprawidłowy format żądania.", 415);
   }
+  const declared = Number(request.headers.get("content-length") ?? 0);
+  if (Number.isFinite(declared) && declared > 16_000) return jsonError("Żądanie jest zbyt duże.", 413);
   try {
     const payload: unknown = await request.json();
     if (!payload || typeof payload !== "object" || Array.isArray(payload)) return jsonError("Nieprawidłowe dane.");
@@ -63,8 +68,8 @@ export async function POST(request: Request) {
     if (!/^[a-zA-Z0-9-]{8,64}$/.test(reviewId) || (decision !== "confirmed" && decision !== "rejected")) {
       return jsonError("Nieprawidłowa decyzja sprawdzającego.");
     }
-    await decideV118Review(user, reviewId, decision, note);
-    return response(await listV118ReviewQueue(user));
+    await decideV118ReviewWithEffects(user, reviewId, decision, note);
+    return response(await listV118ReviewQueueWithPolicy(user));
   } catch (error) {
     if (error instanceof PortalActionError) return jsonError(error.message, error.status);
     console.error(JSON.stringify({ message: "v118.review_decision_failed" }));
