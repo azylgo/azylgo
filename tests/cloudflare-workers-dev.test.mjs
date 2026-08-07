@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 
 import {
+  EXPECTED_PRODUCTION_RELEASE,
   EXPECTED_WORKERS_DEV_HOSTNAME,
   workersDevHostname,
 } from "../scripts/ensure-cloudflare-workers-dev.mjs";
@@ -13,6 +14,7 @@ test("the stable workers.dev hostname is deterministic and authentication-approv
     EXPECTED_WORKERS_DEV_HOSTNAME,
   );
   assert.equal(EXPECTED_WORKERS_DEV_HOSTNAME, "azylgo.viachaslaupanasiuk95.workers.dev");
+  assert.equal(EXPECTED_PRODUCTION_RELEASE, "v1.19");
   assert.throws(() => workersDevHostname("azylgo", "invalid.subdomain"), /invalid workers\.dev account subdomain/i);
 
   const auth = await readFile(new URL("../lib/auth.ts", import.meta.url), "utf8");
@@ -46,7 +48,7 @@ test("the fallback is release-gated by health, authentication and hostname TLS",
     "utf8",
   );
   assert.match(source, /verifyProductionHostname/);
-  assert.match(source, /release: "v1\.18"/);
+  assert.match(source, /release: EXPECTED_PRODUCTION_RELEASE/);
   assert.match(source, /healthStatus/);
   assert.match(source, /apiStatus/);
   assert.match(source, /public_url=/);

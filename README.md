@@ -7,7 +7,23 @@ Worker with Static Assets.
 
 ## Current Release
 
-`v1.17.1` makes the public entry account-first. The landing page is an
+`v1.19` gives a person direct, revocable control over access to their profile.
+The protected `/konto/dostep` screen resolves a helper's exact Account Code,
+shows the account identity before confirmation, activates the mandate only
+through a second explicit action, lists every active or pending access and lets
+the profile owner revoke it. Digital grants created by an authenticated profile
+owner become active immediately; the separate helper-initiated workflow still
+requires an uploaded signed authorisation document. Lookup attempts are bounded,
+full Account Codes are not written to audit metadata, and the release adds no
+automatic right to sign or submit documents on the person's behalf.
+
+`v1.18` introduced the approved onboarding and case-reconstruction foundation:
+profile document intake, document ownership and bundles, chronology,
+proceeding/action candidates, human R1/R2/R3 review boundaries and the enabled
+production feature gate. `v1.19` keeps that data model and adds the missing
+person-controlled access surface without a schema migration.
+
+`v1.17.1` made the public entry account-first. The landing page is an
 informational product story for people who are already in Poland and need help
 with an international-protection or residence matter. It explains letters,
 deadlines, documents, case organization and controlled collaboration, while
@@ -73,6 +89,8 @@ Scripts that need writable project-scoped home, npm, XDG, and temporary paths us
 - account-protected Navigator and case triage
 - authenticated account, profile, case, document, interview, deadline, reminder,
   notification and team workflows
+- person-controlled representative access through exact Account Code lookup,
+  explicit confirmation, audit history and revocation
 - `lib/auth.ts` configures Better Auth sign-in and server-side sessions
 - `lib/guest-triage.ts` contains language-independent guest safety rules
 - `.openai/hosting.json` declares optional Sites D1 and R2 bindings
