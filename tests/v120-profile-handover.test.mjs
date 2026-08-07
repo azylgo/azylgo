@@ -46,11 +46,17 @@ test("an in-flight claim cannot be cancelled or replaced by the helper", async (
   const createStart = source.indexOf("export async function createManagedProfileHandoverInvitation");
   const claimStart = source.indexOf("export async function claimManagedProfileHandover");
   const helperMutations = source.slice(createStart, claimStart);
+  const cancellationSql = [...helperMutations.matchAll(/`UPDATE profile_handover_invitations[\s\S]*?`/g)]
+    .map((match) => match[0]);
 
   assert.ok(createStart >= 0 && claimStart > createStart);
   assert.match(helperMutations, /WHERE profile_id = \? AND invited_by_account_id = \? AND status = 'pending'/);
   assert.match(helperMutations, /WHERE id = \? AND invited_by_account_id = \? AND status = 'pending'/);
-  assert.doesNotMatch(helperMutations, /UPDATE profile_handover_invitations[\s\S]{0,240}status IN \('pending', 'claiming'\)/);
+  assert.equal(cancellationSql.length, 2);
+  for (const sql of cancellationSql) {
+    assert.match(sql, /status = 'pending'/);
+    assert.doesNotMatch(sql, /status = 'claiming'/);
+  }
   assert.match(source, /invitation\.status = 'claiming'/);
   assert.match(source, /profile\.created_by_account_id = invitation\.invited_by_account_id/);
 });
