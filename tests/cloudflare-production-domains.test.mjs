@@ -4,8 +4,10 @@ import test from "node:test";
 
 import {
   DEFAULT_HOSTNAMES,
+  VERIFIER_USER_AGENT,
   buildAttachPayload,
   conflictingWebRecords,
+  describeUnexpectedResponse,
   normalizeHostnames,
   parseDnsAnswers,
   prioritizeIpAddresses,
@@ -77,6 +79,26 @@ test("DNS-over-HTTPS parsing keeps unique addresses and always prefers IPv4", ()
   assert.deepEqual(parseDnsAnswers({ Status: 3, Answer: [] }), []);
 });
 
+test("unexpected edge responses expose bounded Cloudflare diagnostics", () => {
+  const description = describeUnexpectedResponse({
+    status: 403,
+    headers: {
+      server: "cloudflare",
+      "content-type": "text/html; charset=UTF-8",
+      "cf-ray": "123-WAW",
+      "cf-mitigated": "challenge",
+      location: "https://example.invalid/blocked",
+    },
+    body: `<html>\n${"blocked ".repeat(200)}\u0000</html>`,
+  });
+  assert.match(description, /HTTP 403/);
+  assert.match(description, /server=cloudflare/);
+  assert.match(description, /cf-ray=123-WAW/);
+  assert.match(description, /cf-mitigated=challenge/);
+  assert.match(description, /body=/);
+  assert.ok(description.length < 1_000);
+});
+
 test("repair code uses Worker domains API and never mutates mail or raw DNS records", async () => {
   const source = await readFile(new URL("../scripts/ensure-cloudflare-domains.mjs", import.meta.url), "utf8");
   assert.match(source, /workers\/domains/);
@@ -87,6 +109,19 @@ test("repair code uses Worker domains API and never mutates mail or raw DNS reco
   assert.match(source, /already attached to another Worker/);
   assert.match(source, /refusing to replace it automatically/);
   assert.match(source, /untouched: \["MX", "TXT", "DKIM", "DMARC", "www\.azylgo\.pl"\]/);
+});
+
+test("production verification uses browser-compatible headers and supports a public verify-only preflight", async () => {
+  const source = await readFile(new URL("../scripts/ensure-cloudflare-domains.mjs", import.meta.url), "utf8");
+  assert.match(VERIFIER_USER_AGENT, /Mozilla\/5\.0/);
+  assert.match(VERIFIER_USER_AGENT, /Chrome\//);
+  assert.match(source, /application\/json,text\/plain,\*\/\*/);
+  assert.match(source, /accept-language/);
+  assert.match(source, /cache-control/);
+  assert.match(source, /argv\.includes\("--verify-only"\)/);
+  assert.match(source, /if \(!verifyOnly\)/);
+  assert.match(source, /AZYLGO_VERIFY_ATTEMPTS/);
+  assert.match(source, /describeUnexpectedResponse\(response\)/);
 });
 
 test("production verification bypasses runner DNS and unavailable IPv6 while checking hostname TLS", async () => {
