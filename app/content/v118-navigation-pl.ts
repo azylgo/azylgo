@@ -1,6 +1,6 @@
 export const v118NavigationPl = {
   urgentAction: "Zobacz pilną pomoc teraz",
-  continueAfterUrgent: "Odpowiedź zapisana w formularzu — przejdź dalej",
+  continueAfterUrgent: "Przejdź dalej po pilnej informacji",
   editSituation: "Popraw informacje o sytuacji",
   editEyebrow: "AKTUALIZACJA SYTUACJI",
   editTitle: "Popraw odpowiedzi zapisane podczas onboardingu.",
