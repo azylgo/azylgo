@@ -54,65 +54,43 @@ jobs:
           chmod +x scripts/*.sh
           npm test
 
-      - name: Deploy generated Worker configuration
-        id: deploy
+      - name: Validate direct Cloudflare upload payload
+        run: node scripts/deploy-cloudflare-direct.mjs --dry-run
+
+      - name: Deploy Worker and static assets without D1 resource lookup
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          WRANGLER_OUTPUT_FILE_PATH: ${{ runner.temp }}/wrangler-output.ndjson
+        run: node scripts/deploy-cloudflare-direct.mjs
+
+      - name: Verify v1.18 on azylgo.pl
         shell: bash
         run: |
-          npm exec -- wrangler deploy \
-            --config dist/server/wrangler.json \
-            --keep-vars \
-            --domain azylgo.pl \
-            --message "GitHub ${GITHUB_SHA}"
-
-          deployment_url="$(OUTPUT_FILE="${WRANGLER_OUTPUT_FILE_PATH}" node --input-type=module --eval '
-            import fs from "node:fs";
-            const records = fs.readFileSync(process.env.OUTPUT_FILE, "utf8")
-              .trim()
-              .split("\n")
-              .filter(Boolean)
-              .map((line) => JSON.parse(line));
-            const deploy = records.findLast((record) => record.type === "deploy");
-            const target = deploy?.targets?.find((value) => /^https:\/\//.test(value));
-            if (!target) throw new Error("Wrangler did not report a deployment target.");
-            process.stdout.write(target);
-          ')"
-          echo "deployment-url=${deployment_url}" >> "${GITHUB_OUTPUT}"
-
-      - name: Verify Worker and azylgo.pl health
-        env:
-          WORKER_URL: ${{ steps.deploy.outputs.deployment-url }}
-        shell: bash
-        run: |
-          verify_health() {
-            local base_url="$1"
-            local label="$2"
-
-            for attempt in {1..12}; do
-              if payload="$(curl --silent --show-error --fail --max-time 20 "${base_url%/}/healthz")"; then
-                if LABEL="${label}" node --input-type=module --eval '
-                  const body = JSON.parse(process.argv[1]);
-                  if (body.status !== "ok" || body.service !== "azylgo" || !body.release) {
-                    throw new Error(`Unexpected health response: ${JSON.stringify(body)}`);
-                  }
-                  console.log(`${process.env.LABEL} healthy: ${body.release}`);
-                ' "${payload}"; then
-                  return 0
-                fi
+          for attempt in {1..18}; do
+            if payload="$(curl --silent --show-error --fail --max-time 20 https://azylgo.pl/healthz)"; then
+              if node --input-type=module --eval '
+                const body = JSON.parse(process.argv[1]);
+                if (body.status !== "ok" || body.service !== "azylgo" || body.release !== "v1.18") {
+                  throw new Error(`Unexpected health response: ${JSON.stringify(body)}`);
+                }
+                console.log(`azylgo.pl healthy: ${body.release}`);
+              ' "${payload}"; then
+                break
               fi
-              sleep 5
-            done
+            fi
+            if [[ "${attempt}" == "18" ]]; then
+              echo "azylgo.pl did not report v1.18 after deployment." >&2
+              exit 1
+            fi
+            sleep 5
+          done
 
-            echo "${label} did not become healthy after deployment." >&2
-            return 1
-          }
-
-          if [[ -z "${WORKER_URL}" ]]; then
-            echo "Wrangler did not return a deployment URL." >&2
+          status="$(curl --silent --show-error --max-time 20 \
+            --output "${RUNNER_TEMP}/v118-auth.json" \
+            --write-out "%{http_code}" \
+            https://azylgo.pl/api/portal/v118)"
+          if [[ "${status}" != "401" ]]; then
+            echo "Expected enabled v1.18 API to require authentication, received HTTP ${status}." >&2
+            cat "${RUNNER_TEMP}/v118-auth.json" >&2 || true
             exit 1
           fi
-
-          verify_health "${WORKER_URL}" "Cloudflare Worker"
-          verify_health "https://azylgo.pl" "azylgo.pl"
+          echo "v1.18 API is enabled and protected by authentication."
