@@ -26,7 +26,7 @@ export const authPl = {
     helpingQuestion: "W jakiej roli pomagasz?",
     helpingKinds: [
       { value: "lawyer", title: "Jestem prawnikiem", description: "Pomagam klientom jako prawnik. Samodzielna rejestracja nie oznacza jeszcze statusu zweryfikowanego." },
-      { value: "representative", title: "Jestem upoważnionym przedstawicielem", description: "Mam albo będę mieć upoważnienie do działania dla konkretnej osoby." },
+      { value: "representative", title: "Jestem pełnomocnikiem", description: "Mam albo będę mieć upoważnienie do działania dla konkretnej osoby." },
       { value: "helper", title: "Po prostu pomagam", description: "Wspieram inną osobę, ale nie deklaruję formalnego przedstawicielstwa." },
     ],
     accessNote: "Ten wybór nie otwiera cudzej sprawy. Dostęp otrzymasz osobno od konkretnej osoby albo organizacji. Status zweryfikowany również nie daje dostępu bez takiej relacji.",
