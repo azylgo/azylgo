@@ -6,6 +6,7 @@ import { getV118WorkspaceState } from "../../db/v118";
 import { cleanupExpiredV118Uploads } from "../../db/v118-cleanup";
 import { canOpenV118Review } from "../../db/v118-review-policy";
 import { getPortalUser } from "../../lib/portal-auth";
+import { AZYLGO_RELEASE } from "../../lib/release";
 import { isV118Enabled } from "../../lib/v118-feature";
 import { supplementalFlowApplies } from "../../lib/v118-supplemental";
 import AccountDashboard from "./AccountDashboard";
@@ -37,7 +38,7 @@ function Header({
         {showReconstruction && <Link href="/konto/rekonstrukcja">Uzupełnij sytuację</Link>}
         {showAccess && <Link href="/konto/dostep">{v118NavigationPl.accessManagement}</Link>}
         {showReview && <Link href="/konto/review">Kontrola spraw</Link>}
-        <span>{c.version}</span><span className="language-static">{c.languageShort}</span>
+        <span>AzylGo {AZYLGO_RELEASE}</span><span className="language-static">{c.languageShort}</span>
       </div>
     </header>
   );
