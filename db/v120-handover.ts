@@ -190,6 +190,19 @@ function mapInvitation(row: {
   };
 }
 
+async function assertNoOrganizationAccess(db: D1Database, profileId: string) {
+  const organizationAccess = await db.prepare(
+    `SELECT id FROM organization_profile_access
+     WHERE profile_id = ? AND status = 'active' LIMIT 1`,
+  ).bind(profileId).first<{ id: string }>();
+  if (organizationAccess) {
+    throw new PortalActionError(
+      "Profil jest nadal udostępniony zespołowi. Najpierw odłącz go od zespołu, aby osoba mogła zobaczyć i kontrolować cały dostęp.",
+      409,
+    );
+  }
+}
+
 export async function listManagedProfileHandoverInvitations(user: PortalUser) {
   const { account, db } = await helperContext(user);
   const rows = await db.prepare(
@@ -233,6 +246,7 @@ export async function createManagedProfileHandoverInvitation(
   if (!profile) {
     throw new PortalActionError("Możesz przekazać tylko profil utworzony przez swoje konto.", 403);
   }
+  await assertNoOrganizationAccess(db, profile.id);
 
   const activeClaim = await db.prepare(
     `SELECT id FROM profile_handover_invitations
@@ -387,6 +401,7 @@ export async function previewManagedProfileHandover(user: PortalUser, token: str
   const { account, db } = await selfContext(user);
   const invitation = await invitationForToken(db, account, token);
   await assertNoAutomaticMerge(db, account.id, invitation.profile_id);
+  await assertNoOrganizationAccess(db, invitation.profile_id);
   return {
     profileId: invitation.profile_id,
     profileName: invitation.full_name,
@@ -401,6 +416,7 @@ export async function claimManagedProfileHandover(user: PortalUser, token: strin
   const { account, db } = await selfContext(user);
   const invitation = await invitationForToken(db, account, token);
   await assertNoAutomaticMerge(db, account.id, invitation.profile_id);
+  await assertNoOrganizationAccess(db, invitation.profile_id);
   await ensureV118Schema(db);
 
   const onboardingConflict = await db.prepare(
@@ -431,6 +447,10 @@ export async function claimManagedProfileHandover(user: PortalUser, token: strin
          AND invitation.expires_at > CURRENT_TIMESTAMP
          AND profile.created_by_account_id = invitation.invited_by_account_id
          AND profile.deleted_at IS NULL
+         AND NOT EXISTS (
+           SELECT 1 FROM organization_profile_access access
+           WHERE access.profile_id = profile.id AND access.status = 'active'
+         )
        LIMIT 1`,
     ).bind(invitation.id).first<{ id: string }>();
     if (!lockedProfile) throw new PortalActionError("Profil nie jest już gotowy do przekazania.", 409);
@@ -449,6 +469,10 @@ export async function claimManagedProfileHandover(user: PortalUser, token: strin
            WHERE existing.created_by_account_id = ?
              AND existing.deleted_at IS NULL
              AND existing.id != ?
+         )
+         AND NOT EXISTS (
+           SELECT 1 FROM organization_profile_access access
+           WHERE access.profile_id = person_profiles.id AND access.status = 'active'
          )`,
     ).bind(
       account.id,
@@ -504,6 +528,7 @@ export async function claimManagedProfileHandover(user: PortalUser, token: strin
           method: "single_use_email_handover",
           helperAccessContinues: "true",
           automaticMerge: "false",
+          organizationAccessAtClaim: "none",
         }),
       ),
       db.prepare(
