@@ -2,9 +2,9 @@ import { NextResponse } from "next/server";
 import {
   deleteV118ProfileDocument,
   getV118WorkspaceState,
-  saveV118Onboarding,
   startV118UploadSession,
 } from "../../../../db/v118";
+import { saveV118OnboardingWithHistory } from "../../../../db/v118-onboarding";
 import { cleanupExpiredV118Uploads } from "../../../../db/v118-cleanup";
 import { portalBucket, PortalActionError } from "../../../../db/portal";
 import { getPortalUser } from "../../../../lib/portal-auth";
@@ -114,7 +114,7 @@ function parseInput(value: unknown): V118OnboardingInput {
     lawyerDetails: text(input.lawyerDetails, 1000),
     urgentFlags,
     idDocumentStatus,
-    currentStep: text(input.currentStep, 64) || "birth_date",
+    currentStep: text(input.currentStep, 64) || "urgent",
   };
 }
 
@@ -154,7 +154,7 @@ export async function POST(request: Request) {
     const payload = await boundedJson(request);
     const action = text(payload.action, 48);
     if (action === "save_onboarding" || action === "complete_onboarding") {
-      const state = await saveV118Onboarding(user, parseInput(payload.input), action === "complete_onboarding");
+      const state = await saveV118OnboardingWithHistory(user, parseInput(payload.input), action === "complete_onboarding");
       return response(state);
     }
     if (action === "start_upload_session") {
