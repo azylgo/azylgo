@@ -327,10 +327,21 @@ jobs:
       - name: Apply optional branded-domain accessibility baseline
         id: accessibility
         continue-on-error: true
+        env:
+          CLOUDFLARE_ZONE_SECURITY_API_TOKEN: ${{ secrets.CLOUDFLARE_AUDIT_TOKEN }}
+          CLOUDFLARE_ZONE_SECURITY_FALLBACK_TOKEN: ${{ secrets.CLOUDFLARE_ZONE_SECURITY_API_TOKEN }}
         shell: bash
         run: |
+          zone_token="${CLOUDFLARE_ZONE_SECURITY_API_TOKEN:-${CLOUDFLARE_ZONE_SECURITY_FALLBACK_TOKEN:-${CLOUDFLARE_API_TOKEN:-}}}"
+          if [[ -z "${zone_token}" ]]; then
+            echo "configured=false" >> "${GITHUB_OUTPUT}"
+            echo "No CLOUDFLARE_ZONE_SECURITY_API_TOKEN is configured; keeping the verified workers.dev production URL."
+            exit 0
+          fi
+          echo "::add-mask::${zone_token}"
           echo "configured=true" >> "${GITHUB_OUTPUT}"
-          node scripts/ensure-cloudflare-accessibility.mjs
+          CLOUDFLARE_API_TOKEN="${zone_token}" \
+            node scripts/ensure-cloudflare-accessibility.mjs
 
       - name: Verify branded v1.18 domains when accessibility permission exists
         id: branded
