@@ -16,22 +16,56 @@ function Header() {
   );
 }
 
+function ClosedState({ title, lead, href = "/konto", action = "Wróć do gabinetu →" }: {
+  title: string;
+  lead?: string;
+  href?: string;
+  action?: string;
+}) {
+  return (
+    <main className="account-page">
+      <Header />
+      <section className="account-closed">
+        <h1>{title}</h1>
+        {lead && <p>{lead}</p>}
+        <Link className="button button-primary" href={href}>{action}</Link>
+      </section>
+    </main>
+  );
+}
+
 export default async function ReconstructionPage() {
   const user = await getPortalUser();
   if (!user) {
-    return <main className="account-page"><Header /><section className="account-closed"><h1>Zaloguj się, aby kontynuować.</h1><Link className="button button-primary" href="/logowanie">Zaloguj się →</Link></section></main>;
+    return <ClosedState title="Zaloguj się, aby kontynuować." href="/logowanie" action="Zaloguj się →" />;
   }
   if (!isV118Enabled()) {
-    return <main className="account-page"><Header /><section className="account-closed"><h1>Ta część nie jest jeszcze włączona.</h1><Link className="button button-primary" href="/konto">Wróć do panelu →</Link></section></main>;
+    return <ClosedState title="Ta część nie jest jeszcze włączona." href="/konto" action="Wróć do panelu →" />;
   }
+
+  let state: Awaited<ReturnType<typeof getV118WorkspaceState>> | null = null;
   try {
-    const state = await getV118WorkspaceState(user);
-    if (!state.onboardingCompleted || !supplementalFlowApplies(state.onboarding)) {
-      return <main className="account-page"><Header /><section className="account-closed"><h1>Te pytania nie dotyczą obecnej sytuacji.</h1><p>Wróć do gabinetu i sprawdź roboczą mapę sprawy.</p><Link className="button button-primary" href="/konto">Wróć do gabinetu →</Link></section></main>;
-    }
-    return <main className="account-page"><Header /><V118SupplementalInterview initialState={state} /></main>;
+    state = await getV118WorkspaceState(user);
   } catch (error) {
     console.error("v118.reconstruction_page", error);
-    return <main className="account-page"><Header /><section className="account-closed"><h1>Nie udało się otworzyć pytań.</h1><p>Spróbuj ponownie. Wcześniejsze dane pozostały zapisane.</p><Link className="button button-primary" href="/konto">Wróć do gabinetu →</Link></section></main>;
   }
+
+  if (!state) {
+    return (
+      <ClosedState
+        title="Nie udało się otworzyć pytań."
+        lead="Spróbuj ponownie. Wcześniejsze dane pozostały zapisane."
+      />
+    );
+  }
+  if (!state.onboardingCompleted || !supplementalFlowApplies(state.onboarding)) {
+    return (
+      <ClosedState
+        title="Te pytania nie dotyczą obecnej sytuacji."
+        lead="Wróć do gabinetu i sprawdź roboczą mapę sprawy."
+      />
+    );
+  }
+
+  return <main className="account-page"><Header /><V118SupplementalInterview initialState={state} /></main>;
 }
