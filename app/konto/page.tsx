@@ -19,10 +19,12 @@ const messages = getMessages("pl");
 const c = messages.account;
 
 function Header({
+  showAccess = false,
   showReview = false,
   showReconstruction = false,
   showSituation = false,
 }: {
+  showAccess?: boolean;
   showReview?: boolean;
   showReconstruction?: boolean;
   showSituation?: boolean;
@@ -33,6 +35,7 @@ function Header({
       <div className="navigator-header-meta">
         {showSituation && <Link href="/konto/sytuacja">{v118NavigationPl.editSituation}</Link>}
         {showReconstruction && <Link href="/konto/rekonstrukcja">Uzupełnij sytuację</Link>}
+        {showAccess && <Link href="/konto/dostep">{v118NavigationPl.accessManagement}</Link>}
         {showReview && <Link href="/konto/review">Kontrola spraw</Link>}
         <span>{c.version}</span><span className="language-static">{c.languageShort}</span>
       </div>
@@ -110,7 +113,11 @@ export default async function AccountPage() {
     const showReconstruction = v118State.onboardingCompleted && supplementalFlowApplies(v118State.onboarding);
     return (
       <main className="account-page">
-        <Header showSituation={v118State.onboardingCompleted} showReconstruction={showReconstruction} />
+        <Header
+          showAccess={dashboard.profiles.length > 0}
+          showSituation={v118State.onboardingCompleted}
+          showReconstruction={showReconstruction}
+        />
         {v118State.onboardingCompleted ? (
           <>
             <V118Workspace initialState={v118State} dashboard={dashboard} />
