@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useMemo, useRef, useState } from "react";
 import { v118Pl } from "../content/v118-pl";
+import { v118BenefitPl } from "../content/v118-benefit-pl";
 import { v118NavigationPl } from "../content/v118-navigation-pl";
 import {
   benefitsQuestionApplies,
@@ -14,6 +15,7 @@ import type { V118WorkspaceState } from "../../db/v118";
 import styles from "./V118.module.css";
 
 const c = v118Pl.onboarding;
+const benefit = v118BenefitPl;
 const navigation = v118NavigationPl;
 
 type StepKey =
@@ -244,6 +246,16 @@ export default function V118Onboarding({ initialState }: { initialState: V118Wor
         {step === "benefit" && (
           <>
             <h2>{c.steps.benefit.title}</h2><p>{c.steps.benefit.lead}</p>
+            <div className={styles.trustBox}>
+              <span aria-hidden="true">i</span>
+              <div>
+                <strong>{benefit.amountTitle}</strong>
+                <p>{benefit.amountText}</p>
+                <a href={benefit.sourceHref} target="_blank" rel="noreferrer">{benefit.sourceLabel}</a>
+                <small>{benefit.reviewedAt}</small>
+                <p>{benefit.limitation}</p>
+              </div>
+            </div>
             <RadioChoices name="v118-benefit" value={input.benefitStatus} choices={optionChoices(c.steps.benefit.options)} onChange={(value) => update("benefitStatus", value as V118OnboardingInput["benefitStatus"])} />
             <label className={styles.field}><span>{c.steps.benefit.householdLabel}</span><small>{c.steps.benefit.householdHint}</small><input type="number" min={1} max={20} inputMode="numeric" value={input.householdSize ?? ""} onChange={(event) => update("householdSize", event.target.value ? Number(event.target.value) : null)} /></label>
           </>
