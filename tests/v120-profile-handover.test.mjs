@@ -25,10 +25,22 @@ test("handover invitations use one-time hashed capability tokens", async () => {
   assert.match(source, /MAX_INVITATIONS_PER_HOUR = 10/);
 });
 
+test("an in-flight claim cannot be cancelled or replaced by the helper", async () => {
+  const source = await read("../db/v120-handover.ts");
+
+  assert.match(source, /invited_by_account_id = \? AND status = 'pending'/);
+  assert.doesNotMatch(source, /status IN \('pending', 'claiming'\)/);
+  assert.match(source, /WHERE id = \? AND invited_by_account_id = \? AND status = 'pending'/);
+  assert.match(source, /invitation\.status = 'claiming'/);
+  assert.match(source, /profile\.created_by_account_id = invitation\.invited_by_account_id/);
+});
+
 test("profile handover transfers ownership while preserving explicit helper access", async () => {
   const source = await read("../db/v120-handover.ts");
 
   assert.match(source, /UPDATE person_profiles[\s\S]*SET created_by_account_id = \?/);
+  assert.match(source, /NOT EXISTS \([\s\S]*existing\.created_by_account_id = \?/);
+  assert.match(source, /if \(!ownerUpdate\.meta\.changes\)/);
   assert.match(source, /INSERT INTO profile_access_grants/);
   assert.match(source, /status = 'active'/);
   assert.match(source, /granted_by_account_id = excluded\.granted_by_account_id/);
@@ -36,6 +48,7 @@ test("profile handover transfers ownership while preserving explicit helper acce
   assert.match(source, /profile\.owner_transferred/);
   assert.match(source, /access\.handover_claimed/);
   assert.match(source, /UPDATE v118_profile_onboardings[\s\S]*SET account_id = \?/);
+  assert.match(source, /if \(ownershipTransferred\)[\s\S]*SET created_by_account_id = \?/);
   assert.doesNotMatch(source, /DELETE FROM person_profiles/);
 });
 
