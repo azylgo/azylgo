@@ -71,6 +71,11 @@ export default function V118DocumentSubjects({
 
   async function save(documentId: string) {
     const draft = drafts[documentId] ?? { subjectType: "unknown", subjectName: "" };
+    const needsName = draft.subjectType === "family_member" || draft.subjectType === "other_person";
+    if (needsName && draft.subjectName.trim().length < 2) {
+      showError(c.nameRequired);
+      return;
+    }
     setBusy(documentId);
     setError("");
     setSaved("");
@@ -128,7 +133,7 @@ export default function V118DocumentSubjects({
                 {needsName && (
                   <label className={styles.field}>
                     <span>{c.nameLabel}</span>
-                    <input maxLength={140} value={draft.subjectName} placeholder={c.namePlaceholder} onChange={(event) => update(document.id, { subjectName: event.target.value })} />
+                    <input required minLength={2} maxLength={140} value={draft.subjectName} placeholder={c.namePlaceholder} onChange={(event) => update(document.id, { subjectName: event.target.value })} />
                   </label>
                 )}
               </div>
