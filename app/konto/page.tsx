@@ -4,6 +4,7 @@ import { v118NavigationPl } from "../content/v118-navigation-pl";
 import { getDashboard } from "../../db/portal";
 import { getV118WorkspaceState } from "../../db/v118";
 import { cleanupExpiredV118Uploads } from "../../db/v118-cleanup";
+import { canOpenV118Review } from "../../db/v118-review-policy";
 import { getPortalUser } from "../../lib/portal-auth";
 import { isV118Enabled } from "../../lib/v118-feature";
 import { supplementalFlowApplies } from "../../lib/v118-supplemental";
@@ -77,7 +78,14 @@ export default async function AccountPage() {
   }
 
   const v118Enabled = isV118Enabled();
-  const showReview = v118Enabled && dashboard.account.roles.some((role) => ["lawyer", "helper", "volunteer", "organization_staff", "system_admin"].includes(role));
+  let showReview = false;
+  if (v118Enabled) {
+    try {
+      showReview = await canOpenV118Review(user);
+    } catch (reviewNavigationError) {
+      console.error("account.v118_review_navigation", reviewNavigationError);
+    }
+  }
 
   if (v118Enabled && dashboard.account.mode === "self") {
     try {
