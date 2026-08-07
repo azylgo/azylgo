@@ -51,6 +51,18 @@ test("an in-flight claim cannot be cancelled or replaced by the helper", async (
   assert.match(source, /profile\.created_by_account_id = invitation\.invited_by_account_id/);
 });
 
+test("organization access must be removed before ownership can move", async () => {
+  const source = await read("../db/v120-handover.ts");
+
+  assert.match(source, /async function assertNoOrganizationAccess/);
+  assert.match(source, /FROM organization_profile_access[\s\S]*status = 'active'/);
+  assert.match(source, /Najpierw odłącz go od zespołu/);
+  assert.match(source, /await assertNoOrganizationAccess\(db, profile\.id\)/);
+  assert.match(source, /await assertNoOrganizationAccess\(db, invitation\.profile_id\)/);
+  assert.match(source, /NOT EXISTS \([\s\S]*organization_profile_access access[\s\S]*access\.status = 'active'/);
+  assert.match(source, /organizationAccessAtClaim: "none"/);
+});
+
 test("profile handover transfers ownership while preserving explicit helper access", async () => {
   const source = await read("../db/v120-handover.ts");
 
