@@ -2,10 +2,10 @@ import { NextResponse } from "next/server";
 import {
   getV118OnboardingDraft,
   saveV118OnboardingDraft,
-} from "../../../../../../db/v118-onboarding-draft";
-import { PortalActionError } from "../../../../../../db/portal";
-import { getPortalUser } from "../../../../../../lib/portal-auth";
-import { isV118Enabled } from "../../../../../../lib/v118-feature";
+} from "../../../../../db/v118-onboarding-draft";
+import { PortalActionError } from "../../../../../db/portal";
+import { getPortalUser } from "../../../../../lib/portal-auth";
+import { isV118Enabled } from "../../../../../lib/v118-feature";
 import {
   isV118Accommodation,
   isV118ApplicationStatus,
@@ -16,14 +16,14 @@ import {
   isV118ProtectionStage,
   isV118UrgentFlag,
   type V118OnboardingInput,
-} from "../../../../../../lib/v118-case-reconstruction";
+} from "../../../../../lib/v118-case-reconstruction";
 import {
   V118_BENEFIT_APPLICATION_STATUSES,
   V118_BENEFIT_PAYMENT_STATUSES,
   V118_TRI_STATE_WITH_NA,
   normalizeV118OnboardingDraft,
   type V118OnboardingDraftInput,
-} from "../../../../../../lib/v118-onboarding-draft";
+} from "../../../../../lib/v118-onboarding-draft";
 
 export const dynamic = "force-dynamic";
 
