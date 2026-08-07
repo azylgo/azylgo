@@ -5,7 +5,11 @@ import {
   type V118OnboardingInput,
 } from "../lib/v118-case-reconstruction";
 import { getDashboard, PortalActionError } from "./portal";
-import { saveV118Onboarding, type V118WorkspaceState } from "./v118";
+import {
+  ensureV118Schema,
+  saveV118Onboarding,
+  type V118WorkspaceState,
+} from "./v118";
 
 type RuntimeEnv = CloudflareEnv & { DB?: D1Database };
 
@@ -144,6 +148,7 @@ export async function saveV118OnboardingWithHistory(
 ) {
   const dashboard = await getDashboard(user);
   const db = database();
+  await ensureV118Schema(db);
   const previous = await db.prepare(
     `SELECT location, application_status, protection_stage, urgent_flags_json
      FROM v118_profile_onboardings WHERE account_id = ? LIMIT 1`,
