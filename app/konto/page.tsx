@@ -2,6 +2,7 @@ import Link from "next/link";
 import { getMessages } from "../content";
 import { getDashboard } from "../../db/portal";
 import { getV118WorkspaceState } from "../../db/v118";
+import { cleanupExpiredV118Uploads } from "../../db/v118-cleanup";
 import { getPortalUser } from "../../lib/portal-auth";
 import { isV118Enabled } from "../../lib/v118-feature";
 import { supplementalFlowApplies } from "../../lib/v118-supplemental";
@@ -76,6 +77,11 @@ export default async function AccountPage() {
 
   if (v118Enabled && dashboard.account.mode === "self") {
     try {
+      try {
+        await cleanupExpiredV118Uploads(user);
+      } catch (cleanupError) {
+        console.error("account.v118_cleanup", cleanupError);
+      }
       const v118State = await getV118WorkspaceState(user, dashboard);
       const showReconstruction = v118State.onboardingCompleted && supplementalFlowApplies(v118State.onboarding);
       return (
