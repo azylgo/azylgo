@@ -17,30 +17,75 @@ function Header() {
   );
 }
 
+function ClosedState({ title, lead, href = "/konto", action = "Wróć do panelu →" }: {
+  title: string;
+  lead?: string;
+  href?: string;
+  action?: string;
+}) {
+  return (
+    <main className="account-page">
+      <Header />
+      <section className="account-closed">
+        <h1>{title}</h1>
+        {lead && <p>{lead}</p>}
+        <Link className="button button-primary" href={href}>{action}</Link>
+      </section>
+    </main>
+  );
+}
+
 export default async function SituationPage() {
   const user = await getPortalUser();
   if (!user) {
-    return <main className="account-page"><Header /><section className="account-closed"><h1>Zaloguj się, aby poprawić swoją sytuację.</h1><Link className="button button-primary" href="/logowanie">Zaloguj się →</Link></section></main>;
+    return <ClosedState title="Zaloguj się, aby poprawić swoją sytuację." href="/logowanie" action="Zaloguj się →" />;
   }
   if (!isV118Enabled()) {
-    return <main className="account-page"><Header /><section className="account-closed"><h1>Ta część nie jest jeszcze włączona.</h1><Link className="button button-primary" href="/konto">Wróć do panelu →</Link></section></main>;
+    return <ClosedState title="Ta część nie jest jeszcze włączona." />;
   }
+
+  let dashboard: Awaited<ReturnType<typeof getDashboard>> | null = null;
   try {
-    const dashboard = await getDashboard(user);
-    if (dashboard.account.mode !== "self") {
-      return <main className="account-page"><Header /><section className="account-closed"><h1>Ten formularz dotyczy osoby prowadzącej własną sprawę.</h1><Link className="button button-primary" href="/konto">Wróć do panelu →</Link></section></main>;
-    }
-    const state = await getV118WorkspaceState(user, dashboard);
-    return (
-      <main className="account-page">
-        <Header />
-        <nav className="account-toolbar" aria-label={v118NavigationPl.backToAccount}>
-          <Link className="navigator-home-link" href="/konto">← {v118NavigationPl.backToAccount}</Link>
-        </nav>
-        <V118Onboarding initialState={state} />
-      </main>
-    );
-  } catch {
-    return <main className="account-page"><Header /><section className="account-closed"><h1>Nie udało się otworzyć odpowiedzi.</h1><p>Spróbuj ponownie. Zapisane wcześniej dane pozostały bez zmian.</p><Link className="button button-primary" href="/konto">Wróć do panelu →</Link></section></main>;
+    dashboard = await getDashboard(user);
+  } catch (error) {
+    console.error("v118.situation_dashboard", error);
   }
+
+  if (!dashboard) {
+    return (
+      <ClosedState
+        title="Nie udało się otworzyć odpowiedzi."
+        lead="Spróbuj ponownie. Zapisane wcześniej dane pozostały bez zmian."
+      />
+    );
+  }
+  if (dashboard.account.mode !== "self") {
+    return <ClosedState title="Ten formularz dotyczy osoby prowadzącej własną sprawę." />;
+  }
+
+  let state: Awaited<ReturnType<typeof getV118WorkspaceState>> | null = null;
+  try {
+    state = await getV118WorkspaceState(user, dashboard);
+  } catch (error) {
+    console.error("v118.situation_state", error);
+  }
+
+  if (!state) {
+    return (
+      <ClosedState
+        title="Nie udało się otworzyć odpowiedzi."
+        lead="Spróbuj ponownie. Zapisane wcześniej dane pozostały bez zmian."
+      />
+    );
+  }
+
+  return (
+    <main className="account-page">
+      <Header />
+      <nav className="account-toolbar" aria-label={v118NavigationPl.backToAccount}>
+        <Link className="navigator-home-link" href="/konto">← {v118NavigationPl.backToAccount}</Link>
+      </nav>
+      <V118Onboarding initialState={state} />
+    </main>
+  );
 }
