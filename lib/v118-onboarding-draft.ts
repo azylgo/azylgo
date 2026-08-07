@@ -44,7 +44,7 @@ function safeDate(value: unknown) {
 
 function benefitApplicationFromLegacy(status: V118OnboardingInput["benefitStatus"]): V118BenefitApplicationStatus {
   if (status === "not_applicable") return "not_applicable";
-  if (status === "not_submitted") return "not_submitted";
+  if (status === "not_applied") return "not_submitted";
   if (status === "unknown") return "unknown";
   return "submitted";
 }
@@ -52,7 +52,7 @@ function benefitApplicationFromLegacy(status: V118OnboardingInput["benefitStatus
 function benefitPaymentFromLegacy(status: V118OnboardingInput["benefitStatus"]): V118BenefitPaymentStatus {
   if (status === "receiving") return "receiving_now";
   if (status === "stopped") return "stopped";
-  if (status === "submitted_waiting") return "unknown";
+  if (status === "applied_waiting") return "unknown";
   return "not_applicable";
 }
 
@@ -72,11 +72,11 @@ export function legacyBenefitStatus(input: Pick<
   "benefitApplicationStatus" | "benefitPaymentStatus"
 >): V118OnboardingInput["benefitStatus"] {
   if (input.benefitApplicationStatus === "not_applicable") return "not_applicable";
-  if (input.benefitApplicationStatus === "not_submitted") return "not_submitted";
+  if (input.benefitApplicationStatus === "not_submitted") return "not_applied";
   if (input.benefitApplicationStatus === "unknown") return "unknown";
   if (input.benefitPaymentStatus === "receiving_now") return "receiving";
   if (input.benefitPaymentStatus === "stopped") return "stopped";
-  return "submitted_waiting";
+  return "applied_waiting";
 }
 
 export function normalizeV118OnboardingDraft(input: V118OnboardingDraftInput): V118OnboardingDraftInput {
