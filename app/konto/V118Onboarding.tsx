@@ -2,19 +2,27 @@
 
 import Link from "next/link";
 import { useMemo, useRef, useState } from "react";
-import { v118Pl } from "../content/v118-pl";
-import { v118NavigationPl } from "../content/v118-navigation-pl";
+import { v118OnboardingMessages } from "../content/v118-onboarding-locales";
 import {
+  benefitAddressNotificationQuestionApplies,
+  benefitHouseholdQuestionApplies,
+  benefitPaymentQuestionApplies,
   benefitsQuestionApplies,
+  benefitStoppedDetailsApply,
+  isValidPastDate,
   lawyerQuestionApplies,
+  normalizeConditionalAnswers,
   type V118OnboardingInput,
   type V118UrgentFlag,
 } from "../../lib/v118-case-reconstruction";
+import {
+  V118_LOCALE_META,
+  V118_LOCALE_VALUES,
+  type V118Locale,
+} from "../../lib/v118-locale";
 import type { V118WorkspaceState } from "../../db/v118";
 import styles from "./V118.module.css";
-
-const c = v118Pl.onboarding;
-const navigation = v118NavigationPl;
+import localStyles from "./V118Onboarding.module.css";
 
 type StepKey =
   | "urgent"
@@ -24,7 +32,12 @@ type StepKey =
   | "application"
   | "protection_stage"
   | "accommodation"
-  | "benefit"
+  | "benefit_application"
+  | "benefit_payment"
+  | "benefit_household"
+  | "benefit_last_payment"
+  | "benefit_address_changed"
+  | "benefit_address_notified"
   | "lawyer"
   | "identity"
   | "summary";
@@ -33,8 +46,15 @@ type Choice = { value: string; title: string; text: string };
 
 function defaultInput(state: V118WorkspaceState): V118OnboardingInput {
   if (state.onboarding) {
-    const { id: _id, profileId: _profileId, status: _status, completedAt: _completedAt, updatedAt: _updatedAt, ...input } = state.onboarding;
-    return input;
+    const {
+      id: _id,
+      profileId: _profileId,
+      status: _status,
+      completedAt: _completedAt,
+      updatedAt: _updatedAt,
+      ...input
+    } = state.onboarding;
+    return normalizeConditionalAnswers(input);
   }
   return {
     birthDate: "",
@@ -44,7 +64,12 @@ function defaultInput(state: V118WorkspaceState): V118OnboardingInput {
     protectionStage: "unknown",
     accommodation: "unknown",
     benefitStatus: "not_applicable",
+    benefitApplicationStatus: "not_applicable",
+    benefitPaymentStatus: "not_applicable",
     householdSize: null,
+    benefitLastPaymentDate: "",
+    benefitAddressChanged: "not_applicable",
+    benefitAddressNotified: "not_applicable",
     lawyerStatus: "unknown",
     lawyerDetails: "",
     urgentFlags: [],
@@ -86,34 +111,71 @@ function RadioChoices({
   );
 }
 
-function optionChoices(record: Record<string, { title: string; text: string }>) {
+function optionChoices(record: Record<string, { readonly title: string; readonly text: string }>) {
   return Object.entries(record).map(([value, copy]) => ({ value, ...copy }));
 }
 
-function optionTitle(record: Record<string, { title: string }>, value: string) {
+function optionTitle(record: Record<string, { readonly title: string }>, value: string) {
   return record[value]?.title ?? value;
 }
 
-export default function V118Onboarding({ initialState }: { initialState: V118WorkspaceState }) {
+function resolvedInitialStep(value: string): StepKey {
+  if (value === "benefit") return "benefit_application";
+  const allowed: StepKey[] = [
+    "urgent", "birth_date", "nationality", "location", "application", "protection_stage",
+    "accommodation", "benefit_application", "benefit_payment", "benefit_household",
+    "benefit_last_payment", "benefit_address_changed", "benefit_address_notified",
+    "lawyer", "identity", "summary",
+  ];
+  return allowed.includes(value as StepKey) ? value as StepKey : "urgent";
+}
+
+export default function V118Onboarding({
+  initialState,
+  initialLocale = "pl",
+}: {
+  initialState: V118WorkspaceState;
+  initialLocale?: V118Locale;
+}) {
   const [input, setInput] = useState<V118OnboardingInput>(() => defaultInput(initialState));
+  const [locale, setLocale] = useState<V118Locale>(initialLocale);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [saved, setSaved] = useState("");
   const errorRef = useRef<HTMLDivElement>(null);
+  const c = v118OnboardingMessages(locale);
+  const localeMeta = V118_LOCALE_META[locale];
 
   const steps = useMemo<StepKey[]>(() => {
     const result: StepKey[] = ["urgent", "birth_date", "nationality", "location", "application"];
     if (input.applicationStatus === "accepted") result.push("protection_stage");
     if (input.location !== "detained") result.push("accommodation");
-    if (benefitsQuestionApplies(input)) result.push("benefit");
+    if (benefitsQuestionApplies(input)) {
+      result.push("benefit_application");
+      if (benefitPaymentQuestionApplies(input)) {
+        result.push("benefit_payment", "benefit_household");
+        if (benefitStoppedDetailsApply(input)) {
+          result.push("benefit_last_payment", "benefit_address_changed");
+          if (benefitAddressNotificationQuestionApplies(input)) result.push("benefit_address_notified");
+        }
+      }
+    }
     if (lawyerQuestionApplies(input)) result.push("lawyer");
     result.push("identity", "summary");
     return result;
   }, [input]);
 
-  const initialStep = steps.includes(input.currentStep as StepKey) ? input.currentStep as StepKey : steps[0];
-  const [step, setStep] = useState<StepKey>(initialStep);
+  const requestedInitialStep = resolvedInitialStep(input.currentStep);
+  const [step, setStep] = useState<StepKey>(steps.includes(requestedInitialStep) ? requestedInitialStep : steps[0]);
   const stepIndex = Math.max(0, steps.indexOf(step));
+  const progressText = c.progress
+    .replace("{current}", String(stepIndex + 1))
+    .replace("{total}", String(steps.length));
+
+  function showError(message: string) {
+    setError(message);
+    window.requestAnimationFrame(() => errorRef.current?.focus());
+  }
 
   function update<K extends keyof V118OnboardingInput>(key: K, value: V118OnboardingInput[K]) {
     setInput((current) => ({ ...current, [key]: value }));
@@ -122,22 +184,25 @@ export default function V118Onboarding({ initialState }: { initialState: V118Wor
   }
 
   function validateCurrent() {
-    if (step === "birth_date" && !/^\d{4}-\d{2}-\d{2}$/.test(input.birthDate)) return c.required;
+    if (step === "birth_date" && !isValidPastDate(input.birthDate)) return c.required;
     if (step === "nationality" && input.nationality.trim().length < 2) return c.required;
-    if (step === "benefit" && input.householdSize !== null && (input.householdSize < 1 || input.householdSize > 20)) return c.required;
+    if (step === "benefit_application" && input.benefitApplicationStatus === "not_applicable") return c.required;
+    if (step === "benefit_payment" && input.benefitPaymentStatus === "not_applicable") return c.required;
+    if (step === "benefit_household" && input.householdSize !== null && (input.householdSize < 1 || input.householdSize > 20)) return c.required;
+    if (step === "benefit_last_payment" && input.benefitLastPaymentDate && !isValidPastDate(input.benefitLastPaymentDate)) return c.required;
+    if (step === "benefit_address_changed" && input.benefitAddressChanged === "not_applicable") return c.required;
+    if (step === "benefit_address_notified" && input.benefitAddressNotified === "not_applicable") return c.required;
     return "";
   }
 
-  async function persist(nextStep: StepKey, complete = false) {
-    const validation = validateCurrent();
+  async function persist(nextStep: StepKey, complete = false, validate = true) {
+    const validation = validate ? validateCurrent() : "";
     if (validation) {
-      setError(validation);
-      window.requestAnimationFrame(() => errorRef.current?.focus());
+      showError(validation);
       return false;
     }
-    const nextInput = { ...input, currentStep: nextStep };
+    const nextInput = normalizeConditionalAnswers({ ...input, currentStep: nextStep });
     setInput(nextInput);
-    if (!nextInput.birthDate || nextInput.nationality.trim().length < 2) return true;
     setBusy(true);
     setError("");
     try {
@@ -151,12 +216,12 @@ export default function V118Onboarding({ initialState }: { initialState: V118Wor
       });
       const data = await response.json() as V118WorkspaceState & { error?: string };
       if (!response.ok) throw new Error(data.error || c.saveFailed);
+      if (data.onboarding) setInput(defaultInput(data));
       setSaved(complete ? "" : c.autosave);
       if (complete) window.location.assign("/konto");
       return true;
     } catch (requestError) {
-      setError(requestError instanceof Error ? requestError.message : c.saveFailed);
-      window.requestAnimationFrame(() => errorRef.current?.focus());
+      showError(requestError instanceof Error ? requestError.message : c.saveFailed);
       return false;
     } finally {
       setBusy(false);
@@ -168,11 +233,32 @@ export default function V118Onboarding({ initialState }: { initialState: V118Wor
     if (await persist(next, step === "summary")) setStep(next);
   }
 
-  function goBack() {
+  async function goBack() {
     const previous = steps[Math.max(0, stepIndex - 1)];
-    setStep(previous);
-    setInput((current) => ({ ...current, currentStep: previous }));
+    if (validateCurrent()) {
+      setStep(previous);
+      setInput((current) => ({ ...current, currentStep: previous }));
+      setError("");
+      return;
+    }
+    if (await persist(previous, false, false)) setStep(previous);
+  }
+
+  async function changeLocale(nextLocale: V118Locale) {
+    const previous = locale;
+    setLocale(nextLocale);
     setError("");
+    try {
+      const response = await fetch("/api/portal/onboarding", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ action: "set_locale", locale: nextLocale }),
+      });
+      if (!response.ok) throw new Error(v118OnboardingMessages(nextLocale).saveFailed);
+    } catch (requestError) {
+      setLocale(previous);
+      showError(requestError instanceof Error ? requestError.message : c.saveFailed);
+    }
   }
 
   function toggleUrgent(flag: V118UrgentFlag) {
@@ -185,8 +271,19 @@ export default function V118Onboarding({ initialState }: { initialState: V118Wor
   const immediate = input.urgentFlags.some((flag) => ["immediate_danger", "urgent_medical", "self_harm_risk", "violence_or_threat"].includes(flag));
 
   return (
-    <section className={styles.onboardingShell} aria-labelledby="v118-onboarding-title">
+    <section
+      className={styles.onboardingShell}
+      aria-labelledby="v118-onboarding-title"
+      dir={localeMeta.direction}
+      lang={localeMeta.htmlLang}
+    >
       <div className={styles.onboardingIntro}>
+        <div className={localStyles.localeBar}>
+          <span>{c.languageLabel}</span>
+          <select value={locale} onChange={(event) => void changeLocale(event.target.value as V118Locale)}>
+            {V118_LOCALE_VALUES.map((value) => <option value={value} key={value}>{V118_LOCALE_META[value].label}</option>)}
+          </select>
+        </div>
         <p className={styles.eyebrow}>{c.eyebrow}</p>
         <h1 id="v118-onboarding-title">{c.title}</h1>
         <p>{c.lead}</p>
@@ -196,8 +293,8 @@ export default function V118Onboarding({ initialState }: { initialState: V118Wor
         </div>
       </div>
 
-      <div className={styles.progress} aria-label={c.progress.replace("{current}", String(stepIndex + 1)).replace("{total}", String(steps.length))}>
-        <span>{c.progress.replace("{current}", String(stepIndex + 1)).replace("{total}", String(steps.length))}</span>
+      <div className={styles.progress} aria-label={progressText}>
+        <span>{progressText}</span>
         <div><i style={{ inlineSize: `${((stepIndex + 1) / steps.length) * 100}%` }} /></div>
       </div>
 
@@ -214,7 +311,7 @@ export default function V118Onboarding({ initialState }: { initialState: V118Wor
               ))}
             </div>
             <button className={styles.textButton} type="button" onClick={() => update("urgentFlags", [])}>{c.steps.urgent.none}</button>
-            {immediate && <div className={styles.urgentBox} role="alert"><strong>!</strong><p>{c.steps.urgent.emergency}</p></div>}
+            {immediate && <div className={styles.urgentBox} role="alert"><strong aria-hidden="true">!</strong><p>{c.steps.urgent.emergency}</p></div>}
           </>
         )}
         {step === "birth_date" && (
@@ -241,12 +338,31 @@ export default function V118Onboarding({ initialState }: { initialState: V118Wor
         {step === "accommodation" && (
           <><h2>{c.steps.accommodation.title}</h2><p>{c.steps.accommodation.lead}</p><RadioChoices name="v118-accommodation" value={input.accommodation} choices={optionChoices(c.steps.accommodation.options)} onChange={(value) => update("accommodation", value as V118OnboardingInput["accommodation"])} /></>
         )}
-        {step === "benefit" && (
+        {step === "benefit_application" && (
+          <><h2>{c.steps.benefitApplication.title}</h2><p>{c.steps.benefitApplication.lead}</p><RadioChoices name="v118-benefit-application" value={input.benefitApplicationStatus ?? "not_applicable"} choices={optionChoices(c.steps.benefitApplication.options)} onChange={(value) => update("benefitApplicationStatus", value as NonNullable<V118OnboardingInput["benefitApplicationStatus"]>)} /></>
+        )}
+        {step === "benefit_payment" && (
+          <><h2>{c.steps.benefitPayment.title}</h2><p>{c.steps.benefitPayment.lead}</p><RadioChoices name="v118-benefit-payment" value={input.benefitPaymentStatus ?? "not_applicable"} choices={optionChoices(c.steps.benefitPayment.options)} onChange={(value) => update("benefitPaymentStatus", value as NonNullable<V118OnboardingInput["benefitPaymentStatus"]>)} /></>
+        )}
+        {step === "benefit_household" && (
           <>
-            <h2>{c.steps.benefit.title}</h2><p>{c.steps.benefit.lead}</p>
-            <RadioChoices name="v118-benefit" value={input.benefitStatus} choices={optionChoices(c.steps.benefit.options)} onChange={(value) => update("benefitStatus", value as V118OnboardingInput["benefitStatus"])} />
-            <label className={styles.field}><span>{c.steps.benefit.householdLabel}</span><small>{c.steps.benefit.householdHint}</small><input type="number" min={1} max={20} inputMode="numeric" value={input.householdSize ?? ""} onChange={(event) => update("householdSize", event.target.value ? Number(event.target.value) : null)} /></label>
+            <h2>{c.steps.benefitHousehold.title}</h2><p>{c.steps.benefitHousehold.lead}</p>
+            <label className={styles.field}><span>{c.steps.benefitHousehold.label}</span><input type="number" min={1} max={20} inputMode="numeric" value={input.householdSize ?? ""} onChange={(event) => update("householdSize", event.target.value ? Number(event.target.value) : null)} /></label>
+            <div className={localStyles.optionalRow}><small>{c.unknownHint}</small><button className={styles.textButton} type="button" onClick={() => update("householdSize", null)}>{c.skip}</button></div>
           </>
+        )}
+        {step === "benefit_last_payment" && (
+          <>
+            <h2>{c.steps.benefitLastPayment.title}</h2><p>{c.steps.benefitLastPayment.lead}</p>
+            <label className={styles.field}><span>{c.steps.benefitLastPayment.label}</span><input type="date" min="1900-01-01" max={new Date().toISOString().slice(0, 10)} value={input.benefitLastPaymentDate ?? ""} onChange={(event) => update("benefitLastPaymentDate", event.target.value)} /></label>
+            <div className={localStyles.optionalRow}><small>{c.unknownHint}</small><button className={styles.textButton} type="button" onClick={() => update("benefitLastPaymentDate", "")}>{c.skip}</button></div>
+          </>
+        )}
+        {step === "benefit_address_changed" && (
+          <><h2>{c.steps.benefitAddressChanged.title}</h2><p>{c.steps.benefitAddressChanged.lead}</p><RadioChoices name="v118-benefit-address-changed" value={input.benefitAddressChanged ?? "not_applicable"} choices={optionChoices(c.steps.benefitAddressChanged.options)} onChange={(value) => update("benefitAddressChanged", value as NonNullable<V118OnboardingInput["benefitAddressChanged"]>)} /></>
+        )}
+        {step === "benefit_address_notified" && (
+          <><h2>{c.steps.benefitAddressNotified.title}</h2><p>{c.steps.benefitAddressNotified.lead}</p><RadioChoices name="v118-benefit-address-notified" value={input.benefitAddressNotified ?? "not_applicable"} choices={optionChoices(c.steps.benefitAddressNotified.options)} onChange={(value) => update("benefitAddressNotified", value as NonNullable<V118OnboardingInput["benefitAddressNotified"]>)} /></>
         )}
         {step === "lawyer" && (
           <>
@@ -267,7 +383,12 @@ export default function V118Onboarding({ initialState }: { initialState: V118Wor
               <div><dt>{c.steps.application.title}</dt><dd>{optionTitle(c.steps.application.options, input.applicationStatus)}</dd></div>
               {input.applicationStatus === "accepted" && <div><dt>{c.steps.protectionStage.title}</dt><dd>{optionTitle(c.steps.protectionStage.options, input.protectionStage)}</dd></div>}
               {input.location !== "detained" && <div><dt>{c.steps.accommodation.title}</dt><dd>{optionTitle(c.steps.accommodation.options, input.accommodation)}</dd></div>}
-              {benefitsQuestionApplies(input) && <div><dt>{c.steps.benefit.title}</dt><dd>{optionTitle(c.steps.benefit.options, input.benefitStatus)}</dd></div>}
+              {benefitsQuestionApplies(input) && <div><dt>{c.steps.benefitApplication.title}</dt><dd>{optionTitle(c.steps.benefitApplication.options, input.benefitApplicationStatus ?? "unknown")}</dd></div>}
+              {benefitPaymentQuestionApplies(input) && <div><dt>{c.steps.benefitPayment.title}</dt><dd>{optionTitle(c.steps.benefitPayment.options, input.benefitPaymentStatus ?? "unknown")}</dd></div>}
+              {benefitHouseholdQuestionApplies(input) && <div><dt>{c.steps.benefitHousehold.title}</dt><dd>{input.householdSize ?? c.skip}</dd></div>}
+              {benefitStoppedDetailsApply(input) && <div><dt>{c.steps.benefitLastPayment.title}</dt><dd>{input.benefitLastPaymentDate || c.skip}</dd></div>}
+              {benefitStoppedDetailsApply(input) && <div><dt>{c.steps.benefitAddressChanged.title}</dt><dd>{optionTitle(c.steps.benefitAddressChanged.options, input.benefitAddressChanged ?? "unknown")}</dd></div>}
+              {benefitAddressNotificationQuestionApplies(input) && <div><dt>{c.steps.benefitAddressNotified.title}</dt><dd>{optionTitle(c.steps.benefitAddressNotified.options, input.benefitAddressNotified ?? "unknown")}</dd></div>}
               <div><dt>{c.steps.identity.title}</dt><dd>{optionTitle(c.steps.identity.options, input.idDocumentStatus)}</dd></div>
             </dl>
           </>
@@ -277,12 +398,12 @@ export default function V118Onboarding({ initialState }: { initialState: V118Wor
         <div ref={errorRef} tabIndex={-1} className={error ? styles.error : styles.hiddenMessage} role="alert">{error}</div>
         <div className={styles.savedMessage} aria-live="polite">{saved}</div>
         <div className={styles.actions}>
-          {stepIndex > 0 && <button type="button" className={styles.secondaryButton} onClick={goBack} disabled={busy}>{c.back}</button>}
+          {stepIndex > 0 && <button type="button" className={styles.secondaryButton} onClick={() => void goBack()} disabled={busy}>{c.back}</button>}
           {step === "urgent" && immediate && (
-            <Link className={styles.primaryButton} href="/pomoc">{navigation.urgentAction}<span aria-hidden="true">→</span></Link>
+            <Link className={styles.primaryButton} href="/pomoc">{c.steps.urgent.urgentAction}<span className={localStyles.arrow} aria-hidden="true">→</span></Link>
           )}
-          <button type="button" className={step === "urgent" && immediate ? styles.secondaryButton : styles.primaryButton} onClick={goNext} disabled={busy}>
-            {busy ? c.saving : step === "summary" ? c.steps.summary.confirm : step === "urgent" && immediate ? navigation.continueAfterUrgent : c.next}<span aria-hidden="true">→</span>
+          <button type="button" className={step === "urgent" && immediate ? styles.secondaryButton : styles.primaryButton} onClick={() => void goNext()} disabled={busy}>
+            {busy ? c.saving : step === "summary" ? c.steps.summary.confirm : step === "urgent" && immediate ? c.steps.urgent.continueAction : c.next}<span className={localStyles.arrow} aria-hidden="true">→</span>
           </button>
         </div>
       </div>
