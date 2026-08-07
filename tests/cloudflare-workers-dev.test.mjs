@@ -14,7 +14,7 @@ test("the stable workers.dev hostname is deterministic and authentication-approv
     EXPECTED_WORKERS_DEV_HOSTNAME,
   );
   assert.equal(EXPECTED_WORKERS_DEV_HOSTNAME, "azylgo.viachaslaupanasiuk95.workers.dev");
-  assert.equal(EXPECTED_PRODUCTION_RELEASE, "v1.19");
+  assert.equal(EXPECTED_PRODUCTION_RELEASE, "v1.20");
   assert.throws(() => workersDevHostname("azylgo", "invalid.subdomain"), /invalid workers\.dev account subdomain/i);
 
   const auth = await readFile(new URL("../lib/auth.ts", import.meta.url), "utf8");

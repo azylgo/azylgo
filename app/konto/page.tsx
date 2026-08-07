@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { getMessages } from "../content";
+import { handoverPl } from "../content/handover-pl";
 import { v118NavigationPl } from "../content/v118-navigation-pl";
 import { getDashboard } from "../../db/portal";
 import { getV118WorkspaceState } from "../../db/v118";
@@ -10,6 +11,7 @@ import { AZYLGO_RELEASE } from "../../lib/release";
 import { isV118Enabled } from "../../lib/v118-feature";
 import { supplementalFlowApplies } from "../../lib/v118-supplemental";
 import AccountDashboard from "./AccountDashboard";
+import ProfileHandoverManager from "./ProfileHandoverManager";
 import V118Onboarding from "./V118Onboarding";
 import V118Timeline from "./V118Timeline";
 import V118Workspace from "./V118Workspace";
@@ -21,11 +23,13 @@ const c = messages.account;
 
 function Header({
   showAccess = false,
+  showHandover = false,
   showReview = false,
   showReconstruction = false,
   showSituation = false,
 }: {
   showAccess?: boolean;
+  showHandover?: boolean;
   showReview?: boolean;
   showReconstruction?: boolean;
   showSituation?: boolean;
@@ -37,6 +41,7 @@ function Header({
         {showSituation && <Link href="/konto/sytuacja">{v118NavigationPl.editSituation}</Link>}
         {showReconstruction && <Link href="/konto/rekonstrukcja">Uzupełnij sytuację</Link>}
         {showAccess && <Link href="/konto/dostep">{v118NavigationPl.accessManagement}</Link>}
+        {showHandover && <Link href="/konto#profile-handover">{handoverPl.helper.navigationLabel}</Link>}
         {showReview && <Link href="/konto/review">Kontrola spraw</Link>}
         <span>AzylGo {AZYLGO_RELEASE}</span><span className="language-static">{c.languageShort}</span>
       </div>
@@ -129,5 +134,17 @@ export default async function AccountPage() {
     );
   }
 
-  return <main className="account-page"><Header showReview={showReview} /><AccountDashboard initialDashboard={dashboard} /></main>;
+  const showHandover = dashboard.account.mode === "helper"
+    && dashboard.profiles.some((profile) => profile.accessRole === "creator");
+  return (
+    <main className="account-page">
+      <Header showHandover={showHandover} showReview={showReview} />
+      <AccountDashboard initialDashboard={dashboard} />
+      {showHandover && (
+        <div id="profile-handover">
+          <ProfileHandoverManager initialDashboard={dashboard} />
+        </div>
+      )}
+    </main>
+  );
 }

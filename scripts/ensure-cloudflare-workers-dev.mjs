@@ -8,7 +8,7 @@ import { verifyProductionHostname } from "./ensure-cloudflare-domains.mjs";
 export const CLOUDFLARE_API_ROOT = "https://api.cloudflare.com/client/v4";
 export const DEFAULT_WORKER_NAME = "azylgo";
 export const EXPECTED_WORKERS_DEV_HOSTNAME = "azylgo.viachaslaupanasiuk95.workers.dev";
-export const EXPECTED_PRODUCTION_RELEASE = "v1.19";
+export const EXPECTED_PRODUCTION_RELEASE = "v1.20";
 
 const MAX_RESPONSE_BYTES = 1024 * 1024;
 

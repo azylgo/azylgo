@@ -58,22 +58,28 @@ export default function AuthForm({
   mode,
   returnTo = "/konto",
   initialRole = "applicant",
+  fixedRole,
 }: {
   mode: Mode;
   returnTo?: string;
   initialRole?: SelfServiceRole;
+  fixedRole?: SelfServiceRole;
 }) {
   const isSignUp = mode === "sign-up";
+  const effectiveInitialRole = fixedRole ?? initialRole;
   const [givenNames, setGivenNames] = useState("");
   const [familyNames, setFamilyNames] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
-  const [registrationPath, setRegistrationPath] = useState<RegistrationPath>(initialRole === "applicant" ? "own-case" : "helping");
-  const [helpingKind, setHelpingKind] = useState<HelpingKind>(initialRole === "lawyer" ? "lawyer" : "representative");
+  const [registrationPath, setRegistrationPath] = useState<RegistrationPath>(effectiveInitialRole === "applicant" ? "own-case" : "helping");
+  const [helpingKind, setHelpingKind] = useState<HelpingKind>(effectiveInitialRole === "lawyer" ? "lawyer" : "representative");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const errorRef = useRef<HTMLParagraphElement>(null);
+  const switchHref = isSignUp
+    ? `/logowanie?returnTo=${encodeURIComponent(returnTo)}`
+    : `/rejestracja?returnTo=${encodeURIComponent(returnTo)}`;
 
   useEffect(() => {
     if (error) errorRef.current?.focus();
@@ -117,11 +123,11 @@ export default function AuthForm({
           name: `${givenNames.trim()} ${familyNames.trim()}`,
           email: normalizedEmail,
           password,
-          callbackURL: "/konto",
+          callbackURL: returnTo,
         }, "sign-up");
-        const role: SelfServiceRole = registrationPath === "own-case"
+        const role: SelfServiceRole = fixedRole ?? (registrationPath === "own-case"
           ? "applicant"
-          : helpingKind === "lawyer" ? "lawyer" : "helper";
+          : helpingKind === "lawyer" ? "lawyer" : "helper");
         const onboarding = await fetch("/api/portal/onboarding", {
           method: "POST",
           credentials: "same-origin",
@@ -163,26 +169,30 @@ export default function AuthForm({
               <small>{c.familyNamesHint}</small>
             </label>
           </div>
-          <fieldset className="auth-roles">
-            <legend>{c.useQuestion}</legend>
-            {pathOptions.map((option) => (
-              <label key={option.value} className={registrationPath === option.value ? "selected" : ""}>
-                <input type="radio" name="registration-path" value={option.value} checked={registrationPath === option.value} onChange={() => setRegistrationPath(option.value)} />
-                <span><strong>{option.title}</strong><small>{option.description}</small></span>
-              </label>
-            ))}
-          </fieldset>
-          {registrationPath === "helping" && (
-            <fieldset className="auth-roles auth-subroles">
-              <legend>{c.helpingQuestion}</legend>
-              {helpingOptions.map((option) => (
-                <label key={option.value} className={helpingKind === option.value ? "selected" : ""}>
-                  <input type="radio" name="helping-kind" value={option.value} checked={helpingKind === option.value} onChange={() => setHelpingKind(option.value)} />
-                  <span><strong>{option.title}</strong><small>{option.description}</small></span>
-                </label>
-              ))}
-              <p className="auth-role-note">{c.accessNote}</p>
-            </fieldset>
+          {!fixedRole && (
+            <>
+              <fieldset className="auth-roles">
+                <legend>{c.useQuestion}</legend>
+                {pathOptions.map((option) => (
+                  <label key={option.value} className={registrationPath === option.value ? "selected" : ""}>
+                    <input type="radio" name="registration-path" value={option.value} checked={registrationPath === option.value} onChange={() => setRegistrationPath(option.value)} />
+                    <span><strong>{option.title}</strong><small>{option.description}</small></span>
+                  </label>
+                ))}
+              </fieldset>
+              {registrationPath === "helping" && (
+                <fieldset className="auth-roles auth-subroles">
+                  <legend>{c.helpingQuestion}</legend>
+                  {helpingOptions.map((option) => (
+                    <label key={option.value} className={helpingKind === option.value ? "selected" : ""}>
+                      <input type="radio" name="helping-kind" value={option.value} checked={helpingKind === option.value} onChange={() => setHelpingKind(option.value)} />
+                      <span><strong>{option.title}</strong><small>{option.description}</small></span>
+                    </label>
+                  ))}
+                  <p className="auth-role-note">{c.accessNote}</p>
+                </fieldset>
+              )}
+            </>
           )}
         </>
       )}
@@ -211,7 +221,7 @@ export default function AuthForm({
 
       <p className="auth-switch">
         {isSignUp ? c.already : c.newAccount}{" "}
-        <Link href={isSignUp ? "/logowanie" : "/rejestracja"}>{isSignUp ? c.signIn : c.register}</Link>
+        <Link href={switchHref}>{isSignUp ? c.signIn : c.register}</Link>
       </p>
     </form>
   );

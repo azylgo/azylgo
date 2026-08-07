@@ -7,6 +7,25 @@ Worker with Static Assets.
 
 ## Current Release
 
+`v1.20` adds a controlled handover for a person profile that was originally
+created by a helper. The helper selects the existing profile and the person's
+e-mail address, then creates a single-use capability link that expires after
+seven days. The raw link token is shown only once, stored only in the URL
+fragment and browser session while sign-in is completed, and represented in D1
+only by its SHA-256 hash. After the person signs in with the invited e-mail and
+explicitly confirms the transfer, the same profile, documents, cases, tasks and
+history remain in place. The person becomes the profile owner while the original
+helper receives a continuing, revocable representative grant.
+
+The release deliberately refuses to merge or overwrite profiles automatically.
+If the destination account already owns another profile, handover stops and both
+profiles remain unchanged. This is a safety boundary, not a hidden duplicate
+resolution mechanism. v1.20 also adds invitation cancellation, bounded creation,
+audit events without raw tokens or full e-mail addresses, a protected claim
+route and a D1 migration for durable invitation state. It adds no new legal rule
+and does not confer an automatic right to sign or submit documents for another
+person.
+
 `v1.19` gives a person direct, revocable control over access to their profile.
 The protected `/konto/dostep` screen resolves a helper's exact Account Code,
 shows the account identity before confirmation, activates the mandate only
@@ -91,6 +110,8 @@ Scripts that need writable project-scoped home, npm, XDG, and temporary paths us
   notification and team workflows
 - person-controlled representative access through exact Account Code lookup,
   explicit confirmation, audit history and revocation
+- secure helper-to-person handover of one existing profile through an expiring,
+  one-time, hashed capability link without automatic profile merging
 - `lib/auth.ts` configures Better Auth sign-in and server-side sessions
 - `lib/guest-triage.ts` contains language-independent guest safety rules
 - `.openai/hosting.json` declares optional Sites D1 and R2 bindings

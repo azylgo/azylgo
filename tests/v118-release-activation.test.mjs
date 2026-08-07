@@ -9,9 +9,9 @@ test("the approved v1.18 flow is explicitly enabled in the deploy configuration"
   assert.equal(wrangler.assets.binding, "ASSETS");
 });
 
-test("release metadata advances to v1.19 on the enabled v1.18 product foundation", async () => {
+test("release metadata advances to v1.20 on the enabled v1.18 product foundation", async () => {
   const source = await readFile(new URL("../lib/release.ts", import.meta.url), "utf8");
   assert.match(source, /isV118Enabled/);
-  assert.match(source, /v118Enabled \? "v1\.19" : "v1\.17\.5"/);
+  assert.match(source, /v118Enabled \? "v1\.20" : "v1\.17\.5"/);
   assert.match(source, /v118Enabled \? "2026-08-07" : "2026-08-06"/);
 });
