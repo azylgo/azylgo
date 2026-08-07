@@ -120,6 +120,13 @@
       "when": 1786075200000,
       "tag": "0016_v118_object_deletion_queue",
       "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "6",
+      "when": 1786118400000,
+      "tag": "0017_v120_profile_handover",
+      "breakpoints": true
     }
   ]
 }
