@@ -4,9 +4,9 @@ import {
   getV118WorkspaceState,
   saveV118Onboarding,
   startV118UploadSession,
-} from "../../../../../db/v118";
-import { portalBucket, PortalActionError } from "../../../../../db/portal";
-import { getPortalUser } from "../../../../../lib/portal-auth";
+} from "../../../../db/v118";
+import { portalBucket, PortalActionError } from "../../../../db/portal";
+import { getPortalUser } from "../../../../lib/portal-auth";
 import {
   isV118Accommodation,
   isV118ApplicationStatus,
@@ -17,7 +17,7 @@ import {
   isV118ProtectionStage,
   isV118UrgentFlag,
   type V118OnboardingInput,
-} from "../../../../../lib/v118-case-reconstruction";
+} from "../../../../lib/v118-case-reconstruction";
 
 export const dynamic = "force-dynamic";
 
