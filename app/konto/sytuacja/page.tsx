@@ -34,9 +34,9 @@ export default async function SituationPage() {
     return (
       <main className="account-page">
         <Header />
-        <div style={{ paddingInline: "clamp(1rem, 4vw, 3rem)", paddingBlockStart: "1rem" }}>
-          <Link href="/konto">← {v118NavigationPl.backToAccount}</Link>
-        </div>
+        <nav className="account-toolbar" aria-label={v118NavigationPl.backToAccount}>
+          <Link className="navigator-home-link" href="/konto">← {v118NavigationPl.backToAccount}</Link>
+        </nav>
         <V118Onboarding initialState={state} />
       </main>
     );
