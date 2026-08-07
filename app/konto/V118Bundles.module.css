@@ -1,0 +1,274 @@
+.section {
+  --ink: #0b1f33;
+  --blue: #176bff;
+  --border: #d9e1e7;
+  margin-block-start: 22px;
+  padding-block-start: 20px;
+  border-block-start: 1px solid var(--border);
+  color: var(--ink);
+}
+
+.header {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-block-end: 16px;
+}
+
+.eyebrow {
+  margin: 0;
+  color: #35516c;
+  font-size: 0.76rem;
+  font-weight: 800;
+  letter-spacing: 0.15em;
+  text-transform: uppercase;
+}
+
+.header h3,
+.creator h4 {
+  margin: 4px 0 8px;
+  line-height: 1.25;
+  letter-spacing: -0.02em;
+}
+
+.header h3 {
+  font-size: 1.35rem;
+}
+
+.header p,
+.creator p,
+.empty,
+.privacy {
+  margin: 0;
+  color: #52677b;
+  line-height: 1.55;
+}
+
+.primary,
+.secondary,
+.iconButton,
+.danger {
+  min-block-size: 44px;
+  border-radius: 12px;
+  font: inherit;
+  font-weight: 750;
+  cursor: pointer;
+}
+
+.primary {
+  padding: 9px 14px;
+  border: 1px solid var(--blue);
+  background: var(--blue);
+  color: #fff;
+}
+
+.secondary,
+.iconButton,
+.danger {
+  padding: 8px 11px;
+  border: 1px solid var(--border);
+  background: #fff;
+  color: var(--ink);
+}
+
+.danger {
+  border-color: #e4aaa4;
+  color: #8a1f17;
+}
+
+.primary:focus-visible,
+.secondary:focus-visible,
+.iconButton:focus-visible,
+.danger:focus-visible,
+.choice:focus-within,
+.field input:focus {
+  outline: 3px solid rgb(23 107 255 / 28%);
+  outline-offset: 2px;
+}
+
+.primary:disabled,
+.secondary:disabled,
+.iconButton:disabled,
+.danger:disabled {
+  cursor: wait;
+  opacity: 0.6;
+}
+
+.creator {
+  margin-block: 18px;
+  padding: 16px;
+  border: 1px dashed #91a7bb;
+  border-radius: 16px;
+  background: #f8fbff;
+}
+
+.choiceList {
+  display: grid;
+  gap: 8px;
+  max-block-size: 340px;
+  overflow: auto;
+  margin-block: 14px;
+}
+
+.choice {
+  position: relative;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 10px;
+  align-items: center;
+  min-block-size: 52px;
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: #fff;
+  cursor: pointer;
+}
+
+.choice input {
+  inline-size: 20px;
+  block-size: 20px;
+  accent-color: var(--blue);
+}
+
+.choice strong,
+.choice small {
+  display: block;
+  overflow-wrap: anywhere;
+}
+
+.choice small {
+  margin-block-start: 2px;
+  color: #617488;
+}
+
+.field {
+  display: grid;
+  gap: 6px;
+  margin-block: 12px;
+}
+
+.field span {
+  font-weight: 750;
+}
+
+.field input {
+  min-block-size: 46px;
+  padding: 10px 12px;
+  border: 1px solid #aebdca;
+  border-radius: 12px;
+  font: inherit;
+}
+
+.creatorFooter,
+.bundleHeader,
+.pageActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.creatorFooter span {
+  color: #52677b;
+  font-weight: 700;
+}
+
+.bundleList {
+  display: grid;
+  gap: 12px;
+  margin-block-start: 16px;
+}
+
+.bundle {
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  background: #fff;
+}
+
+.bundleHeader h4 {
+  margin: 0;
+  font-size: 1.05rem;
+}
+
+.status {
+  padding: 5px 8px;
+  border-radius: 999px;
+  background: #fff3d1;
+  color: #654100;
+  font-size: 0.76rem;
+  font-weight: 750;
+}
+
+.pages {
+  display: grid;
+  gap: 7px;
+  margin: 12px 0;
+  padding: 0;
+  list-style: none;
+}
+
+.page {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 10px;
+  align-items: center;
+  padding: 9px;
+  border-radius: 11px;
+  background: #f5f8fa;
+}
+
+.pageNumber {
+  display: grid;
+  place-items: center;
+  inline-size: 30px;
+  block-size: 30px;
+  border-radius: 9px;
+  background: #e8f0ff;
+  color: #164baf;
+  font-weight: 800;
+}
+
+.page strong,
+.page small {
+  display: block;
+  overflow-wrap: anywhere;
+}
+
+.page small {
+  color: #617488;
+}
+
+.iconButton {
+  min-inline-size: 44px;
+  padding-inline: 8px;
+}
+
+.error {
+  margin-block: 12px;
+  padding: 12px;
+  border: 1px solid #f0a6a0;
+  border-radius: 12px;
+  background: #fff4f2;
+  color: #8a1f17;
+  font-weight: 700;
+}
+
+.privacy {
+  margin-block-start: 12px;
+  font-size: 0.87rem;
+}
+
+@media (min-width: 720px) {
+  .header {
+    flex-direction: row;
+    align-items: flex-start;
+    justify-content: space-between;
+  }
+
+  .creator,
+  .bundle {
+    padding: 18px;
+  }
+}
