@@ -99,9 +99,74 @@ test("v1.18 always shows one deterministic next action", async () => {
   assert.equal(nextActionFromOnboarding(base, 2, 1), "wait_for_review");
 });
 
+test("v1.18 asks the legal triad in detention without asking the person for a legal conclusion", async () => {
+  const { supplementalSteps, observationsFromSupplemental } = await import("../lib/v118-supplemental.ts");
+  const onboarding = {
+    ...base,
+    location: "detained",
+    applicationStatus: "intent_not_accepted",
+    protectionStage: "unknown",
+    accommodation: "unknown",
+    benefitStatus: "not_applicable",
+    householdSize: null,
+    lawyerStatus: "none",
+  };
+  assert.deepEqual(supplementalSteps(onboarding), [
+    "detention_place",
+    "detention_order",
+    "return_decision",
+    "protection_intent",
+    "details",
+    "summary",
+  ]);
+  const observations = observationsFromSupplemental({
+    profileId: "12345678-1234-1234-1234-123456789012",
+    detentionCentre: "Kętrzyn",
+    detentionLatestOrderKnown: "yes",
+    detentionLatestOrderDate: "2026-07-20",
+    detentionOrderAvailable: "no",
+    returnDecisionReported: "yes",
+    returnAppealReported: "unknown",
+    protectionIntentDate: "2026-07-21",
+    protectionIntentForm: "both",
+    protectionIntentRecipient: "Funkcjonariuszowi w ośrodku",
+    protectionIntentEvidence: "yes",
+    additionalDetails: "Dokumentów nie przetłumaczono.",
+  }, onboarding);
+  assert.ok(observations.some((item) => item.key === "return.decision_reported"));
+  assert.ok(observations.some((item) => item.key === "detention.latest_order_date_reported"));
+  assert.ok(observations.some((item) => item.key === "protection.intent_evidence_reported"));
+  assert.ok(observations.every((item) => item.reviewLevel === "R3"));
+});
+
+test("v1.18 removes high-risk branch answers when the branch no longer applies", async () => {
+  const { normalizeV118Supplemental } = await import("../lib/v118-supplemental.ts");
+  const normalized = normalizeV118Supplemental({
+    profileId: "12345678-1234-1234-1234-123456789012",
+    detentionCentre: "Kętrzyn",
+    detentionLatestOrderKnown: "yes",
+    detentionLatestOrderDate: "2026-07-20",
+    detentionOrderAvailable: "yes",
+    returnDecisionReported: "yes",
+    returnAppealReported: "yes",
+    protectionIntentDate: "2026-07-21",
+    protectionIntentForm: "written",
+    protectionIntentRecipient: "Straż Graniczna",
+    protectionIntentEvidence: "yes",
+    additionalDetails: "Pozostaje istotne.",
+  }, base);
+  assert.equal(normalized.detentionCentre, "");
+  assert.equal(normalized.detentionLatestOrderDate, "");
+  assert.equal(normalized.returnAppealReported, "not_applicable");
+  assert.equal(normalized.protectionIntentDate, "");
+  assert.equal(normalized.protectionIntentForm, "unknown");
+  assert.equal(normalized.additionalDetails, "Pozostaje istotne.");
+});
+
 test("v1.18 document endpoints keep the approved limits and safe file checks", async () => {
   const upload = await readFile(new URL("../app/api/portal/v118/documents/route.ts", import.meta.url), "utf8");
   const analysis = await readFile(new URL("../app/api/portal/v118/documents/analysis/route.ts", import.meta.url), "utf8");
+  const reconstruction = await readFile(new URL("../app/api/portal/v118/reconstruction/route.ts", import.meta.url), "utf8");
   assert.match(upload, /100/);
   assert.match(upload, /500\s*\*\s*1024\s*\*\s*1024/);
   assert.match(upload, /12\s*\*\s*1024\s*\*\s*1024/);
@@ -112,4 +177,7 @@ test("v1.18 document endpoints keep the approved limits and safe file checks", a
   assert.match(analysis, /analyzeDocumentWithAi/);
   assert.match(analysis, /completeV118DocumentAnalysis/);
   assert.doesNotMatch(analysis, /deadlineDays|daysLeft/);
+  assert.match(reconstruction, /sameOrigin/);
+  assert.match(reconstruction, /saveV118Supplemental/);
+  assert.doesNotMatch(reconstruction, /prawomocn|wykonaln|ostateczn/iu);
 });
