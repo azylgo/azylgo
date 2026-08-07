@@ -5,6 +5,8 @@ import { useRef, useState } from "react";
 import { v118Pl } from "../content/v118-pl";
 import type { PortalDashboard } from "../../db/portal";
 import type { V118ProfileDocument, V118WorkspaceState } from "../../db/v118";
+import V118DocumentBundles from "./V118DocumentBundles";
+import V118DocumentSubjects from "./V118DocumentSubjects";
 import styles from "./V118.module.css";
 
 const c = v118Pl.workspace;
@@ -248,6 +250,14 @@ export default function V118Workspace({
           </div>
         )}
       </section>
+
+      {state.profileId && state.documents.length > 0 && (
+        <V118DocumentSubjects profileId={state.profileId} documents={state.documents} onChanged={refresh} />
+      )}
+
+      {state.profileId && state.documents.length > 1 && (
+        <V118DocumentBundles profileId={state.profileId} documents={state.documents} onChanged={refresh} />
+      )}
 
       <section className={styles.existingCases}>
         <header><div><p className={styles.eyebrow}>{c.existingCases}</p><h2>{c.existingCases}</h2></div></header>
