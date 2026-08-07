@@ -42,6 +42,25 @@ type StepKey =
   | "identity"
   | "summary";
 
+const STEP_ORDER: StepKey[] = [
+  "urgent",
+  "location",
+  "application",
+  "protection_stage",
+  "accommodation",
+  "benefit_application",
+  "benefit_payment",
+  "benefit_household",
+  "benefit_last_payment",
+  "benefit_address_changed",
+  "benefit_address_notified",
+  "birth_date",
+  "nationality",
+  "lawyer",
+  "identity",
+  "summary",
+];
+
 type Choice = { value: string; title: string; text: string };
 
 type DraftResponse = {
@@ -57,16 +76,23 @@ type SaveResponse = {
 };
 
 function baseInput(state: V118WorkspaceState): V118OnboardingInput {
-  if (state.onboarding) {
-    const {
-      id: _id,
-      profileId: _profileId,
-      status: _status,
-      completedAt: _completedAt,
-      updatedAt: _updatedAt,
-      ...input
-    } = state.onboarding;
-    return input;
+  const onboarding = state.onboarding;
+  if (onboarding) {
+    return {
+      birthDate: onboarding.birthDate,
+      nationality: onboarding.nationality,
+      location: onboarding.location,
+      applicationStatus: onboarding.applicationStatus,
+      protectionStage: onboarding.protectionStage,
+      accommodation: onboarding.accommodation,
+      benefitStatus: onboarding.benefitStatus,
+      householdSize: onboarding.householdSize,
+      lawyerStatus: onboarding.lawyerStatus,
+      lawyerDetails: onboarding.lawyerDetails,
+      urgentFlags: onboarding.urgentFlags,
+      idDocumentStatus: onboarding.idDocumentStatus,
+      currentStep: onboarding.currentStep,
+    };
   }
   return {
     birthDate: "",
@@ -133,25 +159,36 @@ function optionTitle(record: Record<string, { title: string }>, value: string) {
 function normalizedStep(value: string): StepKey {
   if (value === "benefit") return "benefit_application";
   if (value === "benefit_stopped") return "benefit_last_payment";
-  const allowed: StepKey[] = [
-    "urgent",
-    "location",
-    "application",
-    "protection_stage",
-    "accommodation",
-    "benefit_application",
-    "benefit_payment",
-    "benefit_household",
-    "benefit_last_payment",
-    "benefit_address_changed",
-    "benefit_address_notified",
-    "birth_date",
-    "nationality",
-    "lawyer",
-    "identity",
-    "summary",
-  ];
-  return allowed.includes(value as StepKey) ? value as StepKey : "urgent";
+  return STEP_ORDER.includes(value as StepKey) ? value as StepKey : "urgent";
+}
+
+function stepsForInput(input: V118OnboardingDraftInput): StepKey[] {
+  const result: StepKey[] = ["urgent", "location", "application"];
+  if (input.applicationStatus === "accepted") result.push("protection_stage");
+  if (input.location !== "detained") result.push("accommodation");
+  if (benefitsQuestionApplies(input)) {
+    result.push("benefit_application");
+    if (input.benefitApplicationStatus === "submitted") {
+      result.push("benefit_payment", "benefit_household");
+    }
+    if (input.benefitPaymentStatus === "stopped") {
+      result.push("benefit_last_payment", "benefit_address_changed");
+      if (input.benefitAddressChanged === "yes") result.push("benefit_address_notified");
+    }
+  }
+  result.push("birth_date", "nationality");
+  if (lawyerQuestionApplies(input)) result.push("lawyer");
+  result.push("identity", "summary");
+  return result;
+}
+
+function availableStep(step: StepKey, steps: StepKey[]) {
+  if (steps.includes(step)) return step;
+  const requestedIndex = STEP_ORDER.indexOf(step);
+  for (let index = requestedIndex - 1; index >= 0; index -= 1) {
+    if (steps.includes(STEP_ORDER[index])) return STEP_ORDER[index];
+  }
+  return steps[0] ?? "urgent";
 }
 
 export default function V118Onboarding({ initialState }: { initialState: V118WorkspaceState }) {
@@ -163,27 +200,9 @@ export default function V118Onboarding({ initialState }: { initialState: V118Wor
   const [saved, setSaved] = useState("");
   const errorRef = useRef<HTMLDivElement>(null);
 
-  const steps = useMemo<StepKey[]>(() => {
-    const result: StepKey[] = ["urgent", "location", "application"];
-    if (input.applicationStatus === "accepted") result.push("protection_stage");
-    if (input.location !== "detained") result.push("accommodation");
-    if (benefitsQuestionApplies(input)) {
-      result.push("benefit_application");
-      if (input.benefitApplicationStatus === "submitted") {
-        result.push("benefit_payment", "benefit_household");
-      }
-      if (input.benefitPaymentStatus === "stopped") {
-        result.push("benefit_last_payment", "benefit_address_changed");
-        if (input.benefitAddressChanged === "yes") result.push("benefit_address_notified");
-      }
-    }
-    result.push("birth_date", "nationality");
-    if (lawyerQuestionApplies(input)) result.push("lawyer");
-    result.push("identity", "summary");
-    return result;
-  }, [input]);
-
-  const stepIndex = Math.max(0, steps.indexOf(step));
+  const steps = useMemo(() => stepsForInput(input), [input]);
+  const activeStep = availableStep(step, steps);
+  const stepIndex = Math.max(0, steps.indexOf(activeStep));
 
   useEffect(() => {
     let active = true;
@@ -213,14 +232,6 @@ export default function V118Onboarding({ initialState }: { initialState: V118Wor
     return () => { active = false; };
   }, []);
 
-  useEffect(() => {
-    if (!steps.includes(step)) {
-      const fallback = steps[Math.min(stepIndex, steps.length - 1)] ?? steps[0];
-      setStep(fallback);
-      setInput((current) => normalizeV118OnboardingDraft({ ...current, currentStep: fallback }));
-    }
-  }, [step, stepIndex, steps]);
-
   function update<K extends keyof V118OnboardingDraftInput>(key: K, value: V118OnboardingDraftInput[K]) {
     setInput((current) => normalizeV118OnboardingDraft({ ...current, [key]: value }));
     setError("");
@@ -228,15 +239,15 @@ export default function V118Onboarding({ initialState }: { initialState: V118Wor
   }
 
   function validateCurrent() {
-    if (step === "birth_date" && !/^\d{4}-\d{2}-\d{2}$/.test(input.birthDate)) return c.required;
-    if (step === "nationality" && input.nationality.trim().length < 2) return c.required;
-    if (step === "benefit_application" && input.benefitApplicationStatus === "not_applicable") return c.required;
-    if (step === "benefit_payment" && input.benefitPaymentStatus === "not_applicable") return c.required;
-    if (step === "benefit_household"
+    if (activeStep === "birth_date" && !/^\d{4}-\d{2}-\d{2}$/.test(input.birthDate)) return c.required;
+    if (activeStep === "nationality" && input.nationality.trim().length < 2) return c.required;
+    if (activeStep === "benefit_application" && input.benefitApplicationStatus === "not_applicable") return c.required;
+    if (activeStep === "benefit_payment" && input.benefitPaymentStatus === "not_applicable") return c.required;
+    if (activeStep === "benefit_household"
       && input.householdSize !== null
       && (input.householdSize < 1 || input.householdSize > 20)) return c.required;
-    if (step === "benefit_address_changed" && input.benefitAddressChanged === "not_applicable") return c.required;
-    if (step === "benefit_address_notified" && input.benefitAuthorityNotified === "not_applicable") return c.required;
+    if (activeStep === "benefit_address_changed" && input.benefitAddressChanged === "not_applicable") return c.required;
+    if (activeStep === "benefit_address_notified" && input.benefitAuthorityNotified === "not_applicable") return c.required;
     return "";
   }
 
@@ -274,12 +285,12 @@ export default function V118Onboarding({ initialState }: { initialState: V118Wor
 
   async function goNext() {
     const next = steps[stepIndex + 1] ?? "summary";
-    if (await persist(next, step === "summary")) setStep(next);
+    if (await persist(next, activeStep === "summary")) setStep(next);
   }
 
   async function goBack() {
     const previous = steps[Math.max(0, stepIndex - 1)];
-    if (previous === step) return;
+    if (previous === activeStep) return;
     if (await persist(previous, false, false)) setStep(previous);
   }
 
@@ -319,7 +330,7 @@ export default function V118Onboarding({ initialState }: { initialState: V118Wor
       </div>
 
       <div className={styles.questionCard}>
-        {step === "urgent" && (
+        {activeStep === "urgent" && (
           <>
             <h2>{c.steps.urgent.title}</h2><p>{c.steps.urgent.lead}</p>
             <div className={styles.checkGrid}>
@@ -335,23 +346,23 @@ export default function V118Onboarding({ initialState }: { initialState: V118Wor
           </>
         )}
 
-        {step === "location" && (
+        {activeStep === "location" && (
           <><h2>{c.steps.location.title}</h2><p>{c.steps.location.lead}</p><RadioChoices name="v118-location" value={input.location} choices={optionChoices(c.steps.location.options)} onChange={(value) => update("location", value as V118OnboardingInput["location"])} /></>
         )}
 
-        {step === "application" && (
+        {activeStep === "application" && (
           <><h2>{c.steps.application.title}</h2><p>{c.steps.application.lead}</p><RadioChoices name="v118-application" value={input.applicationStatus} choices={optionChoices(c.steps.application.options)} onChange={(value) => update("applicationStatus", value as V118OnboardingInput["applicationStatus"])} /></>
         )}
 
-        {step === "protection_stage" && (
+        {activeStep === "protection_stage" && (
           <><h2>{c.steps.protectionStage.title}</h2><p>{c.steps.protectionStage.lead}</p><RadioChoices name="v118-stage" value={input.protectionStage} choices={optionChoices(c.steps.protectionStage.options)} onChange={(value) => update("protectionStage", value as V118OnboardingInput["protectionStage"])} /></>
         )}
 
-        {step === "accommodation" && (
+        {activeStep === "accommodation" && (
           <><h2>{c.steps.accommodation.title}</h2><p>{c.steps.accommodation.lead}</p><RadioChoices name="v118-accommodation" value={input.accommodation} choices={optionChoices(c.steps.accommodation.options)} onChange={(value) => update("accommodation", value as V118OnboardingInput["accommodation"])} /></>
         )}
 
-        {step === "benefit_application" && (
+        {activeStep === "benefit_application" && (
           <>
             <h2>{extension.benefitApplication.title}</h2><p>{extension.benefitApplication.lead}</p>
             <RadioChoices
@@ -363,7 +374,7 @@ export default function V118Onboarding({ initialState }: { initialState: V118Wor
           </>
         )}
 
-        {step === "benefit_payment" && (
+        {activeStep === "benefit_payment" && (
           <>
             <h2>{extension.benefitPayment.title}</h2><p>{extension.benefitPayment.lead}</p>
             <RadioChoices
@@ -375,7 +386,7 @@ export default function V118Onboarding({ initialState }: { initialState: V118Wor
           </>
         )}
 
-        {step === "benefit_household" && (
+        {activeStep === "benefit_household" && (
           <>
             <h2>{extension.benefitApplication.householdLabel}</h2>
             <p>{extension.benefitApplication.householdHint}</p>
@@ -386,7 +397,7 @@ export default function V118Onboarding({ initialState }: { initialState: V118Wor
           </>
         )}
 
-        {step === "benefit_last_payment" && (
+        {activeStep === "benefit_last_payment" && (
           <>
             <h2>{extension.benefitStopped.title}</h2><p>{extension.benefitStopped.lead}</p>
             <label className={styles.field}>
@@ -397,7 +408,7 @@ export default function V118Onboarding({ initialState }: { initialState: V118Wor
           </>
         )}
 
-        {step === "benefit_address_changed" && (
+        {activeStep === "benefit_address_changed" && (
           <>
             <h2>{extension.benefitStopped.addressChangedTitle}</h2>
             <RadioChoices
@@ -413,7 +424,7 @@ export default function V118Onboarding({ initialState }: { initialState: V118Wor
           </>
         )}
 
-        {step === "benefit_address_notified" && (
+        {activeStep === "benefit_address_notified" && (
           <>
             <h2>{extension.benefitStopped.notifiedTitle}</h2>
             <RadioChoices
@@ -429,21 +440,21 @@ export default function V118Onboarding({ initialState }: { initialState: V118Wor
           </>
         )}
 
-        {step === "birth_date" && (
+        {activeStep === "birth_date" && (
           <>
             <h2>{c.steps.birthDate.title}</h2><p>{c.steps.birthDate.lead}</p>
             <label className={styles.field}><span>{c.steps.birthDate.label}</span><input type="date" min="1900-01-01" max={new Date().toISOString().slice(0, 10)} value={input.birthDate} onChange={(event) => update("birthDate", event.target.value)} autoFocus /></label>
           </>
         )}
 
-        {step === "nationality" && (
+        {activeStep === "nationality" && (
           <>
             <h2>{c.steps.nationality.title}</h2><p>{c.steps.nationality.lead}</p>
             <label className={styles.field}><span>{c.steps.nationality.label}</span><input type="text" maxLength={80} value={input.nationality} placeholder={c.steps.nationality.placeholder} onChange={(event) => update("nationality", event.target.value)} autoFocus /></label>
           </>
         )}
 
-        {step === "lawyer" && (
+        {activeStep === "lawyer" && (
           <>
             <h2>{c.steps.lawyer.title}</h2><p>{c.steps.lawyer.lead}</p>
             <RadioChoices name="v118-lawyer" value={input.lawyerStatus} choices={optionChoices(c.steps.lawyer.options)} onChange={(value) => update("lawyerStatus", value as V118OnboardingInput["lawyerStatus"])} />
@@ -451,11 +462,11 @@ export default function V118Onboarding({ initialState }: { initialState: V118Wor
           </>
         )}
 
-        {step === "identity" && (
+        {activeStep === "identity" && (
           <><h2>{c.steps.identity.title}</h2><p>{c.steps.identity.lead}</p><RadioChoices name="v118-identity" value={input.idDocumentStatus} choices={optionChoices(c.steps.identity.options)} onChange={(value) => update("idDocumentStatus", value as V118OnboardingInput["idDocumentStatus"])} /></>
         )}
 
-        {step === "summary" && (
+        {activeStep === "summary" && (
           <>
             <h2>{c.steps.summary.title}</h2><p>{c.steps.summary.lead}</p>
             <dl className={styles.summaryList}>
@@ -484,11 +495,11 @@ export default function V118Onboarding({ initialState }: { initialState: V118Wor
         <div className={styles.savedMessage} aria-live="polite">{saved}</div>
         <div className={styles.actions}>
           {stepIndex > 0 && <button type="button" className={styles.secondaryButton} onClick={goBack} disabled={busy}>{c.back}</button>}
-          {step === "urgent" && immediate && (
+          {activeStep === "urgent" && immediate && (
             <Link className={styles.primaryButton} href="/pomoc">{navigation.urgentAction}<span aria-hidden="true">→</span></Link>
           )}
-          <button type="button" className={step === "urgent" && immediate ? styles.secondaryButton : styles.primaryButton} onClick={goNext} disabled={busy}>
-            {busy ? c.saving : step === "summary" ? c.steps.summary.confirm : step === "urgent" && immediate ? navigation.continueAfterUrgent : c.next}<span aria-hidden="true">→</span>
+          <button type="button" className={activeStep === "urgent" && immediate ? styles.secondaryButton : styles.primaryButton} onClick={goNext} disabled={busy}>
+            {busy ? c.saving : activeStep === "summary" ? c.steps.summary.confirm : activeStep === "urgent" && immediate ? navigation.continueAfterUrgent : c.next}<span aria-hidden="true">→</span>
           </button>
         </div>
       </div>
