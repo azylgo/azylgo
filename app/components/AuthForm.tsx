@@ -74,6 +74,9 @@ export default function AuthForm({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const errorRef = useRef<HTMLParagraphElement>(null);
+  const switchHref = isSignUp
+    ? `/logowanie?returnTo=${encodeURIComponent(returnTo)}`
+    : `/rejestracja?returnTo=${encodeURIComponent(returnTo)}`;
 
   useEffect(() => {
     if (error) errorRef.current?.focus();
@@ -117,7 +120,7 @@ export default function AuthForm({
           name: `${givenNames.trim()} ${familyNames.trim()}`,
           email: normalizedEmail,
           password,
-          callbackURL: "/konto",
+          callbackURL: returnTo,
         }, "sign-up");
         const role: SelfServiceRole = registrationPath === "own-case"
           ? "applicant"
@@ -211,7 +214,7 @@ export default function AuthForm({
 
       <p className="auth-switch">
         {isSignUp ? c.already : c.newAccount}{" "}
-        <Link href={isSignUp ? "/logowanie" : "/rejestracja"}>{isSignUp ? c.signIn : c.register}</Link>
+        <Link href={switchHref}>{isSignUp ? c.signIn : c.register}</Link>
       </p>
     </form>
   );
