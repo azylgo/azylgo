@@ -12,15 +12,16 @@ export const V118_PROTECTION_STAGE_VALUES = [
   "subsequent_application",
 ] as const;
 export const V118_ACCOMMODATION_VALUES = ["unknown", "open_centre", "outside_centre", "no_stable_place", "other"] as const;
-export const V118_BENEFIT_VALUES = [
+export const V118_BENEFIT_APPLICATION_VALUES = ["not_applicable", "unknown", "not_applied", "applied"] as const;
+export const V118_BENEFIT_PAYMENT_VALUES = [
   "not_applicable",
   "unknown",
-  "not_applied",
-  "applied_waiting",
   "receiving",
+  "received_before",
   "never_paid",
   "stopped",
 ] as const;
+export const V118_YES_NO_UNKNOWN_VALUES = ["not_applicable", "unknown", "yes", "no"] as const;
 export const V118_LAWYER_VALUES = ["unknown", "none", "has_lawyer", "lost_contact"] as const;
 export const V118_ID_DOCUMENT_VALUES = ["unknown", "have_current", "expiring", "expired", "lost", "taken", "add_later", "none"] as const;
 export const V118_URGENT_FLAGS = [
@@ -39,7 +40,9 @@ export type V118Location = (typeof V118_LOCATION_VALUES)[number];
 export type V118ApplicationStatus = (typeof V118_APPLICATION_VALUES)[number];
 export type V118ProtectionStage = (typeof V118_PROTECTION_STAGE_VALUES)[number];
 export type V118Accommodation = (typeof V118_ACCOMMODATION_VALUES)[number];
-export type V118BenefitStatus = (typeof V118_BENEFIT_VALUES)[number];
+export type V118BenefitApplicationStatus = (typeof V118_BENEFIT_APPLICATION_VALUES)[number];
+export type V118BenefitPaymentStatus = (typeof V118_BENEFIT_PAYMENT_VALUES)[number];
+export type V118YesNoUnknown = (typeof V118_YES_NO_UNKNOWN_VALUES)[number];
 export type V118LawyerStatus = (typeof V118_LAWYER_VALUES)[number];
 export type V118IdDocumentStatus = (typeof V118_ID_DOCUMENT_VALUES)[number];
 export type V118UrgentFlag = (typeof V118_URGENT_FLAGS)[number];
@@ -63,8 +66,12 @@ export type V118OnboardingInput = {
   applicationStatus: V118ApplicationStatus;
   protectionStage: V118ProtectionStage;
   accommodation: V118Accommodation;
-  benefitStatus: V118BenefitStatus;
+  benefitApplicationStatus: V118BenefitApplicationStatus;
+  benefitPaymentStatus: V118BenefitPaymentStatus;
   householdSize: number | null;
+  benefitLastPaymentDate: string;
+  benefitAddressChanged: V118YesNoUnknown;
+  benefitAddressNotified: V118YesNoUnknown;
   lawyerStatus: V118LawyerStatus;
   lawyerDetails: string;
   urgentFlags: V118UrgentFlag[];
@@ -120,8 +127,14 @@ export function isV118ProtectionStage(value: unknown): value is V118ProtectionSt
 export function isV118Accommodation(value: unknown): value is V118Accommodation {
   return inSet(V118_ACCOMMODATION_VALUES, value);
 }
-export function isV118BenefitStatus(value: unknown): value is V118BenefitStatus {
-  return inSet(V118_BENEFIT_VALUES, value);
+export function isV118BenefitApplicationStatus(value: unknown): value is V118BenefitApplicationStatus {
+  return inSet(V118_BENEFIT_APPLICATION_VALUES, value);
+}
+export function isV118BenefitPaymentStatus(value: unknown): value is V118BenefitPaymentStatus {
+  return inSet(V118_BENEFIT_PAYMENT_VALUES, value);
+}
+export function isV118YesNoUnknown(value: unknown): value is V118YesNoUnknown {
+  return inSet(V118_YES_NO_UNKNOWN_VALUES, value);
 }
 export function isV118LawyerStatus(value: unknown): value is V118LawyerStatus {
   return inSet(V118_LAWYER_VALUES, value);
@@ -156,6 +169,22 @@ export function benefitsQuestionApplies(input: Pick<V118OnboardingInput, "locati
     && input.accommodation === "outside_centre";
 }
 
+export function benefitPaymentQuestionApplies(input: V118OnboardingInput) {
+  return benefitsQuestionApplies(input) && input.benefitApplicationStatus === "applied";
+}
+
+export function benefitHouseholdQuestionApplies(input: V118OnboardingInput) {
+  return benefitPaymentQuestionApplies(input);
+}
+
+export function benefitStoppedDetailsApply(input: V118OnboardingInput) {
+  return benefitPaymentQuestionApplies(input) && input.benefitPaymentStatus === "stopped";
+}
+
+export function benefitAddressNotificationQuestionApplies(input: V118OnboardingInput) {
+  return benefitStoppedDetailsApply(input) && input.benefitAddressChanged === "yes";
+}
+
 export function lawyerQuestionApplies(input: Pick<V118OnboardingInput, "location" | "applicationStatus" | "protectionStage" | "urgentFlags">) {
   return input.location === "detained"
     || input.applicationStatus === "intent_not_accepted"
@@ -168,34 +197,49 @@ export function lawyerQuestionApplies(input: Pick<V118OnboardingInput, "location
 }
 
 export function normalizeConditionalAnswers(input: V118OnboardingInput): V118OnboardingInput {
+  const moneyApplies = benefitsQuestionApplies(input);
+  const applicationSubmitted = moneyApplies && input.benefitApplicationStatus === "applied";
+  const paymentsStopped = applicationSubmitted && input.benefitPaymentStatus === "stopped";
+  const addressChanged = paymentsStopped && input.benefitAddressChanged === "yes";
   return {
     ...input,
+    birthDate: input.birthDate.trim().slice(0, 10),
+    nationality: input.nationality.trim().slice(0, 80),
     protectionStage: input.applicationStatus === "accepted" ? input.protectionStage : "unknown",
     accommodation: input.location === "detained" ? "unknown" : input.accommodation,
-    benefitStatus: benefitsQuestionApplies(input) ? input.benefitStatus : "not_applicable",
-    householdSize: benefitsQuestionApplies(input) ? input.householdSize : null,
+    benefitApplicationStatus: moneyApplies ? input.benefitApplicationStatus : "not_applicable",
+    benefitPaymentStatus: applicationSubmitted ? input.benefitPaymentStatus : "not_applicable",
+    householdSize: applicationSubmitted ? input.householdSize : null,
+    benefitLastPaymentDate: paymentsStopped ? input.benefitLastPaymentDate.trim().slice(0, 10) : "",
+    benefitAddressChanged: paymentsStopped ? input.benefitAddressChanged : "not_applicable",
+    benefitAddressNotified: addressChanged ? input.benefitAddressNotified : "not_applicable",
     lawyerStatus: lawyerQuestionApplies(input) ? input.lawyerStatus : "unknown",
     lawyerDetails: lawyerQuestionApplies(input) ? input.lawyerDetails.trim().slice(0, 1000) : "",
     urgentFlags: [...new Set(input.urgentFlags.filter(isV118UrgentFlag))],
-    nationality: input.nationality.trim().slice(0, 80),
-    currentStep: input.currentStep.trim().slice(0, 64),
+    currentStep: input.currentStep.trim().slice(0, 64) || "urgent",
   };
 }
 
-export function validateV118Onboarding(input: V118OnboardingInput, _final = false) {
+export function validateV118Onboarding(input: V118OnboardingInput, final = false) {
   const errors: string[] = [];
-  if (!isValidPastDate(input.birthDate)) errors.push("birthDate");
-  if (input.nationality.trim().length < 2) errors.push("nationality");
+  if ((final || input.birthDate) && !isValidPastDate(input.birthDate)) errors.push("birthDate");
+  if ((final || input.nationality) && input.nationality.trim().length < 2) errors.push("nationality");
   if (!isV118Location(input.location)) errors.push("location");
   if (!isV118ApplicationStatus(input.applicationStatus)) errors.push("applicationStatus");
   if (!isV118ProtectionStage(input.protectionStage)) errors.push("protectionStage");
   if (!isV118Accommodation(input.accommodation)) errors.push("accommodation");
-  if (!isV118BenefitStatus(input.benefitStatus)) errors.push("benefitStatus");
+  if (!isV118BenefitApplicationStatus(input.benefitApplicationStatus)) errors.push("benefitApplicationStatus");
+  if (!isV118BenefitPaymentStatus(input.benefitPaymentStatus)) errors.push("benefitPaymentStatus");
+  if (!isV118YesNoUnknown(input.benefitAddressChanged)) errors.push("benefitAddressChanged");
+  if (!isV118YesNoUnknown(input.benefitAddressNotified)) errors.push("benefitAddressNotified");
   if (!isV118LawyerStatus(input.lawyerStatus)) errors.push("lawyerStatus");
   if (!isV118IdDocumentStatus(input.idDocumentStatus)) errors.push("idDocumentStatus");
   if (input.urgentFlags.some((flag) => !isV118UrgentFlag(flag))) errors.push("urgentFlags");
   if (input.householdSize !== null && (!Number.isInteger(input.householdSize) || input.householdSize < 1 || input.householdSize > 20)) {
     errors.push("householdSize");
+  }
+  if (input.benefitLastPaymentDate && !isValidPastDate(input.benefitLastPaymentDate)) {
+    errors.push("benefitLastPaymentDate");
   }
   if (input.lawyerDetails.length > 1000) errors.push("lawyerDetails");
   return [...new Set(errors)];
@@ -231,14 +275,18 @@ function reviewLevelForObservation(key: string, input: V118OnboardingInput): V11
 export function observationsFromOnboarding(inputValue: V118OnboardingInput): V118ObservationSeed[] {
   const input = normalizeConditionalAnswers(inputValue);
   const values: Array<[string, V118ObservationSeed["value"], V118Confidence]> = [
-    ["person.birth_date", input.birthDate, "medium"],
-    ["person.nationality", input.nationality, "medium"],
+    ["person.birth_date", input.birthDate || null, input.birthDate ? "medium" : "unknown"],
+    ["person.nationality", input.nationality || null, input.nationality ? "medium" : "unknown"],
     ["location.current", input.location, input.location === "unknown" ? "unknown" : "medium"],
     ["application.status", input.applicationStatus, input.applicationStatus === "unknown" ? "unknown" : "medium"],
     ["protection.stage", input.protectionStage, input.protectionStage === "unknown" ? "unknown" : "low"],
     ["accommodation.current", input.accommodation, input.accommodation === "unknown" ? "unknown" : "medium"],
-    ["outside_centre_money.status", input.benefitStatus, input.benefitStatus === "unknown" ? "unknown" : "medium"],
+    ["outside_centre_money.application_status", input.benefitApplicationStatus, input.benefitApplicationStatus === "unknown" ? "unknown" : "medium"],
+    ["outside_centre_money.payment_status", input.benefitPaymentStatus, input.benefitPaymentStatus === "unknown" ? "unknown" : "medium"],
     ["household.size", input.householdSize, input.householdSize === null ? "unknown" : "medium"],
+    ["outside_centre_money.last_payment_date", input.benefitLastPaymentDate || null, input.benefitLastPaymentDate ? "medium" : "unknown"],
+    ["outside_centre_money.address_changed", input.benefitAddressChanged, input.benefitAddressChanged === "unknown" ? "unknown" : "medium"],
+    ["outside_centre_money.address_notified", input.benefitAddressNotified, input.benefitAddressNotified === "unknown" ? "unknown" : "medium"],
     ["lawyer.status", input.lawyerStatus, input.lawyerStatus === "unknown" ? "unknown" : "medium"],
     ["lawyer.details", input.lawyerDetails || null, input.lawyerDetails ? "low" : "unknown"],
     ["identity_document.status", input.idDocumentStatus, input.idDocumentStatus === "unknown" ? "unknown" : "medium"],
@@ -338,7 +386,10 @@ export function nextActionFromOnboarding(input: V118OnboardingInput, documentCou
   if (["lost", "taken", "expired", "expiring", "none", "add_later", "unknown"].includes(input.idDocumentStatus) && documentCount === 0) {
     return "add_identity_document";
   }
-  if (benefitsQuestionApplies(input) && ["not_applied", "never_paid", "stopped"].includes(input.benefitStatus)) {
+  if (benefitsQuestionApplies(input)
+    && (input.benefitApplicationStatus === "unknown"
+      || input.benefitApplicationStatus === "not_applied"
+      || ["received_before", "never_paid", "stopped"].includes(input.benefitPaymentStatus))) {
     return "check_outside_centre_money";
   }
   if (input.protectionStage === "before_interview" && documentCount > 0) return "prepare_interview";
