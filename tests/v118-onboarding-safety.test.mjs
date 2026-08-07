@@ -7,7 +7,7 @@ test("v1.18 asks about immediate safety before location, procedure and identity 
   assert.match(onboarding, /const result: StepKey\[] = \["urgent", "location", "application"\]/);
   assert.match(onboarding, /result\.push\("birth_date", "nationality"\)/);
   assert.match(onboarding, /currentStep: "urgent"/);
-  assert.match(onboarding, /step === "urgent" && immediate/);
+  assert.match(onboarding, /activeStep === "urgent" && immediate/);
   assert.match(onboarding, /href="\/pomoc"/);
   assert.match(onboarding, /continueAfterUrgent/);
 });
