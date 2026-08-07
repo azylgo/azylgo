@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { saveV118Supplemental } from "../../../../../db/v118-supplemental";
 import { PortalActionError } from "../../../../../db/portal";
 import { getPortalUser } from "../../../../../lib/portal-auth";
+import { isV118Enabled } from "../../../../../lib/v118-feature";
 import {
   isV118IntentForm,
   isV118ReturnAppeal,
@@ -65,6 +66,7 @@ function parseInput(value: unknown): V118SupplementalInput {
 }
 
 export async function POST(request: Request) {
+  if (!isV118Enabled()) return jsonError("Funkcja nie jest jeszcze włączona.", 404);
   if (!sameOrigin(request)) return jsonError("Odrzucono żądanie spoza AzylGo.", 403);
   if (!request.headers.get("content-type")?.toLowerCase().startsWith("application/json")) {
     return jsonError("Nieprawidłowy format żądania.", 415);
