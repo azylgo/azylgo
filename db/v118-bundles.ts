@@ -57,8 +57,23 @@ async function ensureBundleSchema(db: D1Database) {
       FOREIGN KEY (bundle_id) REFERENCES v118_document_bundles(id),
       FOREIGN KEY (document_id) REFERENCES v118_profile_documents(id)
     )`),
+    db.prepare(`CREATE TABLE IF NOT EXISTS v118_document_subjects (
+      id TEXT PRIMARY KEY,
+      document_id TEXT NOT NULL UNIQUE,
+      profile_id TEXT NOT NULL,
+      subject_type TEXT NOT NULL DEFAULT 'unknown' CHECK (subject_type IN ('unknown','profile_owner','family_member','other_person')),
+      subject_name TEXT NOT NULL DEFAULT '',
+      source TEXT NOT NULL DEFAULT 'user' CHECK (source IN ('user','reviewer')),
+      created_by_account_id TEXT NOT NULL,
+      created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      FOREIGN KEY (document_id) REFERENCES v118_profile_documents(id),
+      FOREIGN KEY (profile_id) REFERENCES person_profiles(id),
+      FOREIGN KEY (created_by_account_id) REFERENCES accounts(id)
+    )`),
     db.prepare("CREATE INDEX IF NOT EXISTS v118_bundle_profile_idx ON v118_document_bundles(profile_id, deleted_at, updated_at)"),
     db.prepare("CREATE INDEX IF NOT EXISTS v118_bundle_item_idx ON v118_document_bundle_items(bundle_id, position)"),
+    db.prepare("CREATE INDEX IF NOT EXISTS v118_document_subject_profile_idx ON v118_document_subjects(profile_id, subject_type, updated_at)"),
   ]);
 }
 
@@ -151,15 +166,32 @@ export async function createV118DocumentBundle(user: PortalUser, profileId: stri
   }
   const placeholders = ids.map(() => "?").join(",");
   const rows = await db.prepare(
-    `SELECT d.id, d.profile_id, i.bundle_id
+    `SELECT d.id, d.profile_id, i.bundle_id,
+      COALESCE(s.subject_type, 'unknown') AS subject_type,
+      COALESCE(s.subject_name, '') AS subject_name
      FROM v118_profile_documents d
      LEFT JOIN v118_document_bundle_items i ON i.document_id = d.id
+     LEFT JOIN v118_document_subjects s ON s.document_id = d.id
      WHERE d.id IN (${placeholders}) AND d.deleted_at IS NULL`,
-  ).bind(...ids).all<{ id: string; profile_id: string; bundle_id: string | null }>();
+  ).bind(...ids).all<{
+    id: string; profile_id: string; bundle_id: string | null;
+    subject_type: string; subject_name: string;
+  }>();
   if (rows.results.length !== ids.length || rows.results.some((row) => row.profile_id !== profileId)) {
     throw new PortalActionError("Nie wszystkie pliki należą do tego profilu.", 403);
   }
   if (rows.results.some((row) => row.bundle_id)) throw new PortalActionError("Jeden z plików jest już częścią dokumentu.", 409);
+  if (rows.results.some((row) => row.subject_type === "unknown")) {
+    throw new PortalActionError("Najpierw wskaż, kogo dotyczy każda wybrana strona.", 409);
+  }
+  if (rows.results.some((row) => ["family_member", "other_person"].includes(row.subject_type) && !row.subject_name.trim())) {
+    throw new PortalActionError("Dopisz, którego członka rodziny albo której osoby dotyczy każda strona.", 409);
+  }
+  const subjectKeys = new Set(rows.results.map((row) =>
+    `${row.subject_type}:${row.subject_name.trim().toLocaleLowerCase("pl")}`));
+  if (subjectKeys.size !== 1) {
+    throw new PortalActionError("Nie można połączyć w jeden dokument stron dotyczących różnych osób.", 409);
+  }
 
   const bundleId = crypto.randomUUID();
   const title = rawTitle.trim().replace(/\s+/g, " ").slice(0, 180) || `Dokument z ${ids.length} stron`;
@@ -175,7 +207,11 @@ export async function createV118DocumentBundle(user: PortalUser, profileId: stri
      VALUES (?, ?, ?, 'document_bundle', 'R1', 'pending', ?, ?)
      ON CONFLICT(profile_id, source_key) DO UPDATE SET status = 'pending', payload_json = excluded.payload_json,
        decision_note = '', reviewed_by_account_id = NULL, reviewed_at = NULL, updated_at = CURRENT_TIMESTAMP`,
-  ).bind(crypto.randomUUID(), profileId, `bundle.${bundleId}`, JSON.stringify({ bundleId, title, documentIds: ids }), dashboard.account.id));
+  ).bind(
+    crypto.randomUUID(), profileId, `bundle.${bundleId}`,
+    JSON.stringify({ bundleId, title, documentIds: ids, subjectType: rows.results[0]?.subject_type }),
+    dashboard.account.id,
+  ));
   await db.batch(statements);
   await audit(db, dashboard.account.id, profileId, "v118.bundle_created", bundleId, { documentCount: ids.length });
   return listV118DocumentBundles(user, profileId);
@@ -198,9 +234,16 @@ export async function reorderV118DocumentBundle(user: PortalUser, bundleId: stri
   ids.forEach((id, index) => statements.push(db.prepare(
     "UPDATE v118_document_bundle_items SET position = ? WHERE bundle_id = ? AND document_id = ?",
   ).bind(index + 1, bundleId, id)));
-  statements.push(db.prepare(
-    "UPDATE v118_document_bundles SET status = 'needs_review', updated_at = CURRENT_TIMESTAMP WHERE id = ?",
-  ).bind(bundleId));
+  statements.push(
+    db.prepare(
+      "UPDATE v118_document_bundles SET status = 'needs_review', updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+    ).bind(bundleId),
+    db.prepare(
+      `UPDATE v118_review_items SET status = 'pending', payload_json = ?, decision_note = '',
+       reviewed_by_account_id = NULL, reviewed_at = NULL, updated_at = CURRENT_TIMESTAMP
+       WHERE profile_id = ? AND source_key = ? AND kind = 'document_bundle'`,
+    ).bind(JSON.stringify({ bundleId, title: row.title, documentIds: ids }), row.profile_id, `bundle.${bundleId}`),
+  );
   await db.batch(statements);
   await audit(db, dashboard.account.id, row.profile_id, "v118.bundle_reordered", bundleId, { documentIds: ids });
   return listV118DocumentBundles(user, row.profile_id);
