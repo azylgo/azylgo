@@ -6,6 +6,7 @@ import {
 } from "../../../../../db/v118";
 import { portalBucket, PortalActionError } from "../../../../../db/portal";
 import { getPortalUser } from "../../../../../lib/portal-auth";
+import { isV118Enabled } from "../../../../../lib/v118-feature";
 
 export const dynamic = "force-dynamic";
 
@@ -63,6 +64,7 @@ async function digest(file: File) {
 }
 
 export async function POST(request: Request) {
+  if (!isV118Enabled()) return jsonError("Funkcja nie jest jeszcze włączona.", 404);
   if (!sameOrigin(request)) return jsonError("Odrzucono żądanie spoza AzylGo.", 403);
   const user = await getPortalUser();
   if (!user) return jsonError("Zaloguj się do AzylGo.", 401);
