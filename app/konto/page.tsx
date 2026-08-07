@@ -40,6 +40,22 @@ function Header({
   );
 }
 
+function AccountUnavailable({ retry = false }: { retry?: boolean }) {
+  return (
+    <main className="account-page">
+      <Header />
+      <section className="account-closed">
+        <p className="navigator-eyebrow">{c.unavailable.eyebrow}</p>
+        <h1>{c.unavailable.title}</h1>
+        <p>{c.unavailable.lead}</p>
+        <Link className="button button-primary" href={retry ? "/konto" : "/"}>
+          {retry ? "Spróbuj ponownie" : c.unavailable.back}<span aria-hidden="true">→</span>
+        </Link>
+      </section>
+    </main>
+  );
+}
+
 export default async function AccountPage() {
   const user = await getPortalUser();
   if (!user) {
@@ -63,19 +79,7 @@ export default async function AccountPage() {
     console.error("account.page", error);
   }
 
-  if (!dashboard) {
-    return (
-      <main className="account-page">
-        <Header />
-        <section className="account-closed">
-          <p className="navigator-eyebrow">{c.unavailable.eyebrow}</p>
-          <h1>{c.unavailable.title}</h1>
-          <p>{c.unavailable.lead}</p>
-          <Link className="button button-primary" href="/">{c.unavailable.back}<span aria-hidden="true">→</span></Link>
-        </section>
-      </main>
-    );
-  }
+  if (!dashboard) return <AccountUnavailable />;
 
   const v118Enabled = isV118Enabled();
   let showReview = false;
@@ -89,38 +93,32 @@ export default async function AccountPage() {
 
   if (v118Enabled && dashboard.account.mode === "self") {
     try {
-      try {
-        await cleanupExpiredV118Uploads(user);
-      } catch (cleanupError) {
-        console.error("account.v118_cleanup", cleanupError);
-      }
-      const v118State = await getV118WorkspaceState(user, dashboard);
-      const showReconstruction = v118State.onboardingCompleted && supplementalFlowApplies(v118State.onboarding);
-      return (
-        <main className="account-page">
-          <Header showSituation={v118State.onboardingCompleted} showReconstruction={showReconstruction} />
-          {v118State.onboardingCompleted ? (
-            <>
-              <V118Workspace initialState={v118State} dashboard={dashboard} />
-              <V118Timeline state={v118State} />
-            </>
-          ) : <V118Onboarding initialState={v118State} />}
-        </main>
-      );
+      await cleanupExpiredV118Uploads(user);
+    } catch (cleanupError) {
+      console.error("account.v118_cleanup", cleanupError);
+    }
+
+    let v118State: Awaited<ReturnType<typeof getV118WorkspaceState>> | null = null;
+    try {
+      v118State = await getV118WorkspaceState(user, dashboard);
     } catch (error) {
       console.error("account.v118", error);
-      return (
-        <main className="account-page">
-          <Header />
-          <section className="account-closed">
-            <p className="navigator-eyebrow">{c.unavailable.eyebrow}</p>
-            <h1>{c.unavailable.title}</h1>
-            <p>{c.unavailable.lead}</p>
-            <Link className="button button-primary" href="/konto">Spróbuj ponownie<span aria-hidden="true">→</span></Link>
-          </section>
-        </main>
-      );
     }
+
+    if (!v118State) return <AccountUnavailable retry />;
+
+    const showReconstruction = v118State.onboardingCompleted && supplementalFlowApplies(v118State.onboarding);
+    return (
+      <main className="account-page">
+        <Header showSituation={v118State.onboardingCompleted} showReconstruction={showReconstruction} />
+        {v118State.onboardingCompleted ? (
+          <>
+            <V118Workspace initialState={v118State} dashboard={dashboard} />
+            <V118Timeline state={v118State} />
+          </>
+        ) : <V118Onboarding initialState={v118State} />}
+      </main>
+    );
   }
 
   return <main className="account-page"><Header showReview={showReview} /><AccountDashboard initialDashboard={dashboard} /></main>;
