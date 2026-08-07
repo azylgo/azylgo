@@ -17,6 +17,9 @@ export const profileHandoverInvitations = sqliteTable("profile_handover_invitati
   cancelledAt: text("cancelled_at"),
 }, (table) => [
   uniqueIndex("profile_handover_token_unique").on(table.tokenHash),
+  uniqueIndex("profile_handover_active_profile_unique")
+    .on(table.profileId)
+    .where(sql`${table.status} IN ('pending', 'claiming')`),
   index("profile_handover_profile_status_idx").on(table.profileId, table.status, table.createdAt),
   index("profile_handover_email_status_idx").on(table.email, table.status, table.expiresAt),
   index("profile_handover_inviter_idx").on(table.invitedByAccountId, table.createdAt),
