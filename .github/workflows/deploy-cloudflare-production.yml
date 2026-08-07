@@ -17,7 +17,7 @@ jobs:
   deploy:
     name: Build, test and deploy
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
     environment:
       name: production
       url: https://azylgo.pl
@@ -25,6 +25,9 @@ jobs:
       CI: "true"
       WORKERS_CI: "1"
       CLOUDFLARE_ACCOUNT_ID: "1838cabc3da8f0c0a3cc1df697d60ec3"
+      CLOUDFLARE_ZONE_NAME: "azylgo.pl"
+      CLOUDFLARE_WORKER_NAME: "azylgo"
+      AZYLGO_PRODUCTION_HOSTNAMES: "azylgo.pl,app.azylgo.pl"
 
     steps:
       - name: Check out main
@@ -57,40 +60,15 @@ jobs:
       - name: Validate direct Cloudflare upload payload
         run: node scripts/deploy-cloudflare-direct.mjs --dry-run
 
+      - name: Validate production-domain repair scope
+        run: node scripts/ensure-cloudflare-domains.mjs --dry-run
+
       - name: Deploy Worker and static assets without D1 resource lookup
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: node scripts/deploy-cloudflare-direct.mjs
 
-      - name: Verify v1.18 on azylgo.pl
-        shell: bash
-        run: |
-          for attempt in {1..18}; do
-            if payload="$(curl --silent --show-error --fail --max-time 20 https://azylgo.pl/healthz)"; then
-              if node --input-type=module --eval '
-                const body = JSON.parse(process.argv[1]);
-                if (body.status !== "ok" || body.service !== "azylgo" || body.release !== "v1.18") {
-                  throw new Error(`Unexpected health response: ${JSON.stringify(body)}`);
-                }
-                console.log(`azylgo.pl healthy: ${body.release}`);
-              ' "${payload}"; then
-                break
-              fi
-            fi
-            if [[ "${attempt}" == "18" ]]; then
-              echo "azylgo.pl did not report v1.18 after deployment." >&2
-              exit 1
-            fi
-            sleep 5
-          done
-
-          status="$(curl --silent --show-error --max-time 20 \
-            --output "${RUNNER_TEMP}/v118-auth.json" \
-            --write-out "%{http_code}" \
-            https://azylgo.pl/api/portal/v118)"
-          if [[ "${status}" != "401" ]]; then
-            echo "Expected enabled v1.18 API to require authentication, received HTTP ${status}." >&2
-            cat "${RUNNER_TEMP}/v118-auth.json" >&2 || true
-            exit 1
-          fi
-          echo "v1.18 API is enabled and protected by authentication."
+      - name: Attach and verify v1.18 production domains
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: node scripts/ensure-cloudflare-domains.mjs
