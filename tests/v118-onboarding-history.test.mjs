@@ -28,3 +28,15 @@ test("completed self-service profiles can reopen and revise onboarding answers",
   assert.match(editPage, /dashboard\.account\.mode !== "self"/);
   assert.match(editPage, /isV118Enabled/);
 });
+
+test("changes to location, protection status or urgent flags reopen confirmed onboarding classifications", async () => {
+  const wrapper = await readFile(new URL("../db/v118-onboarding.ts", import.meta.url), "utf8");
+  assert.match(wrapper, /classificationFingerprintFromInput/);
+  assert.match(wrapper, /applicationStatus/);
+  assert.match(wrapper, /protectionStage/);
+  assert.match(wrapper, /urgentFlags/);
+  assert.match(wrapper, /status = 'candidate'/);
+  assert.match(wrapper, /status IN \('confirmed', 'rejected'\)/);
+  assert.match(wrapper, /v118\.onboarding_classification_reopened/);
+  assert.match(wrapper, /previousFingerprint === nextFingerprint/);
+});
