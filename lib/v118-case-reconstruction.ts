@@ -182,7 +182,7 @@ export function normalizeConditionalAnswers(input: V118OnboardingInput): V118Onb
   };
 }
 
-export function validateV118Onboarding(input: V118OnboardingInput, final = false) {
+export function validateV118Onboarding(input: V118OnboardingInput, _final = false) {
   const errors: string[] = [];
   if (!isValidPastDate(input.birthDate)) errors.push("birthDate");
   if (input.nationality.trim().length < 2) errors.push("nationality");
@@ -198,15 +198,6 @@ export function validateV118Onboarding(input: V118OnboardingInput, final = false
     errors.push("householdSize");
   }
   if (input.lawyerDetails.length > 1000) errors.push("lawyerDetails");
-  if (!final) return [...new Set(errors)];
-
-  if (input.location === "unknown") errors.push("location");
-  if (input.applicationStatus === "accepted" && input.protectionStage === "unknown") errors.push("protectionStage");
-  if (input.location !== "detained" && input.accommodation === "unknown") errors.push("accommodation");
-  if (benefitsQuestionApplies(input) && input.benefitStatus === "unknown") errors.push("benefitStatus");
-  if (benefitsQuestionApplies(input) && input.householdSize === null) errors.push("householdSize");
-  if (lawyerQuestionApplies(input) && input.lawyerStatus === "unknown") errors.push("lawyerStatus");
-  if (input.idDocumentStatus === "unknown") errors.push("idDocumentStatus");
   return [...new Set(errors)];
 }
 
