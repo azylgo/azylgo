@@ -1,6 +1,9 @@
-name: Validate pull request
+name: Validate release candidate
 
 on:
+  push:
+    branches:
+      - release/v1.18-final
   pull_request:
     branches:
       - main
@@ -9,20 +12,20 @@ permissions:
   contents: read
 
 concurrency:
-  group: validate-${{ github.event.pull_request.number }}
+  group: validate-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   validate:
-    name: Build and test
+    name: Build, test and verify
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
     env:
       CI: "true"
       WORKERS_CI: "1"
 
     steps:
-      - name: Check out pull request
+      - name: Check out release candidate
         uses: actions/checkout@v6
 
       - name: Use Node.js 22.13
@@ -38,3 +41,12 @@ jobs:
         run: |
           chmod +x scripts/*.sh
           npm test
+
+      - name: Lint the repository
+        run: npm run lint
+
+      - name: Verify Cloudflare dry run
+        run: npm run check:cloudflare
+
+      - name: Reject whitespace errors
+        run: git diff --check HEAD^
