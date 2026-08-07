@@ -14,7 +14,7 @@ test("unknown, family and other-person documents cannot silently remain confirme
   const analysisRoute = await readFile(new URL("../app/api/portal/v118/documents/analysis/route.ts", import.meta.url), "utf8");
   assert.match(persistence, /status IN \('candidate', 'confirmed'\) THEN 'rejected'/);
   assert.match(persistence, /verification_status = CASE/);
-  assert.match(persistence, /WHEN \? = 0 THEN 'conflict'/);
+  assert.match(persistence, /CASE WHEN \? = 1 THEN 'unverified' ELSE 'conflict' END/);
   assert.match(analysisRoute, /getV118DocumentSubject/);
   assert.match(analysisRoute, /suppressV118DocumentCandidatesForNonOwner/);
 });
