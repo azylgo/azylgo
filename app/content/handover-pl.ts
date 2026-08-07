@@ -90,7 +90,7 @@ export const handoverPl = {
     noMergeTitle: "Profile pozostają oddzielne",
     noMergeLead:
       "To konto ma już własny profil. Dla bezpieczeństwa AzylGo nie scala ani nie nadpisuje danych automatycznie.",
-    generalError: "Nie udało się przejąć profilu. Wcześniejsze dane pozostały без изменений.",
+    generalError: "Nie udało się przejąć profilu. Wcześniejsze dane pozostały bez zmian.",
   },
 } as const;
 
