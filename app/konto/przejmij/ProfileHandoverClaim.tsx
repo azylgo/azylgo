@@ -86,6 +86,8 @@ export default function ProfileHandoverClaim({
 
       await Promise.resolve();
       if (!active) return;
+      // The capability exists only in the browser fragment/session store, so hydration must happen after mount.
+      // eslint-disable-next-line react-hooks/set-state-in-effect
       setToken(currentToken);
 
       if (!signedIn || !currentToken) {
