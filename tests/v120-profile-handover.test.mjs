@@ -79,15 +79,24 @@ test("the handover API is authenticated, same-origin, bounded and no-store", asy
   assert.doesNotMatch(source, /console\.(?:log|error)\([^\n]*(?:token|email|profileId)/iu);
 });
 
-test("the browser keeps the capability out of request URLs and survives sign-in in one tab", async () => {
-  const source = await read("../app/konto/przejmij/ProfileHandoverClaim.tsx");
+test("the browser keeps the capability out of request URLs and preserves the claim through authentication", async () => {
+  const [claim, authForm, registration] = await Promise.all([
+    read("../app/konto/przejmij/ProfileHandoverClaim.tsx"),
+    read("../app/components/AuthForm.tsx"),
+    read("../app/rejestracja/page.tsx"),
+  ]);
 
-  assert.match(source, /window\.location\.hash/);
-  assert.match(source, /window\.sessionStorage\.setItem/);
-  assert.match(source, /window\.history\.replaceState/);
-  assert.match(source, /window\.sessionStorage\.removeItem/);
-  assert.match(source, /const returnTo = encodeURIComponent\("\/konto\/przejmij"\)/);
-  assert.doesNotMatch(source, /searchParams.*token|[?&]token=/u);
+  assert.match(claim, /window\.location\.hash/);
+  assert.match(claim, /window\.sessionStorage\.setItem/);
+  assert.match(claim, /window\.history\.replaceState/);
+  assert.match(claim, /window\.sessionStorage\.removeItem/);
+  assert.match(claim, /const returnTo = encodeURIComponent\("\/konto\/przejmij"\)/);
+  assert.doesNotMatch(claim, /searchParams.*token|[?&]token=/u);
+  assert.match(authForm, /callbackURL: returnTo/);
+  assert.match(authForm, /encodeURIComponent\(returnTo\)/);
+  assert.match(authForm, /fixedRole \?\? \(registrationPath/);
+  assert.match(registration, /isProfileHandover = returnTo === "\/konto\/przejmij"/);
+  assert.match(registration, /fixedRole=\{isProfileHandover \? "applicant" : undefined\}/);
 });
 
 test("the helper sees a separate, explicit and revocable handover workflow", async () => {
