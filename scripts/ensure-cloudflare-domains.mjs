@@ -10,6 +10,7 @@ export const DEFAULT_ZONE_NAME = "azylgo.pl";
 export const DEFAULT_WORKER_NAME = "azylgo";
 export const DEFAULT_HOSTNAMES = Object.freeze(["azylgo.pl", "app.azylgo.pl"]);
 export const WEB_DNS_TYPES = Object.freeze(new Set(["A", "AAAA", "CNAME"]));
+export const VERIFIER_USER_AGENT = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36";
 
 const MAX_RESPONSE_BYTES = 1024 * 1024;
 const DEFAULT_VERIFY_ATTEMPTS = 24;
@@ -26,6 +27,18 @@ function cleanHostname(value) {
     throw new Error(`Invalid hostname: ${hostname}`);
   }
   return hostname;
+}
+
+function positiveInteger(value, fallback, maximum) {
+  const parsed = Number(value);
+  if (!Number.isInteger(parsed) || parsed < 1) return fallback;
+  return Math.min(parsed, maximum);
+}
+
+function nonNegativeInteger(value, fallback, maximum) {
+  const parsed = Number(value);
+  if (!Number.isInteger(parsed) || parsed < 0) return fallback;
+  return Math.min(parsed, maximum);
 }
 
 export function normalizeHostnames(values = DEFAULT_HOSTNAMES) {
@@ -86,6 +99,25 @@ export function parseDnsAnswers(payload) {
       .filter((answer) => [1, 28].includes(Number(answer?.type)))
       .map((answer) => answer?.data),
   );
+}
+
+export function describeUnexpectedResponse(response) {
+  const headers = response?.headers ?? {};
+  const body = String(response?.body || "")
+    .replace(/[\u0000-\u001F\u007F]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 600);
+  const details = [
+    `HTTP ${Number(response?.status) || 0}`,
+    headers.server ? `server=${headers.server}` : "",
+    headers["content-type"] ? `content-type=${headers["content-type"]}` : "",
+    headers["cf-ray"] ? `cf-ray=${headers["cf-ray"]}` : "",
+    headers["cf-mitigated"] ? `cf-mitigated=${headers["cf-mitigated"]}` : "",
+    headers.location ? `location=${headers.location}` : "",
+    body ? `body=${JSON.stringify(body)}` : "body=<empty>",
+  ].filter(Boolean);
+  return details.join("; ");
 }
 
 function cloudflareError(status, payload) {
@@ -268,8 +300,11 @@ export function requestViaAddress({ hostname, address, path, method = "GET", tim
       rejectUnauthorized: true,
       headers: {
         host: hostname,
-        accept: "application/json",
-        "user-agent": "AzylGo-v1.18-release-verifier",
+        accept: "application/json,text/plain,*/*",
+        "accept-language": "pl-PL,pl;q=0.9,en;q=0.8",
+        "cache-control": "no-cache",
+        pragma: "no-cache",
+        "user-agent": VERIFIER_USER_AGENT,
       },
     }, (response) => {
       const chunks = [];
@@ -307,7 +342,7 @@ async function requestFirstHealthyAddress({ hostname, path, expectedStatus }) {
     try {
       const response = await requestViaAddress({ hostname, address, path });
       if (response.status === expectedStatus) return response;
-      errors.push(`${address}: HTTP ${response.status}`);
+      errors.push(`${address}: ${describeUnexpectedResponse(response)}`);
     } catch (error) {
       errors.push(`${address}: ${error instanceof Error ? error.message : String(error)}`);
     }
@@ -332,7 +367,7 @@ export async function verifyProductionHostname({
       });
       const body = JSON.parse(health.body);
       if (body?.status !== "ok" || body?.service !== "azylgo" || body?.release !== release) {
-        throw new Error(`Unexpected health response: ${health.body.slice(0, 500)}`);
+        throw new Error(`Unexpected health response: ${describeUnexpectedResponse(health)}`);
       }
       const api = await requestFirstHealthyAddress({
         hostname: normalizedHostname,
@@ -358,6 +393,7 @@ export async function verifyProductionHostname({
 
 export async function main(argv = process.argv.slice(2)) {
   const dryRun = argv.includes("--dry-run");
+  const verifyOnly = argv.includes("--verify-only");
   const zoneName = cleanHostname(process.env.CLOUDFLARE_ZONE_NAME || DEFAULT_ZONE_NAME);
   const workerName = String(process.env.CLOUDFLARE_WORKER_NAME || DEFAULT_WORKER_NAME).trim();
   const hostnames = normalizeHostnames(
@@ -366,6 +402,8 @@ export async function main(argv = process.argv.slice(2)) {
       .map((value) => value.trim())
       .filter(Boolean),
   );
+  const attempts = positiveInteger(process.env.AZYLGO_VERIFY_ATTEMPTS, DEFAULT_VERIFY_ATTEMPTS, 60);
+  const delayMs = nonNegativeInteger(process.env.AZYLGO_VERIFY_DELAY_MS, DEFAULT_VERIFY_DELAY_MS, 60_000);
 
   if (dryRun) {
     console.log(JSON.stringify({
@@ -375,25 +413,27 @@ export async function main(argv = process.argv.slice(2)) {
       hostnames,
       mutations: "attach-missing-worker-custom-domains-only",
       untouched: ["MX", "TXT", "DKIM", "DMARC", "www.azylgo.pl"],
-      verification: ["IPv4-first DNS-over-HTTPS", "hostname TLS", "/healthz=v1.18", "/api/portal/v118=401"],
+      verification: ["IPv4-first DNS-over-HTTPS", "hostname TLS", "browser-compatible headers", "/healthz=v1.18", "/api/portal/v118=401"],
     }));
     return;
   }
 
-  const token = process.env.CLOUDFLARE_API_TOKEN;
-  const accountId = process.env.CLOUDFLARE_ACCOUNT_ID;
-  const ensured = await ensureWorkerDomains({
-    token,
-    accountId,
-    zoneName,
-    workerName,
-    hostnames,
-  });
-  console.log(JSON.stringify({ domains: ensured }));
+  if (!verifyOnly) {
+    const token = process.env.CLOUDFLARE_API_TOKEN;
+    const accountId = process.env.CLOUDFLARE_ACCOUNT_ID;
+    const ensured = await ensureWorkerDomains({
+      token,
+      accountId,
+      zoneName,
+      workerName,
+      hostnames,
+    });
+    console.log(JSON.stringify({ domains: ensured }));
+  }
 
   const verified = [];
   for (const hostname of hostnames) {
-    verified.push(await verifyProductionHostname({ hostname }));
+    verified.push(await verifyProductionHostname({ hostname, attempts, delayMs }));
   }
   console.log(JSON.stringify({ verified }));
 }
