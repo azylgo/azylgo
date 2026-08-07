@@ -1,8 +1,8 @@
 import { NextResponse } from "next/server";
 import {
-  decideV118ReviewWithEffects,
-  listV118ReviewQueueWithPolicy,
-} from "../../../../../db/v118-review-effects";
+  decideV118ReviewForVerifiedReviewer,
+  listV118ReviewQueueForVerifiedReviewer,
+} from "../../../../../db/v118-review-policy";
 import { PortalActionError } from "../../../../../db/portal";
 import { getPortalUser } from "../../../../../lib/portal-auth";
 import { isV118Enabled } from "../../../../../lib/v118-feature";
@@ -39,7 +39,7 @@ export async function GET() {
   const user = await getPortalUser();
   if (!user) return jsonError("Zaloguj się do AzylGo.", 401);
   try {
-    return response(await listV118ReviewQueueWithPolicy(user));
+    return response(await listV118ReviewQueueForVerifiedReviewer(user));
   } catch (error) {
     if (error instanceof PortalActionError) return jsonError(error.message, error.status);
     console.error(JSON.stringify({ message: "v118.review_queue_failed" }));
@@ -68,8 +68,8 @@ export async function POST(request: Request) {
     if (!/^[a-zA-Z0-9-]{8,64}$/.test(reviewId) || (decision !== "confirmed" && decision !== "rejected")) {
       return jsonError("Nieprawidłowa decyzja sprawdzającego.");
     }
-    await decideV118ReviewWithEffects(user, reviewId, decision, note);
-    return response(await listV118ReviewQueueWithPolicy(user));
+    await decideV118ReviewForVerifiedReviewer(user, reviewId, decision, note);
+    return response(await listV118ReviewQueueForVerifiedReviewer(user));
   } catch (error) {
     if (error instanceof PortalActionError) return jsonError(error.message, error.status);
     console.error(JSON.stringify({ message: "v118.review_decision_failed" }));
