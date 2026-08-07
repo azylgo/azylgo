@@ -3,9 +3,9 @@ import {
   getV118UploadTarget,
   getV118WorkspaceState,
   registerV118ProfileDocument,
-} from "../../../../../../db/v118";
-import { portalBucket, PortalActionError } from "../../../../../../db/portal";
-import { getPortalUser } from "../../../../../../lib/portal-auth";
+} from "../../../../../db/v118";
+import { portalBucket, PortalActionError } from "../../../../../db/portal";
+import { getPortalUser } from "../../../../../lib/portal-auth";
 
 export const dynamic = "force-dynamic";
 
