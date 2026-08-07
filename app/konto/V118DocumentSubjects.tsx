@@ -80,9 +80,14 @@ export default function V118DocumentSubjects({
       });
       const data = await response.json() as V118DocumentSubject[] & { error?: string };
       if (!response.ok || !Array.isArray(data)) throw new Error((data as { error?: string }).error || c.error);
-      setSaved(documentId);
       const savedItem = data.find((item) => item.documentId === documentId);
-      if (savedItem) update(documentId, { subjectType: savedItem.subjectType, subjectName: savedItem.subjectName });
+      if (savedItem) {
+        setDrafts((current) => ({
+          ...current,
+          [documentId]: { subjectType: savedItem.subjectType, subjectName: savedItem.subjectName },
+        }));
+      }
+      setSaved(documentId);
     } catch (requestError) {
       showError(requestError instanceof Error ? requestError.message : c.error);
     } finally {
@@ -108,7 +113,7 @@ export default function V118DocumentSubjects({
               </div>
               <div className={styles.fields}>
                 <label className={styles.field}>
-                  <span>{c.eyebrow}</span>
+                  <span>{c.subjectLabel}</span>
                   <select value={draft.subjectType} onChange={(event) => update(document.id, { subjectType: event.target.value as V118DocumentSubjectType, subjectName: event.target.value === "profile_owner" || event.target.value === "unknown" ? "" : draft.subjectName })}>
                     {Object.entries(c.options).map(([value, label]) => <option value={value} key={value}>{label}</option>)}
                   </select>
@@ -122,7 +127,7 @@ export default function V118DocumentSubjects({
               </div>
               <div className={styles.footer}>
                 <span className={styles.status} aria-live="polite">{saved === document.id ? c.saved : ""}</span>
-                <button className={styles.save} type="button" disabled={Boolean(busy)} onClick={() => save(document.id)}>{busy === document.id ? c.saving : c.saved}</button>
+                <button className={styles.save} type="button" disabled={Boolean(busy)} onClick={() => save(document.id)}>{busy === document.id ? c.saving : c.save}</button>
               </div>
             </article>
           );
