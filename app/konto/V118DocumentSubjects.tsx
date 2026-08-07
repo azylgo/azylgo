@@ -19,9 +19,11 @@ function formatBytes(value: number) {
 export default function V118DocumentSubjects({
   profileId,
   documents,
+  onChanged,
 }: {
   profileId: string;
   documents: V118ProfileDocument[];
+  onChanged?: () => void | Promise<void>;
 }) {
   const [drafts, setDrafts] = useState<Record<string, Draft>>({});
   const [busy, setBusy] = useState("");
@@ -88,6 +90,11 @@ export default function V118DocumentSubjects({
         }));
       }
       setSaved(documentId);
+      try {
+        await onChanged?.();
+      } catch {
+        // The subject was saved; the parent can be refreshed again manually.
+      }
     } catch (requestError) {
       showError(requestError instanceof Error ? requestError.message : c.error);
     } finally {
