@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useState } from "react";
 import { handoverMessage, handoverPl } from "../../content/handover-pl";
 import styles from "../ProfileHandover.module.css";
@@ -141,15 +142,15 @@ export default function ProfileHandoverClaim({
         <section className={styles.closed}>
           <h2>{c.missingTitle}</h2>
           <p>{c.missingLead}</p>
-          <a className={styles.primary} href="/konto">{c.back} →</a>
+          <Link className={styles.primary} href="/konto">{c.back} →</Link>
         </section>
       ) : !signedIn ? (
         <section className={styles.closed}>
           <h2>{c.signInTitle}</h2>
           <p>{c.signInLead}</p>
           <div className={styles.claimActions}>
-            <a className={styles.primary} href={`/logowanie?returnTo=${returnTo}`}>{c.signIn} →</a>
-            <a className={styles.linkButton} href={`/rejestracja?role=applicant&returnTo=${returnTo}`}>{c.register}</a>
+            <Link className={styles.primary} href={`/logowanie?returnTo=${returnTo}`}>{c.signIn} →</Link>
+            <Link className={styles.linkButton} href={`/rejestracja?role=applicant&returnTo=${returnTo}`}>{c.register}</Link>
           </div>
         </section>
       ) : loading ? (
@@ -197,7 +198,7 @@ export default function ProfileHandoverClaim({
           <h2>{error.includes("już własny profil") || error.includes("nie zostaną połączone") ? c.noMergeTitle : c.generalError}</h2>
           <p>{error || c.generalError}</p>
           {(error.includes("już własny profil") || error.includes("nie zostaną połączone")) && <p>{c.noMergeLead}</p>}
-          <a className={styles.primary} href="/konto">{c.back} →</a>
+          <Link className={styles.primary} href="/konto">{c.back} →</Link>
         </section>
       )}
     </section>
