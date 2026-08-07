@@ -143,7 +143,9 @@ export default function ProfileHandoverClaim({
         )}
       </div>
 
-      {!token ? (
+      {loading ? (
+        <section className={`${styles.preview} ${styles.loading}`} aria-live="polite">{c.loading}</section>
+      ) : !token ? (
         <section className={styles.closed}>
           <h2>{c.missingTitle}</h2>
           <p>{c.missingLead}</p>
@@ -158,8 +160,6 @@ export default function ProfileHandoverClaim({
             <Link className={styles.linkButton} href={`/rejestracja?role=applicant&returnTo=${returnTo}`}>{c.register}</Link>
           </div>
         </section>
-      ) : loading ? (
-        <section className={`${styles.preview} ${styles.loading}`} aria-live="polite">{c.loading}</section>
       ) : preview ? (
         <section className={styles.preview}>
           <p className={styles.eyebrow}>{c.previewEyebrow}</p>
