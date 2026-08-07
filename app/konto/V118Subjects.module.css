@@ -1,0 +1,147 @@
+.section {
+  --ink: #0b1f33;
+  --blue: #176bff;
+  --border: #d9e1e7;
+  margin-block-start: 22px;
+  padding-block-start: 20px;
+  border-block-start: 1px solid var(--border);
+  color: var(--ink);
+}
+
+.eyebrow {
+  margin: 0;
+  color: #35516c;
+  font-size: 0.76rem;
+  font-weight: 800;
+  letter-spacing: 0.15em;
+  text-transform: uppercase;
+}
+
+.section h3 {
+  margin: 4px 0 8px;
+  font-size: 1.35rem;
+  line-height: 1.25;
+  letter-spacing: -0.02em;
+}
+
+.section > p,
+.privacy {
+  margin: 0;
+  color: #52677b;
+  line-height: 1.55;
+}
+
+.list {
+  display: grid;
+  gap: 10px;
+  margin-block: 16px;
+}
+
+.card {
+  display: grid;
+  gap: 12px;
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  background: #fff;
+}
+
+.document strong,
+.document small {
+  display: block;
+  overflow-wrap: anywhere;
+}
+
+.document small {
+  margin-block-start: 3px;
+  color: #617488;
+}
+
+.fields {
+  display: grid;
+  gap: 10px;
+}
+
+.field {
+  display: grid;
+  gap: 5px;
+}
+
+.field span {
+  font-size: 0.85rem;
+  font-weight: 750;
+}
+
+.field select,
+.field input {
+  min-block-size: 46px;
+  inline-size: 100%;
+  padding: 10px 12px;
+  border: 1px solid #aebdca;
+  border-radius: 12px;
+  background: #fff;
+  color: var(--ink);
+  font: inherit;
+}
+
+.field select:focus,
+.field input:focus,
+.save:focus-visible {
+  outline: 3px solid rgb(23 107 255 / 28%);
+  outline-offset: 2px;
+}
+
+.footer {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  justify-content: flex-end;
+}
+
+.save {
+  min-block-size: 44px;
+  padding: 9px 14px;
+  border: 1px solid var(--blue);
+  border-radius: 12px;
+  background: var(--blue);
+  color: #fff;
+  font: inherit;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.save:disabled {
+  cursor: wait;
+  opacity: 0.6;
+}
+
+.status {
+  color: #52677b;
+  font-size: 0.85rem;
+}
+
+.error {
+  margin-block: 12px;
+  padding: 12px;
+  border: 1px solid #f0a6a0;
+  border-radius: 12px;
+  background: #fff4f2;
+  color: #8a1f17;
+  font-weight: 700;
+}
+
+.privacy {
+  font-size: 0.87rem;
+}
+
+@media (min-width: 720px) {
+  .card {
+    grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr);
+    align-items: start;
+    padding: 18px;
+  }
+
+  .footer {
+    grid-column: 1 / -1;
+  }
+}
