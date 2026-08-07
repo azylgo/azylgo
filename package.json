@@ -14,7 +14,7 @@
     "typegen:cloudflare": "npm run build && wrangler types --env-interface CloudflareEnv .wrangler/cloudflare-env.d.ts",
     "whoami:cloudflare": "wrangler whoami",
     "start": "WRANGLER_LOG_PATH=.wrangler/wrangler.log vinext start",
-    "test": "npm run build && node --experimental-loader ./scripts/cloudflare-test-loader.mjs --test tests/rendered-html.test.mjs",
+    "test": "npm run build && node --experimental-loader ./scripts/cloudflare-test-loader.mjs --test tests/*.test.mjs",
     "validate:artifact": "bash scripts/validate-artifact.sh",
     "lint": "bash scripts/sites-env.sh -- eslint . --ignore-pattern dist --ignore-pattern .next",
     "db:generate": "bash scripts/sites-env.sh -- drizzle-kit generate"
@@ -52,4 +52,3 @@
   "type": "module",
   "displayName": "AzylGo"
 }
-
