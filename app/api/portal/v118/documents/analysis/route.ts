@@ -52,6 +52,8 @@ export async function POST(request: Request) {
   if (Number.isFinite(declared) && declared > 4096) return jsonError("Żądanie jest zbyt duże.", 413);
 
   let documentId = "";
+  let extractedObjectKey = "";
+  let analysisPersisted = false;
   try {
     const payload: unknown = await request.json();
     if (!payload || typeof payload !== "object" || Array.isArray(payload)) return jsonError("Nieprawidłowe dane.");
@@ -78,7 +80,7 @@ export async function POST(request: Request) {
       contentType: document.contentType,
       filename: document.originalFilename,
     });
-    const extractedObjectKey = `profile-analysis/${document.profileId}/${document.id}/ocr.md`;
+    extractedObjectKey = `profile-analysis/${document.profileId}/${document.id}/ocr.md`;
     await portalBucket().put(extractedObjectKey, result.extractedText, {
       httpMetadata: { contentType: "text/markdown; charset=utf-8" },
       customMetadata: { profileId: document.profileId, documentId: document.id },
@@ -90,16 +92,38 @@ export async function POST(request: Request) {
       result.analysis,
       result.provider,
     );
-    const subject = await getV118DocumentSubject(user, document.id);
-    await suppressV118DocumentCandidatesForNonOwner(user, document.id, subject.subjectType);
+    analysisPersisted = true;
+
+    try {
+      const subject = await getV118DocumentSubject(user, document.id);
+      await suppressV118DocumentCandidatesForNonOwner(user, document.id, subject.subjectType);
+    } catch (boundaryError) {
+      console.error(JSON.stringify({
+        message: "v118.document_subject_boundary_refresh_failed",
+        documentId: document.id,
+        error: boundaryError instanceof Error ? boundaryError.message : String(boundaryError),
+      }));
+    }
+
     return response(await getV118WorkspaceState(user));
   } catch (error) {
-    if (documentId) {
+    if (extractedObjectKey && !analysisPersisted) {
+      try {
+        await portalBucket().delete(extractedObjectKey);
+      } catch {
+        // A later retry overwrites the same private key; no document content is exposed.
+      }
+    }
+    if (documentId && !analysisPersisted) {
       try {
         await failV118DocumentAnalysis(user, documentId, false, "Analiza nie powiodła się. Spróbuj ponownie lub poproś o sprawdzenie ręczne.");
       } catch {
         // The original safe response remains authoritative.
       }
+    }
+    if (analysisPersisted) {
+      console.error(JSON.stringify({ message: "v118.document_analysis_refresh_failed", documentId }));
+      return jsonError("Analiza została zapisana, ale nie udało się odświeżyć widoku. Odśwież stronę.", 503);
     }
     if (error instanceof PortalActionError) return jsonError(error.message, error.status);
     console.error(JSON.stringify({ message: "v118.document_analysis_failed" }));
