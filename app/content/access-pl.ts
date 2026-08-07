@@ -1,6 +1,6 @@
 export const accessPl = {
   navigationLabel: "Dostęp",
-  version: "AzylGo v1.19 · Polski",
+  version: "AzylGo v1.20 · Polski",
   backToAccount: "Wróć do gabinetu",
   signedIn: "Zalogowano jako",
   eyebrow: "DOSTĘP DO PROFILU",
