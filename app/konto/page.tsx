@@ -3,12 +3,14 @@ import { getMessages } from "../content";
 import { handoverPl } from "../content/handover-pl";
 import { v118NavigationPl } from "../content/v118-navigation-pl";
 import { getDashboard } from "../../db/portal";
-import { getV118WorkspaceState } from "../../db/v118";
+import { getV118AccountConfiguration } from "../../db/v118-account-configuration";
 import { cleanupExpiredV118Uploads } from "../../db/v118-cleanup";
+import { getV118WorkspaceStateWithContract } from "../../db/v118-onboarding";
 import { canOpenV118Review } from "../../db/v118-review-policy";
 import { getPortalUser } from "../../lib/portal-auth";
 import { AZYLGO_RELEASE } from "../../lib/release";
 import { isV118Enabled } from "../../lib/v118-feature";
+import { V118_LOCALE_META, type V118Locale } from "../../lib/v118-locale";
 import { supplementalFlowApplies } from "../../lib/v118-supplemental";
 import AccountDashboard from "./AccountDashboard";
 import ProfileHandoverManager from "./ProfileHandoverManager";
@@ -22,12 +24,14 @@ const messages = getMessages("pl");
 const c = messages.account;
 
 function Header({
+  locale = "pl",
   showAccess = false,
   showHandover = false,
   showReview = false,
   showReconstruction = false,
   showSituation = false,
 }: {
+  locale?: V118Locale;
   showAccess?: boolean;
   showHandover?: boolean;
   showReview?: boolean;
@@ -43,7 +47,7 @@ function Header({
         {showAccess && <Link href="/konto/dostep">{v118NavigationPl.accessManagement}</Link>}
         {showHandover && <Link href="/konto#profile-handover">{handoverPl.helper.navigationLabel}</Link>}
         {showReview && <Link href="/konto/review">Kontrola spraw</Link>}
-        <span>AzylGo {AZYLGO_RELEASE}</span><span className="language-static">{c.languageShort}</span>
+        <span>AzylGo {AZYLGO_RELEASE}</span><span className="language-static">{V118_LOCALE_META[locale].shortLabel}</span>
       </div>
     </header>
   );
@@ -91,6 +95,15 @@ export default async function AccountPage() {
   if (!dashboard) return <AccountUnavailable />;
 
   const v118Enabled = isV118Enabled();
+  let locale: V118Locale = "pl";
+  if (v118Enabled) {
+    try {
+      locale = (await getV118AccountConfiguration(user)).locale;
+    } catch (configurationError) {
+      console.error("account.v118_configuration", configurationError);
+    }
+  }
+
   let showReview = false;
   if (v118Enabled) {
     try {
@@ -107,9 +120,9 @@ export default async function AccountPage() {
       console.error("account.v118_cleanup", cleanupError);
     }
 
-    let v118State: Awaited<ReturnType<typeof getV118WorkspaceState>> | null = null;
+    let v118State: Awaited<ReturnType<typeof getV118WorkspaceStateWithContract>> | null = null;
     try {
-      v118State = await getV118WorkspaceState(user, dashboard);
+      v118State = await getV118WorkspaceStateWithContract(user);
     } catch (error) {
       console.error("account.v118", error);
     }
@@ -120,6 +133,7 @@ export default async function AccountPage() {
     return (
       <main className="account-page">
         <Header
+          locale={locale}
           showAccess={dashboard.profiles.length > 0}
           showSituation={v118State.onboardingCompleted}
           showReconstruction={showReconstruction}
@@ -129,7 +143,7 @@ export default async function AccountPage() {
             <V118Workspace initialState={v118State} dashboard={dashboard} />
             <V118Timeline state={v118State} />
           </>
-        ) : <V118Onboarding initialState={v118State} />}
+        ) : <V118Onboarding initialState={v118State} initialLocale={locale} />}
       </main>
     );
   }
@@ -138,7 +152,7 @@ export default async function AccountPage() {
     && dashboard.profiles.some((profile) => profile.accessRole === "creator");
   return (
     <main className="account-page">
-      <Header showHandover={showHandover} showReview={showReview} />
+      <Header locale={locale} showHandover={showHandover} showReview={showReview} />
       <AccountDashboard initialDashboard={dashboard} />
       {showHandover && (
         <div id="profile-handover">

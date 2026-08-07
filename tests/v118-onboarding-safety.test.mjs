@@ -8,7 +8,7 @@ test("v1.18 asks about immediate safety before identity and procedure details", 
   assert.match(onboarding, /currentStep: "urgent"/);
   assert.match(onboarding, /step === "urgent" && immediate/);
   assert.match(onboarding, /href="\/pomoc"/);
-  assert.match(onboarding, /continueAfterUrgent/);
+  assert.match(onboarding, /c\.steps\.urgent\.continueAction/);
 });
 
 test("urgent onboarding answers remain facts and never become automatic legal outcomes", async () => {

@@ -1,18 +1,21 @@
 import Link from "next/link";
 import { getDashboard } from "../../../db/portal";
-import { getV118WorkspaceState } from "../../../db/v118";
+import { getV118AccountConfiguration } from "../../../db/v118-account-configuration";
+import { getV118WorkspaceStateWithContract } from "../../../db/v118-onboarding";
 import { getPortalUser } from "../../../lib/portal-auth";
+import { AZYLGO_RELEASE } from "../../../lib/release";
 import { isV118Enabled } from "../../../lib/v118-feature";
+import { V118_LOCALE_META, type V118Locale } from "../../../lib/v118-locale";
 import { v118NavigationPl } from "../../content/v118-navigation-pl";
 import V118Onboarding from "../V118Onboarding";
 
 export const dynamic = "force-dynamic";
 
-function Header() {
+function Header({ locale = "pl" }: { locale?: V118Locale }) {
   return (
     <header className="navigator-header">
       <Link href="/" className="navigator-brand" aria-label="AzylGo"><img src="/azylgo-logo.svg" alt="AzylGo" /></Link>
-      <div className="navigator-header-meta"><span>AzylGo v1.18</span><span className="language-static">PL</span></div>
+      <div className="navigator-header-meta"><span>AzylGo {AZYLGO_RELEASE}</span><span className="language-static">{V118_LOCALE_META[locale].shortLabel}</span></div>
     </header>
   );
 }
@@ -63,9 +66,13 @@ export default async function SituationPage() {
     return <ClosedState title="Ten formularz dotyczy osoby prowadzącej własną sprawę." />;
   }
 
-  let state: Awaited<ReturnType<typeof getV118WorkspaceState>> | null = null;
+  let state: Awaited<ReturnType<typeof getV118WorkspaceStateWithContract>> | null = null;
+  let locale: V118Locale = "pl";
   try {
-    state = await getV118WorkspaceState(user, dashboard);
+    [state, { locale }] = await Promise.all([
+      getV118WorkspaceStateWithContract(user),
+      getV118AccountConfiguration(user),
+    ]);
   } catch (error) {
     console.error("v118.situation_state", error);
   }
@@ -81,11 +88,11 @@ export default async function SituationPage() {
 
   return (
     <main className="account-page">
-      <Header />
+      <Header locale={locale} />
       <nav className="account-toolbar" aria-label={v118NavigationPl.backToAccount}>
         <Link className="navigator-home-link" href="/konto">← {v118NavigationPl.backToAccount}</Link>
       </nav>
-      <V118Onboarding initialState={state} />
+      <V118Onboarding initialState={state} initialLocale={locale} />
     </main>
   );
 }
