@@ -2,31 +2,40 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 
-test("document subject choices are explicit and unknown is preserved", async () => {
+test("document subject choices are explicit and unknown remains distinct", async () => {
   const persistence = await readFile(new URL("../db/v118-subjects.ts", import.meta.url), "utf8");
-  assert.match(persistence, /unknown/);
-  assert.match(persistence, /profile_owner/);
-  assert.match(persistence, /family_member/);
-  assert.match(persistence, /other_person/);
-  assert.doesNotMatch(persistence, /unknown[^\n]+profile_owner/);
+  assert.match(persistence, /"unknown", "profile_owner", "family_member", "other_person"/);
+  assert.match(persistence, /const owner = subjectType === "profile_owner"/);
+  assert.doesNotMatch(persistence, /subjectType === "profile_owner" \|\| subjectType === "unknown"/);
 });
 
-test("documents of family members or other people cannot silently create active proceeding candidates", async () => {
+test("unknown, family and other-person documents cannot silently remain confirmed for the profile owner", async () => {
   const persistence = await readFile(new URL("../db/v118-subjects.ts", import.meta.url), "utf8");
   const analysisRoute = await readFile(new URL("../app/api/portal/v118/documents/analysis/route.ts", import.meta.url), "utf8");
-  assert.match(persistence, /subjectType === "profile_owner" \|\| subjectType === "unknown"/);
-  assert.match(persistence, /status = 'rejected'/);
-  assert.match(persistence, /source_type = 'document'/);
+  assert.match(persistence, /status IN \('candidate', 'confirmed'\) THEN 'rejected'/);
+  assert.match(persistence, /verification_status = CASE/);
+  assert.match(persistence, /WHEN \? = 0 THEN 'conflict'/);
   assert.match(analysisRoute, /getV118DocumentSubject/);
   assert.match(analysisRoute, /suppressV118DocumentCandidatesForNonOwner/);
 });
 
-test("subject updates are authorized by document access and audited without putting profile data in URLs", async () => {
+test("changing document ownership reopens document and bundle review", async () => {
+  const persistence = await readFile(new URL("../db/v118-subjects.ts", import.meta.url), "utf8");
+  assert.match(persistence, /kind = 'document_analysis'/);
+  assert.match(persistence, /kind = 'document_bundle'/);
+  assert.match(persistence, /status = 'pending'/);
+  assert.match(persistence, /v118_document_bundles SET status = 'needs_review'/);
+  assert.match(persistence, /superseded_at = CURRENT_TIMESTAMP/);
+});
+
+test("subject updates are authorized, audited and never put profile data in URLs", async () => {
   const persistence = await readFile(new URL("../db/v118-subjects.ts", import.meta.url), "utf8");
   const route = await readFile(new URL("../app/api/portal/v118/subjects/route.ts", import.meta.url), "utf8");
+  const workspace = await readFile(new URL("../app/konto/V118Workspace.tsx", import.meta.url), "utf8");
   assert.match(persistence, /dashboard\.profiles\.some/);
   assert.match(persistence, /v118\.document_subject_updated/);
   assert.match(route, /sameOrigin/);
   assert.match(route, /getPortalUser/);
   assert.doesNotMatch(route, /searchParams/);
+  assert.match(workspace, /V118DocumentSubjects/);
 });
