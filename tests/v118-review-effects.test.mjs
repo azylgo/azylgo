@@ -62,3 +62,14 @@ test("a rejected review requires a correction note", async () => {
   assert.match(effects, /decision === "rejected" && normalizedNote\.length < 3/);
   assert.match(effects, /Przy odrzuceniu krótko wyjaśnij/);
 });
+
+test("review effects and the final decision share a pending-state compare-and-set", async () => {
+  const [effects] = await sources();
+  assert.match(effects, /gate\.id = \? AND gate\.status = 'pending'/);
+  assert.match(effects, /WHERE id = \? AND status = 'pending'/);
+  assert.match(effects, /results\[results\.length - 1\]\?\.meta\.changes/);
+  assert.match(effects, /została już sprawdzona przez inną osobę/);
+  const decisionIndex = effects.lastIndexOf("UPDATE v118_review_items SET status = ?");
+  const batchIndex = effects.lastIndexOf("await db.batch(statements)");
+  assert.ok(decisionIndex > 0 && decisionIndex < batchIndex);
+});
