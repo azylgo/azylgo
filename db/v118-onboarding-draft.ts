@@ -9,7 +9,7 @@ import {
 } from "../lib/v118-onboarding-draft";
 import { getDashboard, PortalActionError } from "./portal";
 import { ensureV118Schema, getV118WorkspaceState } from "./v118";
-import { saveV118OnboardingWithActions } from "./v118-onboarding-actions";
+import { saveV118OnboardingWithHistory } from "./v118-onboarding";
 
 type RuntimeEnv = CloudflareEnv & { DB?: D1Database };
 
@@ -292,7 +292,7 @@ export async function saveV118OnboardingDraft(
     benefitAuthorityNotified: _benefitAuthorityNotified,
     ...baseInput
   } = input;
-  const state = await saveV118OnboardingWithActions(user, baseInput, true);
+  const state = await saveV118OnboardingWithHistory(user, baseInput, true);
   if (!state.profileId) {
     throw new PortalActionError("Nie udało się utworzyć profilu osoby.", 503);
   }
