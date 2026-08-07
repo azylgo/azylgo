@@ -2,8 +2,8 @@ import { NextResponse } from "next/server";
 import {
   getV118UploadTarget,
   getV118WorkspaceState,
-  registerV118ProfileDocument,
 } from "../../../../../db/v118";
+import { registerV118ProfileDocumentAtomically } from "../../../../../db/v118-upload";
 import { portalBucket, PortalActionError } from "../../../../../db/portal";
 import { getPortalUser } from "../../../../../lib/portal-auth";
 import { isV118Enabled } from "../../../../../lib/v118-feature";
@@ -97,7 +97,8 @@ export async function POST(request: Request) {
       httpMetadata: { contentType },
       customMetadata: { profileId, sessionId, digest: fileDigest },
     });
-    const registered = await registerV118ProfileDocument(user, {
+    const registered = await registerV118ProfileDocumentAtomically(user, {
+      id: documentId,
       profileId,
       sessionId,
       objectKey,
