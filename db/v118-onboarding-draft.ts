@@ -8,6 +8,10 @@ import {
   type V118OnboardingDraftInput,
 } from "../lib/v118-onboarding-draft";
 import { getDashboard, PortalActionError } from "./portal";
+import {
+  ensureV118RegistrationSchema,
+  readV118PreferredLocaleForAccount,
+} from "./v118-representative-onboarding";
 import { ensureV118Schema, getV118WorkspaceState } from "./v118";
 import { saveV118OnboardingWithHistory } from "./v118-onboarding";
 
@@ -41,6 +45,7 @@ function database() {
 
 async function ensureDraftSchema(db: D1Database) {
   await ensureV118Schema(db);
+  await ensureV118RegistrationSchema(db);
   await db.batch([
     db.prepare(`CREATE TABLE IF NOT EXISTS v118_onboarding_drafts (
       account_id TEXT PRIMARY KEY,
@@ -158,7 +163,8 @@ export async function getV118OnboardingDraft(user: PortalUser): Promise<V118Onbo
   const db = database();
   await ensureDraftSchema(db);
   const workspace = await getV118WorkspaceState(user, dashboard);
-  const fallback = onboardingDraftFromBase(baseInputFromState(workspace.onboarding));
+  const locale = await readV118PreferredLocaleForAccount(db, dashboard.account.id);
+  const fallback = onboardingDraftFromBase(baseInputFromState(workspace.onboarding), locale);
   const row = await db.prepare(
     `SELECT payload_json, current_step, status, updated_at
      FROM v118_onboarding_drafts WHERE account_id = ?`,
@@ -180,16 +186,25 @@ async function upsertDraft(
   input: V118OnboardingDraftInput,
   status: "draft" | "completed",
 ) {
-  await db.prepare(
-    `INSERT INTO v118_onboarding_drafts
-      (account_id, payload_json, current_step, status)
-     VALUES (?, ?, ?, ?)
-     ON CONFLICT(account_id) DO UPDATE SET
-       payload_json = excluded.payload_json,
-       current_step = excluded.current_step,
-       status = excluded.status,
-       updated_at = CURRENT_TIMESTAMP`,
-  ).bind(accountId, JSON.stringify(input), input.currentStep, status).run();
+  await db.batch([
+    db.prepare(
+      `INSERT INTO v118_onboarding_drafts
+        (account_id, payload_json, current_step, status)
+       VALUES (?, ?, ?, ?)
+       ON CONFLICT(account_id) DO UPDATE SET
+         payload_json = excluded.payload_json,
+         current_step = excluded.current_step,
+         status = excluded.status,
+         updated_at = CURRENT_TIMESTAMP`,
+    ).bind(accountId, JSON.stringify(input), input.currentStep, status),
+    db.prepare(
+      `INSERT INTO v118_account_preferences (account_id, preferred_locale)
+       VALUES (?, ?)
+       ON CONFLICT(account_id) DO UPDATE SET
+         preferred_locale = excluded.preferred_locale,
+         updated_at = CURRENT_TIMESTAMP`,
+    ).bind(accountId, input.locale),
+  ]);
 }
 
 async function benefitObservationStatements(
@@ -285,6 +300,7 @@ export async function saveV118OnboardingDraft(
   }
 
   const {
+    locale: _locale,
     benefitApplicationStatus: _benefitApplicationStatus,
     benefitPaymentStatus: _benefitPaymentStatus,
     benefitLastPaymentDate: _benefitLastPaymentDate,
@@ -316,6 +332,7 @@ export async function saveV118OnboardingDraft(
       JSON.stringify({
         benefitBranch: input.benefitApplicationStatus,
         paymentBranch: input.benefitPaymentStatus,
+        locale: input.locale,
       }),
     ),
   );
