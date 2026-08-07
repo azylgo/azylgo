@@ -1,3 +1,12 @@
+CREATE TABLE `v118_account_preferences` (
+  `account_id` text PRIMARY KEY NOT NULL,
+  `preferred_locale` text DEFAULT 'pl' NOT NULL,
+  `updated_at` text DEFAULT CURRENT_TIMESTAMP NOT NULL,
+  FOREIGN KEY (`account_id`) REFERENCES `accounts`(`id`),
+  CONSTRAINT `v118_account_preferred_locale_check`
+    CHECK (`preferred_locale` IN ('pl','ru','uk','ar','fa','ps','ur'))
+);
+--> statement-breakpoint
 CREATE TABLE `v118_onboarding_drafts` (
   `account_id` text PRIMARY KEY NOT NULL,
   `payload_json` text DEFAULT '{}' NOT NULL,
