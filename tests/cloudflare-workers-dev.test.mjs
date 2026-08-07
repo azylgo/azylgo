@@ -25,8 +25,15 @@ test("the fallback uses only Workers subdomain APIs allowed by Workers Scripts W
     new URL("../scripts/ensure-cloudflare-workers-dev.mjs", import.meta.url),
     "utf8",
   );
-  assert.match(source, /\/workers\/subdomain/);
-  assert.match(source, /\/scripts\/\$\{encodeURIComponent\(normalizedWorkerName\)\}\/subdomain/);
+  assert.ok(source.includes(
+    'const root = `${CLOUDFLARE_API_ROOT}/accounts/${encodeURIComponent(normalizedAccountId)}/workers`;',
+  ));
+  assert.ok(source.includes(
+    'const account = await cloudflareRequest(`${root}/subdomain`, { token });',
+  ));
+  assert.ok(source.includes(
+    'const settingsUrl = `${root}/scripts/${encodeURIComponent(normalizedWorkerName)}/subdomain`;',
+  ));
   assert.match(source, /method: "POST"/);
   assert.match(source, /enabled: true, previews_enabled: false/);
   assert.doesNotMatch(source, /\/zones\//);
