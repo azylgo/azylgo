@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { decideV118Review, listV118ReviewQueue } from "../../../../../db/v118";
 import { PortalActionError } from "../../../../../db/portal";
 import { getPortalUser } from "../../../../../lib/portal-auth";
+import { isV118Enabled } from "../../../../../lib/v118-feature";
 
 export const dynamic = "force-dynamic";
 
@@ -11,6 +12,10 @@ function response(value: unknown, status = 200) {
 
 function jsonError(message: string, status = 400) {
   return response({ error: message }, status);
+}
+
+function disabled() {
+  return !isV118Enabled() ? jsonError("Funkcja nie jest jeszcze włączona.", 404) : null;
 }
 
 function sameOrigin(request: Request) {
@@ -26,6 +31,8 @@ function text(value: unknown, maxLength: number) {
 }
 
 export async function GET() {
+  const gate = disabled();
+  if (gate) return gate;
   const user = await getPortalUser();
   if (!user) return jsonError("Zaloguj się do AzylGo.", 401);
   try {
@@ -38,6 +45,8 @@ export async function GET() {
 }
 
 export async function POST(request: Request) {
+  const gate = disabled();
+  if (gate) return gate;
   if (!sameOrigin(request)) return jsonError("Odrzucono żądanie spoza AzylGo.", 403);
   const user = await getPortalUser();
   if (!user) return jsonError("Zaloguj się do AzylGo.", 401);
