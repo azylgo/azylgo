@@ -53,5 +53,12 @@ jobs:
       - name: Verify production-domain repair scope
         run: node scripts/ensure-cloudflare-domains.mjs --dry-run
 
+      - name: Preflight current public v1.18 edge
+        env:
+          AZYLGO_PRODUCTION_HOSTNAMES: "azylgo.pl,app.azylgo.pl"
+          AZYLGO_VERIFY_ATTEMPTS: "2"
+          AZYLGO_VERIFY_DELAY_MS: "1000"
+        run: node scripts/ensure-cloudflare-domains.mjs --verify-only
+
       - name: Reject whitespace errors
         run: git diff --check "${{ github.event.pull_request.base.sha }}...${{ github.event.pull_request.head.sha }}"
