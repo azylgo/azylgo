@@ -1,8 +1,11 @@
 import { env } from "cloudflare:workers";
 import { drizzle } from "drizzle-orm/d1";
-import * as schema from "./schema";
+import * as baseSchema from "./schema";
+import * as v118Schema from "./v118-schema";
 
 type SitesEnv = CloudflareEnv & { DB?: D1Database };
+
+const schema = { ...baseSchema, ...v118Schema };
 
 export function getDb() {
   const db = (env as SitesEnv).DB;
@@ -14,4 +17,3 @@ export function getDb() {
 
   return drizzle(db, { schema });
 }
-
