@@ -12,6 +12,7 @@ import {
   MAX_ANALYSIS_FILE_BYTES,
 } from "../../../../../../lib/document-analysis";
 import { getPortalUser } from "../../../../../../lib/portal-auth";
+import { isV118Enabled } from "../../../../../../lib/v118-feature";
 
 export const dynamic = "force-dynamic";
 
@@ -36,6 +37,7 @@ function validId(value: unknown): value is string {
 }
 
 export async function POST(request: Request) {
+  if (!isV118Enabled()) return jsonError("Funkcja nie jest jeszcze włączona.", 404);
   if (!sameOrigin(request)) return jsonError("Odrzucono żądanie spoza AzylGo.", 403);
   const user = await getPortalUser();
   if (!user) return jsonError("Zaloguj się do AzylGo.", 401);
