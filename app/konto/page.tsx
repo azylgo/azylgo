@@ -4,6 +4,7 @@ import { getDashboard } from "../../db/portal";
 import { getV118WorkspaceState } from "../../db/v118";
 import { getPortalUser } from "../../lib/portal-auth";
 import { isV118Enabled } from "../../lib/v118-feature";
+import { supplementalFlowApplies } from "../../lib/v118-supplemental";
 import AccountDashboard from "./AccountDashboard";
 import V118Onboarding from "./V118Onboarding";
 import V118Workspace from "./V118Workspace";
@@ -13,11 +14,18 @@ export const dynamic = "force-dynamic";
 const messages = getMessages("pl");
 const c = messages.account;
 
-function Header({ showReview = false }: { showReview?: boolean }) {
+function Header({
+  showReview = false,
+  showReconstruction = false,
+}: {
+  showReview?: boolean;
+  showReconstruction?: boolean;
+}) {
   return (
     <header className="navigator-header">
       <Link href="/" className="navigator-brand" aria-label="AzylGo"><img src="/azylgo-logo.svg" alt="AzylGo" /></Link>
       <div className="navigator-header-meta">
+        {showReconstruction && <Link href="/konto/rekonstrukcja">Uzupełnij sytuację</Link>}
         {showReview && <Link href="/konto/review">Kontrola spraw</Link>}
         <span>{c.version}</span><span className="language-static">{c.languageShort}</span>
       </div>
@@ -68,9 +76,10 @@ export default async function AccountPage() {
   if (v118Enabled && dashboard.account.mode === "self") {
     try {
       const v118State = await getV118WorkspaceState(user, dashboard);
+      const showReconstruction = v118State.onboardingCompleted && supplementalFlowApplies(v118State.onboarding);
       return (
         <main className="account-page">
-          <Header />
+          <Header showReconstruction={showReconstruction} />
           {v118State.onboardingCompleted
             ? <V118Workspace initialState={v118State} dashboard={dashboard} />
             : <V118Onboarding initialState={v118State} />}
