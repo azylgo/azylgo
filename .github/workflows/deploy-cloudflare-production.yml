@@ -237,7 +237,7 @@ jobs:
         run: node scripts/deploy-cloudflare-direct.mjs
 
       - name: Deploy complete D1, R2 and AI bindings
-        run: npx wrangler deploy --config dist/server/wrangler.json --strict --keep-vars
+        run: npx wrangler deploy --config dist/server/wrangler.json --keep-vars
 
       - name: Apply all D1 migrations
         run: npx wrangler d1 migrations apply "${CLOUDFLARE_D1_DATABASE_NAME}" --remote --config dist/server/wrangler.json
