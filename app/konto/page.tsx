@@ -10,6 +10,7 @@ import { AZYLGO_RELEASE } from "../../lib/release";
 import { isV118Enabled } from "../../lib/v118-feature";
 import { supplementalFlowApplies } from "../../lib/v118-supplemental";
 import AccountDashboard from "./AccountDashboard";
+import ProfileHandoverManager from "./ProfileHandoverManager";
 import V118Onboarding from "./V118Onboarding";
 import V118Timeline from "./V118Timeline";
 import V118Workspace from "./V118Workspace";
@@ -129,5 +130,11 @@ export default async function AccountPage() {
     );
   }
 
-  return <main className="account-page"><Header showReview={showReview} /><AccountDashboard initialDashboard={dashboard} /></main>;
+  return (
+    <main className="account-page">
+      <Header showReview={showReview} />
+      <AccountDashboard initialDashboard={dashboard} />
+      {dashboard.account.mode === "helper" && <ProfileHandoverManager initialDashboard={dashboard} />}
+    </main>
+  );
 }
