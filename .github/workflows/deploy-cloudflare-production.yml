@@ -12,13 +12,13 @@ permissions:
 
 concurrency:
   group: cloudflare-production
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 jobs:
   deploy:
     name: Build, test and deploy
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 35
     environment:
       name: production
       url: https://azylgo.viachaslaupanasiuk95.workers.dev
@@ -28,6 +28,8 @@ jobs:
       CLOUDFLARE_ACCOUNT_ID: "1838cabc3da8f0c0a3cc1df697d60ec3"
       CLOUDFLARE_ZONE_NAME: "azylgo.pl"
       CLOUDFLARE_WORKER_NAME: "azylgo"
+      CLOUDFLARE_D1_DATABASE_NAME: "azylgo-portal"
+      CLOUDFLARE_R2_BUCKET_NAME: "azylgo-documents"
       AZYLGO_PRODUCTION_HOSTNAMES: "azylgo.pl,app.azylgo.pl"
 
     steps:
@@ -41,13 +43,157 @@ jobs:
 
       - name: Verify Cloudflare Worker credential is configured
         env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_AUDIT_TOKEN: ${{ secrets.CLOUDFLARE_AUDIT_TOKEN }}
+          CLOUDFLARE_ADMIN_TOKEN: ${{ secrets.CLOUDFLARE_ADMIN_TOKEN }}
+          CLOUDFLARE_LEGACY_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         shell: bash
         run: |
-          if [[ -z "${CLOUDFLARE_API_TOKEN}" ]]; then
-            echo "Missing GitHub secret CLOUDFLARE_API_TOKEN." >&2
+          set -euo pipefail
+          token="${CLOUDFLARE_AUDIT_TOKEN:-${CLOUDFLARE_ADMIN_TOKEN:-${CLOUDFLARE_LEGACY_TOKEN:-}}}"
+          if [[ -z "${token}" ]]; then
+            echo "Missing CLOUDFLARE_AUDIT_TOKEN, CLOUDFLARE_ADMIN_TOKEN or CLOUDFLARE_API_TOKEN." >&2
             exit 78
           fi
+          echo "::add-mask::${token}"
+          echo "CLOUDFLARE_API_TOKEN=${token}" >> "${GITHUB_ENV}"
+
+      - name: Reconcile Cloudflare D1, R2 and Better Auth secret
+        id: resources
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --input-type=module <<'NODE'
+          import { randomBytes } from "node:crypto";
+          import { appendFile } from "node:fs/promises";
+
+          const API = "https://api.cloudflare.com/client/v4";
+          const token = process.env.CLOUDFLARE_API_TOKEN;
+          const accountId = process.env.CLOUDFLARE_ACCOUNT_ID;
+          const workerName = process.env.CLOUDFLARE_WORKER_NAME;
+          const databaseName = process.env.CLOUDFLARE_D1_DATABASE_NAME;
+          const bucketName = process.env.CLOUDFLARE_R2_BUCKET_NAME;
+
+          if (!token || !/^[a-f0-9]{32}$/i.test(accountId || "")) {
+            throw new Error("Cloudflare production credentials are incomplete.");
+          }
+
+          async function request(path, { method = "GET", body, headers = {} } = {}) {
+            const response = await fetch(`${API}${path}`, {
+              method,
+              headers: {
+                accept: "application/json",
+                authorization: `Bearer ${token}`,
+                ...(body ? { "content-type": "application/json" } : {}),
+                ...headers,
+              },
+              body: body ? JSON.stringify(body) : undefined,
+              signal: AbortSignal.timeout(120_000),
+            });
+            const text = await response.text();
+            let payload = {};
+            if (text) {
+              try {
+                payload = JSON.parse(text);
+              } catch {
+                throw new Error(`Cloudflare returned non-JSON data for ${method} ${path}.`);
+              }
+            }
+            if (!response.ok || payload.success === false) {
+              const details = (Array.isArray(payload.errors) ? payload.errors : [])
+                .map((item) => [item?.code, item?.message].filter(Boolean).join(": "))
+                .filter(Boolean)
+                .join("; ");
+              throw new Error(`Cloudflare API ${method} ${path} failed (${response.status})${details ? `: ${details}` : "."}`);
+            }
+            return payload.result;
+          }
+
+          const listedDatabases = await request(
+            `/accounts/${encodeURIComponent(accountId)}/d1/database?name=${encodeURIComponent(databaseName)}&per_page=100`,
+          );
+          const exactDatabases = (Array.isArray(listedDatabases) ? listedDatabases : [])
+            .filter((database) => database?.name === databaseName);
+          if (exactDatabases.length > 1) {
+            throw new Error(`More than one D1 database is named ${databaseName}.`);
+          }
+          const database = exactDatabases[0] ?? await request(
+            `/accounts/${encodeURIComponent(accountId)}/d1/database`,
+            { method: "POST", body: { name: databaseName, jurisdiction: "eu" } },
+          );
+          if (!database?.uuid) throw new Error("Cloudflare did not return the D1 database UUID.");
+
+          const buckets = [];
+          for (const jurisdiction of ["default", "eu"]) {
+            const result = await request(
+              `/accounts/${encodeURIComponent(accountId)}/r2/buckets?name_contains=${encodeURIComponent(bucketName)}&per_page=100`,
+              {
+                headers: jurisdiction === "eu" ? { "cf-r2-jurisdiction": "eu" } : {},
+              },
+            );
+            for (const bucket of Array.isArray(result?.buckets) ? result.buckets : []) {
+              if (bucket?.name === bucketName && !buckets.some((item) => item.name === bucket.name && item.jurisdiction === bucket.jurisdiction)) {
+                buckets.push(bucket);
+              }
+            }
+          }
+          if (buckets.length > 1) {
+            throw new Error(`More than one R2 bucket is named ${bucketName} across jurisdictions.`);
+          }
+          const bucket = buckets[0] ?? await request(
+            `/accounts/${encodeURIComponent(accountId)}/r2/buckets`,
+            {
+              method: "POST",
+              headers: { "cf-r2-jurisdiction": "eu" },
+              body: { name: bucketName, storageClass: "Standard" },
+            },
+          );
+          if (bucket?.name !== bucketName) throw new Error("Cloudflare did not create or return the expected R2 bucket.");
+
+          const secrets = await request(
+            `/accounts/${encodeURIComponent(accountId)}/workers/scripts/${encodeURIComponent(workerName)}/secrets`,
+          );
+          const hasAuthSecret = (Array.isArray(secrets) ? secrets : [])
+            .some((secret) => secret?.name === "BETTER_AUTH_SECRET");
+          if (!hasAuthSecret) {
+            await request(
+              `/accounts/${encodeURIComponent(accountId)}/workers/scripts/${encodeURIComponent(workerName)}/secrets`,
+              {
+                method: "PUT",
+                body: {
+                  name: "BETTER_AUTH_SECRET",
+                  type: "secret_text",
+                  text: randomBytes(48).toString("base64url"),
+                },
+              },
+            );
+          }
+
+          const r2Jurisdiction = bucket.jurisdiction === "eu" ? "eu" : "default";
+          await appendFile(
+            process.env.GITHUB_ENV,
+            [
+              `CLOUDFLARE_D1_DATABASE_ID=${database.uuid}`,
+              `CLOUDFLARE_R2_JURISDICTION=${r2Jurisdiction}`,
+              "",
+            ].join("\n"),
+            "utf8",
+          );
+          await appendFile(
+            process.env.GITHUB_OUTPUT,
+            [
+              `database_id=${database.uuid}`,
+              `bucket_jurisdiction=${r2Jurisdiction}`,
+              `auth_secret=${hasAuthSecret ? "preserved" : "created"}`,
+              "",
+            ].join("\n"),
+            "utf8",
+          );
+          console.log(JSON.stringify({
+            database: { name: databaseName, jurisdiction: database.jurisdiction ?? "default" },
+            bucket: { name: bucketName, jurisdiction: r2Jurisdiction },
+            authSecret: hasAuthSecret ? "preserved" : "created",
+          }));
+          NODE
 
       - name: Install locked dependencies
         run: npm ci --no-audit --no-fund
@@ -57,6 +203,44 @@ jobs:
         run: |
           chmod +x scripts/*.sh
           npm test
+
+      - name: Prepare complete production bindings
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --input-type=module <<'NODE'
+          import { readFile, writeFile } from "node:fs/promises";
+
+          const configPath = "dist/server/wrangler.json";
+          const config = JSON.parse(await readFile(configPath, "utf8"));
+          const databaseId = process.env.CLOUDFLARE_D1_DATABASE_ID;
+          if (!/^[a-f0-9-]{32,64}$/i.test(databaseId || "")) {
+            throw new Error("CLOUDFLARE_D1_DATABASE_ID is invalid.");
+          }
+          config.ai = { binding: "AI" };
+          config.d1_databases = [{
+            binding: "DB",
+            database_name: process.env.CLOUDFLARE_D1_DATABASE_NAME,
+            database_id: databaseId,
+            migrations_dir: "../../drizzle",
+            migrations_table: "d1_migrations",
+          }];
+          const bucket = {
+            binding: "BUCKET",
+            bucket_name: process.env.CLOUDFLARE_R2_BUCKET_NAME,
+          };
+          if (process.env.CLOUDFLARE_R2_JURISDICTION === "eu") bucket.jurisdiction = "eu";
+          config.r2_buckets = [bucket];
+          config.workers_dev = true;
+          config.preview_urls = false;
+          await writeFile(configPath, `${JSON.stringify(config, null, 2)}\n`, "utf8");
+          console.log(JSON.stringify({
+            configPath,
+            bindings: ["ASSETS", "AI", "DB", "BUCKET", "BETTER_AUTH_SECRET"],
+            database: process.env.CLOUDFLARE_D1_DATABASE_NAME,
+            bucket: process.env.CLOUDFLARE_R2_BUCKET_NAME,
+          }));
+          NODE
 
       - name: Validate direct Cloudflare upload payload
         run: node scripts/deploy-cloudflare-direct.mjs --dry-run
@@ -71,37 +255,107 @@ jobs:
         run: node scripts/ensure-cloudflare-accessibility.mjs --dry-run
 
       - name: Deploy Worker and static assets without D1 resource lookup
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: node scripts/deploy-cloudflare-direct.mjs
+
+      - name: Deploy complete D1, R2 and AI bindings
+        run: npx wrangler deploy --config dist/server/wrangler.json --strict --keep-vars
+
+      - name: Apply all D1 migrations
+        run: npx wrangler d1 migrations apply "${CLOUDFLARE_D1_DATABASE_NAME}" --remote --config dist/server/wrangler.json
+
+      - name: Verify complete production bindings
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --input-type=module <<'NODE'
+          import { randomBytes } from "node:crypto";
+
+          const API = "https://api.cloudflare.com/client/v4";
+          const token = process.env.CLOUDFLARE_API_TOKEN;
+          const accountId = process.env.CLOUDFLARE_ACCOUNT_ID;
+          const workerName = process.env.CLOUDFLARE_WORKER_NAME;
+          async function request(path, { method = "GET", body } = {}) {
+            const response = await fetch(`${API}${path}`, {
+              method,
+              headers: {
+                accept: "application/json",
+                authorization: `Bearer ${token}`,
+                ...(body ? { "content-type": "application/json" } : {}),
+              },
+              body: body ? JSON.stringify(body) : undefined,
+              signal: AbortSignal.timeout(120_000),
+            });
+            const payload = await response.json();
+            if (!response.ok || payload.success === false) {
+              const details = (Array.isArray(payload.errors) ? payload.errors : [])
+                .map((item) => item?.message).filter(Boolean).join("; ");
+              throw new Error(`Cloudflare verification failed (${response.status})${details ? `: ${details}` : "."}`);
+            }
+            return payload.result;
+          }
+
+          let secrets = await request(
+            `/accounts/${encodeURIComponent(accountId)}/workers/scripts/${encodeURIComponent(workerName)}/secrets`,
+          );
+          if (!(Array.isArray(secrets) ? secrets : []).some((secret) => secret?.name === "BETTER_AUTH_SECRET")) {
+            await request(
+              `/accounts/${encodeURIComponent(accountId)}/workers/scripts/${encodeURIComponent(workerName)}/secrets`,
+              {
+                method: "PUT",
+                body: {
+                  name: "BETTER_AUTH_SECRET",
+                  type: "secret_text",
+                  text: randomBytes(48).toString("base64url"),
+                },
+              },
+            );
+            secrets = await request(
+              `/accounts/${encodeURIComponent(accountId)}/workers/scripts/${encodeURIComponent(workerName)}/secrets`,
+            );
+          }
+
+          const settings = await request(
+            `/accounts/${encodeURIComponent(accountId)}/workers/scripts/${encodeURIComponent(workerName)}/settings`,
+          );
+          const bindings = Array.isArray(settings?.bindings) ? settings.bindings : [];
+          const required = [
+            ["ASSETS", "assets"],
+            ["AI", "ai"],
+            ["DB", "d1"],
+            ["BUCKET", "r2_bucket"],
+          ];
+          const missing = required.filter(([name, type]) =>
+            !bindings.some((binding) => binding?.name === name && binding?.type === type));
+          const hasSecret = (Array.isArray(secrets) ? secrets : [])
+            .some((secret) => secret?.name === "BETTER_AUTH_SECRET");
+          if (!hasSecret) missing.push(["BETTER_AUTH_SECRET", "secret_text"]);
+          if (missing.length) {
+            throw new Error(`Missing production bindings: ${missing.map(([name, type]) => `${name}:${type}`).join(", ")}`);
+          }
+          console.log(JSON.stringify({
+            worker: workerName,
+            bindings: bindings
+              .filter((binding) => required.some(([name, type]) => binding?.name === name && binding?.type === type))
+              .map((binding) => ({ name: binding.name, type: binding.type })),
+            secretNames: ["BETTER_AUTH_SECRET"],
+          }));
+          NODE
 
       - name: Enable and verify stable v1.18 workers.dev production
         id: workers_dev
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: node scripts/ensure-cloudflare-workers-dev.mjs
 
       - name: Apply optional branded-domain accessibility baseline
         id: accessibility
         continue-on-error: true
-        env:
-          CLOUDFLARE_ZONE_SECURITY_API_TOKEN: ${{ secrets.CLOUDFLARE_ZONE_SECURITY_API_TOKEN }}
         shell: bash
         run: |
-          if [[ -z "${CLOUDFLARE_ZONE_SECURITY_API_TOKEN}" ]]; then
-            echo "configured=false" >> "${GITHUB_OUTPUT}"
-            echo "No CLOUDFLARE_ZONE_SECURITY_API_TOKEN is configured; keeping the verified workers.dev production URL."
-            exit 0
-          fi
           echo "configured=true" >> "${GITHUB_OUTPUT}"
-          CLOUDFLARE_API_TOKEN="${CLOUDFLARE_ZONE_SECURITY_API_TOKEN}" \
-            node scripts/ensure-cloudflare-accessibility.mjs
+          node scripts/ensure-cloudflare-accessibility.mjs
 
       - name: Verify branded v1.18 domains when accessibility permission exists
         id: branded
         if: ${{ steps.accessibility.outcome == 'success' && steps.accessibility.outputs.configured == 'true' }}
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: node scripts/ensure-cloudflare-domains.mjs
 
       - name: Publish v1.18 production result
