@@ -112,13 +112,63 @@ export async function getV118DocumentSubject(user: PortalUser, documentId: strin
   };
 }
 
-export async function suppressV118DocumentCandidatesForNonOwner(user: PortalUser, documentId: string, subjectType: V118DocumentSubjectType) {
-  if (subjectType === "profile_owner" || subjectType === "unknown") return;
+async function applySubjectBoundary(
+  db: D1Database,
+  profileId: string,
+  documentId: string,
+  subjectType: V118DocumentSubjectType,
+) {
+  const owner = subjectType === "profile_owner";
+  await db.batch([
+    db.prepare(
+      `UPDATE v118_proceeding_candidates SET
+         status = CASE
+           WHEN ? = 1 AND status = 'rejected' THEN 'candidate'
+           WHEN ? = 0 AND status IN ('candidate', 'confirmed') THEN 'rejected'
+           ELSE status
+         END,
+         confidence = CASE WHEN ? = 1 AND confidence = 'verified' THEN 'medium' ELSE confidence END,
+         updated_at = CURRENT_TIMESTAMP
+       WHERE profile_id = ? AND source_type = 'document' AND source_id = ? AND status != 'superseded'`,
+    ).bind(owner ? 1 : 0, owner ? 1 : 0, owner ? 1 : 0, profileId, documentId),
+    db.prepare(
+      `UPDATE v118_profile_observations SET
+         verification_status = CASE
+           WHEN ? = 1 AND verification_status = 'conflict' THEN 'unverified'
+           WHEN ? = 0 THEN 'conflict'
+           ELSE verification_status
+         END,
+         confidence = CASE WHEN ? = 1 AND confidence = 'verified' THEN 'medium' ELSE confidence END
+       WHERE profile_id = ? AND source_type = 'ocr' AND source_id = ? AND superseded_at IS NULL`,
+    ).bind(owner ? 1 : 0, owner ? 1 : 0, owner ? 1 : 0, profileId, documentId),
+    db.prepare(
+      `UPDATE v118_review_items SET status = 'pending', decision_note = '', reviewed_by_account_id = NULL,
+         reviewed_at = NULL, updated_at = CURRENT_TIMESTAMP
+       WHERE profile_id = ? AND source_key = ? AND kind = 'document_analysis'`,
+    ).bind(profileId, `document.${documentId}`),
+    db.prepare(
+      `UPDATE v118_document_bundles SET status = 'needs_review', updated_at = CURRENT_TIMESTAMP
+       WHERE id IN (SELECT bundle_id FROM v118_document_bundle_items WHERE document_id = ?)
+         AND profile_id = ? AND deleted_at IS NULL AND status != 'dissolved'`,
+    ).bind(documentId, profileId),
+    db.prepare(
+      `UPDATE v118_review_items SET status = 'pending', decision_note = '', reviewed_by_account_id = NULL,
+         reviewed_at = NULL, updated_at = CURRENT_TIMESTAMP
+       WHERE profile_id = ? AND kind = 'document_bundle'
+         AND source_key IN (
+           SELECT 'bundle.' || bundle_id FROM v118_document_bundle_items WHERE document_id = ?
+         )`,
+    ).bind(profileId, documentId),
+  ]);
+}
+
+export async function suppressV118DocumentCandidatesForNonOwner(
+  user: PortalUser,
+  documentId: string,
+  subjectType: V118DocumentSubjectType,
+) {
   const { db, document } = await context(user, documentId);
-  await db.prepare(
-    `UPDATE v118_proceeding_candidates SET status = 'rejected', updated_at = CURRENT_TIMESTAMP
-     WHERE profile_id = ? AND source_type = 'document' AND source_id = ? AND status = 'candidate'`,
-  ).bind(document.profile_id, documentId).run();
+  await applySubjectBoundary(db, document.profile_id, documentId, subjectType);
 }
 
 export async function setV118DocumentSubject(
@@ -132,7 +182,19 @@ export async function setV118DocumentSubject(
   const subjectName = (subjectType === "family_member" || subjectType === "other_person")
     ? rawName.trim().replace(/[\u0000-\u001F\u007F]/g, " ").replace(/\s+/g, " ").slice(0, 140)
     : "";
-  await db.batch([
+  const observationKey = `document.${documentId}.subject`;
+  const previous = await db.prepare(
+    `SELECT id FROM v118_profile_observations
+     WHERE profile_id = ? AND observation_key = ? AND source_type = 'user' AND superseded_at IS NULL
+     ORDER BY created_at DESC LIMIT 1`,
+  ).bind(document.profile_id, observationKey).first<{ id: string }>();
+  const statements: D1PreparedStatement[] = [];
+  if (previous) {
+    statements.push(db.prepare(
+      "UPDATE v118_profile_observations SET superseded_at = CURRENT_TIMESTAMP WHERE id = ?",
+    ).bind(previous.id));
+  }
+  statements.push(
     db.prepare(
       `INSERT INTO v118_document_subjects
         (id, document_id, profile_id, subject_type, subject_name, source, created_by_account_id)
@@ -147,14 +209,15 @@ export async function setV118DocumentSubject(
         (id, profile_id, observation_key, value_json, source_type, source_id, confidence, review_level, created_by_account_id)
        VALUES (?, ?, ?, ?, 'user', ?, 'medium', 'R1', ?)`,
     ).bind(
-      crypto.randomUUID(), document.profile_id, `document.${documentId}.subject`,
+      crypto.randomUUID(), document.profile_id, observationKey,
       JSON.stringify({ subjectType, subjectName }), documentId, dashboard.account.id,
     ),
     db.prepare(
       `INSERT INTO v118_audit_events (id, account_id, profile_id, action, object_id, metadata_json)
        VALUES (?, ?, ?, 'v118.document_subject_updated', ?, ?)`,
     ).bind(crypto.randomUUID(), dashboard.account.id, document.profile_id, documentId, JSON.stringify({ subjectType })),
-  ]);
-  await suppressV118DocumentCandidatesForNonOwner(user, documentId, subjectType);
+  );
+  await db.batch(statements);
+  await applySubjectBoundary(db, document.profile_id, documentId, subjectType);
   return listV118DocumentSubjects(user, document.profile_id);
 }
