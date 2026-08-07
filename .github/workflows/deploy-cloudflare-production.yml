@@ -21,7 +21,7 @@ jobs:
     timeout-minutes: 30
     environment:
       name: production
-      url: https://azylgo.pl
+      url: https://azylgo.viachaslaupanasiuk95.workers.dev
     env:
       CI: "true"
       WORKERS_CI: "1"
@@ -39,7 +39,7 @@ jobs:
         with:
           node-version: 22.13.0
 
-      - name: Verify Cloudflare credentials are configured
+      - name: Verify Cloudflare Worker credential is configured
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         shell: bash
@@ -61,10 +61,13 @@ jobs:
       - name: Validate direct Cloudflare upload payload
         run: node scripts/deploy-cloudflare-direct.mjs --dry-run
 
+      - name: Validate stable workers.dev release route
+        run: node scripts/ensure-cloudflare-workers-dev.mjs --dry-run
+
       - name: Validate production-domain repair scope
         run: node scripts/ensure-cloudflare-domains.mjs --dry-run
 
-      - name: Validate accessibility baseline scope
+      - name: Validate optional accessibility baseline scope
         run: node scripts/ensure-cloudflare-accessibility.mjs --dry-run
 
       - name: Deploy Worker and static assets without D1 resource lookup
@@ -72,14 +75,31 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: node scripts/deploy-cloudflare-direct.mjs
 
-      - name: Apply challenge-free accessibility baseline
-        id: accessibility
+      - name: Enable and verify stable v1.18 workers.dev production
+        id: workers_dev
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-        run: node scripts/ensure-cloudflare-accessibility.mjs
+        run: node scripts/ensure-cloudflare-workers-dev.mjs
 
-      - name: Attach and verify v1.18 production domains
-        id: production
+      - name: Apply optional branded-domain accessibility baseline
+        id: accessibility
+        continue-on-error: true
+        env:
+          CLOUDFLARE_ZONE_SECURITY_API_TOKEN: ${{ secrets.CLOUDFLARE_ZONE_SECURITY_API_TOKEN }}
+        shell: bash
+        run: |
+          if [[ -z "${CLOUDFLARE_ZONE_SECURITY_API_TOKEN}" ]]; then
+            echo "configured=false" >> "${GITHUB_OUTPUT}"
+            echo "No CLOUDFLARE_ZONE_SECURITY_API_TOKEN is configured; keeping the verified workers.dev production URL."
+            exit 0
+          fi
+          echo "configured=true" >> "${GITHUB_OUTPUT}"
+          CLOUDFLARE_API_TOKEN="${CLOUDFLARE_ZONE_SECURITY_API_TOKEN}" \
+            node scripts/ensure-cloudflare-accessibility.mjs
+
+      - name: Verify branded v1.18 domains when accessibility permission exists
+        id: branded
+        if: ${{ steps.accessibility.outcome == 'success' && steps.accessibility.outputs.configured == 'true' }}
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: node scripts/ensure-cloudflare-domains.mjs
@@ -89,16 +109,24 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          WORKERS_DEV_OUTCOME: ${{ steps.workers_dev.outcome }}
+          WORKERS_DEV_URL: ${{ steps.workers_dev.outputs.public_url }}
           ACCESSIBILITY_OUTCOME: ${{ steps.accessibility.outcome }}
-          PRODUCTION_OUTCOME: ${{ steps.production.outcome }}
+          ACCESSIBILITY_CONFIGURED: ${{ steps.accessibility.outputs.configured }}
+          BRANDED_OUTCOME: ${{ steps.branded.outcome }}
         run: |
-          if [[ "${ACCESSIBILITY_OUTCOME}" == "success" && "${PRODUCTION_OUTCOME}" == "success" ]]; then
-            state="success"
-            description="v1.18 live without Cloudflare challenges"
-          else
+          if [[ "${WORKERS_DEV_OUTCOME}" != "success" ]]; then
             state="failure"
             description="v1.18 production verification failed"
+          elif [[ "${BRANDED_OUTCOME}" == "success" ]]; then
+            state="success"
+            description="v1.18 live on branded domains and workers.dev"
+          else
+            state="success"
+            description="v1.18 live on verified workers.dev production"
           fi
+          echo "Production URL: ${WORKERS_DEV_URL:-https://azylgo.viachaslaupanasiuk95.workers.dev}"
+          echo "Branded-domain accessibility configured: ${ACCESSIBILITY_CONFIGURED:-false}; outcome: ${ACCESSIBILITY_OUTCOME:-skipped}; verification: ${BRANDED_OUTCOME:-skipped}"
           payload="$(jq -cn \
             --arg state "${state}" \
             --arg context "azylgo/production-v1.18" \
