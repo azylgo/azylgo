@@ -20,7 +20,7 @@ export const authPl = {
   form: {
     paths: [
       { value: "own-case", title: "Prowadzę swoją sprawę", description: "Będę widzieć swój profil, dokumenty, terminy, przypomnienia i kolejne kroki." },
-      { value: "helping", title: "Pomagam innej osobie", description: "Jako prawnik, upoważniony przedstawiciel albo po prostu osoba pomagająca." },
+      { value: "helping", title: "Pomagam innej osobie", description: "Jako prawnik, pełnomocnik albo po prostu osoba pomagająca." },
     ],
     useQuestion: "Jak będziesz korzystać z AzylGo?",
     helpingQuestion: "W jakiej roli pomagasz?",
