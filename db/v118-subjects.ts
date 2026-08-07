@@ -123,24 +123,20 @@ async function applySubjectBoundary(
     db.prepare(
       `UPDATE v118_proceeding_candidates SET
          status = CASE
-           WHEN ? = 1 AND status = 'rejected' THEN 'candidate'
+           WHEN ? = 1 AND status IN ('rejected', 'confirmed') THEN 'candidate'
            WHEN ? = 0 AND status IN ('candidate', 'confirmed') THEN 'rejected'
            ELSE status
          END,
-         confidence = CASE WHEN ? = 1 AND confidence = 'verified' THEN 'medium' ELSE confidence END,
+         confidence = CASE WHEN confidence = 'verified' THEN 'medium' ELSE confidence END,
          updated_at = CURRENT_TIMESTAMP
        WHERE profile_id = ? AND source_type = 'document' AND source_id = ? AND status != 'superseded'`,
-    ).bind(owner ? 1 : 0, owner ? 1 : 0, owner ? 1 : 0, profileId, documentId),
+    ).bind(owner ? 1 : 0, owner ? 1 : 0, profileId, documentId),
     db.prepare(
       `UPDATE v118_profile_observations SET
-         verification_status = CASE
-           WHEN ? = 1 AND verification_status = 'conflict' THEN 'unverified'
-           WHEN ? = 0 THEN 'conflict'
-           ELSE verification_status
-         END,
-         confidence = CASE WHEN ? = 1 AND confidence = 'verified' THEN 'medium' ELSE confidence END
+         verification_status = CASE WHEN ? = 1 THEN 'unverified' ELSE 'conflict' END,
+         confidence = CASE WHEN confidence = 'verified' THEN 'medium' ELSE confidence END
        WHERE profile_id = ? AND source_type = 'ocr' AND source_id = ? AND superseded_at IS NULL`,
-    ).bind(owner ? 1 : 0, owner ? 1 : 0, owner ? 1 : 0, profileId, documentId),
+    ).bind(owner ? 1 : 0, profileId, documentId),
     db.prepare(
       `UPDATE v118_review_items SET status = 'pending', decision_note = '', reviewed_by_account_id = NULL,
          reviewed_at = NULL, updated_at = CURRENT_TIMESTAMP
@@ -182,6 +178,13 @@ export async function setV118DocumentSubject(
   const subjectName = (subjectType === "family_member" || subjectType === "other_person")
     ? rawName.trim().replace(/[\u0000-\u001F\u007F]/g, " ").replace(/\s+/g, " ").slice(0, 140)
     : "";
+  const existingSubject = await db.prepare(
+    "SELECT subject_type, subject_name FROM v118_document_subjects WHERE document_id = ?",
+  ).bind(documentId).first<{ subject_type: V118DocumentSubjectType; subject_name: string }>();
+  if (existingSubject?.subject_type === subjectType && existingSubject.subject_name === subjectName) {
+    return listV118DocumentSubjects(user, document.profile_id);
+  }
+
   const observationKey = `document.${documentId}.subject`;
   const previous = await db.prepare(
     `SELECT id FROM v118_profile_observations
