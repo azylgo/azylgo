@@ -1,6 +1,9 @@
 import { env } from "cloudflare:workers";
 import type { PortalUser } from "../lib/portal-auth";
-import type { V118OnboardingInput } from "../lib/v118-case-reconstruction";
+import {
+  normalizeConditionalAnswers,
+  type V118OnboardingInput,
+} from "../lib/v118-case-reconstruction";
 import { getDashboard, PortalActionError } from "./portal";
 import { saveV118Onboarding, type V118WorkspaceState } from "./v118";
 
@@ -8,6 +11,13 @@ type RuntimeEnv = CloudflareEnv & { DB?: D1Database };
 
 type ConcreteLocation = "at_liberty" | "detained";
 type ConcreteProtection = "in_procedure" | "not_in_procedure";
+
+type PreviousClassificationInput = {
+  location: string;
+  application_status: string;
+  protection_stage: string;
+  urgent_flags_json: string;
+};
 
 function database() {
   const db = (env as RuntimeEnv).DB;
@@ -21,6 +31,38 @@ function isConcreteLocation(value: string): value is ConcreteLocation {
 
 function isConcreteProtection(value: string): value is ConcreteProtection {
   return value === "in_procedure" || value === "not_in_procedure";
+}
+
+function sortedFlags(value: unknown) {
+  return Array.isArray(value)
+    ? value.filter((item): item is string => typeof item === "string").sort()
+    : [];
+}
+
+function classificationFingerprintFromInput(input: V118OnboardingInput) {
+  const normalized = normalizeConditionalAnswers(input);
+  return JSON.stringify({
+    location: normalized.location,
+    applicationStatus: normalized.applicationStatus,
+    protectionStage: normalized.protectionStage,
+    urgentFlags: [...normalized.urgentFlags].sort(),
+  });
+}
+
+function classificationFingerprintFromRow(row: PreviousClassificationInput | null) {
+  if (!row) return null;
+  let flags: unknown = [];
+  try {
+    flags = JSON.parse(row.urgent_flags_json);
+  } catch {
+    flags = [];
+  }
+  return JSON.stringify({
+    location: row.location,
+    applicationStatus: row.application_status,
+    protectionStage: row.protection_stage,
+    urgentFlags: sortedFlags(flags),
+  });
 }
 
 async function recordCurrentContext(user: PortalUser, state: V118WorkspaceState) {
@@ -68,12 +110,49 @@ async function recordCurrentContext(user: PortalUser, state: V118WorkspaceState)
   ]);
 }
 
+async function reopenChangedClassification(
+  user: PortalUser,
+  state: V118WorkspaceState,
+  previousFingerprint: string | null,
+  nextFingerprint: string,
+) {
+  if (!state.profileId || !previousFingerprint || previousFingerprint === nextFingerprint) return;
+  const dashboard = await getDashboard(user);
+  const db = database();
+  await db.batch([
+    db.prepare(
+      `UPDATE v118_proceeding_candidates SET status = 'candidate',
+       confidence = CASE WHEN confidence IN ('verified', 'high') THEN 'medium' ELSE confidence END,
+       updated_at = CURRENT_TIMESTAMP
+       WHERE profile_id = ? AND source_type = 'onboarding' AND status IN ('confirmed', 'rejected')`,
+    ).bind(state.profileId),
+    db.prepare(
+      `INSERT INTO v118_audit_events
+        (id, account_id, profile_id, action, object_id, metadata_json)
+       VALUES (?, ?, ?, 'v118.onboarding_classification_reopened', ?, ?)`,
+    ).bind(
+      crypto.randomUUID(), dashboard.account.id, state.profileId, state.onboarding?.id ?? state.profileId,
+      JSON.stringify({ reason: "relevant_onboarding_answers_changed" }),
+    ),
+  ]);
+}
+
 export async function saveV118OnboardingWithHistory(
   user: PortalUser,
   input: V118OnboardingInput,
   complete: boolean,
 ) {
+  const dashboard = await getDashboard(user);
+  const db = database();
+  const previous = await db.prepare(
+    `SELECT location, application_status, protection_stage, urgent_flags_json
+     FROM v118_profile_onboardings WHERE account_id = ? LIMIT 1`,
+  ).bind(dashboard.account.id).first<PreviousClassificationInput>();
+  const previousFingerprint = classificationFingerprintFromRow(previous ?? null);
+  const nextFingerprint = classificationFingerprintFromInput(input);
+
   const state = await saveV118Onboarding(user, input, complete);
+  await reopenChangedClassification(user, state, previousFingerprint, nextFingerprint);
   await recordCurrentContext(user, state);
   return state;
 }
