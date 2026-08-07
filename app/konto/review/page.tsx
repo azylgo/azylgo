@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { listV118ReviewQueueWithPolicy } from "../../../db/v118-review-effects";
+import { listV118ReviewQueueForVerifiedReviewer } from "../../../db/v118-review-policy";
 import { PortalActionError } from "../../../db/portal";
 import { getPortalUser } from "../../../lib/portal-auth";
 import { isV118Enabled } from "../../../lib/v118-feature";
@@ -30,7 +30,7 @@ export default async function ReviewPage() {
     return <main className="account-page"><Header /><section className="account-closed"><h1>Ta część nie jest jeszcze włączona.</h1><Link className="button button-primary" href="/konto">Wróć do panelu →</Link></section></main>;
   }
   try {
-    const items = await listV118ReviewQueueWithPolicy(user);
+    const items = await listV118ReviewQueueForVerifiedReviewer(user);
     return <main className="account-page"><Header /><V118ReviewQueue initialItems={items} /></main>;
   } catch (error) {
     const message = error instanceof PortalActionError
