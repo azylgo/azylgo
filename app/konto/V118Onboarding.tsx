@@ -32,7 +32,10 @@ type StepKey =
   | "accommodation"
   | "benefit_application"
   | "benefit_payment"
-  | "benefit_stopped"
+  | "benefit_household"
+  | "benefit_last_payment"
+  | "benefit_address_changed"
+  | "benefit_address_notified"
   | "birth_date"
   | "nationality"
   | "lawyer"
@@ -129,6 +132,7 @@ function optionTitle(record: Record<string, { title: string }>, value: string) {
 
 function normalizedStep(value: string): StepKey {
   if (value === "benefit") return "benefit_application";
+  if (value === "benefit_stopped") return "benefit_last_payment";
   const allowed: StepKey[] = [
     "urgent",
     "location",
@@ -137,7 +141,10 @@ function normalizedStep(value: string): StepKey {
     "accommodation",
     "benefit_application",
     "benefit_payment",
-    "benefit_stopped",
+    "benefit_household",
+    "benefit_last_payment",
+    "benefit_address_changed",
+    "benefit_address_notified",
     "birth_date",
     "nationality",
     "lawyer",
@@ -162,8 +169,13 @@ export default function V118Onboarding({ initialState }: { initialState: V118Wor
     if (input.location !== "detained") result.push("accommodation");
     if (benefitsQuestionApplies(input)) {
       result.push("benefit_application");
-      if (input.benefitApplicationStatus === "submitted") result.push("benefit_payment");
-      if (input.benefitPaymentStatus === "stopped") result.push("benefit_stopped");
+      if (input.benefitApplicationStatus === "submitted") {
+        result.push("benefit_payment", "benefit_household");
+      }
+      if (input.benefitPaymentStatus === "stopped") {
+        result.push("benefit_last_payment", "benefit_address_changed");
+        if (input.benefitAddressChanged === "yes") result.push("benefit_address_notified");
+      }
     }
     result.push("birth_date", "nationality");
     if (lawyerQuestionApplies(input)) result.push("lawyer");
@@ -220,16 +232,16 @@ export default function V118Onboarding({ initialState }: { initialState: V118Wor
     if (step === "nationality" && input.nationality.trim().length < 2) return c.required;
     if (step === "benefit_application" && input.benefitApplicationStatus === "not_applicable") return c.required;
     if (step === "benefit_payment" && input.benefitPaymentStatus === "not_applicable") return c.required;
-    if (step === "benefit_stopped" && input.benefitAddressChanged === "not_applicable") return c.required;
-    if (step === "benefit_stopped"
-      && input.benefitAddressChanged === "yes"
-      && input.benefitAuthorityNotified === "not_applicable") return c.required;
-    if (input.householdSize !== null && (input.householdSize < 1 || input.householdSize > 20)) return c.required;
+    if (step === "benefit_household"
+      && input.householdSize !== null
+      && (input.householdSize < 1 || input.householdSize > 20)) return c.required;
+    if (step === "benefit_address_changed" && input.benefitAddressChanged === "not_applicable") return c.required;
+    if (step === "benefit_address_notified" && input.benefitAuthorityNotified === "not_applicable") return c.required;
     return "";
   }
 
-  async function persist(nextStep: StepKey, complete = false) {
-    const validation = validateCurrent();
+  async function persist(nextStep: StepKey, complete = false, validate = true) {
+    const validation = validate ? validateCurrent() : "";
     if (validation) {
       setError(validation);
       window.requestAnimationFrame(() => errorRef.current?.focus());
@@ -268,11 +280,7 @@ export default function V118Onboarding({ initialState }: { initialState: V118Wor
   async function goBack() {
     const previous = steps[Math.max(0, stepIndex - 1)];
     if (previous === step) return;
-    const nextInput = normalizeV118OnboardingDraft({ ...input, currentStep: previous });
-    setInput(nextInput);
-    setStep(previous);
-    setError("");
-    await persist(previous, false);
+    if (await persist(previous, false, false)) setStep(previous);
   }
 
   function toggleUrgent(flag: V118UrgentFlag) {
@@ -352,11 +360,6 @@ export default function V118Onboarding({ initialState }: { initialState: V118Wor
               choices={optionChoices(extension.benefitApplication.options)}
               onChange={(value) => update("benefitApplicationStatus", value as V118OnboardingDraftInput["benefitApplicationStatus"])}
             />
-            <label className={styles.field}>
-              <span>{extension.benefitApplication.householdLabel}</span>
-              <small>{extension.benefitApplication.householdHint}</small>
-              <input type="number" min={1} max={20} inputMode="numeric" value={input.householdSize ?? ""} onChange={(event) => update("householdSize", event.target.value ? Number(event.target.value) : null)} />
-            </label>
           </>
         )}
 
@@ -372,7 +375,18 @@ export default function V118Onboarding({ initialState }: { initialState: V118Wor
           </>
         )}
 
-        {step === "benefit_stopped" && (
+        {step === "benefit_household" && (
+          <>
+            <h2>{extension.benefitApplication.householdLabel}</h2>
+            <p>{extension.benefitApplication.householdHint}</p>
+            <label className={styles.field}>
+              <span>{extension.benefitApplication.householdLabel}</span>
+              <input type="number" min={1} max={20} inputMode="numeric" value={input.householdSize ?? ""} onChange={(event) => update("householdSize", event.target.value ? Number(event.target.value) : null)} />
+            </label>
+          </>
+        )}
+
+        {step === "benefit_last_payment" && (
           <>
             <h2>{extension.benefitStopped.title}</h2><p>{extension.benefitStopped.lead}</p>
             <label className={styles.field}>
@@ -380,7 +394,12 @@ export default function V118Onboarding({ initialState }: { initialState: V118Wor
               <small>{extension.benefitStopped.lastPaymentHint}</small>
               <input type="date" max={new Date().toISOString().slice(0, 10)} value={input.benefitLastPaymentDate} onChange={(event) => update("benefitLastPaymentDate", event.target.value)} />
             </label>
-            <h3>{extension.benefitStopped.addressChangedTitle}</h3>
+          </>
+        )}
+
+        {step === "benefit_address_changed" && (
+          <>
+            <h2>{extension.benefitStopped.addressChangedTitle}</h2>
             <RadioChoices
               name="v118-benefit-address"
               value={input.benefitAddressChanged}
@@ -391,21 +410,22 @@ export default function V118Onboarding({ initialState }: { initialState: V118Wor
               })}
               onChange={(value) => update("benefitAddressChanged", value as V118TriStateWithNa)}
             />
-            {input.benefitAddressChanged === "yes" && (
-              <>
-                <h3>{extension.benefitStopped.notifiedTitle}</h3>
-                <RadioChoices
-                  name="v118-benefit-notified"
-                  value={input.benefitAuthorityNotified}
-                  choices={optionChoices({
-                    yes: extension.benefitStopped.yes,
-                    no: extension.benefitStopped.no,
-                    unknown: extension.benefitStopped.unknown,
-                  })}
-                  onChange={(value) => update("benefitAuthorityNotified", value as V118TriStateWithNa)}
-                />
-              </>
-            )}
+          </>
+        )}
+
+        {step === "benefit_address_notified" && (
+          <>
+            <h2>{extension.benefitStopped.notifiedTitle}</h2>
+            <RadioChoices
+              name="v118-benefit-notified"
+              value={input.benefitAuthorityNotified}
+              choices={optionChoices({
+                yes: extension.benefitStopped.yes,
+                no: extension.benefitStopped.no,
+                unknown: extension.benefitStopped.unknown,
+              })}
+              onChange={(value) => update("benefitAuthorityNotified", value as V118TriStateWithNa)}
+            />
           </>
         )}
 
@@ -448,6 +468,10 @@ export default function V118Onboarding({ initialState }: { initialState: V118Wor
                 <>
                   <div><dt>{extension.benefitApplication.title}</dt><dd>{optionTitle(extension.benefitApplication.options, input.benefitApplicationStatus)}</dd></div>
                   {input.benefitApplicationStatus === "submitted" && <div><dt>{extension.benefitPayment.title}</dt><dd>{optionTitle(extension.benefitPayment.options, input.benefitPaymentStatus)}</dd></div>}
+                  {input.benefitApplicationStatus === "submitted" && <div><dt>{extension.benefitApplication.householdLabel}</dt><dd>{input.householdSize ?? c.unknownHint}</dd></div>}
+                  {input.benefitPaymentStatus === "stopped" && <div><dt>{extension.benefitStopped.lastPaymentLabel}</dt><dd>{input.benefitLastPaymentDate || c.unknownHint}</dd></div>}
+                  {input.benefitPaymentStatus === "stopped" && <div><dt>{extension.benefitStopped.addressChangedTitle}</dt><dd>{optionTitle({ yes: extension.benefitStopped.yes, no: extension.benefitStopped.no, unknown: extension.benefitStopped.unknown }, input.benefitAddressChanged)}</dd></div>}
+                  {input.benefitAddressChanged === "yes" && <div><dt>{extension.benefitStopped.notifiedTitle}</dt><dd>{optionTitle({ yes: extension.benefitStopped.yes, no: extension.benefitStopped.no, unknown: extension.benefitStopped.unknown }, input.benefitAuthorityNotified)}</dd></div>}
                 </>
               )}
               <div><dt>{c.steps.identity.title}</dt><dd>{optionTitle(c.steps.identity.options, input.idDocumentStatus)}</dd></div>
