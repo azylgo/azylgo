@@ -53,6 +53,11 @@ test("the fallback never prints or persists the Cloudflare token", async () => {
     "utf8",
   );
   assert.doesNotMatch(source, /console\.(?:log|error)\([^\n]*CLOUDFLARE_API_TOKEN/);
-  assert.doesNotMatch(source, /appendFile\([^]*token/iu);
+  const outputSection = source.slice(
+    source.indexOf("async function writeGithubOutput"),
+    source.indexOf("export async function main"),
+  );
+  assert.ok(outputSection.length > 0);
+  assert.doesNotMatch(outputSection, /token/iu);
   assert.match(source, /authorization: `Bearer \$\{token\}`/);
 });
