@@ -5,22 +5,26 @@ import test from "node:test";
 async function sources() {
   return Promise.all([
     readFile(new URL("../db/v118-review-effects.ts", import.meta.url), "utf8"),
+    readFile(new URL("../db/v118-review-policy.ts", import.meta.url), "utf8"),
     readFile(new URL("../app/api/portal/v118/review/route.ts", import.meta.url), "utf8"),
     readFile(new URL("../app/konto/review/page.tsx", import.meta.url), "utf8"),
   ]);
 }
 
-test("all public review entrypoints use the verified policy wrapper", async () => {
-  const [effects, route, page] = await sources();
-  assert.match(route, /decideV118ReviewWithEffects/);
-  assert.match(route, /listV118ReviewQueueWithPolicy/);
-  assert.match(page, /listV118ReviewQueueWithPolicy/);
+test("all public review entrypoints require a verified reviewer", async () => {
+  const [effects, policy, route, page] = await sources();
+  assert.match(route, /decideV118ReviewForVerifiedReviewer/);
+  assert.match(route, /listV118ReviewQueueForVerifiedReviewer/);
+  assert.match(page, /listV118ReviewQueueForVerifiedReviewer/);
+  assert.match(policy, /row\.source !== "self"/);
+  assert.match(policy, /Konto nie ma zweryfikowanych uprawnień/);
+  assert.match(policy, /decideV118ReviewWithEffects/);
   assert.match(effects, /SELECT role, source FROM account_roles/);
-  assert.match(effects, /row\.source !== "self"/);
 });
 
-test("self-declared lawyer status does not unlock R2 or R3 review", async () => {
-  const [effects] = await sources();
+test("self-declared role status does not unlock any review queue", async () => {
+  const [effects, policy] = await sources();
+  assert.match(policy, /row\.source !== "self"/);
   assert.match(effects, /R2:\s*admin \|\| verified\("lawyer"\) \|\| verified\("organization_staff"\)/);
   assert.match(effects, /R3:\s*admin \|\| verified\("lawyer"\)/);
   assert.match(effects, /Ta rola nie została zweryfikowana dla tego poziomu sprawdzenia/);
