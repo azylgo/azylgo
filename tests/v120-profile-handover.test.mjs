@@ -25,6 +25,22 @@ test("handover invitations use one-time hashed capability tokens", async () => {
   assert.match(source, /MAX_INVITATIONS_PER_HOUR = 10/);
 });
 
+test("only one pending or in-flight handover can exist for a profile", async () => {
+  const [source, schema, migration] = await Promise.all([
+    read("../db/v120-handover.ts"),
+    read("../db/v120-handover-schema.ts"),
+    read("../drizzle/0017_v120_profile_handover.sql"),
+  ]);
+
+  assert.match(source, /profile_handover_active_profile_unique/);
+  assert.match(schema, /profile_handover_active_profile_unique/);
+  assert.match(schema, /where\(sql`\$\{table\.status\} IN \('pending', 'claiming'\)`\)/);
+  assert.match(migration, /CREATE UNIQUE INDEX `profile_handover_active_profile_unique`/);
+  assert.match(migration, /WHERE `status` IN \('pending', 'claiming'\)/);
+  assert.match(source, /status = 'claiming'[\s\S]*Nie twórz nowego linku/);
+  assert.match(source, /WHERE profile_id = \? AND invited_by_account_id = \? AND status = 'pending'/);
+});
+
 test("an in-flight claim cannot be cancelled or replaced by the helper", async () => {
   const source = await read("../db/v120-handover.ts");
 
@@ -112,6 +128,8 @@ test("the helper sees a separate, explicit and revocable handover workflow", asy
   assert.match(component, /mailto:/);
   assert.match(page, /ProfileHandoverManager/);
   assert.match(page, /dashboard\.account\.mode === "helper"/);
+  assert.match(page, /href="\/konto#profile-handover"/);
+  assert.match(page, /id="profile-handover"/);
 });
 
 test("the durable schema and migration chain include v1.20 handover invitations", async () => {
