@@ -1,17 +1,15 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { formatMessage, getMessages } from "../content";
+import { useEffect, useRef, useState } from "react";
+import type { AuthMessages } from "../content/auth-locales";
+import { formatMessage } from "../content";
+import type { V118Locale } from "../../lib/v118-locale";
 
 type Mode = "sign-in" | "sign-up";
 type SelfServiceRole = "applicant" | "helper" | "lawyer";
 type RegistrationPath = "own-case" | "helping";
 type HelpingKind = "lawyer" | "representative" | "helper";
-
-const c = getMessages("pl").auth.form;
-const pathOptions = c.paths as ReadonlyArray<{ value: RegistrationPath; title: string; description: string }>;
-const helpingOptions = c.helpingKinds as ReadonlyArray<{ value: HelpingKind; title: string; description: string }>;
 
 type AuthRequestContext = "sign-in" | "sign-up";
 
@@ -20,7 +18,11 @@ type AuthErrorPayload = {
   message?: string;
 };
 
-async function safeError(response: Response, context: AuthRequestContext) {
+async function safeError(
+  response: Response,
+  context: AuthRequestContext,
+  c: AuthMessages["form"],
+) {
   let payload: AuthErrorPayload = {};
   try {
     payload = await response.clone().json() as AuthErrorPayload;
@@ -42,7 +44,12 @@ async function safeError(response: Response, context: AuthRequestContext) {
   return context === "sign-up" ? c.errors.signUpUnavailable : c.errors.signInUnavailable;
 }
 
-async function authRequest(path: string, body: Record<string, unknown>, context: AuthRequestContext) {
+async function authRequest(
+  path: string,
+  body: Record<string, unknown>,
+  context: AuthRequestContext,
+  c: AuthMessages["form"],
+) {
   const response = await fetch(`/api/auth/${path}`, {
     method: "POST",
     credentials: "same-origin",
@@ -50,7 +57,7 @@ async function authRequest(path: string, body: Record<string, unknown>, context:
     body: JSON.stringify(body),
     cache: "no-store",
   });
-  if (!response.ok) throw new Error(await safeError(response, context));
+  if (!response.ok) throw new Error(await safeError(response, context, c));
   return response;
 }
 
@@ -59,12 +66,19 @@ export default function AuthForm({
   returnTo = "/konto",
   initialRole = "applicant",
   fixedRole,
+  locale,
+  messages,
 }: {
   mode: Mode;
   returnTo?: string;
   initialRole?: SelfServiceRole;
   fixedRole?: SelfServiceRole;
+  locale: V118Locale;
+  messages: AuthMessages;
 }) {
+  const c = messages.form;
+  const pathOptions = c.paths as ReadonlyArray<{ value: RegistrationPath; title: string; description: string }>;
+  const helpingOptions = c.helpingKinds as ReadonlyArray<{ value: HelpingKind; title: string; description: string }>;
   const isSignUp = mode === "sign-up";
   const effectiveInitialRole = fixedRole ?? initialRole;
   const [givenNames, setGivenNames] = useState("");
@@ -78,12 +92,24 @@ export default function AuthForm({
   const [error, setError] = useState("");
   const errorRef = useRef<HTMLParagraphElement>(null);
   const switchHref = isSignUp
-    ? `/logowanie?returnTo=${encodeURIComponent(returnTo)}`
-    : `/rejestracja?returnTo=${encodeURIComponent(returnTo)}`;
+    ? `/logowanie?returnTo=${encodeURIComponent(returnTo)}&lang=${locale}`
+    : `/rejestracja?returnTo=${encodeURIComponent(returnTo)}&lang=${locale}`;
 
   useEffect(() => {
     if (error) errorRef.current?.focus();
   }, [error]);
+
+  async function saveAccountConfiguration(payload: Record<string, unknown>) {
+    const response = await fetch("/api/portal/onboarding", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(payload),
+      cache: "no-store",
+    });
+    if (response.status === 401) throw new Error(c.errors.accountMayExist);
+    if (!response.ok) throw new Error(c.errors.roleSave);
+  }
 
   async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -124,28 +150,24 @@ export default function AuthForm({
           email: normalizedEmail,
           password,
           callbackURL: returnTo,
-        }, "sign-up");
+        }, "sign-up", c);
         const role: SelfServiceRole = fixedRole ?? (registrationPath === "own-case"
           ? "applicant"
           : helpingKind === "lawyer" ? "lawyer" : "helper");
-        const helperKindForRequest = role === "applicant"
-          ? "not_applicable"
-          : role === "lawyer" ? "lawyer" : helpingKind;
-        const onboarding = await fetch("/api/portal/onboarding", {
-          method: "POST",
-          credentials: "same-origin",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ role, helperKind: helperKindForRequest }),
+        await saveAccountConfiguration({
+          action: "configure_account",
+          role,
+          helperKind: registrationPath === "helping" ? helpingKind : "not_applicable",
+          locale,
         });
-        if (onboarding.status === 401) throw new Error(c.errors.accountMayExist);
-        if (!onboarding.ok) throw new Error(c.errors.roleSave);
       } else {
         await authRequest("sign-in/email", {
           email: normalizedEmail,
           password,
           rememberMe: true,
           callbackURL: returnTo,
-        }, "sign-in");
+        }, "sign-in", c);
+        await saveAccountConfiguration({ action: "set_locale", locale });
       }
 
       window.location.replace(returnTo);
