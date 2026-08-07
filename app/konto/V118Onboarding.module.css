@@ -1,4 +1,5 @@
 .localeBar {
+  position: relative;
   display: flex;
   gap: 12px;
   align-items: center;
@@ -14,6 +15,7 @@
 }
 
 .localeBar select {
+  appearance: none;
   min-block-size: 44px;
   max-inline-size: 190px;
   padding-block: 8px;
@@ -24,6 +26,15 @@
   color: #0b1f33;
   font: inherit;
   font-weight: 750;
+}
+
+.localeBar::after {
+  content: "⌄";
+  position: absolute;
+  inset-inline-end: 13px;
+  inset-block-start: 10px;
+  color: #0b1f33;
+  pointer-events: none;
 }
 
 .localeBar select:focus-visible {
@@ -56,6 +67,11 @@
   .localeBar {
     align-items: stretch;
     flex-direction: column;
+  }
+
+  .localeBar::after {
+    inset-block-start: auto;
+    inset-block-end: 25px;
   }
 
   .localeBar select {
