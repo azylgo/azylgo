@@ -20,7 +20,8 @@ test("handover invitations use one-time hashed capability tokens", async () => {
   assert.match(source, /status = 'claiming'/);
   assert.match(source, /status = 'claimed'/);
   assert.match(source, /status = 'cancelled'/);
-  assert.match(source, /datetime\('now', '\+7 days'\)/);
+  assert.match(source, /INVITATION_LIFETIME_DAYS = 7/);
+  assert.match(source, /datetime\('now', '\+\$\{INVITATION_LIFETIME_DAYS\} days'\)/);
   assert.match(source, /MAX_INVITATIONS_PER_HOUR = 10/);
 });
 
