@@ -9,6 +9,19 @@ test("document subject choices are explicit and unknown remains distinct", async
   assert.doesNotMatch(persistence, /subjectType === "profile_owner" \|\| subjectType === "unknown"/);
 });
 
+test("family and other-person documents require a stable human description", async () => {
+  const persistence = await readFile(new URL("../db/v118-subjects.ts", import.meta.url), "utf8");
+  const component = await readFile(new URL("../app/konto/V118DocumentSubjects.tsx", import.meta.url), "utf8");
+  const copy = await readFile(new URL("../app/content/v118-subjects-pl.ts", import.meta.url), "utf8");
+  assert.match(persistence, /needsName = subjectType === "family_member" \|\| subjectType === "other_person"/);
+  assert.match(persistence, /needsName && subjectName\.length < 2/);
+  assert.match(persistence, /Wpisz imię albo krótki opis osoby/);
+  assert.match(component, /draft\.subjectName\.trim\(\)\.length < 2/);
+  assert.match(component, /required minLength=\{2\}/);
+  assert.doesNotMatch(copy, /opcjonalnie/);
+  assert.match(copy, /nameRequired/);
+});
+
 test("unknown, family and other-person documents cannot silently remain confirmed for the profile owner", async () => {
   const persistence = await readFile(new URL("../db/v118-subjects.ts", import.meta.url), "utf8");
   const analysisRoute = await readFile(new URL("../app/api/portal/v118/documents/analysis/route.ts", import.meta.url), "utf8");
