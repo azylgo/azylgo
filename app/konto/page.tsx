@@ -7,6 +7,7 @@ import { isV118Enabled } from "../../lib/v118-feature";
 import { supplementalFlowApplies } from "../../lib/v118-supplemental";
 import AccountDashboard from "./AccountDashboard";
 import V118Onboarding from "./V118Onboarding";
+import V118Timeline from "./V118Timeline";
 import V118Workspace from "./V118Workspace";
 
 export const dynamic = "force-dynamic";
@@ -80,9 +81,12 @@ export default async function AccountPage() {
       return (
         <main className="account-page">
           <Header showReconstruction={showReconstruction} />
-          {v118State.onboardingCompleted
-            ? <V118Workspace initialState={v118State} dashboard={dashboard} />
-            : <V118Onboarding initialState={v118State} />}
+          {v118State.onboardingCompleted ? (
+            <>
+              <V118Workspace initialState={v118State} dashboard={dashboard} />
+              <V118Timeline state={v118State} />
+            </>
+          ) : <V118Onboarding initialState={v118State} />}
         </main>
       );
     } catch (error) {
