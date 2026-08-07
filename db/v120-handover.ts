@@ -67,6 +67,7 @@ const V120_HANDOVER_SCHEMA = [
     FOREIGN KEY (claimed_by_account_id) REFERENCES accounts(id)
   )`,
   "CREATE UNIQUE INDEX IF NOT EXISTS profile_handover_token_unique ON profile_handover_invitations(token_hash)",
+  "CREATE UNIQUE INDEX IF NOT EXISTS profile_handover_active_profile_unique ON profile_handover_invitations(profile_id) WHERE status IN ('pending', 'claiming')",
   "CREATE INDEX IF NOT EXISTS profile_handover_profile_status_idx ON profile_handover_invitations(profile_id, status, created_at)",
   "CREATE INDEX IF NOT EXISTS profile_handover_email_status_idx ON profile_handover_invitations(email, status, expires_at)",
   "CREATE INDEX IF NOT EXISTS profile_handover_inviter_idx ON profile_handover_invitations(invited_by_account_id, created_at)",
@@ -233,6 +234,15 @@ export async function createManagedProfileHandoverInvitation(
     throw new PortalActionError("Możesz przekazać tylko profil utworzony przez swoje konto.", 403);
   }
 
+  const activeClaim = await db.prepare(
+    `SELECT id FROM profile_handover_invitations
+     WHERE profile_id = ? AND invited_by_account_id = ? AND status = 'claiming'
+     LIMIT 1`,
+  ).bind(profile.id, account.id).first<{ id: string }>();
+  if (activeClaim) {
+    throw new PortalActionError("Ta osoba właśnie potwierdza przejęcie profilu. Nie twórz nowego linku.", 409);
+  }
+
   const recent = await db.prepare(
     `SELECT COUNT(*) AS count FROM profile_handover_invitations
      WHERE invited_by_account_id = ? AND created_at >= datetime('now', '-1 hour')`,
@@ -244,34 +254,44 @@ export async function createManagedProfileHandoverInvitation(
   const token = randomToken();
   const tokenHash = await hashToken(token);
   const invitationId = crypto.randomUUID();
-  await db.batch([
-    db.prepare(
-      `UPDATE profile_handover_invitations
-       SET status = 'cancelled', cancelled_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP
-       WHERE profile_id = ? AND email = ? COLLATE NOCASE
-         AND invited_by_account_id = ? AND status = 'pending'`,
-    ).bind(profile.id, email, account.id),
-    db.prepare(
-      `INSERT INTO profile_handover_invitations
-        (id, profile_id, email, token_hash, invited_by_account_id, expires_at)
-       VALUES (?, ?, ?, ?, ?, datetime('now', '+${INVITATION_LIFETIME_DAYS} days'))`,
-    ).bind(invitationId, profile.id, email, tokenHash, account.id),
-    db.prepare(
-      `INSERT INTO audit_events
-        (id, profile_id, actor_account_id, action, target_id, metadata_json)
-       VALUES (?, ?, ?, 'access.handover_invited', ?, ?)`,
-    ).bind(
-      crypto.randomUUID(),
-      profile.id,
-      account.id,
-      invitationId,
-      JSON.stringify({
-        method: "single_use_capability_link",
-        emailDomain: emailDomain(email),
-        expiresInDays: String(INVITATION_LIFETIME_DAYS),
-      }),
-    ),
-  ]);
+  try {
+    await db.batch([
+      db.prepare(
+        `UPDATE profile_handover_invitations
+         SET status = 'cancelled', cancelled_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP
+         WHERE profile_id = ? AND invited_by_account_id = ? AND status = 'pending'`,
+      ).bind(profile.id, account.id),
+      db.prepare(
+        `INSERT INTO profile_handover_invitations
+          (id, profile_id, email, token_hash, invited_by_account_id, expires_at)
+         VALUES (?, ?, ?, ?, ?, datetime('now', '+${INVITATION_LIFETIME_DAYS} days'))`,
+      ).bind(invitationId, profile.id, email, tokenHash, account.id),
+      db.prepare(
+        `INSERT INTO audit_events
+          (id, profile_id, actor_account_id, action, target_id, metadata_json)
+         VALUES (?, ?, ?, 'access.handover_invited', ?, ?)`,
+      ).bind(
+        crypto.randomUUID(),
+        profile.id,
+        account.id,
+        invitationId,
+        JSON.stringify({
+          method: "single_use_capability_link",
+          emailDomain: emailDomain(email),
+          expiresInDays: String(INVITATION_LIFETIME_DAYS),
+        }),
+      ),
+    ]);
+  } catch (error) {
+    const claiming = await db.prepare(
+      `SELECT id FROM profile_handover_invitations
+       WHERE profile_id = ? AND status = 'claiming' LIMIT 1`,
+    ).bind(profile.id).first<{ id: string }>();
+    if (claiming) {
+      throw new PortalActionError("Ta osoba właśnie potwierdza przejęcie profilu. Nie twórz nowego linku.", 409);
+    }
+    throw error;
+  }
 
   const invitation = await db.prepare(
     `SELECT invitation.id, invitation.profile_id, profile.full_name, invitation.email,
