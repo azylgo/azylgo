@@ -47,6 +47,7 @@ export default function ProfileHandoverManager({ initialDashboard }: { initialDa
   const [email, setEmail] = useState("");
   const [invitations, setInvitations] = useState<V120HandoverInvitation[]>([]);
   const [readyLink, setReadyLink] = useState("");
+  const [readyEmail, setReadyEmail] = useState("");
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   const [feedback, setFeedback] = useState("");
@@ -79,6 +80,7 @@ export default function ProfileHandoverManager({ initialDashboard }: { initialDa
     setError("");
     setFeedback("");
     setReadyLink("");
+    setReadyEmail("");
     setCopied(false);
     try {
       const result = await action<CreatedInvitation>({
@@ -88,6 +90,7 @@ export default function ProfileHandoverManager({ initialDashboard }: { initialDa
       });
       const absolute = new URL(result.claimPath, window.location.origin).toString();
       setReadyLink(absolute);
+      setReadyEmail(result.invitation.email);
       setFeedback(c.linkTitle);
       setEmail("");
       await refresh();
@@ -128,12 +131,11 @@ export default function ProfileHandoverManager({ initialDashboard }: { initialDa
     }
   }
 
-  const selected = profiles.find((profile) => profile.id === profileId) ?? profiles[0];
   const mailBody = readyLink
     ? handoverMessage(c.emailBody, { link: readyLink })
     : "";
   const mailHref = readyLink
-    ? `mailto:${encodeURIComponent(selected ? invitations.find((item) => item.profileId === selected.id && item.status === "pending")?.email ?? "" : "")}?subject=${encodeURIComponent(c.emailSubject)}&body=${encodeURIComponent(mailBody)}`
+    ? `mailto:${encodeURIComponent(readyEmail)}?subject=${encodeURIComponent(c.emailSubject)}&body=${encodeURIComponent(mailBody)}`
     : "";
 
   if (initialDashboard.account.mode !== "helper" || profiles.length === 0) return null;
