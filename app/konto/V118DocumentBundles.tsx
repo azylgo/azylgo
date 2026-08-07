@@ -77,9 +77,37 @@ export default function V118DocumentBundles({
   }
 
   useEffect(() => {
-    void load();
-    // The profile is stable for the lifetime of this workspace.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    let active = true;
+    const controller = new AbortController();
+
+    fetch("/api/portal/v118/bundles", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ action: "list", profileId }),
+      signal: controller.signal,
+    })
+      .then(async (response) => {
+        const data = await response.json() as V118DocumentBundle[] & { error?: string };
+        if (!response.ok || !Array.isArray(data)) {
+          throw new Error((data as { error?: string }).error || c.error);
+        }
+        return data;
+      })
+      .then((data) => {
+        if (!active) return;
+        setBundles(data);
+        setLoaded(true);
+      })
+      .catch((requestError: unknown) => {
+        if (!active || (requestError instanceof DOMException && requestError.name === "AbortError")) return;
+        setError(requestError instanceof Error ? requestError.message : c.error);
+        window.requestAnimationFrame(() => errorRef.current?.focus());
+      });
+
+    return () => {
+      active = false;
+      controller.abort();
+    };
   }, [profileId]);
 
   function toggle(documentId: string) {
