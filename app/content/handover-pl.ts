@@ -1,6 +1,7 @@
 export const handoverPl = {
   version: "AzylGo v1.20 · Polski",
   helper: {
+    navigationLabel: "Przekaż profil",
     eyebrow: "PRZEKAZANIE PROFILU",
     title: "Daj osobie bezpośredni dostęp do jej profilu.",
     lead:
@@ -89,7 +90,7 @@ export const handoverPl = {
     noMergeTitle: "Profile pozostają oddzielne",
     noMergeLead:
       "To konto ma już własny profil. Dla bezpieczeństwa AzylGo nie scala ani nie nadpisuje danych automatycznie.",
-    generalError: "Nie udało się przejąć profilu. Wcześniejsze dane pozostały bez zmian.",
+    generalError: "Nie udało się przejąć profilu. Wcześniejsze dane pozostały без изменений.",
   },
 } as const;
 
