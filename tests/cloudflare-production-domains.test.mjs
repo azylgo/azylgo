@@ -8,6 +8,7 @@ import {
   conflictingWebRecords,
   normalizeHostnames,
   parseDnsAnswers,
+  prioritizeIpAddresses,
 } from "../scripts/ensure-cloudflare-domains.mjs";
 
 test("production domain scope is limited to the apex and application host", () => {
@@ -54,14 +55,22 @@ test("domain preflight ignores mail and verification records but blocks web conf
   );
 });
 
-test("DNS-over-HTTPS parsing keeps only unique public address records", () => {
+test("DNS-over-HTTPS parsing keeps unique addresses and always prefers IPv4", () => {
+  assert.deepEqual(prioritizeIpAddresses([
+    "2606:4700::6810:101",
+    "104.16.1.2",
+    "104.16.1.1",
+    "2606:4700::6810:101",
+    "not-an-address",
+  ]), ["104.16.1.1", "104.16.1.2", "2606:4700::6810:101"]);
+
   assert.deepEqual(parseDnsAnswers({
     Status: 0,
     Answer: [
       { type: 5, data: "alias.example." },
-      { type: 1, data: "104.16.1.1" },
-      { type: 1, data: "104.16.1.1" },
       { type: 28, data: "2606:4700::6810:101" },
+      { type: 1, data: "104.16.1.1" },
+      { type: 1, data: "104.16.1.1" },
       { type: 16, data: "not-an-address" },
     ],
   }), ["104.16.1.1", "2606:4700::6810:101"]);
@@ -80,11 +89,18 @@ test("repair code uses Worker domains API and never mutates mail or raw DNS reco
   assert.match(source, /untouched: \["MX", "TXT", "DKIM", "DMARC", "www\.azylgo\.pl"\]/);
 });
 
-test("production verification bypasses runner DNS but still verifies hostname TLS", async () => {
+test("production verification bypasses runner DNS and unavailable IPv6 while checking hostname TLS", async () => {
   const source = await readFile(new URL("../scripts/ensure-cloudflare-domains.mjs", import.meta.url), "utf8");
   assert.match(source, /cloudflare-dns\.com\/dns-query/);
+  assert.match(source, /resolveDnsType\(hostname, "A"\)/);
+  assert.match(source, /if \(ipv4\.length\) return ipv4/);
+  assert.match(source, /hostname: address/);
+  assert.match(source, /family,/);
+  assert.match(source, /autoSelectFamily: false/);
   assert.match(source, /servername: hostname/);
   assert.match(source, /rejectUnauthorized: true/);
+  assert.match(source, /socket\.once\("error", rejectOnce\)/);
+  assert.doesNotMatch(source, /lookup\(_hostname/);
   assert.match(source, /expectedStatus: 200/);
   assert.match(source, /body\?\.release !== release/);
   assert.match(source, /path: "\/api\/portal\/v118"/);
