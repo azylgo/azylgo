@@ -6,6 +6,7 @@ import {
 import { PortalActionError } from "../../../../../db/portal";
 import { getPortalUser } from "../../../../../lib/portal-auth";
 import { isV118Enabled } from "../../../../../lib/v118-feature";
+import { isV118Locale } from "../../../../../lib/v118-locale";
 import {
   isV118Accommodation,
   isV118ApplicationStatus,
@@ -93,6 +94,7 @@ function parseInput(value: unknown): V118OnboardingDraftInput {
     throw new PortalActionError("Nieprawidłowy formularz.", 400);
   }
   const input = value as Record<string, unknown>;
+  const locale = text(input.locale, 8) || "pl";
   const location = text(input.location, 32);
   const applicationStatus = text(input.applicationStatus, 40);
   const protectionStage = text(input.protectionStage, 48);
@@ -108,7 +110,8 @@ function parseInput(value: unknown): V118OnboardingDraftInput {
     ? [...new Set(input.urgentFlags.map((flag) => text(flag, 48)).filter(isV118UrgentFlag))]
     : [];
 
-  if (!isV118Location(location)
+  if (!isV118Locale(locale)
+    || !isV118Location(location)
     || !isV118ApplicationStatus(applicationStatus)
     || !isV118ProtectionStage(protectionStage)
     || !isV118Accommodation(accommodation)
@@ -145,6 +148,7 @@ function parseInput(value: unknown): V118OnboardingDraftInput {
   };
   return normalizeV118OnboardingDraft({
     ...base,
+    locale,
     benefitApplicationStatus,
     benefitPaymentStatus,
     benefitLastPaymentDate: text(input.benefitLastPaymentDate, 10),
