@@ -46,19 +46,26 @@ test("an in-flight claim cannot be cancelled or replaced by the helper", async (
   const createStart = source.indexOf("export async function createManagedProfileHandoverInvitation");
   const claimStart = source.indexOf("export async function claimManagedProfileHandover");
   const helperMutations = source.slice(createStart, claimStart);
-  const cancellationSql = [...helperMutations.matchAll(/`UPDATE profile_handover_invitations[\s\S]*?`/g)]
-    .map((match) => match[0]);
 
   assert.ok(createStart >= 0 && claimStart > createStart);
   assert.match(helperMutations, /WHERE profile_id = \? AND invited_by_account_id = \? AND status = 'pending'/);
   assert.match(helperMutations, /WHERE id = \? AND invited_by_account_id = \? AND status = 'pending'/);
-  assert.equal(cancellationSql.length, 2);
-  for (const sql of cancellationSql) {
-    assert.match(sql, /status = 'pending'/);
-    assert.doesNotMatch(sql, /status = 'claiming'/);
-  }
-  assert.match(source, /invitation\.status = 'claiming'/);
+  assert.doesNotMatch(helperMutations, /UPDATE profile_handover_invitations[\s\S]{0,240}status IN \('pending', 'claiming'\)/);
+  assert.match(source, /invitation\.status IN \('claiming', 'claimed'\)/);
   assert.match(source, /profile\.created_by_account_id = invitation\.invited_by_account_id/);
+});
+
+test("an interrupted reserved claim can be resumed by the same account", async () => {
+  const source = await read("../db/v120-handover.ts");
+
+  assert.match(source, /SET status = 'claiming', claimed_by_account_id = \?/);
+  assert.match(source, /invitation\.status = 'claiming'[\s\S]*invitation\.claimed_by_account_id = \?/);
+  assert.match(source, /invitation\.status = 'claimed'[\s\S]*invitation\.claimed_by_account_id = \?/);
+  assert.match(source, /claimed_by_account_id IS NULL[\s\S]*updated_at <= datetime\('now', '-5 minutes'\)/);
+  assert.match(source, /current_owner_account_id === account\.id/);
+  assert.match(source, /recoveredInterruptedClaim: String\(!ownershipChangedThisAttempt\)/);
+  assert.match(source, /status IN \('claiming', 'claimed'\) AND claimed_by_account_id = \?/);
+  assert.doesNotMatch(source, /SET status = 'pending'[\s\S]{0,220}claimed_by_account_id = \?/);
 });
 
 test("organization access must be removed before ownership can move", async () => {
@@ -86,7 +93,7 @@ test("profile handover transfers ownership while preserving explicit helper acce
   assert.match(source, /profile\.owner_transferred/);
   assert.match(source, /access\.handover_claimed/);
   assert.match(source, /UPDATE v118_profile_onboardings[\s\S]*SET account_id = \?/);
-  assert.match(source, /if \(ownershipTransferred\)[\s\S]*SET created_by_account_id = \?/);
+  assert.match(source, /if \(ownershipChangedThisAttempt\)[\s\S]*SET created_by_account_id = \?/);
   assert.doesNotMatch(source, /DELETE FROM person_profiles/);
 });
 
