@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
-import { decideV118Review, listV118ReviewQueue } from "../../../../../../db/v118";
-import { PortalActionError } from "../../../../../../db/portal";
-import { getPortalUser } from "../../../../../../lib/portal-auth";
+import { decideV118Review, listV118ReviewQueue } from "../../../../../db/v118";
+import { PortalActionError } from "../../../../../db/portal";
+import { getPortalUser } from "../../../../../lib/portal-auth";
 
 export const dynamic = "force-dynamic";
 
