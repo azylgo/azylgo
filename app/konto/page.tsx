@@ -1,20 +1,58 @@
 import Link from "next/link";
 import { getMessages } from "../content";
+import { v118NavigationPl } from "../content/v118-navigation-pl";
 import { getDashboard } from "../../db/portal";
+import { getV118WorkspaceState } from "../../db/v118";
+import { cleanupExpiredV118Uploads } from "../../db/v118-cleanup";
+import { canOpenV118Review } from "../../db/v118-review-policy";
 import { getPortalUser } from "../../lib/portal-auth";
+import { isV118Enabled } from "../../lib/v118-feature";
+import { supplementalFlowApplies } from "../../lib/v118-supplemental";
 import AccountDashboard from "./AccountDashboard";
+import V118Onboarding from "./V118Onboarding";
+import V118Timeline from "./V118Timeline";
+import V118Workspace from "./V118Workspace";
 
 export const dynamic = "force-dynamic";
 
 const messages = getMessages("pl");
 const c = messages.account;
 
-function Header() {
+function Header({
+  showReview = false,
+  showReconstruction = false,
+  showSituation = false,
+}: {
+  showReview?: boolean;
+  showReconstruction?: boolean;
+  showSituation?: boolean;
+}) {
   return (
     <header className="navigator-header">
       <Link href="/" className="navigator-brand" aria-label="AzylGo"><img src="/azylgo-logo.svg" alt="AzylGo" /></Link>
-      <div className="navigator-header-meta"><span>{c.version}</span><span className="language-static">{c.languageShort}</span></div>
+      <div className="navigator-header-meta">
+        {showSituation && <Link href="/konto/sytuacja">{v118NavigationPl.editSituation}</Link>}
+        {showReconstruction && <Link href="/konto/rekonstrukcja">Uzupełnij sytuację</Link>}
+        {showReview && <Link href="/konto/review">Kontrola spraw</Link>}
+        <span>{c.version}</span><span className="language-static">{c.languageShort}</span>
+      </div>
     </header>
+  );
+}
+
+function AccountUnavailable({ retry = false }: { retry?: boolean }) {
+  return (
+    <main className="account-page">
+      <Header />
+      <section className="account-closed">
+        <p className="navigator-eyebrow">{c.unavailable.eyebrow}</p>
+        <h1>{c.unavailable.title}</h1>
+        <p>{c.unavailable.lead}</p>
+        <Link className="button button-primary" href={retry ? "/konto" : "/"}>
+          {retry ? "Spróbuj ponownie" : c.unavailable.back}<span aria-hidden="true">→</span>
+        </Link>
+      </section>
+    </main>
   );
 }
 
@@ -41,20 +79,47 @@ export default async function AccountPage() {
     console.error("account.page", error);
   }
 
-  if (!dashboard) {
+  if (!dashboard) return <AccountUnavailable />;
+
+  const v118Enabled = isV118Enabled();
+  let showReview = false;
+  if (v118Enabled) {
+    try {
+      showReview = await canOpenV118Review(user);
+    } catch (reviewNavigationError) {
+      console.error("account.v118_review_navigation", reviewNavigationError);
+    }
+  }
+
+  if (v118Enabled && dashboard.account.mode === "self") {
+    try {
+      await cleanupExpiredV118Uploads(user);
+    } catch (cleanupError) {
+      console.error("account.v118_cleanup", cleanupError);
+    }
+
+    let v118State: Awaited<ReturnType<typeof getV118WorkspaceState>> | null = null;
+    try {
+      v118State = await getV118WorkspaceState(user, dashboard);
+    } catch (error) {
+      console.error("account.v118", error);
+    }
+
+    if (!v118State) return <AccountUnavailable retry />;
+
+    const showReconstruction = v118State.onboardingCompleted && supplementalFlowApplies(v118State.onboarding);
     return (
       <main className="account-page">
-        <Header />
-        <section className="account-closed">
-          <p className="navigator-eyebrow">{c.unavailable.eyebrow}</p>
-          <h1>{c.unavailable.title}</h1>
-          <p>{c.unavailable.lead}</p>
-          <Link className="button button-primary" href="/">{c.unavailable.back}<span aria-hidden="true">→</span></Link>
-        </section>
+        <Header showSituation={v118State.onboardingCompleted} showReconstruction={showReconstruction} />
+        {v118State.onboardingCompleted ? (
+          <>
+            <V118Workspace initialState={v118State} dashboard={dashboard} />
+            <V118Timeline state={v118State} />
+          </>
+        ) : <V118Onboarding initialState={v118State} />}
       </main>
     );
   }
 
-  return <main className="account-page"><Header /><AccountDashboard initialDashboard={dashboard} /></main>;
+  return <main className="account-page"><Header showReview={showReview} /><AccountDashboard initialDashboard={dashboard} /></main>;
 }
-

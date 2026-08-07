@@ -1,0 +1,764 @@
+.onboardingShell,
+.workspaceShell {
+  --ink: #0b1f33;
+  --blue: #176bff;
+  --mint: #21d6a3;
+  --paper: #f5f2ea;
+  --red: #d92d20;
+  --amber: #ffb21a;
+  --border: #d9e1e7;
+  color: var(--ink);
+  inline-size: min(100%, 1120px);
+  margin-inline: auto;
+  padding: 24px 16px 64px;
+}
+
+.onboardingIntro,
+.workspaceHeading {
+  max-inline-size: 760px;
+}
+
+.onboardingIntro h1,
+.workspaceHeading h1 {
+  margin: 8px 0 16px;
+  font-size: clamp(2rem, 8vw, 3.5rem);
+  line-height: 1.06;
+  letter-spacing: -0.04em;
+}
+
+.onboardingIntro > p,
+.workspaceHeading > div > p,
+.questionCard > p,
+.mapSection header p,
+.documentSection header p {
+  font-size: 1.05rem;
+  line-height: 1.65;
+  color: #405366;
+}
+
+.eyebrow {
+  margin: 0;
+  font-size: 0.78rem;
+  font-weight: 800;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: #35516c;
+}
+
+.trustBox {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+  margin-block: 24px 8px;
+  padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: 18px;
+  background: #fff;
+}
+
+.trustBox > span {
+  display: grid;
+  place-items: center;
+  flex: 0 0 28px;
+  block-size: 28px;
+  border-radius: 999px;
+  background: var(--mint);
+  font-weight: 900;
+}
+
+.trustBox strong,
+.trustBox p {
+  display: block;
+  margin: 0;
+}
+
+.trustBox p {
+  margin-block-start: 4px;
+  line-height: 1.55;
+  color: #4b5f72;
+}
+
+.progress {
+  margin-block: 28px 16px;
+}
+
+.progress > span {
+  display: block;
+  margin-block-end: 8px;
+  font-size: 0.85rem;
+  font-weight: 750;
+}
+
+.progress > div {
+  overflow: hidden;
+  block-size: 8px;
+  border-radius: 999px;
+  background: #e8edf2;
+}
+
+.progress i {
+  display: block;
+  block-size: 100%;
+  border-radius: inherit;
+  background: var(--blue);
+  transition: inline-size 180ms ease;
+}
+
+.questionCard {
+  padding: 22px 16px;
+  border: 1px solid var(--border);
+  border-radius: 24px;
+  background: #fff;
+  box-shadow: 0 12px 32px rgb(11 31 51 / 6%);
+}
+
+.questionCard h2,
+.mapSection h2,
+.documentSection h2,
+.existingCases h2,
+.primaryAction h2 {
+  margin: 0;
+  font-size: clamp(1.45rem, 6vw, 2rem);
+  line-height: 1.2;
+  letter-spacing: -0.025em;
+}
+
+.choiceGrid,
+.checkGrid {
+  display: grid;
+  gap: 10px;
+  margin-block: 20px;
+}
+
+.choiceCard,
+.checkCard {
+  position: relative;
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+  min-block-size: 72px;
+  padding: 15px;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  background: #fff;
+  cursor: pointer;
+}
+
+.choiceCard:hover,
+.checkCard:hover {
+  border-color: #8aaaf2;
+}
+
+.choiceCard:focus-within,
+.checkCard:focus-within,
+.field input:focus,
+.field textarea:focus,
+.primaryButton:focus-visible,
+.secondaryButton:focus-visible,
+.textButton:focus-visible,
+.documentActions button:focus-visible,
+.fileButton:focus-within {
+  outline: 3px solid rgb(23 107 255 / 28%);
+  outline-offset: 2px;
+}
+
+.choiceCard input,
+.checkCard input,
+.fileButton input {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.choiceCard.selected,
+.checkCard.selected {
+  border-color: var(--blue);
+  box-shadow: inset 0 0 0 1px var(--blue);
+  background: #f5f8ff;
+}
+
+.choiceMark {
+  flex: 0 0 21px;
+  block-size: 21px;
+  margin-block-start: 2px;
+  border: 2px solid #7890a8;
+  border-radius: 999px;
+}
+
+.selected .choiceMark {
+  border: 6px solid var(--blue);
+}
+
+.choiceCard strong,
+.choiceCard small,
+.checkCard strong {
+  display: block;
+}
+
+.choiceCard strong,
+.checkCard strong {
+  font-size: 1rem;
+  line-height: 1.35;
+}
+
+.choiceCard small {
+  margin-block-start: 4px;
+  font-size: 0.9rem;
+  line-height: 1.5;
+  color: #52677b;
+}
+
+.checkCard > span {
+  display: grid;
+  place-items: center;
+  flex: 0 0 24px;
+  block-size: 24px;
+  border: 2px solid #7890a8;
+  border-radius: 6px;
+  color: transparent;
+  font-weight: 900;
+}
+
+.checkCard.selected > span {
+  border-color: var(--blue);
+  background: var(--blue);
+  color: #fff;
+}
+
+.field {
+  display: grid;
+  gap: 7px;
+  margin-block: 20px;
+}
+
+.field > span {
+  font-weight: 750;
+}
+
+.field > small {
+  color: #52677b;
+}
+
+.field input,
+.field textarea {
+  inline-size: 100%;
+  min-block-size: 48px;
+  padding: 12px 14px;
+  border: 1px solid #aebdca;
+  border-radius: 14px;
+  background: #fff;
+  color: var(--ink);
+  font: inherit;
+  font-size: 1rem;
+}
+
+.field textarea {
+  resize: vertical;
+  min-block-size: 128px;
+}
+
+.textButton {
+  min-block-size: 44px;
+  padding: 8px 4px;
+  border: 0;
+  background: transparent;
+  color: var(--blue);
+  font: inherit;
+  font-weight: 750;
+  cursor: pointer;
+}
+
+.urgentBox {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+  margin-block: 16px;
+  padding: 16px;
+  border-inline-start: 5px solid var(--red);
+  border-radius: 12px;
+  background: #fff4f2;
+}
+
+.urgentBox strong {
+  color: var(--red);
+  font-size: 1.4rem;
+}
+
+.urgentBox p {
+  margin: 0;
+  line-height: 1.55;
+}
+
+.unknownHint,
+.savedMessage {
+  min-block-size: 24px;
+  margin: 10px 0 0;
+  font-size: 0.9rem;
+  color: #52677b;
+}
+
+.error {
+  margin-block: 12px;
+  padding: 12px 14px;
+  border: 1px solid #f0a6a0;
+  border-radius: 12px;
+  background: #fff4f2;
+  color: #8a1f17;
+  font-weight: 700;
+}
+
+.hiddenMessage {
+  display: none;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  justify-content: flex-end;
+  margin-block-start: 20px;
+  padding-block-start: 18px;
+  border-block-start: 1px solid var(--border);
+}
+
+.primaryButton,
+.secondaryButton {
+  display: inline-flex;
+  gap: 12px;
+  align-items: center;
+  justify-content: center;
+  min-block-size: 48px;
+  padding: 11px 18px;
+  border-radius: 14px;
+  font: inherit;
+  font-weight: 800;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.primaryButton {
+  border: 1px solid var(--blue);
+  background: var(--blue);
+  color: #fff;
+}
+
+.secondaryButton {
+  border: 1px solid var(--border);
+  background: #fff;
+  color: var(--ink);
+}
+
+.primaryButton:disabled,
+.secondaryButton:disabled,
+.documentActions button:disabled {
+  cursor: wait;
+  opacity: 0.6;
+}
+
+.summaryList {
+  display: grid;
+  gap: 0;
+  margin-block: 20px;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  overflow: hidden;
+}
+
+.summaryList > div {
+  display: grid;
+  gap: 4px;
+  padding: 14px;
+  border-block-end: 1px solid var(--border);
+}
+
+.summaryList > div:last-child {
+  border-block-end: 0;
+}
+
+.summaryList dt {
+  color: #52677b;
+  font-size: 0.82rem;
+  font-weight: 700;
+}
+
+.summaryList dd {
+  margin: 0;
+  font-weight: 750;
+}
+
+.workspaceHeading {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.workspaceHeading .secondaryButton {
+  align-self: flex-start;
+}
+
+.primaryAction {
+  margin-block: 28px;
+  padding: 22px;
+  border-radius: 24px;
+  background: var(--ink);
+  color: #fff;
+}
+
+.primaryAction > p {
+  margin: 0 0 8px;
+  color: #b9c7d3;
+  font-size: 0.78rem;
+  font-weight: 800;
+  letter-spacing: 0.16em;
+}
+
+.primaryAction > span {
+  display: block;
+  max-inline-size: 700px;
+  margin-block: 10px 18px;
+  color: #dce5ec;
+  line-height: 1.6;
+}
+
+.primaryAction .primaryButton {
+  background: #fff;
+  border-color: #fff;
+  color: var(--ink);
+}
+
+.primaryUrgent {
+  background: #64130e;
+}
+
+.mapSection,
+.documentSection,
+.existingCases {
+  margin-block: 22px;
+  padding: 20px 16px;
+  border: 1px solid var(--border);
+  border-radius: 22px;
+  background: #fff;
+}
+
+.mapSection > header,
+.documentSection > header,
+.existingCases > header {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  margin-block-end: 18px;
+}
+
+.reviewCount {
+  align-self: flex-start;
+  padding: 7px 10px;
+  border-radius: 999px;
+  background: #fff3d1;
+  color: #654100;
+  font-size: 0.82rem;
+  font-weight: 750;
+}
+
+.proceedingGrid {
+  display: grid;
+  gap: 12px;
+}
+
+.proceedingCard {
+  padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  background: #fafcfd;
+}
+
+.proceedingCard > div {
+  display: flex;
+  gap: 8px;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.proceedingCard > div span,
+.proceedingCard > div em {
+  padding: 4px 8px;
+  border-radius: 999px;
+  font-size: 0.75rem;
+  font-style: normal;
+  font-weight: 750;
+}
+
+.proceedingCard > div span {
+  background: #e9f0ff;
+  color: #164baf;
+}
+
+.proceedingCard > div em {
+  background: #eef2f5;
+  color: #43586a;
+}
+
+.proceedingCard h3 {
+  margin: 14px 0 6px;
+}
+
+.proceedingCard p,
+.proceedingCard small {
+  display: block;
+  margin: 0;
+  color: #52677b;
+}
+
+.emptyState {
+  padding: 18px;
+  border-radius: 14px;
+  background: #f4f7f9;
+  color: #52677b;
+  line-height: 1.55;
+}
+
+.observations {
+  margin-block-start: 16px;
+  border-block-start: 1px solid var(--border);
+  padding-block-start: 14px;
+}
+
+.observations summary {
+  min-block-size: 44px;
+  padding-block: 10px;
+  color: var(--blue);
+  font-weight: 750;
+  cursor: pointer;
+}
+
+.observations > div {
+  display: grid;
+  gap: 8px;
+}
+
+.observations article {
+  display: grid;
+  gap: 3px;
+  padding: 12px;
+  border-radius: 12px;
+  background: #f7f9fb;
+}
+
+.observations article span {
+  overflow-wrap: anywhere;
+}
+
+.observations article small {
+  color: #52677b;
+}
+
+.uploadPanel {
+  display: grid;
+  gap: 14px;
+  padding: 16px;
+  border: 1px dashed #87a5c1;
+  border-radius: 18px;
+  background: #f8fbff;
+}
+
+.fileButton {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  justify-content: center;
+  min-block-size: 52px;
+  padding: 12px;
+  border-radius: 14px;
+  background: var(--blue);
+  color: #fff;
+  cursor: pointer;
+}
+
+.uploadPanel p,
+.uploadPanel small {
+  display: block;
+  margin: 0 0 4px;
+}
+
+.uploadPanel small {
+  color: #52677b;
+}
+
+.documentList {
+  display: grid;
+  gap: 10px;
+  margin-block-start: 16px;
+}
+
+.documentList > article {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 12px;
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+}
+
+.documentIcon {
+  display: grid;
+  place-items: center;
+  inline-size: 40px;
+  block-size: 40px;
+  border-radius: 12px;
+  background: #eaf1ff;
+  color: var(--blue);
+  font-size: 1.4rem;
+}
+
+.documentBody {
+  min-inline-size: 0;
+}
+
+.documentBody strong,
+.documentBody span,
+.documentBody em,
+.documentBody small,
+.documentBody p {
+  display: block;
+  overflow-wrap: anywhere;
+}
+
+.documentBody span,
+.documentBody small {
+  margin-block-start: 4px;
+  color: #52677b;
+}
+
+.documentBody em {
+  margin-block-start: 6px;
+  color: #795200;
+  font-size: 0.85rem;
+  font-style: normal;
+  font-weight: 700;
+}
+
+.documentBody p {
+  margin: 8px 0 0;
+  line-height: 1.5;
+}
+
+.documentBody .warning {
+  color: #7a4100;
+  font-weight: 700;
+}
+
+.documentActions {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: flex-end;
+}
+
+.documentActions button {
+  min-block-size: 44px;
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: #fff;
+  color: var(--ink);
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.documentActions button:first-child {
+  border-color: #a7bdf3;
+  color: #154ba9;
+}
+
+.existingCases > div {
+  display: grid;
+  gap: 8px;
+}
+
+.existingCases a {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  justify-content: space-between;
+  min-block-size: 56px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  color: var(--ink);
+  text-decoration: none;
+}
+
+.existingCases a strong,
+.existingCases a small {
+  display: block;
+}
+
+.existingCases a small {
+  margin-block-start: 3px;
+  color: #52677b;
+}
+
+.existingCases a b {
+  color: var(--blue);
+  white-space: nowrap;
+}
+
+@media (min-width: 720px) {
+  .onboardingShell,
+  .workspaceShell {
+    padding: 40px 28px 88px;
+  }
+
+  .questionCard {
+    padding: 34px;
+  }
+
+  .choiceGrid,
+  .checkGrid,
+  .proceedingGrid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .workspaceHeading,
+  .mapSection > header,
+  .documentSection > header,
+  .existingCases > header {
+    flex-direction: row;
+    align-items: flex-start;
+    justify-content: space-between;
+  }
+
+  .workspaceHeading .secondaryButton {
+    align-self: auto;
+  }
+
+  .mapSection,
+  .documentSection,
+  .existingCases {
+    padding: 28px;
+  }
+
+  .uploadPanel {
+    grid-template-columns: minmax(220px, 0.7fr) minmax(0, 1.3fr);
+    align-items: center;
+  }
+
+  .documentList > article {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    align-items: start;
+  }
+
+  .documentActions {
+    grid-column: auto;
+    flex-direction: column;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .progress i {
+    transition: none;
+  }
+}

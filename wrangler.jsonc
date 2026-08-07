@@ -6,6 +6,9 @@
   "compatibility_flags": ["nodejs_compat"],
   "workers_dev": true,
   "preview_urls": true,
+  "vars": {
+    "AZYLGO_V118_ENABLED": "true"
+  },
   "ai": {
     "binding": "AI"
   },
@@ -25,4 +28,3 @@
     }
   }
 }
-
