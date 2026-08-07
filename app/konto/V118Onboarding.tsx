@@ -1,7 +1,9 @@
 "use client";
 
+import Link from "next/link";
 import { useMemo, useRef, useState } from "react";
 import { v118Pl } from "../content/v118-pl";
+import { v118NavigationPl } from "../content/v118-navigation-pl";
 import {
   benefitsQuestionApplies,
   lawyerQuestionApplies,
@@ -12,8 +14,10 @@ import type { V118WorkspaceState } from "../../db/v118";
 import styles from "./V118.module.css";
 
 const c = v118Pl.onboarding;
+const navigation = v118NavigationPl;
 
 type StepKey =
+  | "urgent"
   | "birth_date"
   | "nationality"
   | "location"
@@ -22,7 +26,6 @@ type StepKey =
   | "accommodation"
   | "benefit"
   | "lawyer"
-  | "urgent"
   | "identity"
   | "summary";
 
@@ -46,7 +49,7 @@ function defaultInput(state: V118WorkspaceState): V118OnboardingInput {
     lawyerDetails: "",
     urgentFlags: [],
     idDocumentStatus: "unknown",
-    currentStep: "birth_date",
+    currentStep: "urgent",
   };
 }
 
@@ -99,12 +102,12 @@ export default function V118Onboarding({ initialState }: { initialState: V118Wor
   const errorRef = useRef<HTMLDivElement>(null);
 
   const steps = useMemo<StepKey[]>(() => {
-    const result: StepKey[] = ["birth_date", "nationality", "location", "application"];
+    const result: StepKey[] = ["urgent", "birth_date", "nationality", "location", "application"];
     if (input.applicationStatus === "accepted") result.push("protection_stage");
     if (input.location !== "detained") result.push("accommodation");
     if (benefitsQuestionApplies(input)) result.push("benefit");
     if (lawyerQuestionApplies(input)) result.push("lawyer");
-    result.push("urgent", "identity", "summary");
+    result.push("identity", "summary");
     return result;
   }, [input]);
 
@@ -199,6 +202,21 @@ export default function V118Onboarding({ initialState }: { initialState: V118Wor
       </div>
 
       <div className={styles.questionCard}>
+        {step === "urgent" && (
+          <>
+            <h2>{c.steps.urgent.title}</h2><p>{c.steps.urgent.lead}</p>
+            <div className={styles.checkGrid}>
+              {Object.entries(c.steps.urgent.options).map(([flag, label]) => (
+                <label className={`${styles.checkCard} ${input.urgentFlags.includes(flag as V118UrgentFlag) ? styles.selected : ""}`} key={flag}>
+                  <input type="checkbox" checked={input.urgentFlags.includes(flag as V118UrgentFlag)} onChange={() => toggleUrgent(flag as V118UrgentFlag)} />
+                  <span aria-hidden="true">✓</span><strong>{label}</strong>
+                </label>
+              ))}
+            </div>
+            <button className={styles.textButton} type="button" onClick={() => update("urgentFlags", [])}>{c.steps.urgent.none}</button>
+            {immediate && <div className={styles.urgentBox} role="alert"><strong>!</strong><p>{c.steps.urgent.emergency}</p></div>}
+          </>
+        )}
         {step === "birth_date" && (
           <>
             <h2>{c.steps.birthDate.title}</h2><p>{c.steps.birthDate.lead}</p>
@@ -237,21 +255,6 @@ export default function V118Onboarding({ initialState }: { initialState: V118Wor
             <label className={styles.field}><span>{c.steps.lawyer.detailsLabel}</span><textarea maxLength={1000} rows={5} value={input.lawyerDetails} placeholder={c.steps.lawyer.detailsPlaceholder} onChange={(event) => update("lawyerDetails", event.target.value)} /></label>
           </>
         )}
-        {step === "urgent" && (
-          <>
-            <h2>{c.steps.urgent.title}</h2><p>{c.steps.urgent.lead}</p>
-            <div className={styles.checkGrid}>
-              {Object.entries(c.steps.urgent.options).map(([flag, label]) => (
-                <label className={`${styles.checkCard} ${input.urgentFlags.includes(flag as V118UrgentFlag) ? styles.selected : ""}`} key={flag}>
-                  <input type="checkbox" checked={input.urgentFlags.includes(flag as V118UrgentFlag)} onChange={() => toggleUrgent(flag as V118UrgentFlag)} />
-                  <span aria-hidden="true">✓</span><strong>{label}</strong>
-                </label>
-              ))}
-            </div>
-            <button className={styles.textButton} type="button" onClick={() => update("urgentFlags", [])}>{c.steps.urgent.none}</button>
-            {immediate && <div className={styles.urgentBox} role="alert"><strong>!</strong><p>{c.steps.urgent.emergency}</p></div>}
-          </>
-        )}
         {step === "identity" && (
           <><h2>{c.steps.identity.title}</h2><p>{c.steps.identity.lead}</p><RadioChoices name="v118-identity" value={input.idDocumentStatus} choices={optionChoices(c.steps.identity.options)} onChange={(value) => update("idDocumentStatus", value as V118OnboardingInput["idDocumentStatus"])} /></>
         )}
@@ -259,6 +262,7 @@ export default function V118Onboarding({ initialState }: { initialState: V118Wor
           <>
             <h2>{c.steps.summary.title}</h2><p>{c.steps.summary.lead}</p>
             <dl className={styles.summaryList}>
+              <div><dt>{c.steps.urgent.title}</dt><dd>{input.urgentFlags.length ? input.urgentFlags.map((flag) => c.steps.urgent.options[flag]).join("; ") : c.steps.urgent.none}</dd></div>
               <div><dt>{c.steps.location.title}</dt><dd>{optionTitle(c.steps.location.options, input.location)}</dd></div>
               <div><dt>{c.steps.application.title}</dt><dd>{optionTitle(c.steps.application.options, input.applicationStatus)}</dd></div>
               {input.applicationStatus === "accepted" && <div><dt>{c.steps.protectionStage.title}</dt><dd>{optionTitle(c.steps.protectionStage.options, input.protectionStage)}</dd></div>}
@@ -274,8 +278,11 @@ export default function V118Onboarding({ initialState }: { initialState: V118Wor
         <div className={styles.savedMessage} aria-live="polite">{saved}</div>
         <div className={styles.actions}>
           {stepIndex > 0 && <button type="button" className={styles.secondaryButton} onClick={goBack} disabled={busy}>{c.back}</button>}
-          <button type="button" className={styles.primaryButton} onClick={goNext} disabled={busy}>
-            {busy ? c.saving : step === "summary" ? c.steps.summary.confirm : c.next}<span aria-hidden="true">→</span>
+          {step === "urgent" && immediate && (
+            <Link className={styles.primaryButton} href="/pomoc">{navigation.urgentAction}<span aria-hidden="true">→</span></Link>
+          )}
+          <button type="button" className={step === "urgent" && immediate ? styles.secondaryButton : styles.primaryButton} onClick={goNext} disabled={busy}>
+            {busy ? c.saving : step === "summary" ? c.steps.summary.confirm : step === "urgent" && immediate ? navigation.continueAfterUrgent : c.next}<span aria-hidden="true">→</span>
           </button>
         </div>
       </div>
