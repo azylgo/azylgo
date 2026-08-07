@@ -16,31 +16,46 @@ function Header() {
   );
 }
 
+function ClosedState({ title, lead, href = "/konto", action = "Wróć do panelu →" }: {
+  title: string;
+  lead?: string;
+  href?: string;
+  action?: string;
+}) {
+  return (
+    <main className="account-page">
+      <Header />
+      <section className="account-closed">
+        <h1>{title}</h1>
+        {lead && <p>{lead}</p>}
+        <Link className="button button-primary" href={href}>{action}</Link>
+      </section>
+    </main>
+  );
+}
+
 export default async function ReviewPage() {
   const user = await getPortalUser();
   if (!user) {
-    return (
-      <main className="account-page">
-        <Header />
-        <section className="account-closed"><h1>Zaloguj się, aby otworzyć kolejkę sprawdzenia.</h1><Link className="button button-primary" href="/logowanie">Zaloguj się →</Link></section>
-      </main>
-    );
+    return <ClosedState title="Zaloguj się, aby otworzyć kolejkę sprawdzenia." href="/logowanie" action="Zaloguj się →" />;
   }
   if (!isV118Enabled()) {
-    return <main className="account-page"><Header /><section className="account-closed"><h1>Ta część nie jest jeszcze włączona.</h1><Link className="button button-primary" href="/konto">Wróć do panelu →</Link></section></main>;
+    return <ClosedState title="Ta część nie jest jeszcze włączona." />;
   }
+
+  let items: Awaited<ReturnType<typeof listV118ReviewQueueForVerifiedReviewer>> | null = null;
+  let errorMessage = "";
   try {
-    const items = await listV118ReviewQueueForVerifiedReviewer(user);
-    return <main className="account-page"><Header /><V118ReviewQueue initialItems={items} /></main>;
+    items = await listV118ReviewQueueForVerifiedReviewer(user);
   } catch (error) {
-    const message = error instanceof PortalActionError
+    errorMessage = error instanceof PortalActionError
       ? error.message
       : "Kolejka sprawdzenia jest chwilowo niedostępna.";
-    return (
-      <main className="account-page">
-        <Header />
-        <section className="account-closed"><h1>Nie można otworzyć kolejki.</h1><p>{message}</p><Link className="button button-primary" href="/konto">Wróć do panelu →</Link></section>
-      </main>
-    );
   }
+
+  if (!items) {
+    return <ClosedState title="Nie można otworzyć kolejki." lead={errorMessage} />;
+  }
+
+  return <main className="account-page"><Header /><V118ReviewQueue initialItems={items} /></main>;
 }
