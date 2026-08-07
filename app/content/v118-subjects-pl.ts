@@ -10,8 +10,9 @@ export const v118SubjectsPl = {
   saving: "Zapisywanie…",
   saved: "Zapisano",
   error: "Nie udało się zapisać, kogo dotyczy dokument.",
+  nameRequired: "Wpisz imię albo krótki opis osoby, której dotyczy dokument.",
   subjectLabel: "Dokument dotyczy",
-  nameLabel: "Imię lub opis osoby (opcjonalnie)",
+  nameLabel: "Imię albo krótki opis osoby",
   namePlaceholder: "np. moja żona, syn, osoba wspólnie objęta wnioskiem",
   options: {
     unknown: "Nie wiem",
