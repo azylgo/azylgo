@@ -5,13 +5,13 @@ import {
   failV118DocumentAnalysis,
   getV118DocumentForAnalysis,
   getV118WorkspaceState,
-} from "../../../../../../../db/v118";
-import { portalBucket, PortalActionError } from "../../../../../../../db/portal";
+} from "../../../../../../db/v118";
+import { portalBucket, PortalActionError } from "../../../../../../db/portal";
 import {
   analyzeDocumentWithAi,
   MAX_ANALYSIS_FILE_BYTES,
-} from "../../../../../../../lib/document-analysis";
-import { getPortalUser } from "../../../../../../../lib/portal-auth";
+} from "../../../../../../lib/document-analysis";
+import { getPortalUser } from "../../../../../../lib/portal-auth";
 
 export const dynamic = "force-dynamic";
 
