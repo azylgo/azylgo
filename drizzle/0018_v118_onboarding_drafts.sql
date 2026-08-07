@@ -10,3 +10,15 @@ CREATE TABLE `v118_onboarding_drafts` (
 );
 --> statement-breakpoint
 CREATE INDEX `v118_onboarding_draft_status_idx` ON `v118_onboarding_drafts` (`status`,`updated_at`);
+--> statement-breakpoint
+CREATE TABLE `v118_representative_configurations` (
+  `account_id` text PRIMARY KEY NOT NULL,
+  `profile_kind` text NOT NULL,
+  `verification_status` text DEFAULT 'self_declared' NOT NULL,
+  `updated_at` text DEFAULT CURRENT_TIMESTAMP NOT NULL,
+  FOREIGN KEY (`account_id`) REFERENCES `accounts`(`id`),
+  CONSTRAINT `v118_representative_profile_kind_check`
+    CHECK (`profile_kind` IN ('ordinary_helper','authorized_representative','lawyer')),
+  CONSTRAINT `v118_representative_verification_status_check`
+    CHECK (`verification_status` IN ('self_declared','verified','suspended'))
+);
