@@ -6,6 +6,10 @@ import {
   getV118DocumentForAnalysis,
   getV118WorkspaceState,
 } from "../../../../../../db/v118";
+import {
+  getV118DocumentSubject,
+  suppressV118DocumentCandidatesForNonOwner,
+} from "../../../../../../db/v118-subjects";
 import { portalBucket, PortalActionError } from "../../../../../../db/portal";
 import {
   analyzeDocumentWithAi,
@@ -86,6 +90,8 @@ export async function POST(request: Request) {
       result.analysis,
       result.provider,
     );
+    const subject = await getV118DocumentSubject(user, document.id);
+    await suppressV118DocumentCandidatesForNonOwner(user, document.id, subject.subjectType);
     return response(await getV118WorkspaceState(user));
   } catch (error) {
     if (documentId) {
