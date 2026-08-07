@@ -1,0 +1,65 @@
+.localeBar {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  justify-content: space-between;
+  margin-block-end: 22px;
+  padding-block-end: 16px;
+  border-block-end: 1px solid #d9e1e7;
+}
+
+.localeBar span {
+  font-size: 0.9rem;
+  font-weight: 800;
+}
+
+.localeBar select {
+  min-block-size: 44px;
+  max-inline-size: 190px;
+  padding-block: 8px;
+  padding-inline: 12px 34px;
+  border: 1px solid #aebdca;
+  border-radius: 12px;
+  background: #fff;
+  color: #0b1f33;
+  font: inherit;
+  font-weight: 750;
+}
+
+.localeBar select:focus-visible {
+  outline: 3px solid rgb(23 107 255 / 28%);
+  outline-offset: 2px;
+}
+
+.optionalRow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: center;
+  justify-content: space-between;
+  margin-block-start: -8px;
+}
+
+.optionalRow small {
+  color: #52677b;
+}
+
+.arrow {
+  display: inline-block;
+}
+
+[dir="rtl"] .arrow {
+  transform: scaleX(-1);
+}
+
+@media (max-width: 520px) {
+  .localeBar {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .localeBar select {
+    inline-size: 100%;
+    max-inline-size: none;
+  }
+}
