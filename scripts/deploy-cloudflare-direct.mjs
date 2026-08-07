@@ -142,9 +142,7 @@ export async function collectWorkerModules(serverDirectory, mainModule) {
     const deploymentConfig = ["wrangler.json", "wrangler.toml", "package.json"].includes(relativePath);
     if (generatedMetadata || deploymentConfig) continue;
     const contentType = moduleContentType(relativePath);
-    if (!contentType) {
-      throw new Error(`Unsupported Worker module file: ${relativePath}`);
-    }
+    if (!contentType) continue;
     modules.push({
       name: relativePath,
       bytes: await readFile(fullPath),
