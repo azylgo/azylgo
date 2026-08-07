@@ -1,12 +1,15 @@
 import { NextResponse } from "next/server";
 import {
-  deleteV118ProfileDocument,
   getV118WorkspaceState,
   startV118UploadSession,
 } from "../../../../db/v118";
 import { saveV118OnboardingWithHistory } from "../../../../db/v118-onboarding";
 import { cleanupExpiredV118Uploads } from "../../../../db/v118-cleanup";
-import { portalBucket, PortalActionError } from "../../../../db/portal";
+import {
+  deleteV118ProfileDocumentSafely,
+  retryV118ObjectDeletionQueue,
+} from "../../../../db/v118-document-delete";
+import { PortalActionError } from "../../../../db/portal";
 import { getPortalUser } from "../../../../lib/portal-auth";
 import { isV118Enabled } from "../../../../lib/v118-feature";
 import {
@@ -121,8 +124,9 @@ function parseInput(value: unknown): V118OnboardingInput {
 async function cleanupWithoutBlocking(user: NonNullable<Awaited<ReturnType<typeof getPortalUser>>>) {
   try {
     await cleanupExpiredV118Uploads(user);
+    await retryV118ObjectDeletionQueue(user);
   } catch (error) {
-    console.error(JSON.stringify({ message: "v118.expired_cleanup_failed", error: error instanceof Error ? error.message : String(error) }));
+    console.error(JSON.stringify({ message: "v118.cleanup_failed", error: error instanceof Error ? error.message : String(error) }));
   }
 }
 
@@ -167,8 +171,8 @@ export async function POST(request: Request) {
     if (action === "delete_document") {
       const documentId = text(payload.documentId, 64);
       if (!/^[a-zA-Z0-9-]{8,64}$/.test(documentId)) return jsonError("Nieprawidłowy dokument.");
-      const objectKey = await deleteV118ProfileDocument(user, documentId);
-      await portalBucket().delete(objectKey);
+      await deleteV118ProfileDocumentSafely(user, documentId);
+      await retryV118ObjectDeletionQueue(user);
       return response(await getV118WorkspaceState(user));
     }
     return jsonError("Nieznana operacja.", 404);
