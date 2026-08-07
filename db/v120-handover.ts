@@ -249,7 +249,7 @@ export async function createManagedProfileHandoverInvitation(
       `UPDATE profile_handover_invitations
        SET status = 'cancelled', cancelled_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP
        WHERE profile_id = ? AND email = ? COLLATE NOCASE
-         AND invited_by_account_id = ? AND status IN ('pending', 'claiming')`,
+         AND invited_by_account_id = ? AND status = 'pending'`,
     ).bind(profile.id, email, account.id),
     db.prepare(
       `INSERT INTO profile_handover_invitations
@@ -401,19 +401,52 @@ export async function claimManagedProfileHandover(user: PortalUser, token: strin
   ).bind(invitation.id).run();
   if (!lock.meta.changes) throw new PortalActionError("Ten link został już użyty.", 409);
 
+  let ownershipTransferred = false;
   try {
+    const lockedProfile = await db.prepare(
+      `SELECT profile.id
+       FROM profile_handover_invitations invitation
+       JOIN person_profiles profile ON profile.id = invitation.profile_id
+       WHERE invitation.id = ? AND invitation.status = 'claiming'
+         AND invitation.expires_at > CURRENT_TIMESTAMP
+         AND profile.created_by_account_id = invitation.invited_by_account_id
+         AND profile.deleted_at IS NULL
+       LIMIT 1`,
+    ).bind(invitation.id).first<{ id: string }>();
+    if (!lockedProfile) throw new PortalActionError("Profil nie jest już gotowy do przekazania.", 409);
+
     const representative = await db.prepare(
       `SELECT id FROM representative_profiles WHERE account_id = ? LIMIT 1`,
     ).bind(invitation.invited_by_account_id).first<{ id: string }>();
     if (!representative) throw new PortalActionError("Konto osoby pomagającej nie jest już dostępne.", 409);
 
+    const ownerUpdate = await db.prepare(
+      `UPDATE person_profiles
+       SET created_by_account_id = ?, updated_at = CURRENT_TIMESTAMP
+       WHERE id = ? AND created_by_account_id = ? AND deleted_at IS NULL
+         AND NOT EXISTS (
+           SELECT 1 FROM person_profiles existing
+           WHERE existing.created_by_account_id = ?
+             AND existing.deleted_at IS NULL
+             AND existing.id != ?
+         )`,
+    ).bind(
+      account.id,
+      invitation.profile_id,
+      invitation.invited_by_account_id,
+      account.id,
+      invitation.profile_id,
+    ).run();
+    if (!ownerUpdate.meta.changes) {
+      throw new PortalActionError(
+        "Profil nie może zostać przekazany. Żaden istniejący profil nie został zmieniony.",
+        409,
+      );
+    }
+    ownershipTransferred = true;
+
     const grantId = crypto.randomUUID();
     await db.batch([
-      db.prepare(
-        `UPDATE person_profiles
-         SET created_by_account_id = ?, updated_at = CURRENT_TIMESTAMP
-         WHERE id = ? AND created_by_account_id = ? AND deleted_at IS NULL`,
-      ).bind(account.id, invitation.profile_id, invitation.invited_by_account_id),
       db.prepare(
         `INSERT INTO profile_access_grants
           (id, profile_id, representative_id, granted_by_account_id, status, activated_at)
@@ -464,22 +497,10 @@ export async function claimManagedProfileHandover(user: PortalUser, token: strin
         invitation.id,
         JSON.stringify({
           emailDomain: emailDomain(invitation.email),
-          originalHelperAccountId: invitation.invited_by_account_id,
+          helperAccessContinues: "true",
         }),
       ),
     ]);
-
-    const transferred = await db.prepare(
-      `SELECT id FROM person_profiles
-       WHERE id = ? AND created_by_account_id = ? AND deleted_at IS NULL`,
-    ).bind(invitation.profile_id, account.id).first<{ id: string }>();
-    const claimed = await db.prepare(
-      `SELECT id FROM profile_handover_invitations
-       WHERE id = ? AND status = 'claimed' AND claimed_by_account_id = ?`,
-    ).bind(invitation.id, account.id).first<{ id: string }>();
-    if (!transferred || !claimed) {
-      throw new PortalActionError("Nie udało się potwierdzić przejęcia profilu.", 503);
-    }
 
     return {
       profileId: invitation.profile_id,
@@ -487,6 +508,13 @@ export async function claimManagedProfileHandover(user: PortalUser, token: strin
       helperAccessContinues: true as const,
     };
   } catch (error) {
+    if (ownershipTransferred) {
+      await db.prepare(
+        `UPDATE person_profiles
+         SET created_by_account_id = ?, updated_at = CURRENT_TIMESTAMP
+         WHERE id = ? AND created_by_account_id = ? AND deleted_at IS NULL`,
+      ).bind(invitation.invited_by_account_id, invitation.profile_id, account.id).run();
+    }
     await db.prepare(
       `UPDATE profile_handover_invitations
        SET status = 'pending', updated_at = CURRENT_TIMESTAMP
