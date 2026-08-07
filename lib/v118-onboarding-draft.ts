@@ -3,6 +3,10 @@ import {
   normalizeConditionalAnswers,
   type V118OnboardingInput,
 } from "./v118-case-reconstruction";
+import {
+  resolveV118Locale,
+  type V118Locale,
+} from "./v118-locale";
 
 export const V118_BENEFIT_APPLICATION_STATUSES = [
   "not_applicable",
@@ -27,6 +31,7 @@ export type V118BenefitPaymentStatus = (typeof V118_BENEFIT_PAYMENT_STATUSES)[nu
 export type V118TriStateWithNa = (typeof V118_TRI_STATE_WITH_NA)[number];
 
 export type V118OnboardingDraftInput = V118OnboardingInput & {
+  locale: V118Locale;
   benefitApplicationStatus: V118BenefitApplicationStatus;
   benefitPaymentStatus: V118BenefitPaymentStatus;
   benefitLastPaymentDate: string;
@@ -56,9 +61,13 @@ function benefitPaymentFromLegacy(status: V118OnboardingInput["benefitStatus"]):
   return "not_applicable";
 }
 
-export function onboardingDraftFromBase(input: V118OnboardingInput): V118OnboardingDraftInput {
+export function onboardingDraftFromBase(
+  input: V118OnboardingInput,
+  locale: V118Locale = "pl",
+): V118OnboardingDraftInput {
   return normalizeV118OnboardingDraft({
     ...input,
+    locale,
     benefitApplicationStatus: benefitApplicationFromLegacy(input.benefitStatus),
     benefitPaymentStatus: benefitPaymentFromLegacy(input.benefitStatus),
     benefitLastPaymentDate: "",
@@ -82,6 +91,7 @@ export function legacyBenefitStatus(input: Pick<
 export function normalizeV118OnboardingDraft(input: V118OnboardingDraftInput): V118OnboardingDraftInput {
   const next: V118OnboardingDraftInput = {
     ...input,
+    locale: resolveV118Locale(input.locale),
     benefitApplicationStatus: inList(V118_BENEFIT_APPLICATION_STATUSES, input.benefitApplicationStatus)
       ? input.benefitApplicationStatus
       : "not_applicable",
@@ -119,6 +129,7 @@ export function normalizeV118OnboardingDraft(input: V118OnboardingDraftInput): V
   next.benefitStatus = legacyBenefitStatus(next);
   return {
     ...normalizeConditionalAnswers(next),
+    locale: next.locale,
     benefitApplicationStatus: next.benefitApplicationStatus,
     benefitPaymentStatus: next.benefitPaymentStatus,
     benefitLastPaymentDate: next.benefitLastPaymentDate,
@@ -141,6 +152,7 @@ export function parseV118OnboardingDraft(value: unknown): V118OnboardingDraftInp
   }
   return normalizeV118OnboardingDraft({
     ...base,
+    locale: resolveV118Locale(record.locale),
     benefitApplicationStatus: record.benefitApplicationStatus,
     benefitPaymentStatus: record.benefitPaymentStatus,
     benefitLastPaymentDate: safeDate(record.benefitLastPaymentDate),
