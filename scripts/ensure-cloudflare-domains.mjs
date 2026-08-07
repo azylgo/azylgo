@@ -1,0 +1,387 @@
+#!/usr/bin/env node
+
+import { request as httpsRequest } from "node:https";
+import { isIP } from "node:net";
+import { resolve } from "node:path";
+import { pathToFileURL } from "node:url";
+
+export const CLOUDFLARE_API_ROOT = "https://api.cloudflare.com/client/v4";
+export const DEFAULT_ZONE_NAME = "azylgo.pl";
+export const DEFAULT_WORKER_NAME = "azylgo";
+export const DEFAULT_HOSTNAMES = Object.freeze(["azylgo.pl", "app.azylgo.pl"]);
+export const WEB_DNS_TYPES = Object.freeze(new Set(["A", "AAAA", "CNAME"]));
+
+const MAX_RESPONSE_BYTES = 1024 * 1024;
+const DEFAULT_VERIFY_ATTEMPTS = 24;
+const DEFAULT_VERIFY_DELAY_MS = 5_000;
+
+function sleep(milliseconds) {
+  return new Promise((resolvePromise) => setTimeout(resolvePromise, milliseconds));
+}
+
+function cleanHostname(value) {
+  const hostname = String(value || "").trim().toLowerCase().replace(/\.$/, "");
+  if (!hostname || hostname.length > 253) throw new Error("Invalid empty or oversized hostname.");
+  if (!/^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/.test(hostname)) {
+    throw new Error(`Invalid hostname: ${hostname}`);
+  }
+  return hostname;
+}
+
+export function normalizeHostnames(values = DEFAULT_HOSTNAMES) {
+  const unique = [];
+  const seen = new Set();
+  for (const value of values) {
+    const hostname = cleanHostname(value);
+    if (!seen.has(hostname)) {
+      seen.add(hostname);
+      unique.push(hostname);
+    }
+  }
+  if (unique.length === 0) throw new Error("At least one production hostname is required.");
+  return unique;
+}
+
+export function buildAttachPayload({ hostname, service, zoneId }) {
+  const normalizedHostname = cleanHostname(hostname);
+  const normalizedService = String(service || "").trim();
+  const normalizedZoneId = String(zoneId || "").trim();
+  if (!/^[a-zA-Z0-9_-]{1,128}$/.test(normalizedService)) throw new Error("Invalid Worker service name.");
+  if (!/^[a-f0-9]{32}$/i.test(normalizedZoneId)) throw new Error("Invalid Cloudflare zone ID.");
+  return {
+    hostname: normalizedHostname,
+    service: normalizedService,
+    zone_id: normalizedZoneId,
+  };
+}
+
+export function conflictingWebRecords(records, hostname) {
+  const expected = cleanHostname(hostname);
+  return (Array.isArray(records) ? records : []).filter((record) => {
+    const name = String(record?.name || "").toLowerCase().replace(/\.$/, "");
+    const type = String(record?.type || "").toUpperCase();
+    return name === expected && WEB_DNS_TYPES.has(type);
+  });
+}
+
+export function parseDnsAnswers(payload) {
+  if (!payload || Number(payload.Status) !== 0) return [];
+  const addresses = [];
+  const seen = new Set();
+  for (const answer of Array.isArray(payload.Answer) ? payload.Answer : []) {
+    const type = Number(answer?.type);
+    const data = String(answer?.data || "").trim();
+    if (![1, 28].includes(type) || !isIP(data) || seen.has(data)) continue;
+    seen.add(data);
+    addresses.push(data);
+  }
+  return addresses;
+}
+
+function cloudflareError(status, payload) {
+  const errors = Array.isArray(payload?.errors) ? payload.errors : [];
+  const details = errors
+    .map((error) => [error?.code, error?.message].filter(Boolean).join(": "))
+    .filter(Boolean)
+    .join("; ");
+  return `Cloudflare API request failed (${status})${details ? `: ${details}` : "."}`;
+}
+
+async function jsonRequest(url, { token, method = "GET", body, headers = {}, timeoutMs = 60_000 } = {}) {
+  const requestHeaders = { accept: "application/json", ...headers };
+  if (token) requestHeaders.authorization = `Bearer ${token}`;
+  const response = await fetch(url, {
+    method,
+    headers: requestHeaders,
+    body,
+    signal: AbortSignal.timeout(timeoutMs),
+  });
+  const text = await response.text();
+  let payload = {};
+  if (text) {
+    try {
+      payload = JSON.parse(text);
+    } catch {
+      throw new Error(`Expected JSON from ${new URL(url).hostname}, received HTTP ${response.status}.`);
+    }
+  }
+  if (!response.ok || payload.success === false) {
+    throw new Error(cloudflareError(response.status, payload));
+  }
+  return payload;
+}
+
+async function getActiveZone({ token, zoneName }) {
+  const query = new URLSearchParams({ name: zoneName, status: "active", per_page: "50" });
+  const payload = await jsonRequest(`${CLOUDFLARE_API_ROOT}/zones?${query}`, { token });
+  const zones = (Array.isArray(payload.result) ? payload.result : [])
+    .filter((zone) => zone?.name === zoneName && zone?.status === "active");
+  if (zones.length !== 1) {
+    throw new Error(`Expected exactly one active Cloudflare zone for ${zoneName}, found ${zones.length}.`);
+  }
+  return zones[0];
+}
+
+async function listWorkerDomains({ token, accountId, hostname }) {
+  const query = new URLSearchParams({ hostname });
+  const payload = await jsonRequest(
+    `${CLOUDFLARE_API_ROOT}/accounts/${encodeURIComponent(accountId)}/workers/domains?${query}`,
+    { token },
+  );
+  return (Array.isArray(payload.result) ? payload.result : [])
+    .filter((domain) => String(domain?.hostname || "").toLowerCase() === hostname);
+}
+
+async function listExactDnsRecords({ token, zoneId, hostname }) {
+  const query = new URLSearchParams({ name: hostname, per_page: "100" });
+  const payload = await jsonRequest(
+    `${CLOUDFLARE_API_ROOT}/zones/${encodeURIComponent(zoneId)}/dns_records?${query}`,
+    { token },
+  );
+  return Array.isArray(payload.result) ? payload.result : [];
+}
+
+async function attachWorkerDomain({ token, accountId, workerName, zoneId, hostname }) {
+  const payload = buildAttachPayload({ hostname, service: workerName, zoneId });
+  const response = await jsonRequest(
+    `${CLOUDFLARE_API_ROOT}/accounts/${encodeURIComponent(accountId)}/workers/domains`,
+    {
+      token,
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(payload),
+      timeoutMs: 120_000,
+    },
+  );
+  const domain = response.result;
+  if (domain?.hostname !== hostname || domain?.service !== workerName) {
+    throw new Error(`Cloudflare did not attach ${hostname} to ${workerName} as requested.`);
+  }
+  return domain;
+}
+
+export async function ensureWorkerDomains({ token, accountId, zoneName, workerName, hostnames }) {
+  if (!token) throw new Error("CLOUDFLARE_API_TOKEN is required.");
+  if (!/^[a-f0-9]{32}$/i.test(String(accountId || ""))) throw new Error("CLOUDFLARE_ACCOUNT_ID is invalid.");
+  const normalizedZone = cleanHostname(zoneName);
+  const normalizedHostnames = normalizeHostnames(hostnames);
+  if (normalizedHostnames.some((hostname) => hostname !== normalizedZone && !hostname.endsWith(`.${normalizedZone}`))) {
+    throw new Error("Every production hostname must belong to the configured Cloudflare zone.");
+  }
+
+  const zone = await getActiveZone({ token, zoneName: normalizedZone });
+  const preflight = [];
+  for (const hostname of normalizedHostnames) {
+    const domains = await listWorkerDomains({ token, accountId, hostname });
+    if (domains.length > 1) throw new Error(`Cloudflare returned duplicate Worker custom domains for ${hostname}.`);
+    if (domains.length === 1) {
+      if (domains[0].service !== workerName) {
+        throw new Error(`${hostname} is already attached to another Worker: ${domains[0].service}.`);
+      }
+      preflight.push({ hostname, state: "already_attached", domain: domains[0] });
+      continue;
+    }
+
+    const records = await listExactDnsRecords({ token, zoneId: zone.id, hostname });
+    const conflicts = conflictingWebRecords(records, hostname);
+    if (conflicts.length) {
+      const types = [...new Set(conflicts.map((record) => record.type))].join(", ");
+      throw new Error(`${hostname} has an existing web DNS record (${types}); refusing to replace it automatically.`);
+    }
+    preflight.push({ hostname, state: "missing" });
+  }
+
+  const results = [];
+  for (const item of preflight) {
+    if (item.state === "already_attached") {
+      results.push({ hostname: item.hostname, state: item.state, service: workerName });
+      continue;
+    }
+    const domain = await attachWorkerDomain({
+      token,
+      accountId,
+      workerName,
+      zoneId: zone.id,
+      hostname: item.hostname,
+    });
+    results.push({ hostname: item.hostname, state: "attached", service: domain.service });
+  }
+  return results;
+}
+
+async function resolveWithDoh(hostname) {
+  const addresses = [];
+  const seen = new Set();
+  for (const type of ["A", "AAAA"]) {
+    const query = new URLSearchParams({ name: hostname, type });
+    const payload = await jsonRequest(`https://cloudflare-dns.com/dns-query?${query}`, {
+      headers: { accept: "application/dns-json" },
+      timeoutMs: 20_000,
+    });
+    for (const address of parseDnsAnswers(payload)) {
+      if (!seen.has(address)) {
+        seen.add(address);
+        addresses.push(address);
+      }
+    }
+  }
+  return addresses;
+}
+
+export function requestViaAddress({ hostname, address, path, method = "GET", timeoutMs = 20_000 }) {
+  return new Promise((resolvePromise, rejectPromise) => {
+    const family = isIP(address);
+    if (!family) {
+      rejectPromise(new Error(`Invalid resolved address for ${hostname}: ${address}`));
+      return;
+    }
+    const request = httpsRequest({
+      protocol: "https:",
+      hostname,
+      port: 443,
+      path,
+      method,
+      servername: hostname,
+      rejectUnauthorized: true,
+      headers: {
+        host: hostname,
+        accept: "application/json",
+        "user-agent": "AzylGo-v1.18-release-verifier",
+      },
+      lookup(_hostname, options, callback) {
+        if (options?.all) callback(null, [{ address, family }]);
+        else callback(null, address, family);
+      },
+    }, (response) => {
+      const chunks = [];
+      let total = 0;
+      response.on("data", (chunk) => {
+        total += chunk.length;
+        if (total > MAX_RESPONSE_BYTES) {
+          request.destroy(new Error("Verification response exceeded 1 MB."));
+          return;
+        }
+        chunks.push(chunk);
+      });
+      response.on("end", () => {
+        resolvePromise({
+          status: response.statusCode || 0,
+          headers: response.headers,
+          body: Buffer.concat(chunks).toString("utf8"),
+          address,
+        });
+      });
+    });
+    request.setTimeout(timeoutMs, () => request.destroy(new Error(`Timed out reaching ${hostname}${path}.`)));
+    request.on("error", rejectPromise);
+    request.end();
+  });
+}
+
+async function requestFirstHealthyAddress({ hostname, path, expectedStatus }) {
+  const addresses = await resolveWithDoh(hostname);
+  if (!addresses.length) throw new Error(`DNS-over-HTTPS returned no public address for ${hostname}.`);
+  const errors = [];
+  for (const address of addresses) {
+    try {
+      const response = await requestViaAddress({ hostname, address, path });
+      if (response.status === expectedStatus) return response;
+      errors.push(`${address}: HTTP ${response.status}`);
+    } catch (error) {
+      errors.push(`${address}: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+  throw new Error(`${hostname}${path} failed through all resolved addresses: ${errors.join("; ")}`);
+}
+
+export async function verifyProductionHostname({
+  hostname,
+  release = "v1.18",
+  attempts = DEFAULT_VERIFY_ATTEMPTS,
+  delayMs = DEFAULT_VERIFY_DELAY_MS,
+}) {
+  const normalizedHostname = cleanHostname(hostname);
+  let lastError = null;
+  for (let attempt = 1; attempt <= attempts; attempt += 1) {
+    try {
+      const health = await requestFirstHealthyAddress({
+        hostname: normalizedHostname,
+        path: "/healthz",
+        expectedStatus: 200,
+      });
+      const body = JSON.parse(health.body);
+      if (body?.status !== "ok" || body?.service !== "azylgo" || body?.release !== release) {
+        throw new Error(`Unexpected health response: ${health.body.slice(0, 500)}`);
+      }
+      const api = await requestFirstHealthyAddress({
+        hostname: normalizedHostname,
+        path: "/api/portal/v118",
+        expectedStatus: 401,
+      });
+      return {
+        hostname: normalizedHostname,
+        release: body.release,
+        healthStatus: health.status,
+        apiStatus: api.status,
+        address: health.address,
+      };
+    } catch (error) {
+      lastError = error;
+      if (attempt < attempts) await sleep(delayMs);
+    }
+  }
+  throw new Error(
+    `Could not verify ${normalizedHostname} after ${attempts} attempts: ${lastError instanceof Error ? lastError.message : String(lastError)}`,
+  );
+}
+
+export async function main(argv = process.argv.slice(2)) {
+  const dryRun = argv.includes("--dry-run");
+  const zoneName = cleanHostname(process.env.CLOUDFLARE_ZONE_NAME || DEFAULT_ZONE_NAME);
+  const workerName = String(process.env.CLOUDFLARE_WORKER_NAME || DEFAULT_WORKER_NAME).trim();
+  const hostnames = normalizeHostnames(
+    String(process.env.AZYLGO_PRODUCTION_HOSTNAMES || DEFAULT_HOSTNAMES.join(","))
+      .split(",")
+      .map((value) => value.trim())
+      .filter(Boolean),
+  );
+
+  if (dryRun) {
+    console.log(JSON.stringify({
+      dryRun: true,
+      zoneName,
+      workerName,
+      hostnames,
+      mutations: "attach-missing-worker-custom-domains-only",
+      untouched: ["MX", "TXT", "DKIM", "DMARC", "www.azylgo.pl"],
+      verification: ["DNS-over-HTTPS", "TLS", "/healthz=v1.18", "/api/portal/v118=401"],
+    }));
+    return;
+  }
+
+  const token = process.env.CLOUDFLARE_API_TOKEN;
+  const accountId = process.env.CLOUDFLARE_ACCOUNT_ID;
+  const ensured = await ensureWorkerDomains({
+    token,
+    accountId,
+    zoneName,
+    workerName,
+    hostnames,
+  });
+  console.log(JSON.stringify({ domains: ensured }));
+
+  const verified = [];
+  for (const hostname of hostnames) {
+    verified.push(await verifyProductionHostname({ hostname }));
+  }
+  console.log(JSON.stringify({ verified }));
+}
+
+const invokedDirectly = process.argv[1]
+  && import.meta.url === pathToFileURL(resolve(process.argv[1])).href;
+if (invokedDirectly) {
+  main().catch((error) => {
+    console.error(error instanceof Error ? error.message : String(error));
+    process.exitCode = 1;
+  });
+}
