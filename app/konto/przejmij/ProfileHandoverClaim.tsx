@@ -68,8 +68,12 @@ export default function ProfileHandoverClaim({
     const fromHash = window.location.hash.startsWith("#")
       ? window.location.hash.slice(1)
       : "";
-    if (TOKEN_PATTERN.test(fromHash)) {
-      window.sessionStorage.setItem(STORAGE_KEY, fromHash);
+    if (fromHash) {
+      if (TOKEN_PATTERN.test(fromHash)) {
+        window.sessionStorage.setItem(STORAGE_KEY, fromHash);
+      } else {
+        window.sessionStorage.removeItem(STORAGE_KEY);
+      }
     }
     if (window.location.hash) {
       window.history.replaceState(null, "", `${window.location.pathname}${window.location.search}`);
