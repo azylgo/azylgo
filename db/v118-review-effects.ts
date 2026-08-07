@@ -35,12 +35,15 @@ function isId(value: unknown): value is string {
   return typeof value === "string" && /^[a-zA-Z0-9-]{8,64}$/.test(value);
 }
 
+function record(value: unknown): Record<string, unknown> {
+  return value && typeof value === "object" && !Array.isArray(value)
+    ? value as Record<string, unknown>
+    : {};
+}
+
 function parsePayload(value: string) {
   try {
-    const parsed: unknown = JSON.parse(value);
-    return parsed && typeof parsed === "object" && !Array.isArray(parsed)
-      ? parsed as Record<string, unknown>
-      : {};
+    return record(JSON.parse(value));
   } catch {
     return {};
   }
@@ -109,6 +112,39 @@ async function requireSingleBundleSubject(db: D1Database, profileId: string, bun
   if (keys.size !== 1) {
     throw new PortalActionError("Nie można potwierdzić pakietu łączącego dokumenty różnych osób.", 409);
   }
+}
+
+function confirmedCandidateStatement(
+  db: D1Database,
+  review: ReviewRow,
+  accountId: string,
+  candidate: {
+    key: string;
+    kind: string;
+    stage: string;
+    reasonKeys: string[];
+  },
+) {
+  return db.prepare(
+    `INSERT INTO v118_proceeding_candidates
+      (id, profile_id, candidate_key, kind, stage, confidence, review_level, status,
+       reason_keys_json, source_type, source_id, created_by_account_id)
+     VALUES (?, ?, ?, ?, ?, 'verified', 'R3', 'confirmed', ?, 'reviewer', ?, ?)
+     ON CONFLICT(profile_id, candidate_key) DO UPDATE SET
+       kind = excluded.kind, stage = excluded.stage, confidence = 'verified', review_level = 'R3',
+       status = 'confirmed', reason_keys_json = excluded.reason_keys_json,
+       source_type = 'reviewer', source_id = excluded.source_id,
+       created_by_account_id = excluded.created_by_account_id, updated_at = CURRENT_TIMESTAMP`,
+  ).bind(
+    crypto.randomUUID(),
+    review.profile_id,
+    candidate.key,
+    candidate.kind,
+    candidate.stage,
+    JSON.stringify(candidate.reasonKeys),
+    review.id,
+    accountId,
+  );
 }
 
 export async function listV118ReviewQueueWithPolicy(user: PortalUser): Promise<V118ReviewItem[]> {
@@ -221,38 +257,52 @@ export async function decideV118ReviewWithEffects(
       `UPDATE v118_proceeding_candidates SET status = ?,
         confidence = CASE WHEN ? = 'confirmed' THEN 'high' ELSE confidence END,
         updated_at = CURRENT_TIMESTAMP
-       WHERE profile_id = ? AND source_type = 'onboarding' AND status = 'candidate'
-         AND candidate_key NOT IN (
-           'detention:reported_details',
-           'return_or_transfer:reported_decision',
-           'protection_intent_not_registered:details_reported'
-         )`,
+       WHERE profile_id = ? AND source_type = 'onboarding' AND status = 'candidate'`,
     ).bind(decision, decision, review.profile_id));
   } else if (review.kind === "supplemental_reconstruction") {
-    statements.push(
-      db.prepare(
-        `UPDATE v118_proceeding_candidates SET status = ?,
-          confidence = CASE WHEN ? = 'confirmed' THEN 'verified' ELSE confidence END,
-          updated_at = CURRENT_TIMESTAMP
-         WHERE profile_id = ? AND status = 'candidate'
-           AND candidate_key IN (
-             'detention:reported_details',
-             'return_or_transfer:reported_decision',
-             'protection_intent_not_registered:details_reported'
-           )`,
-      ).bind(decision, decision, review.profile_id),
-      db.prepare(
-        `UPDATE v118_profile_observations SET verification_status = ?,
-          confidence = CASE WHEN ? = 'confirmed' THEN 'verified' ELSE confidence END
-         WHERE profile_id = ? AND source_type = 'user' AND superseded_at IS NULL
-           AND (
-             observation_key LIKE 'detention.%'
-             OR observation_key LIKE 'return.%'
-             OR observation_key LIKE 'protection.intent_%'
-             OR observation_key = 'supplemental.additional_details'
-           )`,
-      ).bind(decision, decision, review.profile_id),
-    );
+    const supplementalInput = record(payload.input);
+    const supplementalContext = record(payload.context);
+    statements.push(db.prepare(
+      `UPDATE v118_profile_observations SET verification_status = ?,
+        confidence = CASE WHEN ? = 'confirmed' THEN 'verified' ELSE confidence END
+       WHERE profile_id = ? AND source_type = 'user' AND superseded_at IS NULL
+         AND (
+           observation_key LIKE 'detention.%'
+           OR observation_key LIKE 'return.%'
+           OR observation_key LIKE 'protection.intent_%'
+           OR observation_key = 'supplemental.additional_details'
+         )`,
+    ).bind(decision, decision, review.profile_id));
+
+    if (decision === "confirmed" && supplementalContext.detention === true) {
+      statements.push(confirmedCandidateStatement(db, review, dashboard.account.id, {
+        key: "detention:reported_details",
+        kind: "detention",
+        stage: "reported_details",
+        reasonKeys: ["detention.latest_order_known", "detention.latest_order_date_reported"],
+      }));
+    }
+    if (decision === "confirmed" && supplementalInput.returnDecisionReported === "yes") {
+      statements.push(confirmedCandidateStatement(db, review, dashboard.account.id, {
+        key: "return_or_transfer:reported_decision",
+        kind: "return_or_transfer",
+        stage: "reported_decision",
+        reasonKeys: ["return.decision_reported", "return.appeal_reported"],
+      }));
+    }
+    if (decision === "confirmed" && supplementalContext.intentNotAccepted === true) {
+      statements.push(confirmedCandidateStatement(db, review, dashboard.account.id, {
+        key: "protection_intent_not_registered:details_reported",
+        kind: "protection_intent_not_registered",
+        stage: "details_reported",
+        reasonKeys: [
+          "protection.intent_date_reported",
+          "protection.intent_form_reported",
+          "protection.intent_recipient_reported",
+          "protection.intent_evidence_reported",
+        ],
+      }));
+    }
   } else if (review.kind === "document_bundle" && isId(payload.bundleId)) {
     statements.push(db.prepare(
       `UPDATE v118_document_bundles SET status = ?, updated_at = CURRENT_TIMESTAMP
