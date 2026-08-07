@@ -2,12 +2,17 @@ import { env } from "cloudflare:workers";
 import type { PortalUser } from "../lib/portal-auth";
 import {
   normalizeConditionalAnswers,
+  type V118BenefitApplicationStatus,
+  type V118BenefitPaymentStatus,
   type V118OnboardingInput,
+  type V118YesNoUnknown,
 } from "../lib/v118-case-reconstruction";
 import { getDashboard, PortalActionError } from "./portal";
+import { ensureV118OnboardingContractSchema } from "./v118-account-configuration";
 import { syncV118LegalActionCandidates } from "./v118-legal-actions";
 import {
   ensureV118Schema,
+  getV118WorkspaceState,
   saveV118Onboarding,
   type V118WorkspaceState,
 } from "./v118";
@@ -22,6 +27,14 @@ type PreviousClassificationInput = {
   application_status: string;
   protection_stage: string;
   urgent_flags_json: string;
+};
+
+type MoneyDetailsRow = {
+  application_status: V118BenefitApplicationStatus;
+  payment_status: V118BenefitPaymentStatus;
+  last_payment_date: string;
+  address_changed: V118YesNoUnknown;
+  address_notified: V118YesNoUnknown;
 };
 
 function database() {
@@ -145,6 +158,67 @@ async function reopenChangedClassification(
   ]);
 }
 
+async function saveMoneyDetails(
+  accountId: string,
+  profileId: string | null,
+  input: V118OnboardingInput,
+) {
+  const db = database();
+  await ensureV118OnboardingContractSchema(db);
+  await db.prepare(
+    `INSERT INTO v118_onboarding_money_details
+      (account_id, profile_id, application_status, payment_status, last_payment_date,
+       address_changed, address_notified)
+     VALUES (?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT(account_id) DO UPDATE SET
+       profile_id = excluded.profile_id,
+       application_status = excluded.application_status,
+       payment_status = excluded.payment_status,
+       last_payment_date = excluded.last_payment_date,
+       address_changed = excluded.address_changed,
+       address_notified = excluded.address_notified,
+       updated_at = CURRENT_TIMESTAMP`,
+  ).bind(
+    accountId,
+    profileId,
+    input.benefitApplicationStatus ?? "not_applicable",
+    input.benefitPaymentStatus ?? "not_applicable",
+    input.benefitLastPaymentDate ?? "",
+    input.benefitAddressChanged ?? "not_applicable",
+    input.benefitAddressNotified ?? "not_applicable",
+  ).run();
+}
+
+export async function getV118WorkspaceStateWithContract(
+  user: PortalUser,
+  providedState?: V118WorkspaceState,
+): Promise<V118WorkspaceState> {
+  const dashboard = await getDashboard(user);
+  const state = providedState ?? await getV118WorkspaceState(user, dashboard);
+  if (!state.onboarding) return state;
+  const db = database();
+  await ensureV118OnboardingContractSchema(db);
+  const details = await db.prepare(
+    `SELECT application_status, payment_status, last_payment_date, address_changed, address_notified
+     FROM v118_onboarding_money_details WHERE account_id = ?`,
+  ).bind(dashboard.account.id).first<MoneyDetailsRow>();
+  const normalized = normalizeConditionalAnswers({
+    ...state.onboarding,
+    benefitApplicationStatus: details?.application_status,
+    benefitPaymentStatus: details?.payment_status,
+    benefitLastPaymentDate: details?.last_payment_date,
+    benefitAddressChanged: details?.address_changed,
+    benefitAddressNotified: details?.address_notified,
+  });
+  return {
+    ...state,
+    onboarding: {
+      ...state.onboarding,
+      ...normalized,
+    },
+  };
+}
+
 export async function saveV118OnboardingWithHistory(
   user: PortalUser,
   inputValue: V118OnboardingInput,
@@ -153,6 +227,7 @@ export async function saveV118OnboardingWithHistory(
   const dashboard = await getDashboard(user);
   const db = database();
   await ensureV118Schema(db);
+  await ensureV118OnboardingContractSchema(db);
   const previous = await db.prepare(
     `SELECT location, application_status, protection_stage, urgent_flags_json
      FROM v118_profile_onboardings WHERE account_id = ? LIMIT 1`,
@@ -162,10 +237,11 @@ export async function saveV118OnboardingWithHistory(
   const normalizedInput = normalizeConditionalAnswers(inputValue);
 
   const state = await saveV118Onboarding(user, normalizedInput, complete);
+  await saveMoneyDetails(dashboard.account.id, state.profileId, normalizedInput);
   await reopenChangedClassification(user, state, previousFingerprint, nextFingerprint);
   if (complete && state.profileId) {
     await syncV118LegalActionCandidates(user, state.profileId, normalizedInput);
   }
   await recordCurrentContext(user, state);
-  return state;
+  return getV118WorkspaceStateWithContract(user, state);
 }
