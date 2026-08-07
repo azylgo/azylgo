@@ -1,11 +1,13 @@
 import { NextResponse } from "next/server";
 import {
   configureV118Registration,
+  setV118PreferredLocale,
   type V118HelperKind,
   type V118RegistrationRole,
 } from "../../../../db/v118-representative-onboarding";
 import { PortalActionError } from "../../../../db/portal";
 import { getPortalUser } from "../../../../lib/portal-auth";
+import { isV118Locale } from "../../../../lib/v118-locale";
 
 export const dynamic = "force-dynamic";
 
@@ -72,6 +74,18 @@ export async function POST(request: Request) {
 
   try {
     const body = await boundedJson(request);
+    const action = text(body.action, 32) || "configure_account";
+    const locale = text(body.locale, 8) || "pl";
+    if (!isV118Locale(locale)) return jsonError("Wybierz prawidłowy język.", 400);
+
+    if (action === "set_locale") {
+      return NextResponse.json(
+        await setV118PreferredLocale(user, locale),
+        { headers: { "cache-control": "no-store" } },
+      );
+    }
+    if (action !== "configure_account") return jsonError("Nieznana operacja.", 404);
+
     const role = text(body.role, 24) as V118RegistrationRole;
     const defaultKind: V118HelperKind = role === "applicant"
       ? "not_applicable"
@@ -86,7 +100,7 @@ export async function POST(request: Request) {
     }
 
     return NextResponse.json(
-      await configureV118Registration(user, role, helperKind),
+      await configureV118Registration(user, role, helperKind, locale),
       { headers: { "cache-control": "no-store" } },
     );
   } catch (error) {
