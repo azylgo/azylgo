@@ -48,13 +48,13 @@ export async function cleanupExpiredV118Uploads(user: PortalUser): Promise<V118C
      ORDER BY created_at LIMIT 500`,
   ).bind(...sessionIds).all<ExpiredDocumentRow>();
 
-  const deletedIds: string[] = [];
+  const deletedDocuments: ExpiredDocumentRow[] = [];
   let pendingRetryDocuments = 0;
   for (const document of documents.results) {
     try {
       const keys = [document.object_key, document.extracted_object_key].filter((value): value is string => Boolean(value));
       if (keys.length) await portalBucket().delete(keys);
-      deletedIds.push(document.id);
+      deletedDocuments.push(document);
     } catch {
       pendingRetryDocuments += 1;
     }
@@ -65,25 +65,62 @@ export async function cleanupExpiredV118Uploads(user: PortalUser): Promise<V118C
       "UPDATE v118_upload_sessions SET status = 'expired', updated_at = CURRENT_TIMESTAMP WHERE id = ?",
     ).bind(sessionId)),
   ];
-  for (const documentId of deletedIds) {
-    statements.push(db.prepare(
-      `UPDATE v118_profile_documents SET upload_status = 'deleted', deleted_at = CURRENT_TIMESTAMP,
-       updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
-    ).bind(documentId));
+  for (const document of deletedDocuments) {
+    statements.push(
+      db.prepare(
+        `UPDATE v118_profile_observations SET superseded_at = CURRENT_TIMESTAMP
+         WHERE profile_id = ? AND source_id = ? AND superseded_at IS NULL`,
+      ).bind(document.profile_id, document.id),
+      db.prepare(
+        `UPDATE v118_proceeding_candidates SET status = 'superseded', updated_at = CURRENT_TIMESTAMP
+         WHERE profile_id = ? AND source_id = ? AND status != 'superseded'`,
+      ).bind(document.profile_id, document.id),
+      db.prepare(
+        `UPDATE v118_review_items SET status = 'rejected', decision_note = 'Dokument usunięto po wygaśnięciu sesji.',
+         updated_at = CURRENT_TIMESTAMP
+         WHERE profile_id = ? AND source_key = ? AND status = 'pending'`,
+      ).bind(document.profile_id, `document.${document.id}`),
+      db.prepare(
+        `UPDATE v118_document_bundles SET status = 'dissolved', deleted_at = CURRENT_TIMESTAMP,
+         updated_at = CURRENT_TIMESTAMP
+         WHERE profile_id = ? AND deleted_at IS NULL AND id IN (
+           SELECT bundle_id FROM v118_document_bundle_items WHERE document_id = ?
+         )`,
+      ).bind(document.profile_id, document.id),
+      db.prepare(
+        `UPDATE v118_review_items SET status = 'rejected',
+         decision_note = 'Pakiet rozwiązano po wygaśnięciu jednej ze stron.', updated_at = CURRENT_TIMESTAMP
+         WHERE profile_id = ? AND kind = 'document_bundle' AND status = 'pending'
+           AND source_key IN (
+             SELECT 'bundle.' || bundle_id FROM v118_document_bundle_items WHERE document_id = ?
+           )`,
+      ).bind(document.profile_id, document.id),
+      db.prepare(
+        `DELETE FROM v118_document_bundle_items WHERE bundle_id IN (
+           SELECT id FROM v118_document_bundles
+           WHERE profile_id = ? AND status = 'dissolved' AND deleted_at IS NOT NULL
+         )`,
+      ).bind(document.profile_id),
+      db.prepare(
+        `UPDATE v118_profile_documents SET upload_status = 'deleted', deleted_at = CURRENT_TIMESTAMP,
+         updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
+      ).bind(document.id),
+    );
   }
   statements.push(db.prepare(
     `INSERT INTO v118_audit_events (id, account_id, action, metadata_json)
      VALUES (?, ?, 'v118.expired_upload_cleanup', ?)`,
   ).bind(crypto.randomUUID(), dashboard.account.id, JSON.stringify({
     sessionCount: sessionIds.length,
-    deletedDocuments: deletedIds.length,
+    deletedDocuments: deletedDocuments.length,
     pendingRetryDocuments,
+    invalidatedDerivedState: true,
   })));
   await db.batch(statements);
 
   return {
     expiredSessions: sessionIds.length,
-    deletedDocuments: deletedIds.length,
+    deletedDocuments: deletedDocuments.length,
     pendingRetryDocuments,
   };
 }
