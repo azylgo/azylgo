@@ -128,11 +128,14 @@ export default function AuthForm({
         const role: SelfServiceRole = fixedRole ?? (registrationPath === "own-case"
           ? "applicant"
           : helpingKind === "lawyer" ? "lawyer" : "helper");
+        const helperKindForRequest = role === "applicant"
+          ? "not_applicable"
+          : role === "lawyer" ? "lawyer" : helpingKind;
         const onboarding = await fetch("/api/portal/onboarding", {
           method: "POST",
           credentials: "same-origin",
           headers: { "content-type": "application/json" },
-          body: JSON.stringify({ role }),
+          body: JSON.stringify({ role, helperKind: helperKindForRequest }),
         });
         if (onboarding.status === 401) throw new Error(c.errors.accountMayExist);
         if (!onboarding.ok) throw new Error(c.errors.roleSave);
