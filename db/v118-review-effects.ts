@@ -2,9 +2,7 @@ import { env } from "cloudflare:workers";
 import type { PortalUser } from "../lib/portal-auth";
 import { getDashboard, PortalActionError } from "./portal";
 import {
-  decideV118Review,
   ensureV118Schema,
-  listV118ReviewQueue,
   type V118ReviewItem,
   type V118ReviewLevel,
 } from "./v118";
@@ -12,6 +10,7 @@ import {
 type RuntimeEnv = CloudflareEnv & { DB?: D1Database };
 
 type ReviewRow = {
+  id: string;
   profile_id: string;
   source_key: string;
   kind: string;
@@ -116,9 +115,45 @@ export async function listV118ReviewQueueWithPolicy(user: PortalUser): Promise<V
   const dashboard = await getDashboard(user);
   const db = database();
   await ensureV118Schema(db);
+  const isAdmin = dashboard.account.roles.includes("system_admin");
+  if (dashboard.account.mode !== "helper" && !isAdmin) {
+    throw new PortalActionError("Kolejka sprawdzenia jest dostępna dla osób pomagających.", 403);
+  }
   const capabilities = await reviewCapabilities(db, dashboard.account.id);
-  const items = await listV118ReviewQueue(user);
-  return items.filter((item) => canReview(capabilities, item.reviewLevel));
+  const profileIds = dashboard.profiles.map((profile) => profile.id);
+  if (!isAdmin && profileIds.length === 0) return [];
+  const placeholders = profileIds.map(() => "?").join(", ");
+  const query = isAdmin
+    ? `SELECT r.id, r.profile_id, p.full_name, r.source_key, r.kind, r.review_level, r.status,
+         r.payload_json, r.decision_note, r.created_at, r.reviewed_at
+       FROM v118_review_items r JOIN person_profiles p ON p.id = r.profile_id
+       WHERE r.status = 'pending'
+       ORDER BY CASE r.review_level WHEN 'R3' THEN 0 WHEN 'R2' THEN 1 ELSE 2 END, r.created_at`
+    : `SELECT r.id, r.profile_id, p.full_name, r.source_key, r.kind, r.review_level, r.status,
+         r.payload_json, r.decision_note, r.created_at, r.reviewed_at
+       FROM v118_review_items r JOIN person_profiles p ON p.id = r.profile_id
+       WHERE r.status = 'pending' AND r.profile_id IN (${placeholders})
+       ORDER BY CASE r.review_level WHEN 'R3' THEN 0 WHEN 'R2' THEN 1 ELSE 2 END, r.created_at`;
+  const rows = await db.prepare(query).bind(...(isAdmin ? [] : profileIds)).all<{
+    id: string; profile_id: string; full_name: string; source_key: string; kind: string;
+    review_level: V118ReviewLevel; status: V118ReviewItem["status"]; payload_json: string;
+    decision_note: string; created_at: string; reviewed_at: string | null;
+  }>();
+  return rows.results
+    .filter((row) => canReview(capabilities, row.review_level))
+    .map((row) => ({
+      id: row.id,
+      profileId: row.profile_id,
+      profileName: row.full_name,
+      sourceKey: row.source_key,
+      kind: row.kind,
+      reviewLevel: row.review_level,
+      status: row.status,
+      payload: parsePayload(row.payload_json),
+      decisionNote: row.decision_note,
+      createdAt: row.created_at,
+      reviewedAt: row.reviewed_at,
+    }));
 }
 
 export async function decideV118ReviewWithEffects(
@@ -131,11 +166,15 @@ export async function decideV118ReviewWithEffects(
   const db = database();
   await ensureV118Schema(db);
   const review = await db.prepare(
-    `SELECT profile_id, source_key, kind, review_level, status, payload_json
+    `SELECT id, profile_id, source_key, kind, review_level, status, payload_json
      FROM v118_review_items WHERE id = ?`,
   ).bind(reviewId).first<ReviewRow>();
   if (!review || review.status !== "pending") {
     throw new PortalActionError("Ta pozycja nie oczekuje już na sprawdzenie.", 409);
+  }
+  const isAdmin = dashboard.account.roles.includes("system_admin");
+  if (!isAdmin && !dashboard.profiles.some((profile) => profile.id === review.profile_id)) {
+    throw new PortalActionError("Nie masz dostępu do tego profilu.", 403);
   }
   const capabilities = await reviewCapabilities(db, dashboard.account.id);
   if (!canReview(capabilities, review.review_level)) {
@@ -155,10 +194,41 @@ export async function decideV118ReviewWithEffects(
     await requireSingleBundleSubject(db, review.profile_id, payload.bundleId);
   }
 
-  await decideV118Review(user, reviewId, decision, normalizedNote);
+  const statements: D1PreparedStatement[] = [
+    db.prepare(
+      `UPDATE v118_review_items SET status = ?, decision_note = ?, reviewed_by_account_id = ?,
+       reviewed_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP
+       WHERE id = ? AND status = 'pending'`,
+    ).bind(decision, normalizedNote, dashboard.account.id, review.id),
+  ];
 
-  const statements: D1PreparedStatement[] = [];
-  if (review.kind === "supplemental_reconstruction") {
+  if (documentId) {
+    statements.push(
+      db.prepare(
+        `UPDATE v118_profile_observations SET verification_status = ?,
+          confidence = CASE WHEN ? = 'confirmed' THEN 'verified' ELSE confidence END
+         WHERE profile_id = ? AND source_type = 'ocr' AND source_id = ? AND superseded_at IS NULL`,
+      ).bind(decision, decision, review.profile_id, documentId),
+      db.prepare(
+        `UPDATE v118_proceeding_candidates SET status = ?,
+          confidence = CASE WHEN ? = 'confirmed' THEN 'verified' ELSE confidence END,
+          updated_at = CURRENT_TIMESTAMP
+         WHERE profile_id = ? AND source_type = 'document' AND source_id = ? AND status = 'candidate'`,
+      ).bind(decision, decision, review.profile_id, documentId),
+    );
+  } else if (review.kind === "onboarding_classification") {
+    statements.push(db.prepare(
+      `UPDATE v118_proceeding_candidates SET status = ?,
+        confidence = CASE WHEN ? = 'confirmed' THEN 'high' ELSE confidence END,
+        updated_at = CURRENT_TIMESTAMP
+       WHERE profile_id = ? AND source_type = 'onboarding' AND status = 'candidate'
+         AND candidate_key NOT IN (
+           'detention:reported_details',
+           'return_or_transfer:reported_decision',
+           'protection_intent_not_registered:details_reported'
+         )`,
+    ).bind(decision, decision, review.profile_id));
+  } else if (review.kind === "supplemental_reconstruction") {
     statements.push(
       db.prepare(
         `UPDATE v118_proceeding_candidates SET status = ?,
@@ -190,5 +260,14 @@ export async function decideV118ReviewWithEffects(
     ).bind(decision === "confirmed" ? "confirmed" : "needs_review", payload.bundleId, review.profile_id));
   }
 
-  if (statements.length) await db.batch(statements);
+  statements.push(db.prepare(
+    `INSERT INTO v118_audit_events (id, account_id, profile_id, action, object_id, metadata_json)
+     VALUES (?, ?, ?, ?, ?, ?)`,
+  ).bind(
+    crypto.randomUUID(), dashboard.account.id, review.profile_id,
+    `v118.review_${decision}`, review.id,
+    JSON.stringify({ level: review.review_level, kind: review.kind }),
+  ));
+
+  await db.batch(statements);
 }
