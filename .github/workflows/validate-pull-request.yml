@@ -50,10 +50,13 @@ jobs:
       - name: Verify direct production upload payload
         run: node scripts/deploy-cloudflare-direct.mjs --dry-run
 
+      - name: Verify stable workers.dev production route
+        run: node scripts/ensure-cloudflare-workers-dev.mjs --dry-run
+
       - name: Verify production-domain repair scope
         run: node scripts/ensure-cloudflare-domains.mjs --dry-run
 
-      - name: Verify challenge-free accessibility scope
+      - name: Verify optional accessibility scope
         run: node scripts/ensure-cloudflare-accessibility.mjs --dry-run
 
       - name: Reject whitespace errors
