@@ -6,9 +6,11 @@ export const v118SubjectsPl = {
   privacy:
     "Dokument członka rodziny może być dowodem w Twojej sprawie, ale nie może po cichu zmienić Twojego statusu proceduralnego.",
   loading: "Wczytywanie…",
+  save: "Zapisz",
   saving: "Zapisywanie…",
   saved: "Zapisano",
   error: "Nie udało się zapisać, kogo dotyczy dokument.",
+  subjectLabel: "Dokument dotyczy",
   nameLabel: "Imię lub opis osoby (opcjonalnie)",
   namePlaceholder: "np. moja żona, syn, osoba wspólnie objęta wnioskiem",
   options: {
