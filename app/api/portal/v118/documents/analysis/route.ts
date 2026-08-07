@@ -1,11 +1,11 @@
 import { env } from "cloudflare:workers";
 import { NextResponse } from "next/server";
 import {
-  completeV118DocumentAnalysis,
   failV118DocumentAnalysis,
   getV118DocumentForAnalysis,
   getV118WorkspaceState,
 } from "../../../../../../db/v118";
+import { completeV118DocumentAnalysisSafely } from "../../../../../../db/v118-document-analysis";
 import {
   getV118DocumentSubject,
   suppressV118DocumentCandidatesForNonOwner,
@@ -83,7 +83,7 @@ export async function POST(request: Request) {
       httpMetadata: { contentType: "text/markdown; charset=utf-8" },
       customMetadata: { profileId: document.profileId, documentId: document.id },
     });
-    await completeV118DocumentAnalysis(
+    await completeV118DocumentAnalysisSafely(
       user,
       document.id,
       extractedObjectKey,
