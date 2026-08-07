@@ -15,9 +15,9 @@ function input(overrides = {}) {
     nationality: "Syria",
     location: "at_liberty",
     applicationStatus: "accepted",
-    protectionStage: "waiting_decision",
+    protectionStage: "after_interview_waiting_decision",
     accommodation: "outside_centre",
-    benefitStatus: "submitted_waiting",
+    benefitStatus: "applied_waiting",
     householdSize: 1,
     lawyerStatus: "unknown",
     lawyerDetails: "",
@@ -38,7 +38,7 @@ test("cash-assistance questions survive only for protection procedure outside an
   assert.equal(openCentre.benefitApplicationStatus, "not_applicable");
   assert.equal(openCentre.benefitPaymentStatus, "not_applicable");
 
-  const outsideButNoApplication = input({ applicationStatus: "not_submitted" });
+  const outsideButNoApplication = input({ applicationStatus: "not_applied" });
   assert.equal(outsideButNoApplication.benefitApplicationStatus, "not_applicable");
   assert.equal(outsideButNoApplication.benefitPaymentStatus, "not_applicable");
 
@@ -57,11 +57,11 @@ test("the application question and payment question remain separate states", () 
   });
   assert.equal(notSubmitted.benefitPaymentStatus, "not_applicable");
   assert.equal(notSubmitted.benefitLastPaymentDate, "");
-  assert.equal(legacyBenefitStatus(notSubmitted), "not_submitted");
+  assert.equal(legacyBenefitStatus(notSubmitted), "not_applied");
 
   assert.equal(legacyBenefitStatus(input({ benefitPaymentStatus: "receiving_now" })), "receiving");
-  assert.equal(legacyBenefitStatus(input({ benefitPaymentStatus: "received_before" })), "submitted_waiting");
-  assert.equal(legacyBenefitStatus(input({ benefitPaymentStatus: "never_received" })), "submitted_waiting");
+  assert.equal(legacyBenefitStatus(input({ benefitPaymentStatus: "received_before" })), "applied_waiting");
+  assert.equal(legacyBenefitStatus(input({ benefitPaymentStatus: "never_received" })), "applied_waiting");
   assert.equal(legacyBenefitStatus(input({ benefitPaymentStatus: "stopped" })), "stopped");
 });
 
@@ -100,7 +100,7 @@ test("legacy onboarding values can be resumed without losing their meaning", () 
     nationality: "Syria",
     location: "at_liberty",
     applicationStatus: "accepted",
-    protectionStage: "waiting_decision",
+    protectionStage: "after_interview_waiting_decision",
     accommodation: "outside_centre",
     benefitStatus: "stopped",
     householdSize: 2,
@@ -122,7 +122,7 @@ test("draft persistence is account-scoped, idempotent and keeps identity server-
   assert.match(persistence, /account_id TEXT PRIMARY KEY/);
   assert.match(persistence, /ON CONFLICT\(account_id\) DO UPDATE/);
   assert.match(persistence, /dashboard\.account\.mode !== "self"/);
-  assert.match(persistence, /saveV118OnboardingWithActions/);
+  assert.match(persistence, /saveV118OnboardingWithHistory/);
   assert.match(route, /getPortalUser/);
   assert.match(route, /sameOrigin/);
   assert.doesNotMatch(route, /searchParams/);
@@ -135,7 +135,7 @@ test("every branch transition is saved instead of waiting for birth date and nat
   const component = await readFile(new URL("../app/konto/V118Onboarding.tsx", import.meta.url), "utf8");
   assert.match(component, /action: complete \? "complete" : "save"/);
   assert.doesNotMatch(component, /if \(!nextInput\.birthDate \|\| nextInput\.nationality/);
-  assert.match(component, /await persist\(previous, false\)/);
+  assert.match(component, /await persist\(previous, false/);
   assert.match(component, /draftRestored/);
 });
 
