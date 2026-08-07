@@ -11,6 +11,7 @@ import {
 
 function input(overrides = {}) {
   return normalizeV118OnboardingDraft({
+    locale: "pl",
     birthDate: "1990-01-01",
     nationality: "Syria",
     location: "at_liberty",
