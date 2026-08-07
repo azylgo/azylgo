@@ -3,6 +3,7 @@ import { getMessages } from "../content";
 import { getDashboard } from "../../db/portal";
 import { getV118WorkspaceState } from "../../db/v118";
 import { getPortalUser } from "../../lib/portal-auth";
+import { isV118Enabled } from "../../lib/v118-feature";
 import AccountDashboard from "./AccountDashboard";
 import V118Onboarding from "./V118Onboarding";
 import V118Workspace from "./V118Workspace";
@@ -61,9 +62,10 @@ export default async function AccountPage() {
     );
   }
 
-  const showReview = dashboard.account.roles.some((role) => ["lawyer", "helper", "volunteer", "organization_staff", "system_admin"].includes(role));
+  const v118Enabled = isV118Enabled();
+  const showReview = v118Enabled && dashboard.account.roles.some((role) => ["lawyer", "helper", "volunteer", "organization_staff", "system_admin"].includes(role));
 
-  if (dashboard.account.mode === "self") {
+  if (v118Enabled && dashboard.account.mode === "self") {
     try {
       const v118State = await getV118WorkspaceState(user, dashboard);
       return (
