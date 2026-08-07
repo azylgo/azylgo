@@ -14,16 +14,23 @@ function database() {
   return db;
 }
 
-async function requireVerifiedReviewer(user: PortalUser) {
+async function verifiedReviewerAllowed(user: PortalUser) {
   const dashboard = await getDashboard(user);
   const rows = await database().prepare(
     "SELECT role, source FROM account_roles WHERE account_id = ?",
   ).bind(dashboard.account.id).all<{ role: string; source: string }>();
-  const allowed = rows.results.some((row) => row.role === "system_admin"
+  return rows.results.some((row) => row.role === "system_admin"
     || (row.source !== "self" && ["helper", "volunteer", "lawyer", "organization_staff"].includes(row.role)));
-  if (!allowed) {
+}
+
+async function requireVerifiedReviewer(user: PortalUser) {
+  if (!(await verifiedReviewerAllowed(user))) {
     throw new PortalActionError("Konto nie ma zweryfikowanych uprawnień do sprawdzania spraw.", 403);
   }
+}
+
+export async function canOpenV118Review(user: PortalUser) {
+  return verifiedReviewerAllowed(user);
 }
 
 export async function listV118ReviewQueueForVerifiedReviewer(user: PortalUser) {
