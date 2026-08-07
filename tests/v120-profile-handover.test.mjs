@@ -73,7 +73,7 @@ test("the browser keeps the capability out of request URLs and survives sign-in 
   assert.match(source, /window\.sessionStorage\.setItem/);
   assert.match(source, /window\.history\.replaceState/);
   assert.match(source, /window\.sessionStorage\.removeItem/);
-  assert.match(source, /returnTo=.*konto\/przejmij/);
+  assert.match(source, /const returnTo = encodeURIComponent\("\/konto\/przejmij"\)/);
   assert.doesNotMatch(source, /searchParams.*token|[?&]token=/u);
 });
 
