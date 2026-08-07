@@ -138,7 +138,9 @@ export async function collectWorkerModules(serverDirectory, mainModule) {
 
   for (const fullPath of files) {
     const relativePath = toPosix(relative(root, fullPath));
-    if (["wrangler.json", "wrangler.toml", "package.json"].includes(relativePath)) continue;
+    const generatedMetadata = relativePath.startsWith(".vite/");
+    const deploymentConfig = ["wrangler.json", "wrangler.toml", "package.json"].includes(relativePath);
+    if (generatedMetadata || deploymentConfig) continue;
     const contentType = moduleContentType(relativePath);
     if (!contentType) {
       throw new Error(`Unsupported Worker module file: ${relativePath}`);
@@ -150,7 +152,7 @@ export async function collectWorkerModules(serverDirectory, mainModule) {
     });
   }
 
-  if (!modules.some((module) => resolve(root, module.name) === mainPath)) {
+  if (!modules.some((workerModule) => resolve(root, workerModule.name) === mainPath)) {
     throw new Error(`Main module ${normalizedMain} was not found in ${root}.`);
   }
   return modules;
@@ -304,8 +306,12 @@ export async function uploadStaticAssets({ accountId, workerName, apiToken, asse
 export async function uploadWorkerScript({ accountId, workerName, apiToken, metadata, modules }) {
   const form = new FormData();
   form.append("metadata", new Blob([JSON.stringify(metadata)], { type: "application/json" }));
-  for (const module of modules) {
-    form.append(module.name, new Blob([module.bytes], { type: module.contentType }), module.name);
+  for (const workerModule of modules) {
+    form.append(
+      workerModule.name,
+      new Blob([workerModule.bytes], { type: workerModule.contentType }),
+      workerModule.name,
+    );
   }
   return cloudflareRequest(
     `${CLOUDFLARE_API_ROOT}/accounts/${encodeURIComponent(accountId)}/workers/scripts/${encodeURIComponent(workerName)}`,
