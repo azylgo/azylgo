@@ -1,0 +1,160 @@
+import { env } from "cloudflare:workers";
+import type { PortalUser } from "../lib/portal-auth";
+import { getDashboard, PortalActionError } from "./portal";
+import { ensureV118Schema } from "./v118";
+
+type RuntimeEnv = CloudflareEnv & { DB?: D1Database };
+
+export const V118_DOCUMENT_SUBJECT_TYPES = ["unknown", "profile_owner", "family_member", "other_person"] as const;
+export type V118DocumentSubjectType = (typeof V118_DOCUMENT_SUBJECT_TYPES)[number];
+
+export type V118DocumentSubject = {
+  documentId: string;
+  profileId: string;
+  subjectType: V118DocumentSubjectType;
+  subjectName: string;
+  source: "user" | "reviewer";
+  updatedAt: string;
+};
+
+function database() {
+  const db = (env as RuntimeEnv).DB;
+  if (!db) throw new PortalActionError("Baza AzylGo jest chwilowo niedostępna.", 503);
+  return db;
+}
+
+async function ensureSubjectSchema(db: D1Database) {
+  await ensureV118Schema(db);
+  await db.batch([
+    db.prepare(`CREATE TABLE IF NOT EXISTS v118_document_subjects (
+      id TEXT PRIMARY KEY,
+      document_id TEXT NOT NULL UNIQUE,
+      profile_id TEXT NOT NULL,
+      subject_type TEXT NOT NULL DEFAULT 'unknown' CHECK (subject_type IN ('unknown','profile_owner','family_member','other_person')),
+      subject_name TEXT NOT NULL DEFAULT '',
+      source TEXT NOT NULL DEFAULT 'user' CHECK (source IN ('user','reviewer')),
+      created_by_account_id TEXT NOT NULL,
+      created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      FOREIGN KEY (document_id) REFERENCES v118_profile_documents(id),
+      FOREIGN KEY (profile_id) REFERENCES person_profiles(id),
+      FOREIGN KEY (created_by_account_id) REFERENCES accounts(id)
+    )`),
+    db.prepare("CREATE INDEX IF NOT EXISTS v118_document_subject_profile_idx ON v118_document_subjects(profile_id, subject_type, updated_at)"),
+  ]);
+}
+
+async function context(user: PortalUser, documentId: string) {
+  const dashboard = await getDashboard(user);
+  const db = database();
+  await ensureSubjectSchema(db);
+  const document = await db.prepare(
+    "SELECT id, profile_id FROM v118_profile_documents WHERE id = ? AND deleted_at IS NULL",
+  ).bind(documentId).first<{ id: string; profile_id: string }>();
+  if (!document || !dashboard.profiles.some((profile) => profile.id === document.profile_id)) {
+    throw new PortalActionError("Nie znaleziono tego dokumentu.", 404);
+  }
+  return { db, dashboard, document };
+}
+
+export function isV118DocumentSubjectType(value: unknown): value is V118DocumentSubjectType {
+  return typeof value === "string" && (V118_DOCUMENT_SUBJECT_TYPES as readonly string[]).includes(value);
+}
+
+export async function listV118DocumentSubjects(user: PortalUser, profileId: string): Promise<V118DocumentSubject[]> {
+  const dashboard = await getDashboard(user);
+  if (!dashboard.profiles.some((profile) => profile.id === profileId)) throw new PortalActionError("Nie masz dostępu do tego profilu.", 403);
+  const db = database();
+  await ensureSubjectSchema(db);
+  const rows = await db.prepare(
+    `SELECT s.document_id, s.profile_id, s.subject_type, s.subject_name, s.source, s.updated_at
+     FROM v118_document_subjects s
+     JOIN v118_profile_documents d ON d.id = s.document_id
+     WHERE s.profile_id = ? AND d.deleted_at IS NULL
+     ORDER BY s.updated_at DESC`,
+  ).bind(profileId).all<{
+    document_id: string; profile_id: string; subject_type: V118DocumentSubjectType;
+    subject_name: string; source: "user" | "reviewer"; updated_at: string;
+  }>();
+  return rows.results.map((row) => ({
+    documentId: row.document_id,
+    profileId: row.profile_id,
+    subjectType: row.subject_type,
+    subjectName: row.subject_name,
+    source: row.source,
+    updatedAt: row.updated_at,
+  }));
+}
+
+export async function getV118DocumentSubject(user: PortalUser, documentId: string): Promise<V118DocumentSubject> {
+  const { db, document } = await context(user, documentId);
+  const row = await db.prepare(
+    `SELECT document_id, profile_id, subject_type, subject_name, source, updated_at
+     FROM v118_document_subjects WHERE document_id = ?`,
+  ).bind(documentId).first<{
+    document_id: string; profile_id: string; subject_type: V118DocumentSubjectType;
+    subject_name: string; source: "user" | "reviewer"; updated_at: string;
+  }>();
+  return row ? {
+    documentId: row.document_id,
+    profileId: row.profile_id,
+    subjectType: row.subject_type,
+    subjectName: row.subject_name,
+    source: row.source,
+    updatedAt: row.updated_at,
+  } : {
+    documentId: document.id,
+    profileId: document.profile_id,
+    subjectType: "unknown",
+    subjectName: "",
+    source: "user",
+    updatedAt: "",
+  };
+}
+
+export async function suppressV118DocumentCandidatesForNonOwner(user: PortalUser, documentId: string, subjectType: V118DocumentSubjectType) {
+  if (subjectType === "profile_owner" || subjectType === "unknown") return;
+  const { db, document } = await context(user, documentId);
+  await db.prepare(
+    `UPDATE v118_proceeding_candidates SET status = 'rejected', updated_at = CURRENT_TIMESTAMP
+     WHERE profile_id = ? AND source_type = 'document' AND source_id = ? AND status = 'candidate'`,
+  ).bind(document.profile_id, documentId).run();
+}
+
+export async function setV118DocumentSubject(
+  user: PortalUser,
+  documentId: string,
+  subjectType: V118DocumentSubjectType,
+  rawName: string,
+) {
+  if (!isV118DocumentSubjectType(subjectType)) throw new PortalActionError("Nieprawidłowa osoba dokumentu.", 400);
+  const { db, dashboard, document } = await context(user, documentId);
+  const subjectName = (subjectType === "family_member" || subjectType === "other_person")
+    ? rawName.trim().replace(/[\u0000-\u001F\u007F]/g, " ").replace(/\s+/g, " ").slice(0, 140)
+    : "";
+  await db.batch([
+    db.prepare(
+      `INSERT INTO v118_document_subjects
+        (id, document_id, profile_id, subject_type, subject_name, source, created_by_account_id)
+       VALUES (?, ?, ?, ?, ?, 'user', ?)
+       ON CONFLICT(document_id) DO UPDATE SET
+         subject_type = excluded.subject_type, subject_name = excluded.subject_name,
+         source = 'user', created_by_account_id = excluded.created_by_account_id,
+         updated_at = CURRENT_TIMESTAMP`,
+    ).bind(crypto.randomUUID(), documentId, document.profile_id, subjectType, subjectName, dashboard.account.id),
+    db.prepare(
+      `INSERT INTO v118_profile_observations
+        (id, profile_id, observation_key, value_json, source_type, source_id, confidence, review_level, created_by_account_id)
+       VALUES (?, ?, ?, ?, 'user', ?, 'medium', 'R1', ?)`,
+    ).bind(
+      crypto.randomUUID(), document.profile_id, `document.${documentId}.subject`,
+      JSON.stringify({ subjectType, subjectName }), documentId, dashboard.account.id,
+    ),
+    db.prepare(
+      `INSERT INTO v118_audit_events (id, account_id, profile_id, action, object_id, metadata_json)
+       VALUES (?, ?, ?, 'v118.document_subject_updated', ?, ?)`,
+    ).bind(crypto.randomUUID(), dashboard.account.id, document.profile_id, documentId, JSON.stringify({ subjectType })),
+  ]);
+  await suppressV118DocumentCandidatesForNonOwner(user, documentId, subjectType);
+  return listV118DocumentSubjects(user, document.profile_id);
+}
