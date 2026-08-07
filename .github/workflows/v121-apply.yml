@@ -1,0 +1,41 @@
+name: Apply v1.21 profile-context patch
+
+on:
+  push:
+    branches:
+      - release/v1.21-profile-contexts
+    paths:
+      - scripts/v121-apply.mjs
+
+permissions:
+  contents: write
+
+jobs:
+  apply:
+    name: Apply deterministic repository patch
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out release branch
+        uses: actions/checkout@v6
+        with:
+          ref: release/v1.21-profile-contexts
+          fetch-depth: 0
+
+      - name: Apply v1.21 changes
+        run: node scripts/v121-apply.mjs
+
+      - name: Inspect profile-context call sites
+        run: grep -R "getV118WorkspaceState(" -n app db | sort
+
+      - name: Reject whitespace errors
+        run: git diff --check
+
+      - name: Commit patch
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git diff --cached --quiet && exit 0
+          git commit -m "release: AzylGo v1.21 multiple profile contexts"
+          git push origin HEAD:release/v1.21-profile-contexts
