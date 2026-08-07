@@ -66,41 +66,44 @@ export default function ProfileHandoverClaim({
 
   useEffect(() => {
     let active = true;
-    const fromHash = window.location.hash.startsWith("#")
-      ? window.location.hash.slice(1)
-      : "";
-    if (fromHash) {
-      if (TOKEN_PATTERN.test(fromHash)) {
-        window.sessionStorage.setItem(STORAGE_KEY, fromHash);
-      } else {
-        window.sessionStorage.removeItem(STORAGE_KEY);
+
+    async function initialize() {
+      const fromHash = window.location.hash.startsWith("#")
+        ? window.location.hash.slice(1)
+        : "";
+      if (fromHash) {
+        if (TOKEN_PATTERN.test(fromHash)) {
+          window.sessionStorage.setItem(STORAGE_KEY, fromHash);
+        } else {
+          window.sessionStorage.removeItem(STORAGE_KEY);
+        }
+      }
+      if (window.location.hash) {
+        window.history.replaceState(null, "", `${window.location.pathname}${window.location.search}`);
+      }
+      const stored = window.sessionStorage.getItem(STORAGE_KEY) ?? "";
+      const currentToken = TOKEN_PATTERN.test(stored) ? stored : "";
+
+      await Promise.resolve();
+      if (!active) return;
+      setToken(currentToken);
+
+      if (!signedIn || !currentToken) {
+        setLoading(false);
+        return;
+      }
+
+      try {
+        const result = await handoverAction<Preview>("preview", currentToken);
+        if (active) setPreview(result);
+      } catch (requestError) {
+        if (active) setError(requestError instanceof Error ? requestError.message : c.generalError);
+      } finally {
+        if (active) setLoading(false);
       }
     }
-    if (window.location.hash) {
-      window.history.replaceState(null, "", `${window.location.pathname}${window.location.search}`);
-    }
-    const stored = window.sessionStorage.getItem(STORAGE_KEY) ?? "";
-    const currentToken = TOKEN_PATTERN.test(stored) ? stored : "";
-    setToken(currentToken);
 
-    if (!signedIn || !currentToken) {
-      setLoading(false);
-      return () => {
-        active = false;
-      };
-    }
-
-    handoverAction<Preview>("preview", currentToken)
-      .then((result) => {
-        if (active) setPreview(result);
-      })
-      .catch((requestError) => {
-        if (active) setError(requestError instanceof Error ? requestError.message : c.generalError);
-      })
-      .finally(() => {
-        if (active) setLoading(false);
-      });
-
+    void initialize();
     return () => {
       active = false;
     };
