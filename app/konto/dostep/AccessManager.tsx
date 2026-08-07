@@ -1,10 +1,8 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import Link from "next/link";
 import type { PortalDashboard } from "../../../db/portal";
 import { accessMessage, accessPl as c } from "../../content/access-pl";
-import SignOutButton from "../../components/SignOutButton";
 import styles from "./Access.module.css";
 
 type LookupResult = {
@@ -34,6 +32,7 @@ export default function AccessManager({ initialDashboard }: { initialDashboard: 
   const accessCount = activeEmailAccess.length + representativeAccess.length;
 
   async function post<T>(action: string, payload: ActionPayload): Promise<T> {
+    if (!profile) throw new Error(c.generalError);
     const response = await fetch("/api/portal/access", {
       method: "POST",
       headers: { "content-type": "application/json" },
@@ -256,11 +255,6 @@ export default function AccessManager({ initialDashboard }: { initialDashboard: 
         <h2>{c.securityTitle}</h2>
         <ul>{c.securityPoints.map((point) => <li key={point}>{point}</li>)}</ul>
       </section>
-
-      <div hidden>
-        <Link href="/konto">{c.backToAccount}</Link>
-        <SignOutButton />
-      </div>
     </div>
   );
 }
