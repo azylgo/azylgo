@@ -64,18 +64,28 @@ export function conflictingWebRecords(records, hostname) {
   });
 }
 
-export function parseDnsAnswers(payload) {
-  if (!payload || Number(payload.Status) !== 0) return [];
+export function prioritizeIpAddresses(values) {
   const addresses = [];
   const seen = new Set();
-  for (const answer of Array.isArray(payload.Answer) ? payload.Answer : []) {
-    const type = Number(answer?.type);
-    const data = String(answer?.data || "").trim();
-    if (![1, 28].includes(type) || !isIP(data) || seen.has(data)) continue;
-    seen.add(data);
-    addresses.push(data);
+  for (const value of Array.isArray(values) ? values : []) {
+    const address = String(value || "").trim();
+    if (!isIP(address) || seen.has(address)) continue;
+    seen.add(address);
+    addresses.push(address);
   }
-  return addresses;
+  return addresses.sort((left, right) => {
+    const familyDifference = isIP(left) - isIP(right);
+    return familyDifference || left.localeCompare(right);
+  });
+}
+
+export function parseDnsAnswers(payload) {
+  if (!payload || Number(payload.Status) !== 0) return [];
+  return prioritizeIpAddresses(
+    (Array.isArray(payload.Answer) ? payload.Answer : [])
+      .filter((answer) => [1, 28].includes(Number(answer?.type)))
+      .map((answer) => answer?.data),
+  );
 }
 
 function cloudflareError(status, payload) {
@@ -209,23 +219,21 @@ export async function ensureWorkerDomains({ token, accountId, zoneName, workerNa
   return results;
 }
 
+async function resolveDnsType(hostname, type) {
+  const query = new URLSearchParams({ name: hostname, type });
+  const payload = await jsonRequest(`https://cloudflare-dns.com/dns-query?${query}`, {
+    headers: { accept: "application/dns-json" },
+    timeoutMs: 20_000,
+  });
+  return parseDnsAnswers(payload);
+}
+
 async function resolveWithDoh(hostname) {
-  const addresses = [];
-  const seen = new Set();
-  for (const type of ["A", "AAAA"]) {
-    const query = new URLSearchParams({ name: hostname, type });
-    const payload = await jsonRequest(`https://cloudflare-dns.com/dns-query?${query}`, {
-      headers: { accept: "application/dns-json" },
-      timeoutMs: 20_000,
-    });
-    for (const address of parseDnsAnswers(payload)) {
-      if (!seen.has(address)) {
-        seen.add(address);
-        addresses.push(address);
-      }
-    }
-  }
-  return addresses;
+  const ipv4 = (await resolveDnsType(hostname, "A"))
+    .filter((address) => isIP(address) === 4);
+  if (ipv4.length) return ipv4;
+  return (await resolveDnsType(hostname, "AAAA"))
+    .filter((address) => isIP(address) === 6);
 }
 
 export function requestViaAddress({ hostname, address, path, method = "GET", timeoutMs = 20_000 }) {
@@ -235,9 +243,24 @@ export function requestViaAddress({ hostname, address, path, method = "GET", tim
       rejectPromise(new Error(`Invalid resolved address for ${hostname}: ${address}`));
       return;
     }
+
+    let settled = false;
+    const rejectOnce = (error) => {
+      if (settled) return;
+      settled = true;
+      rejectPromise(error instanceof Error ? error : new Error(String(error)));
+    };
+    const resolveOnce = (value) => {
+      if (settled) return;
+      settled = true;
+      resolvePromise(value);
+    };
+
     const request = httpsRequest({
       protocol: "https:",
-      hostname,
+      hostname: address,
+      family,
+      autoSelectFamily: false,
       port: 443,
       path,
       method,
@@ -248,13 +271,10 @@ export function requestViaAddress({ hostname, address, path, method = "GET", tim
         accept: "application/json",
         "user-agent": "AzylGo-v1.18-release-verifier",
       },
-      lookup(_hostname, options, callback) {
-        if (options?.all) callback(null, [{ address, family }]);
-        else callback(null, address, family);
-      },
     }, (response) => {
       const chunks = [];
       let total = 0;
+      response.once("error", rejectOnce);
       response.on("data", (chunk) => {
         total += chunk.length;
         if (total > MAX_RESPONSE_BYTES) {
@@ -264,7 +284,7 @@ export function requestViaAddress({ hostname, address, path, method = "GET", tim
         chunks.push(chunk);
       });
       response.on("end", () => {
-        resolvePromise({
+        resolveOnce({
           status: response.statusCode || 0,
           headers: response.headers,
           body: Buffer.concat(chunks).toString("utf8"),
@@ -272,8 +292,9 @@ export function requestViaAddress({ hostname, address, path, method = "GET", tim
         });
       });
     });
+    request.once("socket", (socket) => socket.once("error", rejectOnce));
+    request.once("error", rejectOnce);
     request.setTimeout(timeoutMs, () => request.destroy(new Error(`Timed out reaching ${hostname}${path}.`)));
-    request.on("error", rejectPromise);
     request.end();
   });
 }
@@ -354,7 +375,7 @@ export async function main(argv = process.argv.slice(2)) {
       hostnames,
       mutations: "attach-missing-worker-custom-domains-only",
       untouched: ["MX", "TXT", "DKIM", "DMARC", "www.azylgo.pl"],
-      verification: ["DNS-over-HTTPS", "TLS", "/healthz=v1.18", "/api/portal/v118=401"],
+      verification: ["IPv4-first DNS-over-HTTPS", "hostname TLS", "/healthz=v1.18", "/api/portal/v118=401"],
     }));
     return;
   }
