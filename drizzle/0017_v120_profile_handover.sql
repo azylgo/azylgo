@@ -19,6 +19,8 @@ CREATE TABLE `profile_handover_invitations` (
 --> statement-breakpoint
 CREATE UNIQUE INDEX `profile_handover_token_unique` ON `profile_handover_invitations` (`token_hash`);
 --> statement-breakpoint
+CREATE UNIQUE INDEX `profile_handover_active_profile_unique` ON `profile_handover_invitations` (`profile_id`) WHERE `status` IN ('pending', 'claiming');
+--> statement-breakpoint
 CREATE INDEX `profile_handover_profile_status_idx` ON `profile_handover_invitations` (`profile_id`,`status`,`created_at`);
 --> statement-breakpoint
 CREATE INDEX `profile_handover_email_status_idx` ON `profile_handover_invitations` (`email`,`status`,`expires_at`);
