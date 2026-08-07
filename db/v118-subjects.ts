@@ -175,9 +175,13 @@ export async function setV118DocumentSubject(
 ) {
   if (!isV118DocumentSubjectType(subjectType)) throw new PortalActionError("Nieprawidłowa osoba dokumentu.", 400);
   const { db, dashboard, document } = await context(user, documentId);
-  const subjectName = (subjectType === "family_member" || subjectType === "other_person")
+  const needsName = subjectType === "family_member" || subjectType === "other_person";
+  const subjectName = needsName
     ? rawName.trim().replace(/[\u0000-\u001F\u007F]/g, " ").replace(/\s+/g, " ").slice(0, 140)
     : "";
+  if (needsName && subjectName.length < 2) {
+    throw new PortalActionError("Wpisz imię albo krótki opis osoby, której dotyczy dokument.", 400);
+  }
   const existingSubject = await db.prepare(
     "SELECT subject_type, subject_name FROM v118_document_subjects WHERE document_id = ?",
   ).bind(documentId).first<{ subject_type: V118DocumentSubjectType; subject_name: string }>();
