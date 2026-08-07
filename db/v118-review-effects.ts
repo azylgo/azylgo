@@ -129,7 +129,9 @@ function confirmedCandidateStatement(
     `INSERT INTO v118_proceeding_candidates
       (id, profile_id, candidate_key, kind, stage, confidence, review_level, status,
        reason_keys_json, source_type, source_id, created_by_account_id)
-     VALUES (?, ?, ?, ?, ?, 'verified', 'R3', 'confirmed', ?, 'reviewer', ?, ?)
+     SELECT ?, ?, ?, ?, ?, 'verified', 'R3', 'confirmed', ?, 'reviewer', ?, ?
+     FROM v118_review_items gate
+     WHERE gate.id = ? AND gate.status = 'pending'
      ON CONFLICT(profile_id, candidate_key) DO UPDATE SET
        kind = excluded.kind, stage = excluded.stage, confidence = 'verified', review_level = 'R3',
        status = 'confirmed', reason_keys_json = excluded.reason_keys_json,
@@ -144,6 +146,7 @@ function confirmedCandidateStatement(
     JSON.stringify(candidate.reasonKeys),
     review.id,
     accountId,
+    review.id,
   );
 }
 
@@ -230,35 +233,31 @@ export async function decideV118ReviewWithEffects(
     await requireSingleBundleSubject(db, review.profile_id, payload.bundleId);
   }
 
-  const statements: D1PreparedStatement[] = [
-    db.prepare(
-      `UPDATE v118_review_items SET status = ?, decision_note = ?, reviewed_by_account_id = ?,
-       reviewed_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP
-       WHERE id = ? AND status = 'pending'`,
-    ).bind(decision, normalizedNote, dashboard.account.id, review.id),
-  ];
-
+  const statements: D1PreparedStatement[] = [];
   if (documentId) {
     statements.push(
       db.prepare(
         `UPDATE v118_profile_observations SET verification_status = ?,
           confidence = CASE WHEN ? = 'confirmed' THEN 'verified' ELSE confidence END
-         WHERE profile_id = ? AND source_type = 'ocr' AND source_id = ? AND superseded_at IS NULL`,
-      ).bind(decision, decision, review.profile_id, documentId),
+         WHERE profile_id = ? AND source_type = 'ocr' AND source_id = ? AND superseded_at IS NULL
+           AND EXISTS (SELECT 1 FROM v118_review_items gate WHERE gate.id = ? AND gate.status = 'pending')`,
+      ).bind(decision, decision, review.profile_id, documentId, review.id),
       db.prepare(
         `UPDATE v118_proceeding_candidates SET status = ?,
           confidence = CASE WHEN ? = 'confirmed' THEN 'verified' ELSE confidence END,
           updated_at = CURRENT_TIMESTAMP
-         WHERE profile_id = ? AND source_type = 'document' AND source_id = ? AND status = 'candidate'`,
-      ).bind(decision, decision, review.profile_id, documentId),
+         WHERE profile_id = ? AND source_type = 'document' AND source_id = ? AND status = 'candidate'
+           AND EXISTS (SELECT 1 FROM v118_review_items gate WHERE gate.id = ? AND gate.status = 'pending')`,
+      ).bind(decision, decision, review.profile_id, documentId, review.id),
     );
   } else if (review.kind === "onboarding_classification") {
     statements.push(db.prepare(
       `UPDATE v118_proceeding_candidates SET status = ?,
         confidence = CASE WHEN ? = 'confirmed' THEN 'high' ELSE confidence END,
         updated_at = CURRENT_TIMESTAMP
-       WHERE profile_id = ? AND source_type = 'onboarding' AND status = 'candidate'`,
-    ).bind(decision, decision, review.profile_id));
+       WHERE profile_id = ? AND source_type = 'onboarding' AND status = 'candidate'
+         AND EXISTS (SELECT 1 FROM v118_review_items gate WHERE gate.id = ? AND gate.status = 'pending')`,
+    ).bind(decision, decision, review.profile_id, review.id));
   } else if (review.kind === "supplemental_reconstruction") {
     const supplementalInput = record(payload.input);
     const supplementalContext = record(payload.context);
@@ -271,8 +270,9 @@ export async function decideV118ReviewWithEffects(
            OR observation_key LIKE 'return.%'
            OR observation_key LIKE 'protection.intent_%'
            OR observation_key = 'supplemental.additional_details'
-         )`,
-    ).bind(decision, decision, review.profile_id));
+         )
+         AND EXISTS (SELECT 1 FROM v118_review_items gate WHERE gate.id = ? AND gate.status = 'pending')`,
+    ).bind(decision, decision, review.profile_id, review.id));
 
     if (decision === "confirmed" && supplementalContext.detention === true) {
       statements.push(confirmedCandidateStatement(db, review, dashboard.account.id, {
@@ -306,18 +306,30 @@ export async function decideV118ReviewWithEffects(
   } else if (review.kind === "document_bundle" && isId(payload.bundleId)) {
     statements.push(db.prepare(
       `UPDATE v118_document_bundles SET status = ?, updated_at = CURRENT_TIMESTAMP
-       WHERE id = ? AND profile_id = ? AND deleted_at IS NULL`,
-    ).bind(decision === "confirmed" ? "confirmed" : "needs_review", payload.bundleId, review.profile_id));
+       WHERE id = ? AND profile_id = ? AND deleted_at IS NULL
+         AND EXISTS (SELECT 1 FROM v118_review_items gate WHERE gate.id = ? AND gate.status = 'pending')`,
+    ).bind(decision === "confirmed" ? "confirmed" : "needs_review", payload.bundleId, review.profile_id, review.id));
   }
 
-  statements.push(db.prepare(
-    `INSERT INTO v118_audit_events (id, account_id, profile_id, action, object_id, metadata_json)
-     VALUES (?, ?, ?, ?, ?, ?)`,
-  ).bind(
-    crypto.randomUUID(), dashboard.account.id, review.profile_id,
-    `v118.review_${decision}`, review.id,
-    JSON.stringify({ level: review.review_level, kind: review.kind }),
-  ));
+  statements.push(
+    db.prepare(
+      `INSERT INTO v118_audit_events (id, account_id, profile_id, action, object_id, metadata_json)
+       SELECT ?, ?, ?, ?, ?, ? FROM v118_review_items gate
+       WHERE gate.id = ? AND gate.status = 'pending'`,
+    ).bind(
+      crypto.randomUUID(), dashboard.account.id, review.profile_id,
+      `v118.review_${decision}`, review.id,
+      JSON.stringify({ level: review.review_level, kind: review.kind }), review.id,
+    ),
+    db.prepare(
+      `UPDATE v118_review_items SET status = ?, decision_note = ?, reviewed_by_account_id = ?,
+       reviewed_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP
+       WHERE id = ? AND status = 'pending'`,
+    ).bind(decision, normalizedNote, dashboard.account.id, review.id),
+  );
 
-  await db.batch(statements);
+  const results = await db.batch(statements);
+  if (!results[results.length - 1]?.meta.changes) {
+    throw new PortalActionError("Ta pozycja została już sprawdzona przez inną osobę.", 409);
+  }
 }
