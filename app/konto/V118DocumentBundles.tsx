@@ -17,9 +17,11 @@ function formatBytes(value: number) {
 export default function V118DocumentBundles({
   profileId,
   documents,
+  onChanged,
 }: {
   profileId: string;
   documents: V118ProfileDocument[];
+  onChanged?: () => void | Promise<void>;
 }) {
   const [bundles, setBundles] = useState<V118DocumentBundle[]>([]);
   const [loaded, setLoaded] = useState(false);
@@ -62,6 +64,14 @@ export default function V118DocumentBundles({
     }
   }
 
+  async function notifyParent() {
+    try {
+      await onChanged?.();
+    } catch {
+      // Bundle state is saved; the parent can be refreshed again manually.
+    }
+  }
+
   async function load() {
     await action("list", { profileId });
   }
@@ -87,6 +97,7 @@ export default function V118DocumentBundles({
     if (result) {
       setSelected(new Set());
       setTitle("");
+      await notifyParent();
     }
   }
 
@@ -95,12 +106,14 @@ export default function V118DocumentBundles({
     if (target < 0 || target >= bundle.items.length) return;
     const ids = bundle.items.map((item) => item.documentId);
     [ids[index], ids[target]] = [ids[target], ids[index]];
-    await action("reorder", { bundleId: bundle.id, documentIds: ids });
+    const result = await action("reorder", { bundleId: bundle.id, documentIds: ids });
+    if (result) await notifyParent();
   }
 
   async function dissolve(bundleId: string) {
     if (!window.confirm(c.dissolveQuestion)) return;
-    await action("dissolve", { bundleId });
+    const result = await action("dissolve", { bundleId });
+    if (result) await notifyParent();
   }
 
   return (
