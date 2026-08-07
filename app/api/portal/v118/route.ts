@@ -5,6 +5,7 @@ import {
   saveV118Onboarding,
   startV118UploadSession,
 } from "../../../../db/v118";
+import { cleanupExpiredV118Uploads } from "../../../../db/v118-cleanup";
 import { portalBucket, PortalActionError } from "../../../../db/portal";
 import { getPortalUser } from "../../../../lib/portal-auth";
 import { isV118Enabled } from "../../../../lib/v118-feature";
@@ -117,12 +118,21 @@ function parseInput(value: unknown): V118OnboardingInput {
   };
 }
 
+async function cleanupWithoutBlocking(user: NonNullable<Awaited<ReturnType<typeof getPortalUser>>>) {
+  try {
+    await cleanupExpiredV118Uploads(user);
+  } catch (error) {
+    console.error(JSON.stringify({ message: "v118.expired_cleanup_failed", error: error instanceof Error ? error.message : String(error) }));
+  }
+}
+
 export async function GET() {
   const gate = disabled();
   if (gate) return gate;
   const user = await getPortalUser();
   if (!user) return jsonError("Zaloguj się do AzylGo.", 401);
   try {
+    await cleanupWithoutBlocking(user);
     return response(await getV118WorkspaceState(user));
   } catch (error) {
     if (error instanceof PortalActionError) return jsonError(error.message, error.status);
@@ -150,6 +160,7 @@ export async function POST(request: Request) {
     if (action === "start_upload_session") {
       const profileId = text(payload.profileId, 64);
       if (!/^[a-zA-Z0-9-]{8,64}$/.test(profileId)) return jsonError("Nieprawidłowy profil.");
+      await cleanupWithoutBlocking(user);
       await startV118UploadSession(user, profileId);
       return response(await getV118WorkspaceState(user));
     }
