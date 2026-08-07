@@ -6,6 +6,11 @@ on:
       - release/v1.21-profile-contexts
     paths:
       - scripts/v121-apply.mjs
+  pull_request:
+    branches:
+      - main
+    paths:
+      - scripts/v121-apply.mjs
 
 permissions:
   contents: write
