@@ -18,7 +18,7 @@ jobs:
   deploy:
     name: Build, test and deploy
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 30
     environment:
       name: production
       url: https://azylgo.pl
@@ -64,10 +64,19 @@ jobs:
       - name: Validate production-domain repair scope
         run: node scripts/ensure-cloudflare-domains.mjs --dry-run
 
+      - name: Validate accessibility baseline scope
+        run: node scripts/ensure-cloudflare-accessibility.mjs --dry-run
+
       - name: Deploy Worker and static assets without D1 resource lookup
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: node scripts/deploy-cloudflare-direct.mjs
+
+      - name: Apply challenge-free accessibility baseline
+        id: accessibility
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: node scripts/ensure-cloudflare-accessibility.mjs
 
       - name: Attach and verify v1.18 production domains
         id: production
@@ -80,11 +89,12 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          ACCESSIBILITY_OUTCOME: ${{ steps.accessibility.outcome }}
           PRODUCTION_OUTCOME: ${{ steps.production.outcome }}
         run: |
-          if [[ "${PRODUCTION_OUTCOME}" == "success" ]]; then
+          if [[ "${ACCESSIBILITY_OUTCOME}" == "success" && "${PRODUCTION_OUTCOME}" == "success" ]]; then
             state="success"
-            description="v1.18 live on azylgo.pl and app.azylgo.pl"
+            description="v1.18 live without Cloudflare challenges"
           else
             state="failure"
             description="v1.18 production verification failed"

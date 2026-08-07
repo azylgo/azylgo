@@ -53,5 +53,8 @@ jobs:
       - name: Verify production-domain repair scope
         run: node scripts/ensure-cloudflare-domains.mjs --dry-run
 
+      - name: Verify challenge-free accessibility scope
+        run: node scripts/ensure-cloudflare-accessibility.mjs --dry-run
+
       - name: Reject whitespace errors
         run: git diff --check "${{ github.event.pull_request.base.sha }}...${{ github.event.pull_request.head.sha }}"
