@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { getMessages } from "../content";
+import { v118NavigationPl } from "../content/v118-navigation-pl";
 import { getDashboard } from "../../db/portal";
 import { getV118WorkspaceState } from "../../db/v118";
 import { cleanupExpiredV118Uploads } from "../../db/v118-cleanup";
@@ -19,14 +20,17 @@ const c = messages.account;
 function Header({
   showReview = false,
   showReconstruction = false,
+  showSituation = false,
 }: {
   showReview?: boolean;
   showReconstruction?: boolean;
+  showSituation?: boolean;
 }) {
   return (
     <header className="navigator-header">
       <Link href="/" className="navigator-brand" aria-label="AzylGo"><img src="/azylgo-logo.svg" alt="AzylGo" /></Link>
       <div className="navigator-header-meta">
+        {showSituation && <Link href="/konto/sytuacja">{v118NavigationPl.editSituation}</Link>}
         {showReconstruction && <Link href="/konto/rekonstrukcja">Uzupełnij sytuację</Link>}
         {showReview && <Link href="/konto/review">Kontrola spraw</Link>}
         <span>{c.version}</span><span className="language-static">{c.languageShort}</span>
@@ -86,7 +90,7 @@ export default async function AccountPage() {
       const showReconstruction = v118State.onboardingCompleted && supplementalFlowApplies(v118State.onboarding);
       return (
         <main className="account-page">
-          <Header showReconstruction={showReconstruction} />
+          <Header showSituation={v118State.onboardingCompleted} showReconstruction={showReconstruction} />
           {v118State.onboardingCompleted ? (
             <>
               <V118Workspace initialState={v118State} dashboard={dashboard} />
