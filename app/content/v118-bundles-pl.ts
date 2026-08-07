@@ -1,0 +1,31 @@
+export const v118BundlesPl = {
+  eyebrow: "PORZĄDEK STRON",
+  title: "Połącz zdjęcia, które są stronami jednego dokumentu.",
+  lead:
+    "Oryginalne pliki pozostają bez zmian. Połączenie mówi AzylGo, które zdjęcia należy czytać razem i w jakiej kolejności.",
+  load: "Pokaż grupy stron",
+  loading: "Wczytywanie…",
+  empty: "Nie utworzono jeszcze żadnego dokumentu z wielu zdjęć.",
+  selectTitle: "Wybierz strony jednego dokumentu",
+  selectHint: "Wybierz od 2 do 100 plików. Nie łącz dokumentów różnych osób ani różnych spraw.",
+  titleLabel: "Nazwa dokumentu (opcjonalnie)",
+  titlePlaceholder: "np. Postanowienie sądu — 6 stron",
+  selected: "Wybrano: {count}",
+  create: "Połącz wybrane strony",
+  creating: "Łączenie…",
+  noAvailable: "Wszystkie obecne pliki są już przypisane do dokumentów wielostronicowych.",
+  page: "Strona {position}",
+  moveUp: "Przesuń wyżej",
+  moveDown: "Przesuń niżej",
+  dissolve: "Rozwiąż grupę",
+  dissolveQuestion:
+    "Rozwiązać tę grupę stron? Oryginalne pliki pozostaną zapisane i będzie można połączyć je ponownie.",
+  status: {
+    active: "Utworzono",
+    needs_review: "Kolejność wymaga sprawdzenia",
+    confirmed: "Kolejność potwierdzona",
+    dissolved: "Grupa rozwiązana",
+  },
+  error: "Nie udało się uporządkować stron. Oryginalne pliki pozostały bez zmian.",
+  privacy: "Nie wysyłamy dokumentu do urzędu ani prawnika przez samo połączenie stron.",
+} as const;
