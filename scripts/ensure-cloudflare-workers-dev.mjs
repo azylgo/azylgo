@@ -8,6 +8,7 @@ import { verifyProductionHostname } from "./ensure-cloudflare-domains.mjs";
 export const CLOUDFLARE_API_ROOT = "https://api.cloudflare.com/client/v4";
 export const DEFAULT_WORKER_NAME = "azylgo";
 export const EXPECTED_WORKERS_DEV_HOSTNAME = "azylgo.viachaslaupanasiuk95.workers.dev";
+export const EXPECTED_PRODUCTION_RELEASE = "v1.19";
 
 const MAX_RESPONSE_BYTES = 1024 * 1024;
 
@@ -147,7 +148,7 @@ export async function main(argv = process.argv.slice(2)) {
       workerName,
       expectedHostname: EXPECTED_WORKERS_DEV_HOSTNAME,
       mutation: "enable-stable-worker-subdomain-with-previews-disabled",
-      verification: ["hostname TLS", "/healthz=v1.18", "/api/portal/v118=401"],
+      verification: ["hostname TLS", `/healthz=${EXPECTED_PRODUCTION_RELEASE}`, "/api/portal/v118=401"],
     }));
     return;
   }
@@ -159,7 +160,7 @@ export async function main(argv = process.argv.slice(2)) {
   });
   const verification = await verifyProductionHostname({
     hostname: route.hostname,
-    release: "v1.18",
+    release: EXPECTED_PRODUCTION_RELEASE,
     attempts: 24,
     delayMs: 5_000,
   });
