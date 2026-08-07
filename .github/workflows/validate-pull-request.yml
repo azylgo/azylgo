@@ -16,7 +16,7 @@ jobs:
   validate:
     name: Build and test
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     env:
       CI: "true"
       WORKERS_CI: "1"
@@ -24,6 +24,8 @@ jobs:
     steps:
       - name: Check out pull request
         uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
 
       - name: Use Node.js 22.13
         uses: actions/setup-node@v6
@@ -38,3 +40,12 @@ jobs:
         run: |
           chmod +x scripts/*.sh
           npm test
+
+      - name: Lint the repository
+        run: npm run lint
+
+      - name: Verify Cloudflare dry run
+        run: npm run check:cloudflare
+
+      - name: Reject whitespace errors
+        run: git diff --check origin/main...HEAD
