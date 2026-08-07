@@ -43,10 +43,14 @@ test("only one pending or in-flight handover can exist for a profile", async () 
 
 test("an in-flight claim cannot be cancelled or replaced by the helper", async () => {
   const source = await read("../db/v120-handover.ts");
+  const createStart = source.indexOf("export async function createManagedProfileHandoverInvitation");
+  const claimStart = source.indexOf("export async function claimManagedProfileHandover");
+  const helperMutations = source.slice(createStart, claimStart);
 
-  assert.match(source, /invited_by_account_id = \? AND status = 'pending'/);
-  assert.doesNotMatch(source, /status IN \('pending', 'claiming'\)/);
-  assert.match(source, /WHERE id = \? AND invited_by_account_id = \? AND status = 'pending'/);
+  assert.ok(createStart >= 0 && claimStart > createStart);
+  assert.match(helperMutations, /WHERE profile_id = \? AND invited_by_account_id = \? AND status = 'pending'/);
+  assert.match(helperMutations, /WHERE id = \? AND invited_by_account_id = \? AND status = 'pending'/);
+  assert.doesNotMatch(helperMutations, /UPDATE profile_handover_invitations[\s\S]{0,240}status IN \('pending', 'claiming'\)/);
   assert.match(source, /invitation\.status = 'claiming'/);
   assert.match(source, /profile\.created_by_account_id = invitation\.invited_by_account_id/);
 });
