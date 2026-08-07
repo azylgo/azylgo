@@ -47,5 +47,8 @@ jobs:
       - name: Verify Cloudflare dry run
         run: npm run check:cloudflare
 
+      - name: Verify direct production upload payload
+        run: node scripts/deploy-cloudflare-direct.mjs --dry-run
+
       - name: Reject whitespace errors
         run: git diff --check "${{ github.event.pull_request.base.sha }}...${{ github.event.pull_request.head.sha }}"
