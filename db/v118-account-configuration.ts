@@ -130,7 +130,7 @@ export async function configureV118Account(
     JSON.stringify({ role, helperKind: kind, locale }),
   ));
   await db.batch(statements);
-  return getV118AccountConfiguration(user);
+  return getDashboard(user);
 }
 
 export async function setV118PreferredLocale(user: PortalUser, locale: V118Locale) {
