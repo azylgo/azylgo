@@ -4,8 +4,8 @@ import test from "node:test";
 
 test("the completed onboarding contract advances the product release", async () => {
   const release = await readFile(new URL("../lib/release.ts", import.meta.url), "utf8");
-  assert.match(release, /v118Enabled \? "v1\.21"/);
-  assert.match(release, /2026-08-07/);
+  assert.match(release, /v118Enabled \? "v1\.27"/);
+  assert.match(release, /2026-08-08/);
 });
 
 test("the resumable onboarding migration is registered in the migration chain", async () => {

@@ -2,6 +2,7 @@ import Link from "next/link";
 import { getV118WorkspaceState } from "../../../db/v118";
 import { getPortalUser } from "../../../lib/portal-auth";
 import { isV118Enabled } from "../../../lib/v118-feature";
+import { AZYLGO_RELEASE } from "../../../lib/release";
 import { supplementalFlowApplies } from "../../../lib/v118-supplemental";
 import V118SupplementalInterview from "../V118SupplementalInterview";
 
@@ -11,7 +12,7 @@ function Header() {
   return (
     <header className="navigator-header">
       <Link href="/" className="navigator-brand" aria-label="AzylGo"><img src="/azylgo-logo.svg" alt="AzylGo" /></Link>
-      <div className="navigator-header-meta"><span>AzylGo v1.18</span><span className="language-static">PL</span></div>
+      <div className="navigator-header-meta"><span>AzylGo {AZYLGO_RELEASE}</span><span className="language-static">PL</span></div>
     </header>
   );
 }

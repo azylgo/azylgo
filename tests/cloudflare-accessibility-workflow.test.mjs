@@ -8,10 +8,10 @@ test("production requires workers.dev and treats branded accessibility as an opt
     "utf8",
   );
   const deploy = workflow.indexOf("Deploy Worker and static assets without D1 resource lookup");
-  const workersDev = workflow.indexOf("Enable and verify stable v1.18 workers.dev production");
+  const workersDev = workflow.indexOf("Enable and verify stable v1.27 workers.dev production");
   const accessibility = workflow.indexOf("Apply optional branded-domain accessibility baseline");
-  const branded = workflow.indexOf("Verify branded v1.18 domains when accessibility permission exists");
-  const status = workflow.indexOf("Publish v1.18 production result");
+  const branded = workflow.indexOf("Verify branded v1.27 domains when accessibility permission exists");
+  const status = workflow.indexOf("Publish v1.27 production result");
   assert.ok(deploy >= 0 && deploy < workersDev && workersDev < accessibility && accessibility < branded && branded < status);
   assert.match(workflow, /id: workers_dev/);
   assert.match(workflow, /id: accessibility/);

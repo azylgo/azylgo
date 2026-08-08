@@ -1,5 +1,5 @@
 export const v118Pl = {
-  version: "AzylGo v1.18 · Polski",
+  version: "AzylGo v1.27 · Polski",
   onboarding: {
     eyebrow: "PIERWSZE USTALENIE SYTUACJI",
     title: "Najpierw sprawdźmy, co dzieje się w Twojej sprawie.",

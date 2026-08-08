@@ -3,6 +3,7 @@ import { listV118ReviewQueueForVerifiedReviewer } from "../../../db/v118-review-
 import { PortalActionError } from "../../../db/portal";
 import { getPortalUser } from "../../../lib/portal-auth";
 import { isV118Enabled } from "../../../lib/v118-feature";
+import { AZYLGO_RELEASE } from "../../../lib/release";
 import V118ReviewQueue from "../V118ReviewQueue";
 
 export const dynamic = "force-dynamic";
@@ -11,7 +12,7 @@ function Header() {
   return (
     <header className="navigator-header">
       <Link href="/" className="navigator-brand" aria-label="AzylGo"><img src="/azylgo-logo.svg" alt="AzylGo" /></Link>
-      <div className="navigator-header-meta"><span>AzylGo v1.18</span><span className="language-static">PL</span></div>
+      <div className="navigator-header-meta"><span>AzylGo {AZYLGO_RELEASE}</span><span className="language-static">PL</span></div>
     </header>
   );
 }

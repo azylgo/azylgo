@@ -225,7 +225,7 @@ export function buildWorkerMetadata({ config, completionJwt, mainModule, githubS
     keep_bindings: [...PRESERVED_BINDING_TYPES],
     annotations: {
       "workers/message": `GitHub ${githubSha}`.slice(0, 1000),
-      "workers/tag": "azylgo-v1.18",
+      "workers/tag": "azylgo-v1.27",
     },
   };
   const observability = normalizedObservability(config.observability);

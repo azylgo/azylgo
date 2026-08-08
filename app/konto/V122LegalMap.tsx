@@ -15,7 +15,13 @@ function label(key: string) {
   return c.map.facts[key] ?? key.replaceAll("_", " ").replaceAll(".", " · ");
 }
 
-export default function V122LegalMap({ state }: { state: V122LegalCoreState }) {
+export default function V122LegalMap({
+  state,
+  showPrimaryAction = true,
+}: {
+  state: V122LegalCoreState;
+  showPrimaryAction?: boolean;
+}) {
   const primary = c.actions[state.map.primaryActionKey];
   return (
     <section className={styles.mapShell} id="legal-map" aria-labelledby="legal-map-title">
@@ -29,12 +35,14 @@ export default function V122LegalMap({ state }: { state: V122LegalCoreState }) {
         </div>
       </header>
 
-      <article className={styles.primaryAction}>
-        <p>{c.map.review.replace("{level}", state.map.reviewLevel)}</p>
-        <h3>{primary.title}</h3>
-        <p>{primary.text}</p>
-        <Link href={primary.href}>{primary.action}<span aria-hidden="true"> →</span></Link>
-      </article>
+      {showPrimaryAction && (
+        <article className={styles.primaryAction}>
+          <p>{c.map.review.replace("{level}", state.map.reviewLevel)}</p>
+          <h3>{primary.title}</h3>
+          <p>{primary.text}</p>
+          <Link href={primary.href}>{primary.action}<span aria-hidden="true"> →</span></Link>
+        </article>
+      )}
 
       <div className={styles.trackGrid}>
         {state.map.tracks.map((track) => {

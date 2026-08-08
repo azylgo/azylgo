@@ -41,9 +41,11 @@ function nextActionHref(key: V118WorkspaceState["nextAction"]) {
 export default function V118Workspace({
   initialState,
   dashboard,
+  showPrimaryAction = true,
 }: {
   initialState: V118WorkspaceState;
   dashboard: PortalDashboard;
+  showPrimaryAction?: boolean;
 }) {
   const [state, setState] = useState(initialState);
   const [busy, setBusy] = useState("");
@@ -161,12 +163,14 @@ export default function V118Workspace({
         <button className={styles.secondaryButton} type="button" onClick={refresh}>{c.refresh}</button>
       </header>
 
-      <section className={`${styles.primaryAction} ${state.nextAction === "emergency_help" ? styles.primaryUrgent : ""}`}>
-        <p>{c.nextAction}</p>
-        <h2>{action.title}</h2>
-        <span>{action.text}</span>
-        <Link className={styles.primaryButton} href={nextActionHref(state.nextAction)}>{action.action}<b aria-hidden="true">→</b></Link>
-      </section>
+      {showPrimaryAction && (
+        <section className={`${styles.primaryAction} ${state.nextAction === "emergency_help" ? styles.primaryUrgent : ""}`}>
+          <p>{c.nextAction}</p>
+          <h2>{action.title}</h2>
+          <span>{action.text}</span>
+          <Link className={styles.primaryButton} href={nextActionHref(state.nextAction)}>{action.action}<b aria-hidden="true">→</b></Link>
+        </section>
+      )}
 
       <div ref={errorRef} tabIndex={-1} className={error ? styles.error : styles.hiddenMessage} role="alert">{error}</div>
 

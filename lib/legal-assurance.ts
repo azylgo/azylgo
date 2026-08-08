@@ -52,6 +52,14 @@ export const LEGAL_SOURCES = {
     reviewOwner: "AzylGo legal owner",
     reviewEveryDays: 30,
   },
+  udscDeliveries: {
+    authority: "Urząd do Spraw Cudzoziemców",
+    url: "https://www.gov.pl/web/udsc/doreczenia",
+    legalStatus: "informacja urzędowa o doręczeniach w postępowaniu ochronnym",
+    reviewedAt: "2026-08-08",
+    reviewOwner: "AzylGo legal owner",
+    reviewEveryDays: 30,
+  },
   administrativeCourtAct: {
     authority: "ELI / Dziennik Ustaw",
     url: "https://www.gov.pl/web/rada-ds-uchodzcow/odwolanie-od-decyzji-szefa-urzedu-ds-cudzoziemcow",

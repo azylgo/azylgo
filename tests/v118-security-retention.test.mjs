@@ -10,6 +10,7 @@ const routeFiles = [
   "../app/api/portal/v118/review/route.ts",
   "../app/api/portal/v118/bundles/route.ts",
   "../app/api/portal/v118/subjects/route.ts",
+  "../app/api/portal/v127/route.ts",
 ];
 
 test("every v1.18 API is disabled until the explicit staging flag is enabled", async () => {

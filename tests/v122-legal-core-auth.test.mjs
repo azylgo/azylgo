@@ -11,6 +11,7 @@ test("legal-core route derives identity from the server session and has no clien
 });
 
 test("unauthenticated and cross-origin legal-map requests never touch D1", async () => {
+  globalThis.__AZYLGO_TEST_ENV__ = { AZYLGO_V118_ENABLED: "true" };
   const workerUrl = new URL("../dist/server/index.js", import.meta.url);
   workerUrl.searchParams.set("v122-legal-core-auth", `${process.pid}-${Date.now()}-${Math.random()}`);
   const { default: worker } = await import(workerUrl.href);
@@ -26,7 +27,7 @@ test("unauthenticated and cross-origin legal-map requests never touch D1", async
 
   const unauthenticated = await worker.fetch(
     new Request("https://app.azylgo.pl/api/portal/v122/legal-core"),
-    { ASSETS: assets, DB: database },
+    { ASSETS: assets, DB: database, AZYLGO_V118_ENABLED: "true" },
     ctx,
   );
   assert.equal(unauthenticated.status, 401);
@@ -48,7 +49,8 @@ test("unauthenticated and cross-origin legal-map requests never touch D1", async
         detentionOrderFinality: "not_applicable",
       },
     }),
-  }), { ASSETS: assets, DB: database }, ctx);
+  }), { ASSETS: assets, DB: database, AZYLGO_V118_ENABLED: "true" }, ctx);
   assert.equal(crossOrigin.status, 403);
   assert.equal(touchedDatabase, false);
+  delete globalThis.__AZYLGO_TEST_ENV__;
 });

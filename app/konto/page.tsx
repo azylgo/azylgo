@@ -7,6 +7,7 @@ import { getV118WorkspaceState } from "../../db/v118";
 import { cleanupExpiredV118Uploads } from "../../db/v118-cleanup";
 import { canOpenV118Review } from "../../db/v118-review-policy";
 import { getV122LegalCoreState } from "../../db/v122-legal-core";
+import { getV127LegalWorkspaceState } from "../../db/v127-legal-workspace";
 import { getPortalUser } from "../../lib/portal-auth";
 import { AZYLGO_RELEASE } from "../../lib/release";
 import { isV118Enabled } from "../../lib/v118-feature";
@@ -17,6 +18,7 @@ import V118Onboarding from "./V118Onboarding";
 import V118Timeline from "./V118Timeline";
 import V118Workspace from "./V118Workspace";
 import V122LegalMap from "./V122LegalMap";
+import V127LegalWorkspace from "./V127LegalWorkspace";
 
 export const dynamic = "force-dynamic";
 
@@ -119,11 +121,17 @@ export default async function AccountPage() {
     if (!v118State) return <AccountUnavailable retry />;
 
     let v122LegalState: Awaited<ReturnType<typeof getV122LegalCoreState>> | null = null;
+    let v127LegalState: Awaited<ReturnType<typeof getV127LegalWorkspaceState>> | null = null;
     if (v118State.onboardingCompleted) {
       try {
         v122LegalState = await getV122LegalCoreState(user, { dashboard, workspace: v118State });
+        v127LegalState = await getV127LegalWorkspaceState(user, {
+          dashboard,
+          workspace: v118State,
+          legalCore: v122LegalState,
+        });
       } catch (error) {
-        console.error("account.v122_legal_core", error);
+        console.error("account.v127_legal_workspace", error);
       }
     }
 
@@ -137,8 +145,17 @@ export default async function AccountPage() {
         />
         {v118State.onboardingCompleted ? (
           <>
-            {v122LegalState && <V122LegalMap state={v122LegalState} />}
-            <V118Workspace initialState={v118State} dashboard={dashboard} />
+            {v127LegalState && (
+              <V127LegalWorkspace
+                initialState={v127LegalState}
+                applicantName={
+                  dashboard.profiles.find((profile) => profile.id === v118State.profileId)?.fullName
+                  ?? dashboard.account.displayName
+                }
+              />
+            )}
+            {v122LegalState && <V122LegalMap state={v122LegalState} showPrimaryAction={!v127LegalState} />}
+            <V118Workspace initialState={v118State} dashboard={dashboard} showPrimaryAction={!v127LegalState} />
             <V118Timeline state={v118State} />
           </>
         ) : <V118Onboarding initialState={v118State} />}
