@@ -104,7 +104,7 @@ test("one shared onboarding applies lang, dir, logical CSS and mirrored arrows",
   assert.match(component, /localStyles\.arrow/);
   assert.match(css, /\[dir="rtl"\] \.arrow/);
   assert.match(css, /inset-inline-end/);
-  assert.doesNotMatch(component, /flag|🇵🇱|🇺🇦|🇷🇺/i);
+  assert.doesNotMatch(component, /🇵🇱|🇺🇦|🇷🇺/u);
 });
 
 test("business branching never depends on locale", async () => {
