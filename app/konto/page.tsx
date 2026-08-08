@@ -6,6 +6,7 @@ import { getDashboard } from "../../db/portal";
 import { getV118WorkspaceState } from "../../db/v118";
 import { cleanupExpiredV118Uploads } from "../../db/v118-cleanup";
 import { canOpenV118Review } from "../../db/v118-review-policy";
+import { getV122LegalCoreState } from "../../db/v122-legal-core";
 import { getPortalUser } from "../../lib/portal-auth";
 import { AZYLGO_RELEASE } from "../../lib/release";
 import { isV118Enabled } from "../../lib/v118-feature";
@@ -15,6 +16,7 @@ import ProfileHandoverManager from "./ProfileHandoverManager";
 import V118Onboarding from "./V118Onboarding";
 import V118Timeline from "./V118Timeline";
 import V118Workspace from "./V118Workspace";
+import V122LegalMap from "./V122LegalMap";
 
 export const dynamic = "force-dynamic";
 
@@ -116,6 +118,15 @@ export default async function AccountPage() {
 
     if (!v118State) return <AccountUnavailable retry />;
 
+    let v122LegalState: Awaited<ReturnType<typeof getV122LegalCoreState>> | null = null;
+    if (v118State.onboardingCompleted) {
+      try {
+        v122LegalState = await getV122LegalCoreState(user, { dashboard, workspace: v118State });
+      } catch (error) {
+        console.error("account.v122_legal_core", error);
+      }
+    }
+
     const showReconstruction = v118State.onboardingCompleted && supplementalFlowApplies(v118State.onboarding);
     return (
       <main className="account-page">
@@ -126,6 +137,7 @@ export default async function AccountPage() {
         />
         {v118State.onboardingCompleted ? (
           <>
+            {v122LegalState && <V122LegalMap state={v122LegalState} />}
             <V118Workspace initialState={v118State} dashboard={dashboard} />
             <V118Timeline state={v118State} />
           </>
