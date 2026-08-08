@@ -52,7 +52,7 @@ jobs:
           echo "::add-mask::${CLOUDFLARE_API_TOKEN}"
 
       - name: Apply the public-application accessibility baseline
-        run: node scripts/ensure-cloudflare-accessibility.mjs
+        run: node scripts/ensure-cloudflare-accessibility-safe.mjs
 
       - name: Verify branded domains against the deployed release
         shell: bash
