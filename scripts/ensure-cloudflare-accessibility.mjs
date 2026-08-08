@@ -98,6 +98,12 @@ export function buildAccessibilitySkipRule(hostnames = DEFAULT_HOSTNAMES) {
   };
 }
 
+export function accessibilityRuleUpdatePayload(rule, moveToFirst) {
+  return moveToFirst
+    ? { ...rule, position: { before: "" } }
+    : { ...rule };
+}
+
 export function sanitizedBotConfiguration(configuration) {
   const current = configuration && typeof configuration === "object" ? configuration : {};
   return {
@@ -245,14 +251,14 @@ async function createAccessibilityRule({ token, zoneId, rulesetId, rule }) {
   );
 }
 
-async function updateAccessibilityRule({ token, zoneId, rulesetId, ruleId, rule }) {
+async function updateAccessibilityRule({ token, zoneId, rulesetId, ruleId, rule, moveToFirst }) {
   return cloudflareRequest(
     `${CLOUDFLARE_API_ROOT}/zones/${encodeURIComponent(zoneId)}/rulesets/${encodeURIComponent(rulesetId)}/rules/${encodeURIComponent(ruleId)}`,
     {
       token,
       method: "PATCH",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ ...rule, position: { before: "" } }),
+      body: JSON.stringify(accessibilityRuleUpdatePayload(rule, moveToFirst)),
     },
   );
 }
@@ -310,6 +316,7 @@ async function ensureAccessibilityRule({ token, zoneId, hostnames }) {
     rulesetId: ruleset.id,
     ruleId: current.id,
     rule: desired,
+    moveToFirst: !isFirst,
   });
   const updatedRules = Array.isArray(updated?.rules) ? updated.rules : [];
   if (updatedRules[0]?.ref !== ACCESSIBILITY_RULE_REF) {
