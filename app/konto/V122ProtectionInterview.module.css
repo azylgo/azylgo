@@ -1,0 +1,99 @@
+.localeBar {
+  display: flex;
+  justify-content: flex-end;
+  margin-block-end: 1rem;
+}
+
+.localeBar label {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  font-size: 0.875rem;
+  font-weight: 700;
+}
+
+.localeBar select {
+  min-block-size: 44px;
+  max-inline-size: 15rem;
+  border: 1px solid #d9e1e7;
+  border-radius: 14px;
+  background: #fff;
+  color: #0b1f33;
+  padding-block: 0.625rem;
+  padding-inline: 0.875rem 2.5rem;
+  font: inherit;
+}
+
+.localeBar select:focus-visible {
+  outline: 2px solid #176bff;
+  outline-offset: 2px;
+}
+
+.honestyBox,
+.missingBox {
+  margin-block-start: 1rem;
+  border: 1px solid #d9e1e7;
+  border-radius: 20px;
+  background: #f5f2ea;
+  padding: 1rem 1.125rem;
+}
+
+.honestyBox p,
+.missingBox p {
+  margin-block: 0.5rem 0;
+}
+
+.missingBox ul {
+  margin-block: 0.75rem 0;
+  padding-inline-start: 1.25rem;
+}
+
+.missingBox li + li {
+  margin-block-start: 0.5rem;
+}
+
+.narrativeField textarea {
+  min-block-size: 12rem;
+  resize: vertical;
+  line-height: 1.6;
+}
+
+.completedCard {
+  max-inline-size: 48rem;
+  margin-inline: auto;
+  text-align: start;
+}
+
+.completedMark {
+  display: grid;
+  place-items: center;
+  inline-size: 3.5rem;
+  block-size: 3.5rem;
+  margin-block-end: 1rem;
+  border-radius: 50%;
+  background: #21d6a3;
+  color: #0b1f33;
+  font-size: 1.75rem;
+  font-weight: 900;
+}
+
+@media (max-width: 560px) {
+  .localeBar {
+    justify-content: stretch;
+  }
+
+  .localeBar label,
+  .localeBar select {
+    inline-size: 100%;
+  }
+
+  .localeBar label {
+    align-items: stretch;
+    flex-direction: column;
+    gap: 0.375rem;
+  }
+
+  .narrativeField textarea {
+    min-block-size: 14rem;
+  }
+}
