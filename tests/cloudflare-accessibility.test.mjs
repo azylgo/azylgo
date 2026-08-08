@@ -6,6 +6,7 @@ import {
   ACCESSIBILITY_RULE_REF,
   ACCESSIBLE_SECURITY_LEVEL,
   accessibilityExpression,
+  accessibilityRuleUpdatePayload,
   buildAccessibilitySkipRule,
   desiredBotManagementPatch,
   desiredZoneSetting,
@@ -104,6 +105,15 @@ test("the first custom rule skips only challenge-producing layers", () => {
   assert.doesNotMatch(JSON.stringify(rule), /d1|r2|secret|database/iu);
 });
 
+test("an already-first rule is updated without an invalid Cloudflare position", () => {
+  const rule = buildAccessibilitySkipRule(["azylgo.pl", "app.azylgo.pl"]);
+  const inPlace = accessibilityRuleUpdatePayload(rule, false);
+  const moveToFirst = accessibilityRuleUpdatePayload(rule, true);
+  assert.equal("position" in inPlace, false);
+  assert.deepEqual(moveToFirst.position, { before: "" });
+  assert.deepEqual(inPlace, rule);
+});
+
 test("the implementation preserves managed WAF, rate limiting and DDoS", async () => {
   const source = await readFile(
     new URL("../scripts/ensure-cloudflare-accessibility.mjs", import.meta.url),
@@ -125,6 +135,7 @@ test("the accessibility rule is created or updated at the first custom-rule posi
   );
   assert.match(source, /http_request_firewall_custom\/entrypoint/);
   assert.match(source, /position:\s*\{ before: "" \}/);
+  assert.match(source, /moveToFirst: !isFirst/);
   assert.match(source, /Duplicate AzylGo accessibility rules/);
   assert.match(source, /updatedRules\[0\]\?\.ref !== ACCESSIBILITY_RULE_REF/);
 });
