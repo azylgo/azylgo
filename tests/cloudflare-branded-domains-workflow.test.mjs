@@ -24,6 +24,15 @@ test("branded-domain verification follows successful production deployments", as
   assert.match(workflow, /azylgo\.pl,app\.azylgo\.pl/);
 });
 
+test("the workflow publishes a durable status against the deployed commit", async () => {
+  const workflow = await readFile(workflowUrl, "utf8");
+  assert.match(workflow, /statuses: write/);
+  assert.match(workflow, /SOURCE_WORKFLOW_SHA: \$\{\{ github\.event\.workflow_run\.head_sha \}\}/);
+  assert.match(workflow, /azylgo\/branded-domains/);
+  assert.match(workflow, /statuses\/\$\{status_sha\}/);
+  assert.match(workflow, /if: always\(\)/);
+});
+
 test("the workflow does not alter DNS or mail records", async () => {
   const workflow = await readFile(workflowUrl, "utf8");
   assert.doesNotMatch(workflow, /dns_records/);
