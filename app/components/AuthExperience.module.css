@@ -1,0 +1,46 @@
+.languageSelect {
+  position: relative;
+  display: inline-flex;
+  min-inline-size: 132px;
+}
+
+.languageSelect select {
+  appearance: none;
+  inline-size: 100%;
+  min-block-size: 44px;
+  padding-block: 0;
+  padding-inline: 14px 38px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--azyl-ink);
+  color: var(--white);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.languageSelect::after {
+  content: "⌄";
+  position: absolute;
+  inset-inline-end: 13px;
+  inset-block-start: 9px;
+  color: var(--white);
+  pointer-events: none;
+}
+
+.languageSelect select:focus-visible {
+  outline: 3px solid var(--route-blue);
+  outline-offset: 3px;
+}
+
+@media (max-width: 420px) {
+  .languageSelect {
+    min-inline-size: 116px;
+  }
+
+  .languageSelect select {
+    font-size: 13px;
+    padding-inline: 12px 34px;
+  }
+}
