@@ -3,13 +3,16 @@
 import Link from "next/link";
 import { useRef, useState } from "react";
 import { v118Pl } from "../content/v118-pl";
+import { v122ProtectionInterviewMessages } from "../content/v122-protection-interview-locales";
 import type { PortalDashboard } from "../../db/portal";
 import type { V118ProfileDocument, V118WorkspaceState } from "../../db/v118";
+import { protectionInterviewShouldLead } from "../../lib/v122-protection-interview";
 import V118DocumentBundles from "./V118DocumentBundles";
 import V118DocumentSubjects from "./V118DocumentSubjects";
 import styles from "./V118.module.css";
 
 const c = v118Pl.workspace;
+const interviewCopy = v122ProtectionInterviewMessages("pl").workspace;
 
 function formatBytes(value: number) {
   if (value < 1024) return `${value} B`;
@@ -33,7 +36,7 @@ function documentStatus(document: V118ProfileDocument) {
 function nextActionHref(key: V118WorkspaceState["nextAction"]) {
   if (key === "emergency_help") return "/pomoc";
   if (key === "check_outside_centre_money") return "/sprawa/pieniadze";
-  if (key === "prepare_interview") return "/navigator";
+  if (key === "prepare_interview") return "/konto/przygotowanie-do-wywiadu";
   if (key === "wait_for_review" || key === "review_case_map") return "#case-map";
   return "#document-inbox";
 }
@@ -49,9 +52,13 @@ export default function V118Workspace({
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   const [uploadProgress, setUploadProgress] = useState("");
-  const errorRef = useRef<HTMLDivElement>(null);
-  const fileInputRef = useRef<HTMLInputElement>(null);
-  const action = c.nextActions[state.nextAction];
+  const errorRef = useRef<HTMLDivElement | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const interviewIsPrimary = protectionInterviewShouldLead(state.onboarding, state.nextAction);
+  const action = interviewIsPrimary ? interviewCopy : c.nextActions[state.nextAction];
+  const actionHref = interviewIsPrimary
+    ? "/konto/przygotowanie-do-wywiadu"
+    : nextActionHref(state.nextAction);
   const profile = dashboard.profiles.find((item) => item.id === state.profileId) ?? dashboard.profiles[0];
 
   function showError(message: string) {
@@ -165,7 +172,7 @@ export default function V118Workspace({
         <p>{c.nextAction}</p>
         <h2>{action.title}</h2>
         <span>{action.text}</span>
-        <Link className={styles.primaryButton} href={nextActionHref(state.nextAction)}>{action.action}<b aria-hidden="true">→</b></Link>
+        <Link className={styles.primaryButton} href={actionHref}>{action.action}<b aria-hidden="true">→</b></Link>
       </section>
 
       <div ref={errorRef} tabIndex={-1} className={error ? styles.error : styles.hiddenMessage} role="alert">{error}</div>
