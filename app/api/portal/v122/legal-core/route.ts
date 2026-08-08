@@ -2,12 +2,12 @@ import { NextResponse } from "next/server";
 import {
   getV122LegalCoreState,
   saveV122LegalCoreState,
-} from "../../../../../../db/v122-legal-core";
-import { PortalActionError } from "../../../../../../db/portal";
-import { getPortalUser } from "../../../../../../lib/portal-auth";
-import { isV118Enabled } from "../../../../../../lib/v118-feature";
-import { parseV122LegalCoreAnswers } from "../../../../../../lib/v122-legal-core";
-import { getV118WorkspaceState } from "../../../../../../db/v118";
+} from "../../../../../db/v122-legal-core";
+import { PortalActionError } from "../../../../../db/portal";
+import { getV118WorkspaceState } from "../../../../../db/v118";
+import { getPortalUser } from "../../../../../lib/portal-auth";
+import { isV118Enabled } from "../../../../../lib/v118-feature";
+import { parseV122LegalCoreAnswers } from "../../../../../lib/v122-legal-core";
 
 export const dynamic = "force-dynamic";
 
