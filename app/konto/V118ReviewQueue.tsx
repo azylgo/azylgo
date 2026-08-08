@@ -13,6 +13,45 @@ function formatDate(value: string) {
   return Number.isNaN(parsed.getTime()) ? value : new Intl.DateTimeFormat("pl-PL", { dateStyle: "medium", timeStyle: "short" }).format(parsed);
 }
 
+function record(value: unknown): Record<string, unknown> {
+  return value && typeof value === "object" && !Array.isArray(value)
+    ? value as Record<string, unknown>
+    : {};
+}
+
+function ReviewMaterial({ item }: { item: V118ReviewItem }) {
+  const payload = record(item.payload);
+  if (item.kind === "legal_letter_draft" && typeof payload.renderedText === "string") {
+    const fields = record(payload.fields);
+    return (
+      <section className={styles.legalMaterial} aria-label="Projekt pisma do sprawdzenia">
+        <div className={styles.deliveryState}><strong>Stan doręczenia</strong><span>Nie wysłano</span></div>
+        <dl className={styles.factGrid}>
+          <div><dt>Rodzaj</dt><dd>Zmiana adresu do korespondencji</dd></div>
+          <div><dt>Organ</dt><dd>{String(fields.recipientName || "Brak")}</dd></div>
+          <div><dt>Sygnatura</dt><dd>{String(fields.caseNumber || "Nie podano")}</dd></div>
+          <div><dt>Nowy adres</dt><dd>{String(fields.newAddress || "Brak")}</dd></div>
+        </dl>
+        <div className={styles.sourceLine}>
+          <strong>Źródła:</strong>
+          <a href="https://isap.sejm.gov.pl/isap.nsf/download.xsp/WDU19600300168/U/D19600168Lj.pdf" target="_blank" rel="noreferrer">KPA art. 41</a>
+          <a href="https://www.gov.pl/web/udsc/doreczenia" target="_blank" rel="noreferrer">UdSC — doręczenia</a>
+        </div>
+        <details open>
+          <summary>Pełny projekt pisma</summary>
+          <pre>{payload.renderedText}</pre>
+        </details>
+      </section>
+    );
+  }
+  return (
+    <details>
+      <summary>Materiał do sprawdzenia</summary>
+      <pre>{JSON.stringify(item.payload, null, 2)}</pre>
+    </details>
+  );
+}
+
 export default function V118ReviewQueue({ initialItems }: { initialItems: V118ReviewItem[] }) {
   const [items, setItems] = useState(initialItems);
   const [notes, setNotes] = useState<Record<string, string>>({});
@@ -64,10 +103,7 @@ export default function V118ReviewQueue({ initialItems }: { initialItems: V118Re
               </div>
               <h2>{item.profileName}</h2>
               <small>{item.sourceKey}</small>
-              <details>
-                <summary>Materiał do sprawdzenia</summary>
-                <pre>{JSON.stringify(item.payload, null, 2)}</pre>
-              </details>
+              <ReviewMaterial item={item} />
               <label className={styles.field}>
                 <span>{c.note}</span>
                 <textarea

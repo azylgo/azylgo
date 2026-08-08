@@ -16,11 +16,11 @@ test("production workflow publishes a commit status after every deployment attem
   assert.match(workflow, /WORKERS_DEV_URL: \$\{\{ steps\.workers_dev\.outputs\.public_url \}\}/);
   assert.match(workflow, /ACCESSIBILITY_CONFIGURED: \$\{\{ steps\.accessibility\.outputs\.configured \}\}/);
   assert.match(workflow, /BRANDED_OUTCOME: \$\{\{ steps\.branded\.outcome \}\}/);
-  assert.match(workflow, /azylgo\/production-v1\.18/);
+  assert.match(workflow, /azylgo\/production-v1\.27/);
   assert.match(workflow, /statuses\/\$\{GITHUB_SHA\}/);
-  assert.match(workflow, /v1\.18 live on branded domains and workers\.dev/);
-  assert.match(workflow, /v1\.18 live on verified workers\.dev production/);
-  assert.match(workflow, /v1\.18 production verification failed/);
+  assert.match(workflow, /v1\.27 live on branded domains and workers\.dev/);
+  assert.match(workflow, /v1\.27 live on verified workers\.dev production/);
+  assert.match(workflow, /v1\.27 production verification failed/);
 });
 
 test("workers.dev verification is required while branded-domain repair is non-blocking", async () => {
@@ -28,9 +28,9 @@ test("workers.dev verification is required while branded-domain repair is non-bl
     new URL("../.github/workflows/deploy-cloudflare-production.yml", import.meta.url),
     "utf8",
   );
-  const workersDevStep = workflow.indexOf("- name: Enable and verify stable v1.18 workers.dev production");
+  const workersDevStep = workflow.indexOf("- name: Enable and verify stable v1.27 workers.dev production");
   const accessibilityStep = workflow.indexOf("- name: Apply optional branded-domain accessibility baseline");
-  const statusStep = workflow.indexOf("- name: Publish v1.18 production result");
+  const statusStep = workflow.indexOf("- name: Publish v1.27 production result");
   assert.ok(workersDevStep >= 0 && accessibilityStep > workersDevStep && statusStep > accessibilityStep);
   const requiredBlock = workflow.slice(workersDevStep, accessibilityStep);
   assert.doesNotMatch(requiredBlock, /continue-on-error:\s*true/);

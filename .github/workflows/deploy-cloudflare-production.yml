@@ -320,7 +320,7 @@ jobs:
           }));
           NODE
 
-      - name: Enable and verify stable v1.18 workers.dev production
+      - name: Enable and verify stable v1.27 workers.dev production
         id: workers_dev
         run: node scripts/ensure-cloudflare-workers-dev.mjs
 
@@ -343,12 +343,12 @@ jobs:
           CLOUDFLARE_API_TOKEN="${zone_token}" \
             node scripts/ensure-cloudflare-accessibility.mjs
 
-      - name: Verify branded v1.18 domains when accessibility permission exists
+      - name: Verify branded v1.27 domains when accessibility permission exists
         id: branded
         if: ${{ steps.accessibility.outcome == 'success' && steps.accessibility.outputs.configured == 'true' }}
         run: node scripts/ensure-cloudflare-domains.mjs
 
-      - name: Publish v1.18 production result
+      - name: Publish v1.27 production result
         if: always()
         shell: bash
         env:
@@ -361,19 +361,19 @@ jobs:
         run: |
           if [[ "${WORKERS_DEV_OUTCOME}" != "success" ]]; then
             state="failure"
-            description="v1.18 production verification failed"
+            description="v1.27 production verification failed"
           elif [[ "${BRANDED_OUTCOME}" == "success" ]]; then
             state="success"
-            description="v1.18 live on branded domains and workers.dev"
+            description="v1.27 live on branded domains and workers.dev"
           else
             state="success"
-            description="v1.18 live on verified workers.dev production"
+            description="v1.27 live on verified workers.dev production"
           fi
           echo "Production URL: ${WORKERS_DEV_URL:-https://azylgo.viachaslaupanasiuk95.workers.dev}"
           echo "Branded-domain accessibility configured: ${ACCESSIBILITY_CONFIGURED:-false}; outcome: ${ACCESSIBILITY_OUTCOME:-skipped}; verification: ${BRANDED_OUTCOME:-skipped}"
           payload="$(jq -cn \
             --arg state "${state}" \
-            --arg context "azylgo/production-v1.18" \
+            --arg context "azylgo/production-v1.27" \
             --arg description "${description}" \
             --arg target_url "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}" \
             '{state:$state,context:$context,description:$description,target_url:$target_url}')"

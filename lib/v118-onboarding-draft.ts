@@ -7,6 +7,7 @@ import {
   resolveV118Locale,
   type V118Locale,
 } from "./v118-locale";
+import { V122_LEGAL_URGENT_FLAGS } from "./v122-legal-core";
 
 export const V118_BENEFIT_APPLICATION_STATUSES = [
   "not_applicable",
@@ -38,6 +39,8 @@ export type V118OnboardingDraftInput = V118OnboardingInput & {
   benefitAddressChanged: V118TriStateWithNa;
   benefitAuthorityNotified: V118TriStateWithNa;
 };
+
+const LEGAL_URGENT_FLAGS = new Set<string>(V122_LEGAL_URGENT_FLAGS);
 
 function inList<T extends readonly string[]>(list: T, value: unknown): value is T[number] {
   return typeof value === "string" && list.includes(value as T[number]);
@@ -92,6 +95,7 @@ export function normalizeV118OnboardingDraft(input: V118OnboardingDraftInput): V
   const next: V118OnboardingDraftInput = {
     ...input,
     locale: resolveV118Locale(input.locale),
+    urgentFlags: input.urgentFlags.filter((flag) => LEGAL_URGENT_FLAGS.has(flag)),
     benefitApplicationStatus: inList(V118_BENEFIT_APPLICATION_STATUSES, input.benefitApplicationStatus)
       ? input.benefitApplicationStatus
       : "not_applicable",
@@ -130,6 +134,7 @@ export function normalizeV118OnboardingDraft(input: V118OnboardingDraftInput): V
   return {
     ...normalizeConditionalAnswers(next),
     locale: next.locale,
+    urgentFlags: next.urgentFlags,
     benefitApplicationStatus: next.benefitApplicationStatus,
     benefitPaymentStatus: next.benefitPaymentStatus,
     benefitLastPaymentDate: next.benefitLastPaymentDate,

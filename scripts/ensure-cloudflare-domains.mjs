@@ -352,7 +352,7 @@ async function requestFirstHealthyAddress({ hostname, path, expectedStatus }) {
 
 export async function verifyProductionHostname({
   hostname,
-  release = "v1.18",
+  release = "v1.27",
   attempts = DEFAULT_VERIFY_ATTEMPTS,
   delayMs = DEFAULT_VERIFY_DELAY_MS,
 }) {
@@ -413,7 +413,7 @@ export async function main(argv = process.argv.slice(2)) {
       hostnames,
       mutations: "attach-missing-worker-custom-domains-only",
       untouched: ["MX", "TXT", "DKIM", "DMARC", "www.azylgo.pl"],
-      verification: ["IPv4-first DNS-over-HTTPS", "hostname TLS", "browser-compatible headers", "/healthz=v1.18", "/api/portal/v118=401"],
+      verification: ["IPv4-first DNS-over-HTTPS", "hostname TLS", "browser-compatible headers", "/healthz=v1.27", "/api/portal/v127=401"],
     }));
     return;
   }

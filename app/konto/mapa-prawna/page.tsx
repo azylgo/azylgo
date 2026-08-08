@@ -1,0 +1,38 @@
+import Link from "next/link";
+import { redirect } from "next/navigation";
+import { getV118WorkspaceState } from "../../../db/v118";
+import { getV122LegalCoreState } from "../../../db/v122-legal-core";
+import { getPortalUser } from "../../../lib/portal-auth";
+import { AZYLGO_RELEASE } from "../../../lib/release";
+import { isV118Enabled } from "../../../lib/v118-feature";
+import V122LegalFactsForm from "../V122LegalFactsForm";
+
+export const dynamic = "force-dynamic";
+
+export default async function LegalMapPage() {
+  const user = await getPortalUser();
+  if (!user) redirect("/logowanie?returnTo=%2Fkonto%2Fmapa-prawna");
+  if (!isV118Enabled()) redirect("/konto");
+  const workspace = await getV118WorkspaceState(user);
+  if (!workspace.onboardingCompleted || !workspace.onboarding) redirect("/konto");
+  const state = await getV122LegalCoreState(user);
+
+  return (
+    <main className="account-page">
+      <header className="navigator-header">
+        <Link href="/" className="navigator-brand" aria-label="AzylGo">
+          <img src="/azylgo-logo.svg" alt="AzylGo" />
+        </Link>
+        <div className="navigator-header-meta">
+          <Link href="/konto#legal-map">Wróć do sprawy</Link>
+          <span>AzylGo {AZYLGO_RELEASE}</span>
+          <span className="language-static">PL</span>
+        </div>
+      </header>
+      <V122LegalFactsForm
+        initialState={state}
+        location={workspace.onboarding.location}
+      />
+    </main>
+  );
+}

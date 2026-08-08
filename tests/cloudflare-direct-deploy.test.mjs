@@ -77,7 +77,7 @@ test("preserves existing resource bindings without needing D1 resource access", 
   assert.equal(metadata.assets.jwt, "completion-token");
   assert.equal(metadata.main_module, "index.js");
   assert.equal(metadata.observability.logs.invocation_logs, true);
-  assert.equal(metadata.annotations["workers/tag"], "azylgo-v1.18");
+  assert.equal(metadata.annotations["workers/tag"], "azylgo-v1.27");
   assert.doesNotMatch(JSON.stringify(metadata), /database_id|bucket_name|secret_value|secret_text\"\s*:\s*\{/i);
 });
 

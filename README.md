@@ -36,7 +36,15 @@ requires an uploaded signed authorisation document. Lookup attempts are bounded,
 full Account Codes are not written to audit metadata, and the release adds no
 automatic right to sign or submit documents on the person's behalf.
 
-`v1.18` introduced the approved onboarding and case-reconstruction foundation:
+`v1.27` combines the legal MVP into one account flow:
+
+- a three-track legal map for protection, detention and return;
+- one deterministic next task without automatic legal outcomes;
+- a profile document inbox with OCR/AI candidates and mandatory review;
+- a Polish change-of-address draft with KPA provenance;
+- an R2/R3 review desk and a print view that never implies delivery.
+
+`v1.18` introduced the underlying onboarding and case-reconstruction foundation:
 profile document intake, document ownership and bundles, chronology,
 proceeding/action candidates, human R1/R2/R3 review boundaries and the enabled
 production feature gate. `v1.19` keeps that data model and adds the missing

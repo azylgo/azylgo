@@ -6,6 +6,7 @@ import {
   type V118ReviewItem,
   type V118ReviewLevel,
 } from "./v118";
+import { ensureV127Schema } from "./v127-legal-workspace";
 
 type RuntimeEnv = CloudflareEnv & { DB?: D1Database };
 
@@ -154,6 +155,7 @@ export async function listV118ReviewQueueWithPolicy(user: PortalUser): Promise<V
   const dashboard = await getDashboard(user);
   const db = database();
   await ensureV118Schema(db);
+  await ensureV127Schema(db);
   const isAdmin = dashboard.account.roles.includes("system_admin");
   if (dashboard.account.mode !== "helper" && !isAdmin) {
     throw new PortalActionError("Kolejka sprawdzenia jest dostępna dla osób pomagających.", 403);
@@ -204,6 +206,7 @@ export async function decideV118ReviewWithEffects(
   const dashboard = await getDashboard(user);
   const db = database();
   await ensureV118Schema(db);
+  await ensureV127Schema(db);
   const review = await db.prepare(
     `SELECT id, profile_id, source_key, kind, review_level, status, payload_json
      FROM v118_review_items WHERE id = ?`,
@@ -226,6 +229,17 @@ export async function decideV118ReviewWithEffects(
 
   const payload = parsePayload(review.payload_json);
   const documentId = documentIdFromReview(review, payload);
+  if (review.kind === "legal_letter_draft") {
+    if (!isId(payload.draftId)) {
+      throw new PortalActionError("Projekt pisma ma nieprawidłowe powiązanie.", 409);
+    }
+    const draft = await db.prepare(
+      "SELECT status FROM v127_legal_drafts WHERE id = ? AND profile_id = ?",
+    ).bind(payload.draftId, review.profile_id).first<{ status: string }>();
+    if (!draft || draft.status !== "pending_review") {
+      throw new PortalActionError("Projekt pisma nie oczekuje już na sprawdzenie.", 409);
+    }
+  }
   if (decision === "confirmed" && documentId) {
     await requireProfileOwnerDocument(db, review.profile_id, documentId);
   }
@@ -309,6 +323,20 @@ export async function decideV118ReviewWithEffects(
        WHERE id = ? AND profile_id = ? AND deleted_at IS NULL
          AND EXISTS (SELECT 1 FROM v118_review_items gate WHERE gate.id = ? AND gate.status = 'pending')`,
     ).bind(decision === "confirmed" ? "confirmed" : "needs_review", payload.bundleId, review.profile_id, review.id));
+  } else if (review.kind === "legal_letter_draft" && isId(payload.draftId)) {
+    statements.push(db.prepare(
+      `UPDATE v127_legal_drafts SET status = ?, decision_note = ?, reviewed_by_account_id = ?,
+       reviewed_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP
+       WHERE id = ? AND profile_id = ?
+         AND EXISTS (SELECT 1 FROM v118_review_items gate WHERE gate.id = ? AND gate.status = 'pending')`,
+    ).bind(
+      decision === "confirmed" ? "reviewed" : "changes_requested",
+      normalizedNote,
+      dashboard.account.id,
+      payload.draftId,
+      review.profile_id,
+      review.id,
+    ));
   }
 
   statements.push(

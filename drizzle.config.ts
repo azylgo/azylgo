@@ -10,6 +10,7 @@ export default defineConfig({
     "./db/v118-deletion-schema.ts",
     "./db/v118-onboarding-draft-schema.ts",
     "./db/v120-handover-schema.ts",
+    "./db/v127-schema.ts",
   ],
   dialect: "sqlite",
 });

@@ -56,11 +56,26 @@ function benefitPaymentOptions(messages: V118OnboardingMessages) {
   };
 }
 
+function legalRiskOptions(messages: V118OnboardingMessages) {
+  return {
+    removal_or_transfer_soon: messages.steps.urgent.options.removal_or_transfer_soon,
+    deadline_or_letter: messages.steps.urgent.options.deadline_or_letter,
+    documents_taken: messages.steps.urgent.options.documents_taken,
+  };
+}
+
 export function v118OnboardingRuntimeMessages(locale: V118Locale) {
   const messages = v118OnboardingMessages(locale);
   return {
     ...messages,
     ...draftStatusCopy[locale],
+    steps: {
+      ...messages.steps,
+      urgent: {
+        ...messages.steps.urgent,
+        options: legalRiskOptions(messages),
+      },
+    },
     draftBenefit: {
       application: {
         title: messages.steps.benefitApplication.title,

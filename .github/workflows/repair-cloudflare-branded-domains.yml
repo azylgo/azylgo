@@ -31,7 +31,7 @@ jobs:
       CLOUDFLARE_ZONE_NAME: "azylgo.pl"
       CLOUDFLARE_WORKER_NAME: "azylgo"
       AZYLGO_PRODUCTION_HOSTNAMES: "azylgo.pl,app.azylgo.pl"
-      AZYLGO_EXPECTED_RELEASE: "v1.21"
+      AZYLGO_EXPECTED_RELEASE: "v1.27"
 
     steps:
       - name: Check out main
