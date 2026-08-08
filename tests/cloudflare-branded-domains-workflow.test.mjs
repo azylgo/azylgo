@@ -12,7 +12,7 @@ test("branded-domain verification uses only the dedicated zone-security secret",
   assert.match(workflow, /CLOUDFLARE_API_TOKEN: \$\{\{ secrets\.CLOUDFLARE_ZONE_SECURITY_API_TOKEN \}\}/);
   assert.doesNotMatch(workflow, /secrets\.CLOUDFLARE_AUDIT_TOKEN/);
   assert.doesNotMatch(workflow, /secrets\.CLOUDFLARE_ADMIN_TOKEN/);
-  assert.match(workflow, /node scripts\/ensure-cloudflare-accessibility\.mjs/);
+  assert.match(workflow, /node scripts\/ensure-cloudflare-accessibility-safe\.mjs/);
 });
 
 test("branded-domain verification follows successful production deployments", async () => {
