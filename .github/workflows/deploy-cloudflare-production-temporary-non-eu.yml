@@ -69,6 +69,18 @@ jobs:
             echo "Missing CLOUDFLARE_API_TOKEN in the protected production environment." >&2
             exit 78
           fi
+          if [[ ! "$CLOUDFLARE_SECRETS_STORE_ID" =~ ^[a-fA-F0-9]{32}$ ]]; then
+            echo "Missing or invalid CLOUDFLARE_SECRETS_STORE_ID." >&2
+            exit 78
+          fi
+          if [[ -z "$INTAKE_PII_KEY_CURRENT_SECRET_NAME" ]]; then
+            echo "Missing INTAKE_PII_KEY_CURRENT_SECRET_NAME." >&2
+            exit 78
+          fi
+          if [[ ! "$INTAKE_PII_KEY_ID" =~ ^[A-Za-z0-9_-]{1,32}$ ]]; then
+            echo "Missing or invalid INTAKE_PII_KEY_ID." >&2
+            exit 78
+          fi
           echo "::add-mask::$CLOUDFLARE_API_TOKEN"
 
       - name: Install locked dependencies
