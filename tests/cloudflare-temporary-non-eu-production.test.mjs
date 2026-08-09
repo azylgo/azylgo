@@ -14,6 +14,7 @@ import {
   EXPECTED_SECRETS_STORE_PERMISSION_ATTESTATION,
   REQUIRED_WORKER_SECRETS,
   TEMPORARY_NON_EU_APPROVAL,
+  assertActiveWorkerDeployment,
   assertApprovalPhrase,
   assertDefaultR2Inventory,
   assertPiiSecretStoreConfig,
@@ -372,6 +373,26 @@ test("post-deploy bindings contain no processor, scheduler or ordinary PII key",
     }),
     /ordinary Worker secret/i,
   );
+});
+
+test("rollback capture and post-deploy checks select the newest deployment", () => {
+  const result = assertActiveWorkerDeployment({
+    deployments: [
+      {
+        created_on: "2026-08-08T10:00:00.000Z",
+        versions: [{ version_id: "old", percentage: 100 }],
+      },
+      {
+        created_on: "2026-08-09T10:00:00.000Z",
+        versions: [{ version_id: "new", percentage: 100 }],
+      },
+    ],
+    version: {
+      id: "new",
+      annotations: { "workers/tag": BUILD_SHA },
+    },
+  }, BUILD_SHA);
+  assert.equal(result.versionId, "new");
 });
 
 test("temporary workflow is manual-only, exact-targeted and rollback-capable", async () => {
