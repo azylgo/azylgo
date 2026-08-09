@@ -7,12 +7,14 @@ const workflowUrl = new URL(
   import.meta.url,
 );
 
-test("branded-domain verification uses only the dedicated zone-security secret", async () => {
+test("branded-domain verification is read-only and needs no Cloudflare credential", async () => {
   const workflow = await readFile(workflowUrl, "utf8");
-  assert.match(workflow, /CLOUDFLARE_API_TOKEN: \$\{\{ secrets\.CLOUDFLARE_ZONE_SECURITY_API_TOKEN \}\}/);
+  assert.doesNotMatch(workflow, /CLOUDFLARE_API_TOKEN/);
+  assert.doesNotMatch(workflow, /CLOUDFLARE_ZONE_SECURITY_API_TOKEN/);
   assert.doesNotMatch(workflow, /secrets\.CLOUDFLARE_AUDIT_TOKEN/);
   assert.doesNotMatch(workflow, /secrets\.CLOUDFLARE_ADMIN_TOKEN/);
-  assert.match(workflow, /node scripts\/ensure-cloudflare-accessibility-safe\.mjs/);
+  assert.doesNotMatch(workflow, /ensure-cloudflare-accessibility-safe\.mjs/);
+  assert.match(workflow, /Verify public domains without mutation/);
 });
 
 test("branded-domain verification follows successful production deployments", async () => {
@@ -22,6 +24,7 @@ test("branded-domain verification follows successful production deployments", as
   assert.match(workflow, /workflow_run\.conclusion == 'success'/);
   assert.match(workflow, /verifyProductionHostname/);
   assert.match(workflow, /azylgo\.pl,app\.azylgo\.pl/);
+  assert.match(workflow, /AZYLGO_EXPECTED_BUILD_SHA/);
 });
 
 test("the workflow does not alter DNS or mail records", async () => {

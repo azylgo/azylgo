@@ -15,6 +15,7 @@ import {
   updatePortalCase,
   verifyCaseDeadline,
 } from "../../../../db/portal";
+import { assertR1LegacyRouteAccess } from "../../../../db/v118";
 import { isDeadlineSource } from "../../../../lib/deadline-control";
 import { getPortalUser } from "../../../../lib/portal-auth";
 
@@ -106,6 +107,7 @@ export async function GET(request: Request) {
   const caseId = new URL(request.url).searchParams.get("caseId")?.slice(0, 64) ?? "";
   if (!validId(caseId)) return jsonError("Nieprawidłowy identyfikator sprawy.");
   try {
+    await assertR1LegacyRouteAccess(user);
     return NextResponse.json(await getPortalCase(user, caseId));
   } catch (error) {
     return safeFailure(error, "portal.case.get");
@@ -120,6 +122,7 @@ export async function POST(request: Request) {
 
   let payload: Record<string, unknown>;
   try {
+    await assertR1LegacyRouteAccess(user);
     payload = await boundedJson(request);
   } catch (error) {
     if (error instanceof PortalActionError) return jsonError(error.message, error.status);
@@ -242,4 +245,3 @@ export async function POST(request: Request) {
     return safeFailure(error, `portal.case.${action || "unknown"}`);
   }
 }
-

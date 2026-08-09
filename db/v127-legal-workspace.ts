@@ -12,6 +12,7 @@ import {
 import type { V122LegalCoreState } from "../lib/v122-legal-core";
 import { getDashboard, PortalActionError, type PortalDashboard } from "./portal";
 import { ensureV118Schema, getV118WorkspaceState, type V118WorkspaceState } from "./v118";
+import { assertR1LegacyRouteAccess } from "./v118";
 import { getV122LegalCoreState } from "./v122-legal-core";
 
 type RuntimeEnv = CloudflareEnv & { DB?: D1Database };
@@ -269,6 +270,7 @@ export async function submitV127DraftForReview(user: PortalUser, draftId: string
 export async function getV127LegalDraft(user: PortalUser, draftId: string) {
   if (!validId(draftId)) throw new PortalActionError("Nieprawidłowy projekt.", 400);
   const dashboard = await getDashboard(user);
+  await assertR1LegacyRouteAccess(user);
   const db = database();
   await ensureV127Schema(db);
   const row = await db.prepare(

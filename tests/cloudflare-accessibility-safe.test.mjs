@@ -33,12 +33,13 @@ test("repair remains scoped to the AzylGo zone rule and never touches DNS or app
   assert.doesNotMatch(source, /D1Database|portalBucket|BETTER_AUTH_SECRET/);
 });
 
-test("branded-domain workflow uses the safe reconciler and the dedicated token", async () => {
+test("branded-domain verification is read-only and uses no zone mutation credential", async () => {
   const workflow = await readFile(
     new URL("../.github/workflows/verify-cloudflare-branded-domains.yml", import.meta.url),
     "utf8",
   );
-  assert.match(workflow, /secrets\.CLOUDFLARE_ZONE_SECURITY_API_TOKEN/);
-  assert.match(workflow, /ensure-cloudflare-accessibility-safe\.mjs/);
+  assert.doesNotMatch(workflow, /CLOUDFLARE_API_TOKEN|ZONE_SECURITY_API_TOKEN/);
+  assert.doesNotMatch(workflow, /ensure-cloudflare-accessibility-safe\.mjs/);
+  assert.match(workflow, /Verify public domains without mutation/);
   assert.match(workflow, /azylgo\/branded-domains/);
 });

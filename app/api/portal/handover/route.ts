@@ -7,6 +7,7 @@ import {
   previewManagedProfileHandover,
 } from "../../../../db/v120-handover";
 import { PortalActionError } from "../../../../db/portal";
+import { assertR1LegacyRouteAccess } from "../../../../db/v118";
 import { getPortalUser } from "../../../../lib/portal-auth";
 
 export const dynamic = "force-dynamic";
@@ -85,6 +86,7 @@ export async function POST(request: Request) {
   if (!user) return jsonError("Zaloguj się do AzylGo.", 401);
 
   try {
+    await assertR1LegacyRouteAccess(user);
     const payload = await boundedJson(request);
     const action = text(payload.action, 32);
 

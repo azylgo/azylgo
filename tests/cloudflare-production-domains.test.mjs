@@ -8,10 +8,25 @@ import {
   buildAttachPayload,
   conflictingWebRecords,
   describeUnexpectedResponse,
+  isExactHealthBody,
+  normalizeExpectedBuildSha,
   normalizeHostnames,
   parseDnsAnswers,
   prioritizeIpAddresses,
 } from "../scripts/ensure-cloudflare-domains.mjs";
+
+test("normalizes required production SHAs and validates the exact health contract", () => {
+  const buildSha = "a".repeat(40);
+  assert.equal(normalizeExpectedBuildSha("  " + "A".repeat(40) + "  "), buildSha);
+  assert.equal(normalizeExpectedBuildSha(undefined), undefined);
+  assert.throws(() => normalizeExpectedBuildSha("abc123"), /full 40-character hexadecimal commit SHA/);
+
+  const exact = { status: "ok", service: "azylgo", release: "v1.27", buildSha };
+  assert.equal(isExactHealthBody(exact, { release: "v1.27", buildSha }), true);
+  assert.equal(isExactHealthBody({ ...exact, extra: true }, { release: "v1.27", buildSha }), false);
+  assert.equal(isExactHealthBody({ ...exact, buildSha: "b".repeat(40) }, { release: "v1.27", buildSha }), false);
+  assert.equal(isExactHealthBody({ ...exact, buildSha: "unknown" }, { release: "v1.27" }), true);
+});
 
 test("production domain scope is limited to the apex and application host", () => {
   assert.deepEqual(DEFAULT_HOSTNAMES, ["azylgo.pl", "app.azylgo.pl"]);
@@ -109,6 +124,9 @@ test("repair code uses Worker domains API and never mutates mail or raw DNS reco
   assert.match(source, /already attached to another Worker/);
   assert.match(source, /refusing to replace it automatically/);
   assert.match(source, /untouched: \["MX", "TXT", "DKIM", "DMARC", "www\.azylgo\.pl"\]/);
+  assert.match(source, /AZYLGO_EXPECTED_BUILD_SHA/);
+  assert.match(source, /expectedBuildSha: buildSha \?\? null/);
+  assert.match(source, /\/api\/portal\/intake=401/);
 });
 
 test("production verification uses browser-compatible headers and supports a public verify-only preflight", async () => {
@@ -137,7 +155,9 @@ test("production verification bypasses runner DNS and unavailable IPv6 while che
   assert.match(source, /socket\.once\("error", rejectOnce\)/);
   assert.doesNotMatch(source, /lookup\(_hostname/);
   assert.match(source, /expectedStatus: 200/);
-  assert.match(source, /body\?\.release !== release/);
-  assert.match(source, /path: "\/api\/portal\/v118"/);
+  assert.match(source, /isExactHealthBody\(body/);
+  assert.match(source, /x-azylgo-build-sha/);
+  assert.match(source, /path: "\/api\/portal\/intake"/);
+  assert.doesNotMatch(source, /path: "\/api\/portal\/v118"/);
   assert.match(source, /expectedStatus: 401/);
 });

@@ -1,4 +1,6 @@
 import Link from "next/link";
+import { redirect } from "next/navigation";
+import { getDashboard } from "../../../db/portal";
 import { getV118WorkspaceState } from "../../../db/v118";
 import { getPortalUser } from "../../../lib/portal-auth";
 import { isV118Enabled } from "../../../lib/v118-feature";
@@ -44,6 +46,8 @@ export default async function ReconstructionPage() {
     return <ClosedState title="Ta część nie jest jeszcze włączona." href="/konto" action="Wróć do panelu →" />;
   }
 
+  const dashboard = await getDashboard(user);
+  if (dashboard.account.mode === "self") redirect("/konto");
   let state: Awaited<ReturnType<typeof getV118WorkspaceState>> | null = null;
   try {
     state = await getV118WorkspaceState(user);

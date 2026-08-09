@@ -5,6 +5,7 @@ import {
   submitV127DraftForReview,
 } from "../../../../db/v127-legal-workspace";
 import { PortalActionError } from "../../../../db/portal";
+import { assertR1LegacyRouteAccess } from "../../../../db/v118";
 import { getPortalUser } from "../../../../lib/portal-auth";
 import { isV118Enabled } from "../../../../lib/v118-feature";
 
@@ -75,6 +76,7 @@ export async function GET() {
   const user = await getPortalUser();
   if (!user) return jsonError("Zaloguj się do AzylGo.", 401);
   try {
+    await assertR1LegacyRouteAccess(user);
     return response(await getV127LegalWorkspaceState(user));
   } catch (error) {
     if (error instanceof PortalActionError) return jsonError(error.message, error.status);
@@ -93,6 +95,7 @@ export async function POST(request: Request) {
   const user = await getPortalUser();
   if (!user) return jsonError("Zaloguj się do AzylGo.", 401);
   try {
+    await assertR1LegacyRouteAccess(user);
     const payload = await boundedJson(request);
     const action = text(payload.action, 48);
     if (action === "save_address_draft") {

@@ -18,6 +18,7 @@ import {
   submitProfileIntake,
   updateProfileContext,
 } from "../../../db/portal";
+import { assertR1LegacyRouteAccess } from "../../../db/v118";
 import { getPortalUser } from "../../../lib/portal-auth";
 import { isTriageProblemKey } from "../../../lib/triage-catalog";
 
@@ -120,8 +121,10 @@ export async function GET() {
   const user = await currentUser();
   if (!user) return jsonError("Zaloguj się do AzylGo.", 401);
   try {
+    await assertR1LegacyRouteAccess(user);
     return NextResponse.json(await getDashboard(user));
   } catch (error) {
+    if (error instanceof PortalActionError) return jsonError(error.message, error.status);
     console.error("portal.dashboard", error);
     return jsonError("Panel jest chwilowo niedostępny. Spróbuj ponownie później.", 503);
   }
@@ -145,6 +148,7 @@ export async function POST(request: Request) {
 
   const action = text(payload.action, 40);
   try {
+    await assertR1LegacyRouteAccess(user);
     if (action === "create_profile") {
       const fullName = text(payload.fullName, 140);
       const birthDate = text(payload.birthDate, 10);
@@ -282,4 +286,3 @@ export async function POST(request: Request) {
     return jsonError("Nie udało się wykonać operacji. Spróbuj ponownie później.", 503);
   }
 }
-

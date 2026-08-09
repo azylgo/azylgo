@@ -5,6 +5,7 @@ import {
   PortalActionError,
   revokeAccess,
 } from "../../../../db/portal";
+import { assertR1LegacyRouteAccess } from "../../../../db/v118";
 import {
   activateSelfRepresentativeByCode,
   lookupSelfRepresentativeByCode,
@@ -84,6 +85,7 @@ export async function POST(request: Request) {
   if (!user) return jsonError("Zaloguj się do AzylGo.", 401);
 
   try {
+    await assertR1LegacyRouteAccess(user);
     const { account } = await ensureAccount(user);
     if (account.mode !== "self") {
       return jsonError("Dostęp do własnego profilu jest zarządzany z konta osoby.", 403);

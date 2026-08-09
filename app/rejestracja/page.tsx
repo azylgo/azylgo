@@ -1,35 +1,28 @@
 import { redirect } from "next/navigation";
 import AuthExperience from "../components/AuthExperience";
+import { resolveAuthPageLocale, safeAuthReturnTo } from "../components/auth-page-locale";
 import { getPortalUser } from "../../lib/portal-auth";
-import { resolveV118Locale } from "../../lib/v118-locale";
 
 export const dynamic = "force-dynamic";
-
-function initialRole(value: string | undefined) {
-  return value === "lawyer" || value === "helper" ? value : "applicant";
-}
-
-function safeReturnTo(value: string | undefined) {
-  if (!value || !value.startsWith("/") || value.startsWith("//")) return "/konto";
-  return value.slice(0, 500);
-}
 
 export default async function RegistrationPage({
   searchParams,
 }: {
-  searchParams: Promise<{ role?: string; returnTo?: string; lang?: string }>;
+  searchParams: Promise<{ returnTo?: string; lang?: string }>;
 }) {
   const params = await searchParams;
-  const returnTo = safeReturnTo(params.returnTo);
-  const isProfileHandover = returnTo === "/konto/przejmij";
+  const returnTo = safeAuthReturnTo(params.returnTo);
   if (await getPortalUser()) redirect(returnTo);
+
+  const language = await resolveAuthPageLocale(params.lang);
   return (
     <AuthExperience
       mode="sign-up"
-      initialRole={initialRole(params.role)}
-      fixedRole={isProfileHandover ? "applicant" : undefined}
       returnTo={returnTo}
-      initialLocale={resolveV118Locale(params.lang)}
+      initialLocale={language.locale}
+      initialPickerRequired={language.pickerRequired}
+      detectDeviceLocale={language.detectDeviceLocale}
+      persistInitialLocale={language.persistInitialLocale}
     />
   );
 }

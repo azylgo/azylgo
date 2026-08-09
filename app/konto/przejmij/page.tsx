@@ -1,5 +1,7 @@
 import Link from "next/link";
+import { redirect } from "next/navigation";
 import { handoverPl } from "../../content/handover-pl";
+import { getDashboard } from "../../../db/portal";
 import { getPortalUser } from "../../../lib/portal-auth";
 import { AZYLGO_RELEASE } from "../../../lib/release";
 import ProfileHandoverClaim from "./ProfileHandoverClaim";
@@ -23,6 +25,10 @@ function Header() {
 
 export default async function ProfileHandoverClaimPage() {
   const user = await getPortalUser();
+  if (user) {
+    const dashboard = await getDashboard(user);
+    if (dashboard.account.mode === "self") redirect("/konto");
+  }
   return (
     <main className="account-page">
       <Header />

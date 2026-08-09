@@ -1,0 +1,39 @@
+{
+  // Architecture fragment only. Do not merge before the EU production gates are verified.
+  "$schema": "../../node_modules/wrangler/config-schema.json",
+  "name": "azylgo-intake-processing-eu",
+  "main": "../../worker/intake-processing-entry.ts",
+  "compatibility_date": "2026-08-09",
+  "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": false,
+  "preview_urls": false,
+  "vars": {
+    "INTAKE_PROCESSOR_VERSION": "intake-r1"
+  },
+  "containers": [
+    {
+      "class_name": "IntakeProcessorContainer",
+      "image": "./Dockerfile",
+      "image_build_context": ".",
+      "instance_type": "standard-3",
+      "max_instances": 10,
+      "constraints": {
+        "jurisdiction": "eu",
+        "regions": ["EEUR", "WEUR"]
+      }
+    }
+  ],
+  "durable_objects": {
+    "bindings": [
+      { "name": "INTAKE_PROCESSOR", "class_name": "IntakeProcessorContainer" }
+    ]
+  },
+  "migrations": [
+    { "tag": "intake-processor-r1", "new_sqlite_classes": ["IntakeProcessorContainer"] }
+  ],
+  "observability": {
+    "enabled": true,
+    "logs": { "enabled": true, "head_sampling_rate": 1 },
+    "traces": { "enabled": true, "head_sampling_rate": 0.01 }
+  }
+}

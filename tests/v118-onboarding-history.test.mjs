@@ -19,12 +19,15 @@ test("the public onboarding API uses the history-preserving wrapper", async () =
   assert.doesNotMatch(route, /await saveV118Onboarding\(/);
 });
 
-test("completed self-service profiles can reopen and revise onboarding answers", async () => {
+test("V2 self-service accounts stay on Intake R1 and legacy situation redirects", async () => {
   const account = await readFile(new URL("../app/konto/page.tsx", import.meta.url), "utf8");
   const editPage = await readFile(new URL("../app/konto/sytuacja/page.tsx", import.meta.url), "utf8");
-  assert.match(account, /\/konto\/sytuacja/);
-  assert.match(account, /showSituation=\{v118State\.onboardingCompleted\}/);
-  assert.match(editPage, /V118Onboarding/);
-  assert.match(editPage, /dashboard\.account\.mode !== "self"/);
+  assert.match(account, /dashboard\.account\.mode === "self"/);
+  assert.match(account, /<IntakeR1/);
+  assert.match(account, /documentsView=\{<IntakeDocumentsR1/);
+  assert.match(
+    editPage,
+    /dashboard\.account\.mode === "self"\) redirect\("\/konto"\)/,
+  );
   assert.match(editPage, /isV118Enabled/);
 });

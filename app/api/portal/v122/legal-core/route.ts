@@ -4,7 +4,10 @@ import {
   saveV122LegalCoreState,
 } from "../../../../../db/v122-legal-core";
 import { PortalActionError } from "../../../../../db/portal";
-import { getV118WorkspaceState } from "../../../../../db/v118";
+import {
+  assertR1LegacyRouteAccess,
+  getV118WorkspaceState,
+} from "../../../../../db/v118";
 import { getPortalUser } from "../../../../../lib/portal-auth";
 import { isV118Enabled } from "../../../../../lib/v118-feature";
 import { parseV122LegalCoreAnswers } from "../../../../../lib/v122-legal-core";
@@ -72,6 +75,7 @@ export async function GET() {
   const user = await getPortalUser();
   if (!user) return jsonError("Zaloguj się do AzylGo.", 401);
   try {
+    await assertR1LegacyRouteAccess(user);
     return response(await getV122LegalCoreState(user));
   } catch (error) {
     if (error instanceof PortalActionError) return jsonError(error.message, error.status);
@@ -90,6 +94,7 @@ export async function POST(request: Request) {
   const user = await getPortalUser();
   if (!user) return jsonError("Zaloguj się do AzylGo.", 401);
   try {
+    await assertR1LegacyRouteAccess(user);
     const payload = await boundedJson(request);
     const action = typeof payload.action === "string" ? payload.action.trim() : "";
     if (action !== "save" && action !== "complete") return jsonError("Nieznana operacja.", 404);

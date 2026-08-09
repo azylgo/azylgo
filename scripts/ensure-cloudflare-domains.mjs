@@ -15,6 +15,7 @@ export const VERIFIER_USER_AGENT = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/
 const MAX_RESPONSE_BYTES = 1024 * 1024;
 const DEFAULT_VERIFY_ATTEMPTS = 24;
 const DEFAULT_VERIFY_DELAY_MS = 5_000;
+const BUILD_SHA_PATTERN = /^[a-f0-9]{40}$/;
 
 function sleep(milliseconds) {
   return new Promise((resolvePromise) => setTimeout(resolvePromise, milliseconds));
@@ -39,6 +40,31 @@ function nonNegativeInteger(value, fallback, maximum) {
   const parsed = Number(value);
   if (!Number.isInteger(parsed) || parsed < 0) return fallback;
   return Math.min(parsed, maximum);
+}
+
+export function normalizeExpectedBuildSha(value) {
+  const candidate = String(value || "").trim().toLowerCase();
+  if (!candidate) return undefined;
+  if (!BUILD_SHA_PATTERN.test(candidate)) {
+    throw new Error("AZYLGO_EXPECTED_BUILD_SHA must be a full 40-character hexadecimal commit SHA.");
+  }
+  return candidate;
+}
+
+export function isExactHealthBody(body, { release = "v1.27", buildSha } = {}) {
+  if (!body || typeof body !== "object" || Array.isArray(body)) return false;
+  const keys = Object.keys(body).sort();
+  if (keys.join(",") !== "buildSha,release,service,status") return false;
+  const reportedBuildSha = body.buildSha;
+  if (reportedBuildSha !== "unknown"
+    && (typeof reportedBuildSha !== "string" || !BUILD_SHA_PATTERN.test(reportedBuildSha))) {
+    return false;
+  }
+  const requiredBuildSha = normalizeExpectedBuildSha(buildSha);
+  return body.status === "ok"
+    && body.service === "azylgo"
+    && body.release === release
+    && (!requiredBuildSha || reportedBuildSha === requiredBuildSha);
 }
 
 export function normalizeHostnames(values = DEFAULT_HOSTNAMES) {
@@ -353,10 +379,12 @@ async function requestFirstHealthyAddress({ hostname, path, expectedStatus }) {
 export async function verifyProductionHostname({
   hostname,
   release = "v1.27",
+  buildSha,
   attempts = DEFAULT_VERIFY_ATTEMPTS,
   delayMs = DEFAULT_VERIFY_DELAY_MS,
 }) {
   const normalizedHostname = cleanHostname(hostname);
+  const requiredBuildSha = normalizeExpectedBuildSha(buildSha);
   let lastError = null;
   for (let attempt = 1; attempt <= attempts; attempt += 1) {
     try {
@@ -366,17 +394,21 @@ export async function verifyProductionHostname({
         expectedStatus: 200,
       });
       const body = JSON.parse(health.body);
-      if (body?.status !== "ok" || body?.service !== "azylgo" || body?.release !== release) {
+      const buildShaHeader = health.headers["x-azylgo-build-sha"];
+      if (!isExactHealthBody(body, { release, buildSha: requiredBuildSha })
+        || Array.isArray(buildShaHeader)
+        || buildShaHeader !== body.buildSha) {
         throw new Error(`Unexpected health response: ${describeUnexpectedResponse(health)}`);
       }
       const api = await requestFirstHealthyAddress({
         hostname: normalizedHostname,
-        path: "/api/portal/v118",
+        path: "/api/portal/intake",
         expectedStatus: 401,
       });
       return {
         hostname: normalizedHostname,
         release: body.release,
+        buildSha: body.buildSha,
         healthStatus: health.status,
         apiStatus: api.status,
         address: health.address,
@@ -404,6 +436,7 @@ export async function main(argv = process.argv.slice(2)) {
   );
   const attempts = positiveInteger(process.env.AZYLGO_VERIFY_ATTEMPTS, DEFAULT_VERIFY_ATTEMPTS, 60);
   const delayMs = nonNegativeInteger(process.env.AZYLGO_VERIFY_DELAY_MS, DEFAULT_VERIFY_DELAY_MS, 60_000);
+  const buildSha = normalizeExpectedBuildSha(process.env.AZYLGO_EXPECTED_BUILD_SHA);
 
   if (dryRun) {
     console.log(JSON.stringify({
@@ -411,9 +444,16 @@ export async function main(argv = process.argv.slice(2)) {
       zoneName,
       workerName,
       hostnames,
+      expectedBuildSha: buildSha ?? null,
       mutations: "attach-missing-worker-custom-domains-only",
       untouched: ["MX", "TXT", "DKIM", "DMARC", "www.azylgo.pl"],
-      verification: ["IPv4-first DNS-over-HTTPS", "hostname TLS", "browser-compatible headers", "/healthz=v1.27", "/api/portal/v127=401"],
+      verification: [
+        "IPv4-first DNS-over-HTTPS",
+        "hostname TLS",
+        "browser-compatible headers",
+        buildSha ? `/healthz=v1.27+${buildSha}` : "/healthz=v1.27+reported-build-sha",
+        "/api/portal/intake=401",
+      ],
     }));
     return;
   }
@@ -433,7 +473,7 @@ export async function main(argv = process.argv.slice(2)) {
 
   const verified = [];
   for (const hostname of hostnames) {
-    verified.push(await verifyProductionHostname({ hostname, attempts, delayMs }));
+    verified.push(await verifyProductionHostname({ hostname, buildSha, attempts, delayMs }));
   }
   console.log(JSON.stringify({ verified }));
 }

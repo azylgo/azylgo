@@ -7,6 +7,13 @@ import * as v118SubjectSchema from "./v118-subject-schema";
 import * as v118DeletionSchema from "./v118-deletion-schema";
 import * as v118OnboardingDraftSchema from "./v118-onboarding-draft-schema";
 import * as v120HandoverSchema from "./v120-handover-schema";
+import * as intakeR1Schema from "./intake-r1-schema";
+import * as intakeDocumentsSchema from "./intake-documents-schema";
+import * as intakeProcessingSchema from "./intake-processing-schema";
+import * as intakeTztcPhotoSchema from "./intake-tztc-photo-schema";
+import * as detentionSessionSchema from "./detention-session-schema";
+import * as userPreferencesSchema from "./user-preferences-schema";
+import * as intakeRetentionSchema from "./intake-retention-schema";
 
 type SitesEnv = CloudflareEnv & { DB?: D1Database };
 
@@ -18,6 +25,13 @@ const schema = {
   ...v118DeletionSchema,
   ...v118OnboardingDraftSchema,
   ...v120HandoverSchema,
+  ...intakeR1Schema,
+  ...intakeDocumentsSchema,
+  ...intakeProcessingSchema,
+  ...intakeTztcPhotoSchema,
+  ...detentionSessionSchema,
+  ...userPreferencesSchema,
+  ...intakeRetentionSchema,
 };
 
 export function getDb() {

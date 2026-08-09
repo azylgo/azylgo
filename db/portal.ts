@@ -1,5 +1,10 @@
 import { env } from "cloudflare:workers";
 import type { PortalUser } from "../lib/portal-auth";
+import {
+  ACCOUNT_DELETION_LOCKED_CODE,
+  accountDeletionLocked,
+  ensureAccountDeletionLockSchema,
+} from "../lib/account-deletion-lock";
 import type { DocumentAnalysis, DocumentImportantDate } from "../lib/document-analysis";
 import { interviewPlanPl } from "../app/content/interview-plan-pl";
 import {
@@ -831,6 +836,16 @@ function makeAccountCode() {
   return `AG-R-${token.match(/.{1,5}/g)?.join("-")}`;
 }
 
+async function assertAccountDeletionUnlocked(
+  db: D1Database,
+  authUserId: string,
+) {
+  await ensureAccountDeletionLockSchema(db);
+  if (await accountDeletionLocked(db, authUserId)) {
+    throw new PortalActionError(ACCOUNT_DELETION_LOCKED_CODE, 410);
+  }
+}
+
 async function createRepresentative(db: D1Database, accountId: string) {
   for (let attempt = 0; attempt < 4; attempt += 1) {
     const representative: RepresentativeRow = {
@@ -854,6 +869,7 @@ export async function ensureAccount(user: PortalUser) {
   await ensurePortalSchema();
   const db = portalDb();
   const email = normalizedEmail(user.email);
+  await assertAccountDeletionUnlocked(db, user.authUserId);
   let account = await db.prepare(
     "SELECT id, auth_user_id, email, display_name FROM accounts WHERE auth_user_id = ?",
   ).bind(user.authUserId).first<AccountRow>();
@@ -866,31 +882,54 @@ export async function ensureAccount(user: PortalUser) {
 
   if (!account) {
     account = { id: crypto.randomUUID(), auth_user_id: user.authUserId, email, display_name: user.displayName };
-    await db.prepare(
-      "INSERT INTO accounts (id, auth_user_id, email, display_name) VALUES (?, ?, ?, ?)",
-    ).bind(account.id, account.auth_user_id, account.email, account.display_name).run();
+    await db.prepare(`INSERT INTO accounts (id, auth_user_id, email, display_name)
+      SELECT ?, ?, ?, ?
+      WHERE NOT EXISTS (
+        SELECT 1 FROM intake_account_deletion_locks WHERE auth_user_id = ?
+      )`).bind(
+      account.id,
+      account.auth_user_id,
+      account.email,
+      account.display_name,
+      user.authUserId,
+    ).run();
+    await assertAccountDeletionUnlocked(db, user.authUserId);
   } else {
     if (account.auth_user_id && account.auth_user_id !== user.authUserId) {
       throw new PortalActionError("Ten adres e-mail jest już połączony z innym kontem.", 409);
     }
-    await db.prepare(
-      "UPDATE accounts SET auth_user_id = ?, email = ?, display_name = ?, last_seen_at = CURRENT_TIMESTAMP WHERE id = ?",
-    ).bind(user.authUserId, email, user.displayName, account.id).run();
+    await db.prepare(`UPDATE accounts
+      SET auth_user_id = ?, email = ?, display_name = ?,
+        last_seen_at = CURRENT_TIMESTAMP
+      WHERE id = ?
+        AND NOT EXISTS (
+          SELECT 1 FROM intake_account_deletion_locks WHERE auth_user_id = ?
+        )`).bind(
+      user.authUserId,
+      email,
+      user.displayName,
+      account.id,
+      user.authUserId,
+    ).run();
+    await assertAccountDeletionUnlocked(db, user.authUserId);
     account.auth_user_id = user.authUserId;
     account.email = email;
     account.display_name = user.displayName;
   }
 
+  await assertAccountDeletionUnlocked(db, user.authUserId);
   let representative = await db.prepare(
     "SELECT id, account_id, account_code FROM representative_profiles WHERE account_id = ?",
   ).bind(account.id).first<RepresentativeRow>();
   if (!representative) representative = await createRepresentative(db, account.id);
+  await assertAccountDeletionUnlocked(db, user.authUserId);
 
   const roleRows = await db.prepare(
     "SELECT role FROM account_roles WHERE account_id = ? ORDER BY created_at, role",
   ).bind(account.id).all<{ role: AccountRole }>();
   const roles = roleRows.results.map((row) => row.role);
 
+  await assertAccountDeletionUnlocked(db, user.authUserId);
   return {
     account: {
       id: account.id,

@@ -1,0 +1,133 @@
+.trigger {
+  border-color: #d7b5b5 !important;
+  background: #fffafa !important;
+  color: #8a2525 !important;
+}
+
+.dialog {
+  inline-size: min(560px, calc(100vw - 32px));
+  max-block-size: min(760px, calc(100dvh - 32px));
+  margin: auto;
+  padding: 0;
+  overflow: auto;
+  border: 1px solid #d5e0e7;
+  border-radius: 20px;
+  box-shadow: 0 24px 80px rgb(11 31 51 / 28%);
+  background: #fff;
+  color: #0b1f33;
+}
+
+.dialog::backdrop {
+  background: rgb(11 31 51 / 58%);
+  backdrop-filter: blur(2px);
+}
+
+.form {
+  display: grid;
+  gap: 16px;
+  padding: clamp(20px, 4vw, 30px);
+}
+
+.form h2,
+.form p {
+  margin: 0;
+}
+
+.form h2 {
+  font-size: clamp(1.35rem, 3vw, 1.8rem);
+  line-height: 1.15;
+}
+
+.form > p {
+  color: #40586c;
+  line-height: 1.55;
+}
+
+.retention {
+  padding: 12px 14px;
+  border-inline-start: 4px solid #d49a32;
+  border-radius: 8px;
+  background: #fff8e8;
+  font-size: 0.9rem;
+}
+
+.field {
+  display: grid;
+  gap: 7px;
+  color: #19364f;
+  font-weight: 800;
+}
+
+.field input {
+  min-block-size: 48px;
+  inline-size: 100%;
+  padding-inline: 12px;
+  border: 1px solid #aebfcb;
+  border-radius: 10px;
+  background: #fff;
+  color: #0b1f33;
+  font: inherit;
+}
+
+.field input:focus-visible,
+.actions button:focus-visible,
+.trigger:focus-visible {
+  outline: 3px solid rgb(23 107 255 / 24%);
+  outline-offset: 2px;
+}
+
+.field small {
+  color: #607487;
+  font-size: 0.8rem;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.error {
+  padding: 11px 13px;
+  border: 1px solid #e5b4b4;
+  border-radius: 10px;
+  background: #fff4f4;
+  color: #8a2525 !important;
+  font-weight: 750;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 10px;
+}
+
+.actions button {
+  min-block-size: 46px;
+  padding-inline: 16px;
+  border: 1px solid #b9cad5;
+  border-radius: 10px;
+  background: #f8fafb;
+  color: #19364f;
+  cursor: pointer;
+  font: inherit;
+  font-weight: 850;
+}
+
+.actions .confirm {
+  border-color: #a62d2d;
+  background: #a62d2d;
+  color: #fff;
+}
+
+.actions button:disabled {
+  cursor: wait;
+  opacity: 0.6;
+}
+
+@media (max-width: 520px) {
+  .actions {
+    display: grid;
+  }
+
+  .actions button {
+    inline-size: 100%;
+  }
+}
