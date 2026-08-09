@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "id": "example-doc-fix",
+  "risk": "ENG-0",
+  "baseSha": "0000000000000000000000000000000000000000",
+  "goal": "Update one explicitly scoped working note without changing application behavior.",
+  "allowedPaths": [
+    "docs/working-agent-example.md"
+  ],
+  "requiredReads": [
+    "AGENTS.md",
+    "docs/codex-release-workflow.md"
+  ],
+  "checks": [
+    "diff-check",
+    "agent-policy-tests"
+  ],
+  "limits": {
+    "maxFiles": 1,
+    "maxDiffLines": 120,
+    "maxChangedBytes": 100000,
+    "maxWallSeconds": 300,
+    "maxToolCalls": 20,
+    "maxTurns": 12
+  }
+}

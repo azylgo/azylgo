@@ -32,8 +32,11 @@ RUN groupadd --gid 10001 agent \
 
 ENV HOME=/home/agent \
     TMPDIR=/tmp \
+    GIT_OPTIONAL_LOCKS=0 \
+    GIT_TERMINAL_PROMPT=0 \
     QWEN_USAGE_STATISTICS_ENABLED=false \
     QWEN_CODE_SAFE_MODE=true \
+    QWEN_CODE_UNATTENDED_RETRY=0 \
     CI=true
 
 USER 10001:10001

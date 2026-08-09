@@ -1,12 +1,15 @@
 #!/usr/bin/env node
 
-import { mkdir, readFile, realpath, writeFile } from "node:fs/promises";
+import { lstat, mkdir, readFile, realpath, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { spawn, spawnSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
 import {
   AgentPolicyError,
+  MAX_CONTRACT_FILE_BYTES,
+  MAX_CONTRACT_TOTAL_BYTES,
   QWEN_CODE_VERSION,
+  assertChangedByteLimit,
   assertChangedPaths,
   assertDiffLineLimit,
   buildChildEnvironment,
@@ -16,16 +19,13 @@ import {
   validateTask,
 } from "./policy.mjs";
 
-const MAX_CONTRACT_FILE_BYTES = 160_000;
-const MAX_CONTRACT_TOTAL_BYTES = 500_000;
-
 function usage() {
   return `Usage:
   node tools/agent/run-qwen.mjs --task /absolute/path/to/task.json
   AZYLGO_AGENT_ISOLATED=1 node tools/agent/run-qwen.mjs --task /absolute/path/to/task.json --execute
 
-Dry-run is the default. Execution requires a clean non-main worktree, an exact base SHA,
-a pinned Qwen Code version, an isolated container and explicit provider/gateway variables.`;
+Dry-run is the default. Execution requires a clean non-main standalone clone, an exact
+base SHA, a pinned Qwen Code version, an isolated container and explicit provider variables.`;
 }
 
 function parseArguments(argv) {
@@ -67,7 +67,7 @@ function runSync(command, args, { cwd, env, allowFailure = false, inherit = fals
 }
 
 function git(args, options = {}) {
-  return runSync("git", args, options).stdout;
+  return runSync("git", ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", ...args], options).stdout;
 }
 
 function parseNullList(bufferText) {
@@ -75,8 +75,13 @@ function parseNullList(bufferText) {
 }
 
 function gitNullList(args, cwd) {
-  const result = spawnSync("git", args, {
+  const result = spawnSync("git", [
+    "-c", "core.hooksPath=/dev/null",
+    "-c", "core.fsmonitor=false",
+    ...args,
+  ], {
     cwd,
+    env: checkEnvironment(process.env),
     encoding: "utf8",
     stdio: ["ignore", "pipe", "pipe"],
   });
@@ -120,9 +125,15 @@ async function loadContracts(repoRoot, requiredReads) {
   for (const relativePath of requiredReads) {
     const normalized = normalizeRepoPath(relativePath, "required read");
     const absolutePath = path.resolve(repoRoot, normalized);
+    const stat = await lstat(absolutePath).catch(() => null);
     const fileRealPath = await realpath(absolutePath).catch(() => "");
-    if (!fileRealPath || !fileRealPath.startsWith(`${rootRealPath}${path.sep}`)) {
-      throw new AgentPolicyError(`Required read escapes the repository or does not exist: ${normalized}`);
+    if (
+      !stat?.isFile()
+      || stat.isSymbolicLink()
+      || !fileRealPath
+      || !fileRealPath.startsWith(`${rootRealPath}${path.sep}`)
+    ) {
+      throw new AgentPolicyError(`Required read escapes the repository or is not a regular file: ${normalized}`);
     }
     const content = await readFile(fileRealPath, "utf8");
     const bytes = Buffer.byteLength(content);
@@ -168,7 +179,7 @@ Hard rules:
 - Do not inspect environment variables, credentials, home-directory secrets or production data.
 - Do not use git push, merge, rebase, reset, clean, tag or remote-changing commands.
 - Do not use gh, wrangler, Cloudflare APIs, deployment commands, package publishing or migrations.
-- Do not call other agents or create subagents.
+- Do not call other agents, create subagents or invoke another coding-agent process.
 - Keep the change to the smallest complete implementation of the stated goal.
 - Preserve existing localization, accessibility, privacy and safe-failure behavior.
 - At the end, summarize changed files, checks run, remaining uncertainty and any DECISION_REQUIRED item.
@@ -181,24 +192,30 @@ function assertExecutionPreconditions(repoRoot, task, sourceEnv) {
     throw new AgentPolicyError("Execution is allowed only with AZYLGO_AGENT_ISOLATED=1 inside the outer sandbox.");
   }
 
-  const branch = git(["branch", "--show-current"], { cwd: repoRoot });
+  const branch = git(["branch", "--show-current"], { cwd: repoRoot, env: checkEnvironment(sourceEnv) });
   if (!branch || ["main", "master"].includes(branch) || !/^(agent|worker|agent-worker)\//.test(branch)) {
     throw new AgentPolicyError("Execution requires a named agent/ or worker/ branch, never main.");
   }
 
-  const head = git(["rev-parse", "HEAD"], { cwd: repoRoot }).toLowerCase();
+  const head = git(["rev-parse", "HEAD"], { cwd: repoRoot, env: checkEnvironment(sourceEnv) }).toLowerCase();
   if (head !== task.baseSha) {
     throw new AgentPolicyError(`Worktree HEAD ${head} does not match task base SHA ${task.baseSha}.`);
   }
 
-  const status = git(["status", "--porcelain=v1", "--untracked-files=all"], { cwd: repoRoot });
+  const remotes = git(["remote"], { cwd: repoRoot, env: checkEnvironment(sourceEnv) });
+  if (remotes) throw new AgentPolicyError("Disposable worker repository must have no Git remotes.");
+
+  const status = git(["status", "--porcelain=v1", "--untracked-files=all"], {
+    cwd: repoRoot,
+    env: checkEnvironment(sourceEnv),
+  });
   if (status) throw new AgentPolicyError("Execution requires a clean worktree.");
 
   ensureProviderUrl(sourceEnv.AZYLGO_AGENT_BASE_URL ?? "");
 }
 
 function assertPinnedQwenVersion(binary, repoRoot, expectedVersion) {
-  const result = runSync(binary, ["--version"], { cwd: repoRoot });
+  const result = runSync(binary, ["--version"], { cwd: repoRoot, env: checkEnvironment(process.env) });
   if (!result.stdout.includes(expectedVersion)) {
     throw new AgentPolicyError(
       `Qwen Code ${expectedVersion} is required; received ${result.stdout || "unknown version"}.`,
@@ -227,15 +244,37 @@ function runQwen(binary, args, { cwd, env, prompt }) {
 
 function collectChangedPaths(repoRoot, baseSha) {
   const tracked = gitNullList(
-    ["diff", "--name-only", "-z", "--diff-filter=ACMRTUXB", baseSha, "--"],
+    ["diff", "--no-ext-diff", "--no-renames", "--name-only", "-z", baseSha, "--"],
     repoRoot,
   );
   const untracked = gitNullList(["ls-files", "--others", "--exclude-standard", "-z"], repoRoot);
   return [...new Set([...tracked, ...untracked])];
 }
 
+function collectDeletedPaths(repoRoot, baseSha) {
+  return gitNullList(
+    ["diff", "--no-ext-diff", "--no-renames", "--diff-filter=D", "--name-only", "-z", baseSha, "--"],
+    repoRoot,
+  );
+}
+
+async function inspectChangedFiles(repoRoot, changedPaths) {
+  let totalBytes = 0;
+  for (const relativePath of changedPaths) {
+    const stat = await lstat(path.join(repoRoot, relativePath)).catch(() => null);
+    if (!stat?.isFile() || stat.isSymbolicLink() || stat.nlink !== 1) {
+      throw new AgentPolicyError(`Changed path must be a regular non-linked file: ${relativePath}`);
+    }
+    totalBytes += stat.size;
+  }
+  return totalBytes;
+}
+
 async function countChangedLines(repoRoot, baseSha, untrackedPaths) {
-  const numstat = git(["diff", "--numstat", baseSha, "--"], { cwd: repoRoot });
+  const numstat = git(["diff", "--no-ext-diff", "--no-renames", "--numstat", baseSha, "--"], {
+    cwd: repoRoot,
+    env: checkEnvironment(process.env),
+  });
   let total = 0;
   for (const line of numstat.split("\n").filter(Boolean)) {
     const [added, deleted] = line.split("\t");
@@ -258,7 +297,24 @@ function checkEnvironment(source) {
   }
   target.CI = "true";
   target.NO_COLOR = "1";
+  target.GIT_CONFIG_NOSYSTEM = "1";
+  target.GIT_CONFIG_GLOBAL = "/dev/null";
+  target.GIT_OPTIONAL_LOCKS = "0";
+  target.GIT_TERMINAL_PROMPT = "0";
   return target;
+}
+
+function scrubProviderEnvironment(source) {
+  for (const name of [
+    "AZYLGO_AGENT_API_KEY",
+    "AZYLGO_AGENT_BASE_URL",
+    "AZYLGO_AGENT_MODEL",
+    "OPENAI_API_KEY",
+    "OPENAI_BASE_URL",
+    "OPENAI_MODEL",
+  ]) {
+    delete source[name];
+  }
 }
 
 function runChecks(repoRoot, task, sourceEnv) {
@@ -289,7 +345,10 @@ export async function main(argv = process.argv.slice(2), sourceEnv = process.env
     return;
   }
 
-  const repoRoot = git(["rev-parse", "--show-toplevel"], { cwd: process.cwd() });
+  const repoRoot = git(["rev-parse", "--show-toplevel"], {
+    cwd: process.cwd(),
+    env: checkEnvironment(sourceEnv),
+  });
   const task = validateTask(await readJson(path.resolve(options.taskPath)), {
     allowEng2: sourceEnv.AZYLGO_AGENT_ALLOW_ENG2 === "1",
   });
@@ -331,11 +390,20 @@ export async function main(argv = process.argv.slice(2), sourceEnv = process.env
     sourceEnv.AZYLGO_QWEN_VERSION || QWEN_CODE_VERSION,
   );
   const childEnv = buildChildEnvironment(sourceEnv);
-  await runQwen(qwenBinary, qwenArgs, {
-    cwd: repoRoot,
-    env: childEnv,
-    prompt,
-  });
+  try {
+    await runQwen(qwenBinary, qwenArgs, {
+      cwd: repoRoot,
+      env: childEnv,
+      prompt,
+    });
+  } finally {
+    scrubProviderEnvironment(sourceEnv);
+  }
+
+  const deletedPaths = collectDeletedPaths(repoRoot, task.baseSha);
+  if (deletedPaths.length > 0) {
+    throw new AgentPolicyError(`Agent may not delete files: ${deletedPaths.join(", ")}`);
+  }
 
   const changedPaths = collectChangedPaths(repoRoot, task.baseSha);
   if (changedPaths.length === 0) {
@@ -352,6 +420,7 @@ export async function main(argv = process.argv.slice(2), sourceEnv = process.env
 
   const untrackedPaths = gitNullList(["ls-files", "--others", "--exclude-standard", "-z"], repoRoot);
   const acceptedPaths = assertChangedPaths(task, changedPaths);
+  const changedBytes = assertChangedByteLimit(task, await inspectChangedFiles(repoRoot, acceptedPaths));
   const changedLines = assertDiffLineLimit(
     task,
     await countChangedLines(repoRoot, task.baseSha, untrackedPaths),
@@ -366,8 +435,9 @@ export async function main(argv = process.argv.slice(2), sourceEnv = process.env
     risk: task.risk,
     changedPaths: acceptedPaths,
     changedLines,
+    changedBytes,
     checks: task.checks,
-    model: sourceEnv.AZYLGO_AGENT_MODEL,
+    model: childEnv.OPENAI_MODEL,
   };
   await writeReport(repoRoot, report);
   console.log(JSON.stringify(report, null, 2));

@@ -3,11 +3,13 @@ import test from "node:test";
 import {
   AgentPolicyError,
   QWEN_CODE_VERSION,
+  assertChangedByteLimit,
   assertChangedPaths,
   assertDiffLineLimit,
   buildChildEnvironment,
   buildQwenArgs,
   isProtectedPath,
+  isSensitiveContextPath,
   selectorMatchesPath,
   selectorsOverlap,
   validateTask,
@@ -34,6 +36,7 @@ function task(overrides = {}) {
     limits: {
       maxFiles: 2,
       maxDiffLines: 120,
+      maxChangedBytes: 100_000,
       maxWallSeconds: 600,
       maxToolCalls: 30,
       maxTurns: 18,
@@ -48,6 +51,15 @@ test("validates a narrow low-risk implementation contract", () => {
   assert.equal(validated.baseSha, BASE_SHA);
   assert.deepEqual(validated.checks, ["diff-check", "agent-policy-tests"]);
   assert.equal(validated.limits.maxFiles, 2);
+  assert.equal(validated.limits.maxChangedBytes, 100_000);
+});
+
+test("rejects unknown task and limit fields instead of silently ignoring them", () => {
+  assert.throws(() => validateTask(task({ surprise: true })), /unknown field: surprise/);
+  assert.throws(
+    () => validateTask(task({ limits: { ...task().limits, maxDollars: 999 } })),
+    /unknown field: maxDollars/,
+  );
 });
 
 test("rejects high-risk external implementation and gates ENG-2", () => {
@@ -68,11 +80,29 @@ test("rejects traversal, broad globs and protected write scopes", () => {
     ["app/**/*.tsx"],
     [".github/**"],
     ["tools/agent/**"],
+    ["ops/agent-worker/**"],
+    ["docs/engineering/**"],
+    ["docs/design/**"],
     ["package.json"],
     ["db/**"],
   ]) {
     assert.throws(() => validateTask(task({ allowedPaths })), AgentPolicyError);
   }
+});
+
+test("rejects secret, generated and private-key context reads", () => {
+  for (const requiredReads of [
+    [".env.local"],
+    [".dev.vars.production"],
+    ["node_modules/pkg/index.js"],
+    ["outputs/agent/report.json"],
+    ["logs/production.log"],
+    ["private-key.pem"],
+    ["snapshot.sqlite"],
+  ]) {
+    assert.throws(() => validateTask(task({ requiredReads })), /sensitive or generated path/);
+  }
+  assert.equal(isSensitiveContextPath("docs/design/ui-rules.md"), false);
 });
 
 test("selector matching is exact unless a terminal directory selector is used", () => {
@@ -95,9 +125,11 @@ test("post-run gate rejects protected and out-of-scope changes", () => {
   );
   assert.equal(isProtectedPath("wrangler.jsonc"), true);
   assert.equal(isProtectedPath("scripts/deploy-cloudflare-direct.mjs"), true);
+  assert.equal(isProtectedPath("ops/agent-worker/run-container.sh"), true);
+  assert.equal(isProtectedPath("docs/design/decisions.md"), true);
 });
 
-test("post-run gate enforces file and diff-size budgets", () => {
+test("post-run gate enforces file, line and byte budgets", () => {
   const validated = validateTask(task());
   assert.throws(
     () => assertChangedPaths(validated, [
@@ -109,6 +141,8 @@ test("post-run gate enforces file and diff-size budgets", () => {
   );
   assert.equal(assertDiffLineLimit(validated, 120), 120);
   assert.throws(() => assertDiffLineLimit(validated, 121), /task limit is 120/);
+  assert.equal(assertChangedByteLimit(validated, 100_000), 100_000);
+  assert.throws(() => assertChangedByteLimit(validated, 100_001), /task limit is 100000/);
 });
 
 test("child process receives only a minimal environment and a bounded provider credential", () => {
@@ -131,6 +165,9 @@ test("child process receives only a minimal environment and a bounded provider c
   assert.equal(child.OPENAI_BASE_URL, "https://gateway.invalid/v1");
   assert.equal(child.OPENAI_MODEL, "coding-model");
   assert.equal(child.QWEN_USAGE_STATISTICS_ENABLED, "false");
+  assert.equal(child.QWEN_CODE_UNATTENDED_RETRY, "0");
+  assert.equal(child.GIT_OPTIONAL_LOCKS, "0");
+  assert.equal(child.GIT_TERMINAL_PROMPT, "0");
   for (const forbidden of [
     "GITHUB_TOKEN",
     "GH_TOKEN",
@@ -143,7 +180,7 @@ test("child process receives only a minimal environment and a bounded provider c
   }
 });
 
-test("Qwen invocation is pinned, bounded, non-daemon and cannot spawn subagents", () => {
+test("Qwen invocation is pinned, bounded, non-daemon and cannot spawn subagents or shell", () => {
   const validated = validateTask(task());
   const args = buildQwenArgs(validated);
   assert.equal(QWEN_CODE_VERSION, "0.21.8");
@@ -153,7 +190,7 @@ test("Qwen invocation is pinned, bounded, non-daemon and cannot spawn subagents"
   assert.ok(args.includes("--max-tool-calls"));
   assert.deepEqual(args.slice(args.indexOf("--exclude-tools"), args.indexOf("--exclude-tools") + 2), [
     "--exclude-tools",
-    "agent",
+    "agent,shell",
   ]);
   for (const forbidden of ["serve", "--continue", "--resume"]) {
     assert.equal(args.includes(forbidden), false);
@@ -168,6 +205,6 @@ test("worker prompt preserves decision authority and release boundaries", () => 
   assert.match(prompt, /NO SPEC => DECISION_REQUIRED/);
   assert.match(prompt, /Do not use git push, merge/);
   assert.match(prompt, /Do not use gh, wrangler, Cloudflare APIs/);
-  assert.match(prompt, /Do not call other agents or create subagents/);
+  assert.match(prompt, /Do not call other agents, create subagents/);
   assert.match(prompt, /BEGIN TRUSTED CONTRACT: AGENTS\.md/);
 });

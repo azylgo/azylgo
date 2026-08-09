@@ -4,12 +4,39 @@ const TASK_ID_PATTERN = /^[a-z0-9][a-z0-9._-]{2,79}$/;
 export const TASK_VERSION = 1;
 export const QWEN_CODE_VERSION = "0.21.8";
 export const EXTERNAL_WRITE_RISKS = Object.freeze(["ENG-0", "ENG-1", "ENG-2"]);
+export const MAX_CONTRACT_FILE_BYTES = 160_000;
+export const MAX_CONTRACT_TOTAL_BYTES = 500_000;
+
+const TASK_KEYS = Object.freeze([
+  "version",
+  "id",
+  "risk",
+  "baseSha",
+  "goal",
+  "allowedPaths",
+  "requiredReads",
+  "checks",
+  "limits",
+]);
+
+const LIMIT_KEYS = Object.freeze([
+  "maxFiles",
+  "maxDiffLines",
+  "maxChangedBytes",
+  "maxWallSeconds",
+  "maxToolCalls",
+  "maxTurns",
+]);
 
 export const PROTECTED_SELECTORS = Object.freeze([
   ".git/**",
   ".github/**",
+  ".openai/**",
   ".qwen/**",
   ".azylgo/**",
+  ".gitignore",
+  ".gitattributes",
+  ".npmrc",
   ".env",
   ".env/**",
   ".dev.vars",
@@ -17,12 +44,22 @@ export const PROTECTED_SELECTORS = Object.freeze([
   "AGENTS.md",
   "AI_DESIGN.md",
   "docs/codex-release-workflow.md",
-  "docs/design/decisions.md",
+  "docs/design/**",
+  "docs/security/**",
+  "docs/engineering/**",
+  "ops/agent-worker/**",
   "tools/agent/**",
   "tests/agent-worker-policy.test.mjs",
+  "tests/agent-worker-container.test.mjs",
+  "tests/agent-worker-host-guard.test.mjs",
   "package.json",
   "package-lock.json",
   "wrangler.jsonc",
+  "drizzle.config.ts",
+  "vite.config.ts",
+  "tsconfig.json",
+  "eslint.config.mjs",
+  "postcss.config.mjs",
   "drizzle/**",
   "db/**",
   "worker/**",
@@ -35,6 +72,45 @@ export const PROTECTED_SELECTORS = Object.freeze([
   "scripts/**",
 ]);
 
+const SENSITIVE_CONTEXT_DIRECTORIES = Object.freeze(new Set([
+  ".git",
+  ".next",
+  ".sites-runtime",
+  ".wrangler",
+  "coverage",
+  "dist",
+  "logs",
+  "node_modules",
+  "out",
+  "outputs",
+  "temp",
+  "tmp",
+  "work",
+]));
+
+const SENSITIVE_CONTEXT_BASENAMES = Object.freeze(new Set([
+  ".env",
+  ".dev.vars",
+  ".netrc",
+  ".npmrc",
+  ".pypirc",
+  "id_dsa",
+  "id_ecdsa",
+  "id_ed25519",
+  "id_rsa",
+]));
+
+const SENSITIVE_CONTEXT_EXTENSIONS = Object.freeze(new Set([
+  ".db",
+  ".dump",
+  ".key",
+  ".p12",
+  ".pem",
+  ".pfx",
+  ".sqlite",
+  ".sqlite3",
+]));
+
 export const CHECK_IDS = Object.freeze([
   "diff-check",
   "agent-policy-tests",
@@ -45,6 +121,7 @@ export const CHECK_IDS = Object.freeze([
 const LIMIT_DEFAULTS = Object.freeze({
   maxFiles: 8,
   maxDiffLines: 800,
+  maxChangedBytes: 1_000_000,
   maxWallSeconds: 900,
   maxToolCalls: 40,
   maxTurns: 24,
@@ -53,6 +130,7 @@ const LIMIT_DEFAULTS = Object.freeze({
 const LIMIT_RANGES = Object.freeze({
   maxFiles: [1, 20],
   maxDiffLines: [1, 2_000],
+  maxChangedBytes: [1_024, 5_000_000],
   maxWallSeconds: [30, 1_800],
   maxToolCalls: [1, 80],
   maxTurns: [2, 40],
@@ -68,6 +146,14 @@ export class AgentPolicyError extends Error {
 
 function isPlainObject(value) {
   return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+}
+
+function rejectUnknownKeys(value, allowedKeys, field) {
+  for (const key of Object.keys(value)) {
+    if (!allowedKeys.includes(key)) {
+      throw new AgentPolicyError(`${field} contains unknown field: ${key}.`);
+    }
+  }
 }
 
 function requiredString(value, field, min = 1, max = 4_000) {
@@ -151,6 +237,22 @@ export function selectorTouchesProtectedPath(selector) {
   return PROTECTED_SELECTORS.some((protectedSelector) => selectorsOverlap(selector, protectedSelector));
 }
 
+export function isSensitiveContextPath(candidatePath) {
+  const normalized = normalizeRepoPath(candidatePath, "required read");
+  const parts = normalized.split("/");
+  const basename = parts.at(-1).toLowerCase();
+  const firstPart = parts[0].toLowerCase();
+
+  if (SENSITIVE_CONTEXT_DIRECTORIES.has(firstPart)) return true;
+  if (SENSITIVE_CONTEXT_BASENAMES.has(basename)) return true;
+  if (basename.startsWith(".env.") || basename.startsWith(".dev.vars.")) return true;
+  if (basename.endsWith("~") || basename.endsWith(".bak") || basename.endsWith(".orig")) return true;
+
+  const dotIndex = basename.lastIndexOf(".");
+  const extension = dotIndex >= 0 ? basename.slice(dotIndex) : "";
+  return SENSITIVE_CONTEXT_EXTENSIONS.has(extension);
+}
+
 function normalizeUniqueArray(value, field, itemNormalizer, { min = 0, max = 50 } = {}) {
   if (!Array.isArray(value) || value.length < min || value.length > max) {
     throw new AgentPolicyError(`${field} must contain between ${min} and ${max} entries.`);
@@ -166,6 +268,8 @@ function normalizeLimits(value) {
   if (value !== undefined && !isPlainObject(value)) {
     throw new AgentPolicyError("limits must be an object.");
   }
+  if (value) rejectUnknownKeys(value, LIMIT_KEYS, "limits");
+
   const limits = {};
   for (const [name, fallback] of Object.entries(LIMIT_DEFAULTS)) {
     const candidate = value?.[name] ?? fallback;
@@ -180,6 +284,7 @@ function normalizeLimits(value) {
 
 export function validateTask(rawTask, { allowEng2 = false } = {}) {
   if (!isPlainObject(rawTask)) throw new AgentPolicyError("Task must be a JSON object.");
+  rejectUnknownKeys(rawTask, TASK_KEYS, "Task");
   if (rawTask.version !== TASK_VERSION) {
     throw new AgentPolicyError(`Task version must be ${TASK_VERSION}.`);
   }
@@ -219,6 +324,11 @@ export function validateTask(rawTask, { allowEng2 = false } = {}) {
     normalizeRepoPath,
     { min: 0, max: 30 },
   );
+  for (const requiredRead of requiredReads) {
+    if (isSensitiveContextPath(requiredRead)) {
+      throw new AgentPolicyError(`requiredReads cannot include sensitive or generated path: ${requiredRead}`);
+    }
+  }
 
   const checks = normalizeUniqueArray(
     rawTask.checks ?? ["diff-check", "agent-policy-tests"],
@@ -275,6 +385,18 @@ export function assertDiffLineLimit(task, changedLines) {
   return changedLines;
 }
 
+export function assertChangedByteLimit(task, changedBytes) {
+  if (!Number.isInteger(changedBytes) || changedBytes < 0) {
+    throw new AgentPolicyError("changedBytes must be a non-negative integer.");
+  }
+  if (changedBytes > task.limits.maxChangedBytes) {
+    throw new AgentPolicyError(
+      `Agent changed ${changedBytes} bytes; task limit is ${task.limits.maxChangedBytes}.`,
+    );
+  }
+  return changedBytes;
+}
+
 export function buildQwenArgs(task) {
   return [
     "--safe-mode",
@@ -288,7 +410,7 @@ export function buildQwenArgs(task) {
     "--max-tool-calls",
     String(task.limits.maxToolCalls),
     "--exclude-tools",
-    "agent",
+    "agent,shell",
   ];
 }
 
@@ -312,7 +434,10 @@ export function buildChildEnvironment(source, { requireProvider = true } = {}) {
 
   target.CI = "true";
   target.NO_COLOR = "1";
+  target.GIT_OPTIONAL_LOCKS = "0";
+  target.GIT_TERMINAL_PROMPT = "0";
   target.QWEN_CODE_SAFE_MODE = "true";
+  target.QWEN_CODE_UNATTENDED_RETRY = "0";
   target.QWEN_USAGE_STATISTICS_ENABLED = "false";
   target.QWEN_CODE_SUPPRESS_YOLO_WARNING = "1";
   return target;
@@ -323,7 +448,7 @@ export function fixedCheckCommand(check, task) {
     case "diff-check":
       return ["git", ["diff", "--check", task.baseSha, "--"]];
     case "agent-policy-tests":
-      return ["node", ["--test", "tests/agent-worker-policy.test.mjs"]];
+      return ["node", ["--test", "tests/agent-worker-policy.test.mjs", "tests/agent-worker-host-guard.test.mjs", "tests/agent-worker-container.test.mjs"]];
     case "lint":
       return ["npm", ["run", "lint"]];
     case "full-test":
