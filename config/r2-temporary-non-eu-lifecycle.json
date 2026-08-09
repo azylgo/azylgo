@@ -1,0 +1,17 @@
+{
+  "rules": [
+    {
+      "id": "abort-incomplete-multipart-after-24-hours",
+      "enabled": true,
+      "conditions": {
+        "prefix": ""
+      },
+      "abortMultipartUploadsTransition": {
+        "condition": {
+          "type": "Age",
+          "maxAge": 86400
+        }
+      }
+    }
+  ]
+}
