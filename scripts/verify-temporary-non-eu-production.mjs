@@ -368,6 +368,8 @@ export function assertWorkerBindings({
   secretNames,
   expectedStoreId,
   expectedSecretName,
+  expectedPiiKeyId,
+  expectedBuildSha,
 }) {
   const list = Array.isArray(bindings) ? bindings : [];
   const required = [
@@ -397,7 +399,8 @@ export function assertWorkerBindings({
   ]);
   const forbidden = list.filter((binding) =>
     forbiddenTypes.has(String(binding?.type || ""))
-    || String(binding?.name || "").startsWith("INTAKE_PROCESSING_"));
+    || String(binding?.name || "").startsWith("INTAKE_PROCESSING_")
+    || String(binding?.name || "") === "INTAKE_PII_KEY_PREVIOUS");
   if (forbidden.length) {
     fail("processor, scheduler, AI, Queue, or background bindings are present.");
   }
@@ -429,6 +432,8 @@ export function assertWorkerBindings({
     INTAKE_R2_ACCOUNT_ID: EXPECTED_ACCOUNT_ID,
     INTAKE_R2_BUCKET_NAME: EXPECTED_R2_BUCKET_NAME,
     INTAKE_R2_JURISDICTION: "default",
+    INTAKE_PII_KEY_ID: expectedPiiKeyId,
+    AZYLGO_BUILD_SHA: expectedBuildSha,
   };
   for (const [name, expected] of Object.entries(expectedVars)) {
     const binding = list.find((candidate) =>
@@ -695,6 +700,8 @@ async function verifyCloudflareState({
     secretNames,
     expectedStoreId: secretStoreId,
     expectedSecretName: piiSecretName,
+    expectedPiiKeyId: config.vars.INTAKE_PII_KEY_ID,
+    expectedBuildSha: expectedDeploySha,
   });
   assertWorkerSubdomainDisabled(subdomain);
   const scheduleList = Array.isArray(schedules?.schedules)
