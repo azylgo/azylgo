@@ -41,7 +41,7 @@ Enter this exact approval phrase:
 
 **I_APPROVE_TEMPORARY_NON_EU_DATA_RESIDENCY**
 
-No push event can start this workflow. A dispatch from any ref other than main, a different phrase, or a missing protected prerequisite fails closed.
+No push event can start this workflow. A dispatch from any ref other than main, a different phrase, or a missing protected prerequisite fails closed. The phrase records an operator release authorization; it is not an end-user privacy notice or consent.
 
 ## What the workflow does
 
