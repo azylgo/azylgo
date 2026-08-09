@@ -472,7 +472,10 @@ export function assertActiveWorkerDeployment(
     : Array.isArray(deployments?.deployments)
       ? deployments.deployments
       : [];
-  const active = list[0];
+  const active = [...list].sort((left, right) =>
+    String(right?.created_on || "").localeCompare(
+      String(left?.created_on || ""),
+    ))[0];
   const versions = Array.isArray(active?.versions) ? active.versions : [];
   if (
     versions.length !== 1
@@ -716,7 +719,11 @@ async function verifyCloudflareState({
     : Array.isArray(deployments?.deployments)
       ? deployments.deployments
       : [];
-  const versionId = deploymentList[0]?.versions?.[0]?.version_id;
+  const newestDeployment = [...deploymentList].sort((left, right) =>
+    String(right?.created_on || "").localeCompare(
+      String(left?.created_on || ""),
+    ))[0];
+  const versionId = newestDeployment?.versions?.[0]?.version_id;
   if (!versionId) fail("the active Worker version could not be resolved.");
   const version = await cloudflareRequest(
     "/accounts/" + account + "/workers/scripts/" + script
