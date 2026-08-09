@@ -54,7 +54,7 @@ test("plaintext and previous-key rows have an explicit CAS-safe on-access migrat
   assert.match(storage, /if \(results\.at\(-1\)\?\.meta\.changes\) return/);
 });
 
-test("storage fails closed without a current Secrets Store key and emits no PII logs", async () => {
+test("storage fails closed without a current key source and emits no PII logs", async () => {
   const [storage, crypto] = await Promise.all([
     read("../db/intake-r1.ts"),
     read("../lib/intake-pii-crypto.ts"),
@@ -65,7 +65,8 @@ test("storage fails closed without a current Secrets Store key and emits no PII 
   assert.match(crypto, /INTAKE_PII_KEY_CURRENT/);
   assert.match(crypto, /INTAKE_PII_KEY_PREVIOUS/);
   assert.match(crypto, /source\.get\(\)/);
-  assert.doesNotMatch(crypto, /typeof source === "string"/);
+  assert.match(crypto, /typeof source === "string" && source\.trim\(\)/);
+  assert.match(crypto, /throw new IntakePiiCryptoError\("KEY_UNAVAILABLE"\)/);
   assert.doesNotMatch(storage, /console\.(?:log|info|warn|error)/);
   assert.doesNotMatch(crypto, /console\.(?:log|info|warn|error)/);
 });
