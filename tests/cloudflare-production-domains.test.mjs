@@ -6,6 +6,7 @@ import {
   DEFAULT_HOSTNAMES,
   VERIFIER_USER_AGENT,
   buildAttachPayload,
+  buildRegionalHostnameCreatePayload,
   conflictingWebRecords,
   describeUnexpectedResponse,
   isExactHealthBody,
@@ -28,11 +29,11 @@ test("normalizes required production SHAs and validates the exact health contrac
   assert.equal(isExactHealthBody({ ...exact, buildSha: "unknown" }, { release: "v1.27" }), true);
 });
 
-test("production domain scope is limited to the apex and application host", () => {
-  assert.deepEqual(DEFAULT_HOSTNAMES, ["azylgo.pl", "app.azylgo.pl"]);
+test("production domain scope is limited to the three approved hosts", () => {
+  assert.deepEqual(DEFAULT_HOSTNAMES, ["admin.azylgo.pl", "app.azylgo.pl", "azylgo.pl"]);
   assert.deepEqual(
-    normalizeHostnames(["azylgo.pl.", "app.azylgo.pl", "AZYLGO.PL"]),
-    ["azylgo.pl", "app.azylgo.pl"],
+    normalizeHostnames(["azylgo.pl.", "app.azylgo.pl", "admin.azylgo.pl", "AZYLGO.PL"]),
+    ["azylgo.pl", "app.azylgo.pl", "admin.azylgo.pl"],
   );
   assert.throws(() => normalizeHostnames(["localhost"]), /Invalid hostname/);
 });
@@ -52,6 +53,19 @@ test("custom-domain attachment uses an exact Worker service and zone", () => {
     service: "",
     zoneId: "invalid",
   }));
+});
+
+test("regional-hostname bootstrap is pinned to the EU region", () => {
+  assert.deepEqual(buildRegionalHostnameCreatePayload({
+    hostname: "admin.azylgo.pl",
+  }), {
+    hostname: "admin.azylgo.pl",
+    region_key: "eu",
+  });
+  assert.throws(() => buildRegionalHostnameCreatePayload({
+    hostname: "admin.azylgo.pl",
+    regionKey: "!",
+  }), /Invalid Cloudflare region key/);
 });
 
 test("domain preflight ignores mail and verification records but blocks web conflicts", () => {
@@ -117,6 +131,10 @@ test("unexpected edge responses expose bounded Cloudflare diagnostics", () => {
 test("repair code uses Worker domains API and never mutates mail or raw DNS records", async () => {
   const source = await readFile(new URL("../scripts/ensure-cloudflare-domains.mjs", import.meta.url), "utf8");
   assert.match(source, /workers\/domains/);
+  assert.match(source, /addressing\/regional_hostnames/);
+  assert.match(source, /method: "POST"/);
+  assert.match(source, /method: "PATCH"/);
+  assert.match(source, /region_key: target/);
   assert.match(source, /method: "PUT"/);
   assert.match(source, /dns_records\?/);
   assert.doesNotMatch(source, /dns_records\/\$\{/);

@@ -8,7 +8,8 @@ import { pathToFileURL } from "node:url";
 export const CLOUDFLARE_API_ROOT = "https://api.cloudflare.com/client/v4";
 export const DEFAULT_ZONE_NAME = "azylgo.pl";
 export const DEFAULT_WORKER_NAME = "azylgo";
-export const DEFAULT_HOSTNAMES = Object.freeze(["azylgo.pl", "app.azylgo.pl"]);
+export const DEFAULT_HOSTNAMES = Object.freeze(["admin.azylgo.pl", "app.azylgo.pl", "azylgo.pl"]);
+export const DEFAULT_REGION_KEY = "eu";
 export const WEB_DNS_TYPES = Object.freeze(new Set(["A", "AAAA", "CNAME"]));
 export const VERIFIER_USER_AGENT = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36";
 
@@ -92,6 +93,13 @@ export function buildAttachPayload({ hostname, service, zoneId }) {
     service: normalizedService,
     zone_id: normalizedZoneId,
   };
+}
+
+export function buildRegionalHostnameCreatePayload({ hostname, regionKey = DEFAULT_REGION_KEY }) {
+  const normalizedHostname = cleanHostname(hostname);
+  const normalizedRegionKey = String(regionKey || "").trim().toLowerCase();
+  if (!/^[a-z0-9-]{2,32}$/.test(normalizedRegionKey)) throw new Error("Invalid Cloudflare region key.");
+  return { hostname: normalizedHostname, region_key: normalizedRegionKey };
 }
 
 export function conflictingWebRecords(records, hostname) {
@@ -277,6 +285,70 @@ export async function ensureWorkerDomains({ token, accountId, zoneName, workerNa
   return results;
 }
 
+export async function ensureRegionalHostnames({
+  token,
+  zoneName,
+  hostnames,
+  regionKey = DEFAULT_REGION_KEY,
+}) {
+  if (!token) throw new Error("CLOUDFLARE_API_TOKEN is required.");
+  const normalizedZone = cleanHostname(zoneName);
+  const normalizedHostnames = normalizeHostnames(hostnames);
+  const target = buildRegionalHostnameCreatePayload({
+    hostname: normalizedHostnames[0],
+    regionKey,
+  }).region_key;
+  if (normalizedHostnames.some((hostname) => hostname !== normalizedZone && !hostname.endsWith(`.${normalizedZone}`))) {
+    throw new Error("Every regional hostname must belong to the configured Cloudflare zone.");
+  }
+
+  const zone = await getActiveZone({ token, zoneName: normalizedZone });
+  const collectionUrl = `${CLOUDFLARE_API_ROOT}/zones/${encodeURIComponent(zone.id)}/addressing/regional_hostnames`;
+  const listed = await jsonRequest(collectionUrl, { token });
+  const existing = new Map();
+  for (const item of Array.isArray(listed.result) ? listed.result : []) {
+    const hostname = String(item?.hostname || "").trim().toLowerCase();
+    if (!normalizedHostnames.includes(hostname)) continue;
+    if (existing.has(hostname)) throw new Error(`Cloudflare returned duplicate Regional Hostnames for ${hostname}.`);
+    existing.set(hostname, item);
+  }
+
+  const results = [];
+  for (const hostname of normalizedHostnames) {
+    const current = existing.get(hostname);
+    if (current && String(current.region_key || "").toLowerCase() === target) {
+      results.push({ hostname, state: "already_regional", regionKey: target });
+      continue;
+    }
+
+    const response = current
+      ? await jsonRequest(`${collectionUrl}/${encodeURIComponent(hostname)}`, {
+        token,
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ region_key: target }),
+      })
+      : await jsonRequest(collectionUrl, {
+        token,
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(buildRegionalHostnameCreatePayload({ hostname, regionKey: target })),
+      });
+    if (
+      String(response.result?.hostname || "").toLowerCase() !== hostname
+      || String(response.result?.region_key || "").toLowerCase() !== target
+    ) {
+      throw new Error(`Cloudflare did not regionalize ${hostname} in ${target} as requested.`);
+    }
+    results.push({
+      hostname,
+      state: current ? "region_updated" : "regionalized",
+      regionKey: target,
+    });
+  }
+  return results;
+}
+
 async function resolveDnsType(hostname, type) {
   const query = new URLSearchParams({ name: hostname, type });
   const payload = await jsonRequest(`https://cloudflare-dns.com/dns-query?${query}`, {
@@ -445,7 +517,7 @@ export async function main(argv = process.argv.slice(2)) {
       workerName,
       hostnames,
       expectedBuildSha: buildSha ?? null,
-      mutations: "attach-missing-worker-custom-domains-only",
+      mutations: "attach-missing-worker-custom-domains-and-regionalize-eu",
       untouched: ["MX", "TXT", "DKIM", "DMARC", "www.azylgo.pl"],
       verification: [
         "IPv4-first DNS-over-HTTPS",
@@ -468,7 +540,12 @@ export async function main(argv = process.argv.slice(2)) {
       workerName,
       hostnames,
     });
-    console.log(JSON.stringify({ domains: ensured }));
+    const regional = await ensureRegionalHostnames({
+      token,
+      zoneName,
+      hostnames,
+    });
+    console.log(JSON.stringify({ domains: ensured, regional }));
   }
 
   const verified = [];

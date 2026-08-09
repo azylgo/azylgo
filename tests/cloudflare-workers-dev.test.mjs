@@ -9,6 +9,7 @@ test("real-data production cannot publish workers.dev or preview URLs", async ()
   assert.deepEqual(config.routes, [
     { pattern: "azylgo.pl", custom_domain: true },
     { pattern: "app.azylgo.pl", custom_domain: true },
+    { pattern: "admin.azylgo.pl", custom_domain: true },
   ]);
 
   const workflow = await readFile(

@@ -10,7 +10,7 @@ export const EXPECTED_RECONCILE_ARM_ATTESTATION =
   "eu-do-alarm:intake-processing-reconcile-r1:armed-and-healthy";
 export const EXPECTED_PROCESSOR_PROVISIONING_ATTESTATION =
   "intake-processor-eu:immutable-image-deployed-and-verified";
-export const EXPECTED_PRODUCTION_HOSTNAMES = ["azylgo.pl", "app.azylgo.pl"];
+export const EXPECTED_PRODUCTION_HOSTNAMES = ["admin.azylgo.pl", "app.azylgo.pl", "azylgo.pl"];
 export const EXPECTED_INTERNAL_WORKERS = {
   processor: "azylgo-intake-processing-eu",
   scheduler: "azylgo-intake-processing-reconcile-eu",
@@ -39,6 +39,7 @@ export const EXPECTED_MULTIPART_ABORT_SECONDS = 24 * 60 * 60;
 const MAX_RESPONSE_BYTES = 1024 * 1024;
 const REQUIRED_FEATURE_FLAGS = {
   AZYLGO_INTAKE_R1_ENABLED: "true",
+  AZYLGO_ADMIN_UI_ENABLED: "true",
   AZYLGO_REVIEW_UI_ENABLED: "false",
   AZYLGO_POST_REVIEW_UNLOCK_ENABLED: "false",
 };
@@ -158,7 +159,7 @@ export function validateProductionConfig(
     routes.length !== EXPECTED_PRODUCTION_HOSTNAMES.length
     || JSON.stringify(routeHostnames) !== JSON.stringify([...EXPECTED_PRODUCTION_HOSTNAMES].sort())
   ) {
-    fail("routes must contain only the azylgo.pl and app.azylgo.pl custom domains.");
+    fail("routes must contain only the admin.azylgo.pl, app.azylgo.pl and azylgo.pl custom domains.");
   }
   if (config.route !== undefined) fail("the singular route setting must not bypass the branded-domain list.");
 
@@ -229,6 +230,7 @@ export function validateProductionConfig(
     hostnames: routeHostnames,
     requiredSecrets: declaredSecrets.filter((name) => REQUIRED_WORKER_SECRETS.includes(name)),
     piiKeyBinding: requireResources ? "secrets_store" : "required_in_generated_config",
+    adminEnabled: true,
     reviewEnabled: false,
     postReviewEnabled: false,
   };

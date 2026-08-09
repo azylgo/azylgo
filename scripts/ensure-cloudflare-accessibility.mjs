@@ -8,7 +8,7 @@ export const ACCESSIBILITY_RULE_REF = "azylgo_accessibility_baseline_v1";
 export const ACCESSIBILITY_RULE_DESCRIPTION =
   "AzylGo accessibility: no browser or bot challenge on public application hostnames";
 export const DEFAULT_ZONE_NAME = "azylgo.pl";
-export const DEFAULT_HOSTNAMES = Object.freeze(["azylgo.pl", "app.azylgo.pl"]);
+export const DEFAULT_HOSTNAMES = Object.freeze(["admin.azylgo.pl", "app.azylgo.pl", "azylgo.pl"]);
 export const ACCESSIBLE_SECURITY_LEVEL = "medium";
 
 const CHALLENGING_SBFM_ACTIONS = new Set(["block", "managed_challenge"]);

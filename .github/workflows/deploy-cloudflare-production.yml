@@ -32,7 +32,7 @@ jobs:
       CLOUDFLARE_SECRETS_STORE_ID: ${{ vars.CLOUDFLARE_SECRETS_STORE_ID }}
       CLOUDFLARE_ZONE_NAME: "azylgo.pl"
       CLOUDFLARE_WORKER_NAME: "azylgo"
-      AZYLGO_PRODUCTION_HOSTNAMES: "azylgo.pl,app.azylgo.pl"
+      AZYLGO_PRODUCTION_HOSTNAMES: "azylgo.pl,app.azylgo.pl,admin.azylgo.pl"
       AZYLGO_CF_EU_DATA_LOCALIZATION_VERIFIED: ${{ vars.AZYLGO_CF_EU_DATA_LOCALIZATION_VERIFIED }}
       AZYLGO_RECONCILE_SCHEDULER_ARM_VERIFIED: ${{ vars.AZYLGO_RECONCILE_SCHEDULER_ARM_VERIFIED }}
       INTAKE_PII_KEY_CURRENT_SECRET_NAME: ${{ vars.INTAKE_PII_KEY_CURRENT_SECRET_NAME }}
@@ -152,12 +152,14 @@ jobs:
           config.routes = [
             { pattern: "azylgo.pl", custom_domain: true },
             { pattern: "app.azylgo.pl", custom_domain: true },
+            { pattern: "admin.azylgo.pl", custom_domain: true },
           ];
           config.services = EXPECTED_MAIN_SERVICE_BINDINGS.map((binding) => ({ ...binding }));
           config.images = { binding: "IMAGES" };
           config.vars = {
             ...(config.vars || {}),
             AZYLGO_INTAKE_R1_ENABLED: "true",
+            AZYLGO_ADMIN_UI_ENABLED: "true",
             AZYLGO_REVIEW_UI_ENABLED: "false",
             AZYLGO_POST_REVIEW_UNLOCK_ENABLED: "false",
             AZYLGO_BUILD_SHA: buildSha,
@@ -209,6 +211,7 @@ jobs:
             previewUrls: false,
           }));
           NODE
+
 
       - name: Verify existing EU resources and external data-localization gates
         env:
@@ -299,7 +302,7 @@ jobs:
         run: |
           set -euo pipefail
           node --input-type=module <<'NODE'
-          for (const hostname of ["azylgo.pl", "app.azylgo.pl"]) {
+          for (const hostname of ["azylgo.pl", "app.azylgo.pl", "admin.azylgo.pl"]) {
             const response = await fetch(`https://${hostname}/healthz`, {
               headers: { accept: "application/json", "cache-control": "no-cache" },
               signal: AbortSignal.timeout(30_000),

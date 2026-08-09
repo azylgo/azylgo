@@ -26,7 +26,7 @@ jobs:
       name: production
       url: https://azylgo.pl
     env:
-      AZYLGO_PRODUCTION_HOSTNAMES: azylgo.pl,app.azylgo.pl
+      AZYLGO_PRODUCTION_HOSTNAMES: azylgo.pl,app.azylgo.pl,admin.azylgo.pl
       AZYLGO_EXPECTED_BUILD_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
 
     steps:
@@ -107,7 +107,7 @@ jobs:
           set -euo pipefail
           if [[ "${JOB_STATUS}" == "success" ]]; then
             state="success"
-            description="azylgo.pl and app.azylgo.pl verified"
+            description="all three azylgo.pl production hosts verified"
           else
             state="failure"
             description="branded-domain verification failed"

@@ -16,12 +16,12 @@ import {
 
 test("accessibility scope is exact, deterministic and zone-local", () => {
   assert.deepEqual(
-    normalizeHostnames(["AZYLGO.PL", "app.azylgo.pl.", "azylgo.pl"]),
-    ["azylgo.pl", "app.azylgo.pl"],
+    normalizeHostnames(["AZYLGO.PL", "app.azylgo.pl.", "admin.azylgo.pl", "azylgo.pl"]),
+    ["azylgo.pl", "app.azylgo.pl", "admin.azylgo.pl"],
   );
   assert.equal(
-    accessibilityExpression(["azylgo.pl", "app.azylgo.pl"]),
-    '(http.host in {"azylgo.pl" "app.azylgo.pl"})',
+    accessibilityExpression(["admin.azylgo.pl", "app.azylgo.pl", "azylgo.pl"]),
+    '(http.host in {"admin.azylgo.pl" "app.azylgo.pl" "azylgo.pl"})',
   );
   assert.throws(() => normalizeHostnames(["localhost"]), /Invalid hostname/);
 });
@@ -92,7 +92,7 @@ test("sanitized bot output contains no token, identifier or secret material", ()
 });
 
 test("the first custom rule skips only challenge-producing layers", () => {
-  const rule = buildAccessibilitySkipRule(["azylgo.pl", "app.azylgo.pl"]);
+  const rule = buildAccessibilitySkipRule(["admin.azylgo.pl", "app.azylgo.pl", "azylgo.pl"]);
   assert.equal(rule.action, "skip");
   assert.equal(rule.ref, ACCESSIBILITY_RULE_REF);
   assert.equal(rule.enabled, true);
@@ -106,7 +106,7 @@ test("the first custom rule skips only challenge-producing layers", () => {
 });
 
 test("an already-first rule is updated without an invalid Cloudflare position", () => {
-  const rule = buildAccessibilitySkipRule(["azylgo.pl", "app.azylgo.pl"]);
+  const rule = buildAccessibilitySkipRule(["admin.azylgo.pl", "app.azylgo.pl", "azylgo.pl"]);
   const inPlace = accessibilityRuleUpdatePayload(rule, false);
   const moveToFirst = accessibilityRuleUpdatePayload(rule, true);
   assert.equal("position" in inPlace, false);
