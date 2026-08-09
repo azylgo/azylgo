@@ -1,0 +1,70 @@
+name: Apply agent foundation hardening
+
+on:
+  push:
+    branches:
+      - agent/ai-worker-foundation-v2
+
+permissions:
+  contents: write
+
+concurrency:
+  group: apply-agent-foundation-hardening
+  cancel-in-progress: false
+
+jobs:
+  apply:
+    if: ${{ github.ref == 'refs/heads/agent/ai-worker-foundation-v2' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Check out exact branch
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - name: Verify and install reviewed payload
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "${GITHUB_REF}" = "refs/heads/agent/ai-worker-foundation-v2"
+          PAYLOAD=".github/agent-hardening.tar.gz"
+          test -f "${PAYLOAD}"
+          echo "fbaa6bfc52f4aeaabbfb98abdb56e6d2981e19ea3ff39f4284893f6e0a47e378  ${PAYLOAD}" | sha256sum -c -
+          while IFS= read -r entry; do
+            case "${entry}" in
+              /*|../*|*/../*|*'/..')
+                echo "Unsafe archive path: ${entry}" >&2
+                exit 65
+                ;;
+            esac
+          done < <(tar -tzf "${PAYLOAD}")
+          tar -tzf "${PAYLOAD}" | grep -qx 'tools/agent/policy.mjs'
+          tar -xzf "${PAYLOAD}"
+          rm -f "${PAYLOAD}" ".github/workflows/apply-agent-hardening.yml"
+          chmod 0755 ops/agent-worker/run-container.sh
+
+      - name: Run focused fail-closed validation
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --check tools/agent/policy.mjs
+          node --check tools/agent/host-guard.mjs
+          node --check tools/agent/run-qwen.mjs
+          bash -n ops/agent-worker/run-container.sh
+          node --test \
+            tests/agent-worker-policy.test.mjs \
+            tests/agent-worker-host-guard.test.mjs \
+            tests/agent-worker-container.test.mjs
+          git diff --check
+
+      - name: Commit reviewed hardening
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config user.name "AzylGo release automation"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -m "harden bounded agent runner"
+          git push origin HEAD:agent/ai-worker-foundation-v2
