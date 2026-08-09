@@ -9,7 +9,7 @@ Before planning, implementing, reviewing or deploying an AzylGo release, read `d
 - Codex is the sole release owner, integrator and production deployer. External models may investigate, propose tests, review diffs or work in an isolated branch/worktree, but they must never merge, push the target branch, access production credentials or deploy.
 - Every release must include a targeted external-model investigation or review through the configured Antigravity CLI, subject to the privacy boundary and quota rules in the workflow document. Codex remains accountable for every accepted change.
 - Establish repository/release state once at task start. Re-check only when a known external change, failure, destructive action or release boundary makes the earlier snapshot stale; do not repeatedly restart the same audit.
-- The standing cloud-infrastructure budget ceiling is USD 30 per month for Cloudflare/hosting only. It is not an AI budget and not permission to start or upgrade a paid subscription without explicit owner approval.
+- Codex Pro is the lead and sole releaser; use free Gemini on every release and Claude AI selectively within its USD 30 monthly ceiling. This Claude allowance is not a Cloudflare budget. Do not enable other paid AI services without explicit owner approval.
 - Do not send secrets, production data, real user documents, database dumps or PII to external models. The owner authorizes sharing source code, tests, documentation and diffs with the configured review models for AzylGo development.
 
 ## Required reading for interface work
