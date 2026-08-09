@@ -249,7 +249,7 @@ test("documents client enforces package limits and exposes waiting withdrawals",
   assert.match(ui, /DEFAULT_MAX_PACKAGE_BYTES = 2_000_000_000/);
   assert.match(ui, /getResponseHeader\("etag"\)/);
   assert.match(ui, /withCredentials = false/);
-  assert.match(ui, /\\\.eu\\\.r2\\\.cloudflarestorage\\\.com/);
+  assert.match(ui, /\(\?:\\\.eu\)\?\\\.r2\\\.cloudflarestorage\\\.com/);
   assert.match(ui, /PART_CONCURRENCY = 3/);
   assert.match(ui, /item.reviewOverdue/);
   assert.match(ui, /removeServerFile\(file\.id, true\)/);

@@ -15,12 +15,13 @@ export type IntakeDocumentR2Config = {
   bucketName: string;
   accessKeyId: string;
   secretAccessKey: string;
+  jurisdiction: "eu" | "default";
 };
 
 export type IntakeDocumentR2SettingSource = Partial<Record<
   (typeof INTAKE_DOCUMENT_R2_REQUIRED_SETTINGS)[number],
   string | undefined
->>;
+>> & { INTAKE_R2_JURISDICTION?: string | undefined };
 
 export type IntakeDocumentPresignedPut = {
   method: "PUT";
@@ -50,17 +51,19 @@ export function resolveIntakeDocumentR2Config(
   const bucketName = source.INTAKE_R2_BUCKET_NAME?.trim() ?? "";
   const accessKeyId = source.INTAKE_R2_S3_ACCESS_KEY_ID?.trim() ?? "";
   const secretAccessKey = source.INTAKE_R2_S3_SECRET_ACCESS_KEY?.trim() ?? "";
+  const jurisdiction = source.INTAKE_R2_JURISDICTION?.trim().toLowerCase() || "eu";
 
   if (
     !ACCOUNT_ID_PATTERN.test(accountId)
     || !BUCKET_NAME_PATTERN.test(bucketName)
     || !ACCESS_KEY_PATTERN.test(accessKeyId)
     || secretAccessKey.length < 16
+    || (jurisdiction !== "eu" && jurisdiction !== "default")
   ) {
     throw configurationError();
   }
 
-  return { accountId, bucketName, accessKeyId, secretAccessKey };
+  return { accountId, bucketName, accessKeyId, secretAccessKey, jurisdiction };
 }
 
 function awsEncode(value: string) {
@@ -162,7 +165,9 @@ export async function presignIntakeDocumentR2Put(input: {
   const timestamp = amzTimestamp(now);
   const dateStamp = timestamp.slice(0, 8);
   const credentialScope = dateStamp + "/auto/s3/aws4_request";
-  const hostname = input.config.accountId + ".eu.r2.cloudflarestorage.com";
+  const hostname = input.config.accountId
+    + (input.config.jurisdiction === "eu" ? ".eu" : "")
+    + ".r2.cloudflarestorage.com";
   const pathname = canonicalPath(input.config.bucketName, input.objectKey);
   const signedHeaderEntries = normalizeHeaders(hostname, input.headers ?? {});
   const signedHeaders = signedHeaderEntries.map(([name]) => name).join(";");

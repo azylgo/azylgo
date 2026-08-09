@@ -6,7 +6,7 @@ const MAX_PLAINTEXT_BYTES = 256_000;
 const IV_BYTES = 12;
 const KEY_BYTES = 32;
 
-type SecretSource = SecretsStoreSecret | undefined;
+type SecretSource = SecretsStoreSecret | string | undefined;
 type IntakePiiRuntimeEnv = CloudflareEnv & {
   INTAKE_PII_KEY_ID?: string;
   INTAKE_PII_KEY_CURRENT?: SecretSource;
@@ -49,6 +49,7 @@ function base64UrlDecode(value: string) {
 
 async function secretText(source: SecretSource) {
   try {
+    if (typeof source === "string" && source.trim()) return source.trim();
     if (source && typeof source.get === "function") return (await source.get()).trim();
   } catch {
     // Secret binding failures must not expose provider details or continue without encryption.

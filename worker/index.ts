@@ -14,6 +14,7 @@ type Env = CloudflareEnv & {
   AZYLGO_BUILD_SHA?: string;
   BETTER_AUTH_SECRET?: string;
   INTAKE_R2_ACCOUNT_ID?: string;
+  INTAKE_R2_JURISDICTION?: string;
   IMAGES: {
     input(stream: ReadableStream): {
       transform(options: Record<string, unknown>): {
@@ -37,11 +38,16 @@ export function normalizeBuildSha(value: unknown) {
   return BUILD_SHA_PATTERN.test(candidate) ? candidate : "unknown";
 }
 
-export function contentSecurityPolicy(intakeR2AccountId: unknown) {
+export function contentSecurityPolicy(
+  intakeR2AccountId: unknown,
+  intakeR2Jurisdiction: unknown = "eu",
+) {
   const accountId = String(intakeR2AccountId || "").trim().toLowerCase();
+  const jurisdiction = String(intakeR2Jurisdiction || "").trim().toLowerCase();
   const connectSources = ["'self'"];
-  if (R2_ACCOUNT_ID_PATTERN.test(accountId)) {
-    connectSources.push(`https://${accountId}.eu.r2.cloudflarestorage.com`);
+  if (R2_ACCOUNT_ID_PATTERN.test(accountId) && (jurisdiction === "eu" || jurisdiction === "default")) {
+    const regionalLabel = jurisdiction === "eu" ? ".eu" : "";
+    connectSources.push(`https://${accountId}${regionalLabel}.r2.cloudflarestorage.com`);
   }
   return [
     "default-src 'self'",
@@ -88,7 +94,10 @@ function withSecurityHeaders(request: Request, response: Response, env: Env): Re
   }
 
   if (headers.get("content-type")?.toLowerCase().includes("text/html")) {
-    headers.set("Content-Security-Policy", contentSecurityPolicy(env.INTAKE_R2_ACCOUNT_ID));
+    headers.set(
+      "Content-Security-Policy",
+      contentSecurityPolicy(env.INTAKE_R2_ACCOUNT_ID, env.INTAKE_R2_JURISDICTION),
+    );
   }
 
   return new Response(response.body, {

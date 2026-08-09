@@ -379,8 +379,11 @@ test("preflight checks exact R2 CORS, 24-hour multipart cleanup and CSP endpoint
 
   const worker = await readFile(new URL("../worker/index.ts", import.meta.url), "utf8");
   assert.match(worker, /R2_ACCOUNT_ID_PATTERN = \/\^\[a-f0-9\]\{32\}\$\/i/);
-  assert.match(worker, /https:\/\/\$\{accountId\}\.eu\.r2\.cloudflarestorage\.com/);
-  assert.match(worker, /contentSecurityPolicy\(env\.INTAKE_R2_ACCOUNT_ID\)/);
+  assert.match(worker, /intakeR2Jurisdiction: unknown = "eu"/);
+  assert.match(worker, /jurisdiction === "eu" \|\| jurisdiction === "default"/);
+  assert.match(worker, /const regionalLabel = jurisdiction === "eu" \? "\.eu" : ""/);
+  assert.match(worker, /https:\/\/\$\{accountId\}\$\{regionalLabel\}\.r2\.cloudflarestorage\.com/);
+  assert.match(worker, /contentSecurityPolicy\(env\.INTAKE_R2_ACCOUNT_ID, env\.INTAKE_R2_JURISDICTION\)/);
   assert.doesNotMatch(worker, /connect-src[^\n]*\*/);
 });
 test("checked-in Wrangler config declares branded routes and secret names without values", async () => {
