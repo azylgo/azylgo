@@ -70,6 +70,8 @@ test("preserves existing resource bindings without needing D1 resource access", 
   });
 
   assert.deepEqual(metadata.keep_bindings, [...PRESERVED_BINDING_TYPES]);
+  assert.ok(metadata.keep_bindings.includes("plain_text"));
+  assert.ok(metadata.keep_bindings.includes("images"));
   assert.ok(metadata.keep_bindings.includes("secrets_store_secret"));
   assert.equal(metadata.keep_bindings.includes("ai"), false);
   assert.deepEqual(metadata.bindings, [

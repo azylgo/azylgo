@@ -10,6 +10,8 @@ export const PRESERVED_BINDING_TYPES = Object.freeze([
   "d1",
   "durable_object_namespace",
   "r2_bucket",
+  "images",
+  "plain_text",
   "secret_text",
   "secrets_store_secret",
   "service",
