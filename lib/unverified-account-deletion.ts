@@ -93,7 +93,7 @@ export function unverifiedAccountDeletionPlugin(
             throw genericDeletionFailure();
           }
 
-          const credential = found.accounts.find(
+          const credential = (await ctx.context.internalAdapter.findAccounts(found.user.id)).find(
             (account) => account.providerId === "credential" && account.password,
           );
           if (!credential?.password) {

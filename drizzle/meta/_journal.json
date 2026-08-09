@@ -148,6 +148,13 @@
       "when": 1786233600000,
       "tag": "0020_intake_r1_v2",
       "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "6",
+      "when": 1786291200000,
+      "tag": "0021_detention_session_two_minutes",
+      "breakpoints": true
     }
   ]
 }

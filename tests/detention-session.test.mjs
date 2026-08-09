@@ -15,7 +15,7 @@ function lease(overrides = {}) {
     status: "active",
     activatedAtMs: 1_000,
     lastConfirmedActivityAtMs: 1_000,
-    expiresAtMs: 31_000,
+    expiresAtMs: 121_000,
     lastEventSequence: 0,
     lastEventKind: null,
     expiredAtMs: null,
@@ -25,16 +25,26 @@ function lease(overrides = {}) {
   };
 }
 
-test("detention lease expires at exactly thirty seconds", () => {
-  assert.equal(detentionLeaseExpiresAt(1_000), 31_000);
-  assert.equal(evaluateDetentionLease(lease(), 30_999).phase, "warning");
-  assert.equal(evaluateDetentionLease(lease(), 31_000).phase, "expired");
+test("detention lease expires at exactly two minutes", () => {
+  assert.equal(detentionLeaseExpiresAt(1_000), 121_000);
+  assert.equal(evaluateDetentionLease(lease(), 120_999).phase, "warning");
+  assert.equal(evaluateDetentionLease(lease(), 121_000).phase, "expired");
 });
 
-test("warning begins after exactly twenty seconds of inactivity", () => {
-  assert.equal(evaluateDetentionLease(lease(), 20_999).phase, "active");
-  assert.equal(evaluateDetentionLease(lease(), 21_000).phase, "warning");
-  assert.equal(evaluateDetentionLease(lease(), 21_000).expiresInMs, 10_000);
+test("warning begins after ninety seconds of inactivity", () => {
+  assert.equal(evaluateDetentionLease(lease(), 90_999).phase, "active");
+  assert.equal(evaluateDetentionLease(lease(), 91_000).phase, "warning");
+  assert.equal(evaluateDetentionLease(lease(), 91_000).expiresInMs, 30_000);
+});
+
+test("production migration extends existing detention leases to two minutes", async () => {
+  const migration = await readFile(
+    new URL("../drizzle/0021_detention_session_two_minutes.sql", import.meta.url),
+    "utf8",
+  );
+  assert.match(migration, /last_confirmed_activity_at_ms \+ 120000/);
+  assert.match(migration, /ALTER TABLE detention_session_leases RENAME/);
+  assert.match(migration, /CREATE INDEX detention_session_expiry_idx/);
 });
 
 test("only recent trusted foreground activity is accepted", () => {
@@ -71,7 +81,7 @@ test("persistence is throttled, replay-safe and cannot revive expiry", () => {
     { kind: "replayed" },
   );
   assert.deepEqual(
-    decideDetentionActivityPersistence(lease(), 6, 31_000),
+    decideDetentionActivityPersistence(lease(), 6, 121_000),
     { kind: "expired" },
   );
 });
@@ -82,7 +92,7 @@ test("server and client integration use authoritative lease and sign out", async
     readFile(new URL("../lib/portal-auth.ts", import.meta.url), "utf8"),
     readFile(new URL("../app/konto/DetentionSessionGuard.tsx", import.meta.url), "utf8"),
   ]);
-  assert.match(storage, /CHECK \(expires_at_ms = last_confirmed_activity_at_ms \+ 30000\)/);
+  assert.match(storage, /CHECK \(expires_at_ms = last_confirmed_activity_at_ms \+ 120000\)/);
   assert.match(storage, /AND expires_at_ms > \?/);
   assert.match(auth, /detentionAuthSessionExpired/);
   assert.match(auth, /auth\.api\.signOut/);

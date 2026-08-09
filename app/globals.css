@@ -7782,9 +7782,20 @@ footer p {
   text-align: center;
 }
 
-.auth-switch a {
+.auth-switch a,
+.auth-link-button {
   color: var(--route-blue);
   font-weight: 850;
+}
+
+.auth-link-button {
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: var(--route-blue);
+  cursor: pointer;
+  font: inherit;
+  text-decoration: underline;
 }
 
 .account-login-actions {

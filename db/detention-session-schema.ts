@@ -19,7 +19,7 @@ export const detentionSessionLeases = sqliteTable("detention_session_leases", {
   check("detention_session_status_check", sql`${table.status} IN ('active','expired','released')`),
   check(
     "detention_session_expiry_check",
-    sql`${table.expiresAtMs} = ${table.lastConfirmedActivityAtMs} + 30000`,
+    sql`${table.expiresAtMs} = ${table.lastConfirmedActivityAtMs} + 120000`,
   ),
   check("detention_session_sequence_check", sql`${table.lastEventSequence} >= 0`),
   check(

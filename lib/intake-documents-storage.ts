@@ -1,4 +1,4 @@
-import { env } from "cloudflare:workers";
+import { env, waitUntil } from "cloudflare:workers";
 import {
   completeIntakeDocumentDeletion,
   failIntakeDocumentUpload,
@@ -300,6 +300,12 @@ export async function confirmIntakeDocumentDirectPart(input: {
   return { fileId: file.id, partNumber: input.partNumber, etag, sizeBytes: input.sizeBytes };
 }
 
+function scheduleIntakeDocumentDeletion(user: PortalUser) {
+  waitUntil(processIntakeDocumentDeletionQueue(user).catch(() => {
+    // The durable queue remains available to a later retry.
+  }));
+}
+
 async function rejectInvalidObject(
   user: PortalUser,
   file: IntakeDocumentFileRow,
@@ -313,7 +319,7 @@ async function rejectInvalidObject(
     }
   }
   await tombstoneIntakeDocument(user, file.id, "integrity_failed");
-  await processIntakeDocumentDeletionQueue(user);
+  scheduleIntakeDocumentDeletion(user);
   throw new IntakeDocumentError("INTEGRITY_CHECK_FAILED", "Object integrity check failed.", 415);
 }
 
@@ -413,13 +419,13 @@ export async function cancelIntakeDocumentUpload(user: PortalUser, fileId: strin
     }
   }
   const deleted = await tombstoneIntakeDocument(user, file.id, "upload_cancelled");
-  await processIntakeDocumentDeletionQueue(user);
+  scheduleIntakeDocumentDeletion(user);
   return deleted;
 }
 
 export async function deleteStoredIntakeDocument(user: PortalUser, fileId: string) {
   const deleted = await tombstoneIntakeDocument(user, fileId, "user_deleted");
-  await processIntakeDocumentDeletionQueue(user);
+  scheduleIntakeDocumentDeletion(user);
   return deleted;
 }
 

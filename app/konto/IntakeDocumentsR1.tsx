@@ -26,6 +26,7 @@ import styles from "./IntakeDocumentsR1.module.css";
 
 const API_ROOT = "/api/portal/intake/documents";
 const PART_CONCURRENCY = 3;
+const FILE_UPLOAD_CONCURRENCY = 3;
 const DEFAULT_MAX_PACKAGE_FILES = 100;
 const DEFAULT_MAX_PACKAGE_BYTES = 2_000_000_000;
 const NON_RETRYABLE_LOCAL_ERRORS = new Set([
@@ -528,7 +529,18 @@ export default function IntakeDocumentsR1({
 
   function enqueueUploads(keys: string[]) {
     queueRef.current = queueRef.current.then(async () => {
-      for (const key of keys) await runUpload(key);
+      let cursor = 0;
+      async function worker() {
+        while (cursor < keys.length) {
+          const key = keys[cursor];
+          cursor += 1;
+          if (key) await runUpload(key);
+        }
+      }
+      await Promise.all(Array.from(
+        { length: Math.min(FILE_UPLOAD_CONCURRENCY, Math.max(1, keys.length)) },
+        () => worker(),
+      ));
     });
   }
 
@@ -747,6 +759,7 @@ export default function IntakeDocumentsR1({
     0,
   );
   const overallPercent = localTotal > 0 ? Math.round((localDone / localTotal) * 100) : 0;
+  const completedLocalFiles = localUploads.filter((upload) => upload.status === "stored").length;
   const storedFiles = draft?.files.filter((file) => (
     file.status === "stored"
   )) ?? [];
@@ -780,15 +793,13 @@ export default function IntakeDocumentsR1({
       </header>
 
       {phaseWaiting && (
-        <section className={styles.waitingPanel} aria-labelledby="intake-waiting-title">
+        <section className={styles.waitingPanel} aria-label={messages.waitingTitle}>
           <div className={styles.workingIndicator} aria-hidden="true">
             <span />
             <span />
             <span />
           </div>
           <div>
-            <h2 id="intake-waiting-title">{messages.waitingTitle}</h2>
-            <p>{messages.waitingLead}</p>
             {documentState.lastSubmittedAt && (
               <p className={styles.timestamp}>
                 {format(messages.sentAt, {
@@ -862,7 +873,10 @@ export default function IntakeDocumentsR1({
             <div className={styles.overallProgress}>
               <div>
                 <strong>{messages.currentProgress}</strong>
-                <span>{overallPercent}%</span>
+                <span>
+                  {formatBytes(localDone, locale)} / {formatBytes(localTotal, locale)}
+                  {" - "}{completedLocalFiles}/{localUploads.length}
+                </span>
               </div>
               <progress max={localTotal} value={localDone}>
                 {overallPercent}%

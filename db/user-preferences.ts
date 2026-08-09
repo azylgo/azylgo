@@ -4,9 +4,14 @@ import { ensureAccount, portalDb } from "./portal";
 
 const USER_PREFERENCES_SCHEMA_VERSION = 1;
 
+let activeUserPreferencesDatabase: D1Database | null = null;
+let activeUserPreferencesBootstrap: Promise<void> | null = null;
+
 async function ensureUserPreferencesSchema() {
   const db = portalDb();
-  await db.batch([
+  if (activeUserPreferencesDatabase === db && activeUserPreferencesBootstrap) return activeUserPreferencesBootstrap;
+  activeUserPreferencesDatabase = db;
+  const bootstrap = db.batch([
     db.prepare(`CREATE TABLE IF NOT EXISTS user_preferences_schema_migrations (
       version INTEGER PRIMARY KEY,
       applied_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
@@ -22,7 +27,15 @@ async function ensureUserPreferencesSchema() {
     db.prepare(
       "INSERT OR IGNORE INTO user_preferences_schema_migrations(version) VALUES (?)",
     ).bind(USER_PREFERENCES_SCHEMA_VERSION),
-  ]);
+  ]).then(() => undefined);
+  activeUserPreferencesBootstrap = bootstrap.catch((error) => {
+    if (activeUserPreferencesDatabase === db) {
+      activeUserPreferencesDatabase = null;
+      activeUserPreferencesBootstrap = null;
+    }
+    throw error;
+  });
+  return activeUserPreferencesBootstrap;
 }
 
 async function selfAccountId(user: PortalUser) {

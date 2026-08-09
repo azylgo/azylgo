@@ -235,12 +235,13 @@ function CountrySelector({
     .map((code) => ({ code, label: countryLabel(code, locale) }))
     .sort((left, right) => left.label.localeCompare(right.label, locale)), [locale]);
   const normalizedQuery = query.trim().toLocaleLowerCase(locale);
-  const results = countries
-    .filter((country) => !input.citizenships.includes(country.code))
-    .filter((country) => !normalizedQuery
-      || country.label.toLocaleLowerCase(locale).includes(normalizedQuery)
-      || country.code.toLocaleLowerCase(locale).includes(normalizedQuery))
-    .slice(0, 16);
+  const results = normalizedQuery.length < 2
+    ? []
+    : countries
+      .filter((country) => !input.citizenships.includes(country.code))
+      .filter((country) => country.label.toLocaleLowerCase(locale).includes(normalizedQuery)
+        || country.code.toLocaleLowerCase(locale).includes(normalizedQuery))
+      .slice(0, 50);
   const citizenshipError = issueFor(issues, "citizenships");
 
   function add(code: string) {
@@ -291,7 +292,7 @@ function CountrySelector({
                 </button>
               </li>
             ))}
-            {results.length === 0 && <li>{messages.citizenship.noneFound}</li>}
+            {normalizedQuery.length >= 2 && results.length === 0 && <li>{messages.citizenship.noneFound}</li>}
           </ul>
 
           {input.citizenships.length > 0 && (
@@ -524,7 +525,7 @@ export default function IntakeR1({
         return;
       }
       applyRemoteState(payload, false);
-      setSaved(messages.saved);
+      setStep(value === "detention" ? "protection" : "housing");
     } catch {
       applyRemoteState(previousState, false);
       setError(messages.saveFailed);
@@ -668,6 +669,7 @@ export default function IntakeR1({
     if (!nextState) return;
     setIssues([]);
     setStep(safeStep(nextState.currentStep, stepsFor(nextState.input)));
+    setSaved("");
   }
 
   function goBack() {
@@ -720,7 +722,7 @@ export default function IntakeR1({
     return (
       <section className={styles.onboardingShell} aria-live="polite" aria-busy="true">
         <div className={`${styles.questionCard} ${localStyles.loadingCard}`}>
-          <p>{messages.saving}</p>
+          <p>{messages.title}</p>
         </div>
       </section>
     );
@@ -994,6 +996,7 @@ export default function IntakeR1({
               {messages.identity.title}
             </h2>
             <p>{input.location === "detention"
+              && input.protectionAccepted === "yes"
               ? messages.identityMethod.detentionLead
               : messages.identity.lead}</p>
 
@@ -1158,24 +1161,6 @@ export default function IntakeR1({
             </h2>
             <p>{messages.phone.lead}</p>
 
-            <label className={`${styles.checkCard} ${noPhone ? styles.selected : ""}`}>
-              <input
-                type="checkbox"
-                name="noPhone"
-                checked={noPhone}
-                disabled={busy}
-                onChange={(event) => {
-                  setNoPhone(event.target.checked);
-                  if (event.target.checked) updateInput({ phone: "" });
-                  else {
-                    phonePrefilledRef.current = true;
-                    updateInput({ phone: "+48" });
-                  }
-                }}
-              />
-              <span aria-hidden="true">V</span>
-              <strong>{messages.phone.noPhone}</strong>
-            </label>
 
             {!noPhone && (
               <>
@@ -1202,6 +1187,24 @@ export default function IntakeR1({
                 <FieldError field="phone" issues={issues} messages={messages} />
               </>
             )}
+            <label className={`${styles.checkCard} ${noPhone ? styles.selected : ""}`}>
+              <input
+                type="checkbox"
+                name="noPhone"
+                checked={noPhone}
+                disabled={busy}
+                onChange={(event) => {
+                  setNoPhone(event.target.checked);
+                  if (event.target.checked) updateInput({ phone: "" });
+                  else {
+                    phonePrefilledRef.current = true;
+                    updateInput({ phone: "+48" });
+                  }
+                }}
+              />
+              <span aria-hidden="true">V</span>
+              <strong>{messages.phone.noPhone}</strong>
+            </label>
           </>
         )}
 

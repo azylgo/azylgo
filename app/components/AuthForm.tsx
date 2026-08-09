@@ -126,6 +126,7 @@ async function persistAuthenticatedLocale(locale: AzylGoLocale) {
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ locale }),
       cache: "no-store",
+      keepalive: true,
     });
     if (response.body) await response.body.cancel();
   } catch {
@@ -209,7 +210,7 @@ export default function AuthForm({
 
     void (async () => {
       try {
-        await persistAuthenticatedLocale(locale);
+        void persistAuthenticatedLocale(locale);
         const response = await fetch("/api/portal/intake", {
           method: "GET",
           credentials: "same-origin",
@@ -292,7 +293,7 @@ export default function AuthForm({
           rememberMe: true,
           callbackURL: returnTo,
         }, "sign-in", c);
-        await persistAuthenticatedLocale(locale);
+        void persistAuthenticatedLocale(locale);
         window.location.replace(returnTo);
         return;
       } else if (isForgot) {
@@ -361,7 +362,6 @@ export default function AuthForm({
     return (
       <div className="auth-form" aria-busy={busy}>
         <h2>{c.verifiedTitle}</h2>
-        <p>{c.verifiedLead}</p>
         {error && <p className="auth-error" role="alert" tabIndex={-1} ref={errorRef}>{error}</p>}
         {error && (
           <button
@@ -397,11 +397,26 @@ export default function AuthForm({
         <h2>{c.verificationSentTitle}</h2>
         <p>{c.verificationSentLead}</p>
         {resent && <p role="status">{c.resent}</p>}
+        <a className="button button-secondary auth-submit" href="https://mail.google.com/mail/u/0/#inbox" target="_blank" rel="noreferrer">
+          Gmail
+          <span aria-hidden="true">&gt;</span>
+        </a>
+
         {error && <p className="auth-error" role="alert" tabIndex={-1} ref={errorRef}>{error}</p>}
         <button className="button button-primary auth-submit" type="button" disabled={busy} onClick={resendVerification}>
           {busy ? c.resending : c.resendVerification}<span aria-hidden="true">→</span>
         </button>
-        <p className="auth-switch"><Link href={signUpHref}>{c.changeEmail}</Link></p>
+        <p className="auth-switch">
+          <button
+            className="auth-link-button"
+            type="button"
+            onClick={() => {
+              setVerificationPending(false);
+              setEmail("");
+              setError("");
+            }}
+          >{c.changeEmail}</button>
+        </p>
         {email.trim() && (
           <UnverifiedAccountDeletion
             locale={locale}
