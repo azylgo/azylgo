@@ -39,6 +39,7 @@ function temporaryConfig() {
     routes: [
       { pattern: "azylgo.pl", custom_domain: true },
       { pattern: "app.azylgo.pl", custom_domain: true },
+      { pattern: "admin.azylgo.pl", custom_domain: true },
     ],
     services: [],
     images: { binding: "IMAGES" },
@@ -91,7 +92,7 @@ test("temporary release requires exact owner approval and Secrets Store permissi
 test("temporary generated config is branded-only, default-R2 and processing-deferred", () => {
   const config = temporaryConfig();
   const result = validateTemporaryProductionConfig(config);
-  assert.deepEqual(result.hostnames, ["app.azylgo.pl", "azylgo.pl"]);
+  assert.deepEqual(result.hostnames, ["admin.azylgo.pl", "app.azylgo.pl", "azylgo.pl"]);
   assert.equal(result.dataResidency, EXPECTED_DATA_RESIDENCY_MODE);
   assert.equal(result.processing, "deferred");
   assert.deepEqual(result.pii, {
