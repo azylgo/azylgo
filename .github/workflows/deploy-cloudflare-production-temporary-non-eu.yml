@@ -152,6 +152,7 @@ jobs:
           config.routes = [
             { pattern: "azylgo.pl", custom_domain: true },
             { pattern: "app.azylgo.pl", custom_domain: true },
+            { pattern: "admin.azylgo.pl", custom_domain: true },
           ];
           config.services = [];
           config.images = { binding: "IMAGES" };
@@ -345,7 +346,7 @@ jobs:
         run: |
           set -euo pipefail
           node --input-type=module <<'NODE'
-          for (const hostname of ["azylgo.pl", "app.azylgo.pl"]) {
+          for (const hostname of ["azylgo.pl", "app.azylgo.pl", "admin.azylgo.pl"]) {
             const response = await fetch("https://" + hostname + "/healthz", {
               headers: {
                 accept: "application/json",

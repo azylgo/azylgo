@@ -13,7 +13,11 @@ export const EXPECTED_D1_DATABASE_ID =
 export const EXPECTED_D1_DATABASE_NAME = "azylgo-portal";
 export const EXPECTED_R2_BUCKET_NAME = "azylgo-documents";
 export const EXPECTED_WORKER_NAME = "azylgo";
-export const EXPECTED_PRODUCTION_HOSTNAMES = ["azylgo.pl", "app.azylgo.pl"];
+export const EXPECTED_PRODUCTION_HOSTNAMES = [
+  "azylgo.pl",
+  "app.azylgo.pl",
+  "admin.azylgo.pl",
+];
 export const REQUIRED_WORKER_SECRETS = [
   "AUTH_EMAIL_FROM",
   "BETTER_AUTH_SECRET",
@@ -146,7 +150,7 @@ export function validateTemporaryProductionConfig(
     routes.length !== EXPECTED_PRODUCTION_HOSTNAMES.length
     || !exactJson(hostnames, expectedHostnames)
   ) {
-    fail("routes must contain only the two branded production domains.");
+    fail("routes must contain only the three branded production domains.");
   }
   if (config.route !== undefined) {
     fail("the singular route setting must not bypass the branded-domain list.");
