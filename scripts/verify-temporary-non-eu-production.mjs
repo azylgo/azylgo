@@ -32,6 +32,8 @@ export const EXPECTED_MULTIPART_ABORT_SECONDS = 24 * 60 * 60;
 export const EXPECTED_DATA_RESIDENCY_MODE =
   "temporary-non-eu-owner-approved";
 export const EXPECTED_PROCESSING_MODE = "deferred";
+export const EXPECTED_SECRETS_STORE_PERMISSION_ATTESTATION =
+  "account-secrets-store-edit:verified";
 
 const MAX_RESPONSE_BYTES = 1024 * 1024;
 const REQUIRED_FEATURE_FLAGS = {
@@ -62,6 +64,13 @@ function exactJson(actual, expected) {
 export function assertApprovalPhrase(value) {
   if (String(value || "") !== TEMPORARY_NON_EU_APPROVAL) {
     fail("the exact temporary non-EU owner approval phrase is absent.");
+  }
+  return true;
+}
+
+export function assertSecretsStorePermissionAttestation(value) {
+  if (String(value || "") !== EXPECTED_SECRETS_STORE_PERMISSION_ATTESTATION) {
+    fail("Account Secrets Store Edit permission has not been externally verified.");
   }
   return true;
 }
@@ -741,6 +750,9 @@ export async function main(argv = process.argv.slice(2)) {
   const configOnly = argv.includes("--config-only");
   const postDeploy = argv.includes("--post-deploy");
   assertApprovalPhrase(process.env.AZYLGO_TEMPORARY_NON_EU_APPROVAL);
+  assertSecretsStorePermissionAttestation(
+    process.env.AZYLGO_SECRETS_STORE_DEPLOY_PERMISSION_VERIFIED,
+  );
 
   const configPath = resolve(cliValue(argv, "--config", "wrangler.jsonc"));
   const config = await loadConfig(configPath);
