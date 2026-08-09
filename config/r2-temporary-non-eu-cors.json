@@ -12,7 +12,10 @@
         "headers": [
           "content-type",
           "if-none-match",
-          "x-amz-meta-upload"
+          "x-amz-meta-capture",
+          "x-amz-meta-owner-binding",
+          "x-amz-meta-upload",
+          "x-amz-meta-upload-nonce"
         ]
       },
       "exposeHeaders": [
