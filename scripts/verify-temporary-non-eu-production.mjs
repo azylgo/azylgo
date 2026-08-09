@@ -24,7 +24,14 @@ export const REQUIRED_WORKER_SECRETS = [
 export const EXPECTED_R2_CORS = {
   origins: ["https://app.azylgo.pl", "https://azylgo.pl"],
   methods: ["PUT"],
-  headers: ["content-type", "if-none-match", "x-amz-meta-upload"],
+  headers: [
+    "content-type",
+    "if-none-match",
+    "x-amz-meta-capture",
+    "x-amz-meta-owner-binding",
+    "x-amz-meta-upload",
+    "x-amz-meta-upload-nonce",
+  ],
   exposeHeaders: ["etag"],
   maxAgeSeconds: 900,
 };
