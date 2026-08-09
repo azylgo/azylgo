@@ -1,0 +1,24 @@
+{
+  "rules": [
+    {
+      "allowed": {
+        "origins": [
+          "https://app.azylgo.pl",
+          "https://azylgo.pl"
+        ],
+        "methods": [
+          "PUT"
+        ],
+        "headers": [
+          "content-type",
+          "if-none-match",
+          "x-amz-meta-upload"
+        ]
+      },
+      "exposeHeaders": [
+        "etag"
+      ],
+      "maxAgeSeconds": 900
+    }
+  ]
+}
