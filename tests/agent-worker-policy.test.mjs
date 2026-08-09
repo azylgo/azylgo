@@ -1,0 +1,173 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import {
+  AgentPolicyError,
+  QWEN_CODE_VERSION,
+  assertChangedPaths,
+  assertDiffLineLimit,
+  buildChildEnvironment,
+  buildQwenArgs,
+  isProtectedPath,
+  selectorMatchesPath,
+  selectorsOverlap,
+  validateTask,
+} from "../tools/agent/policy.mjs";
+import { buildPrompt } from "../tools/agent/run-qwen.mjs";
+
+const BASE_SHA = "0123456789abcdef0123456789abcdef01234567";
+
+function task(overrides = {}) {
+  return {
+    version: 1,
+    id: "landing-copy-fix",
+    risk: "ENG-1",
+    baseSha: BASE_SHA,
+    goal: "Correct one localized landing-page message without changing product behavior.",
+    allowedPaths: ["app/content/landing-r1.ts", "tests/landing-r1-locale.test.mjs"],
+    requiredReads: [
+      "AGENTS.md",
+      "docs/codex-release-workflow.md",
+      "AI_DESIGN.md",
+      "docs/design/content-localization-accessibility.md",
+    ],
+    checks: ["diff-check", "agent-policy-tests"],
+    limits: {
+      maxFiles: 2,
+      maxDiffLines: 120,
+      maxWallSeconds: 600,
+      maxToolCalls: 30,
+      maxTurns: 18,
+    },
+    ...overrides,
+  };
+}
+
+test("validates a narrow low-risk implementation contract", () => {
+  const validated = validateTask(task());
+  assert.equal(validated.risk, "ENG-1");
+  assert.equal(validated.baseSha, BASE_SHA);
+  assert.deepEqual(validated.checks, ["diff-check", "agent-policy-tests"]);
+  assert.equal(validated.limits.maxFiles, 2);
+});
+
+test("rejects high-risk external implementation and gates ENG-2", () => {
+  assert.throws(
+    () => validateTask(task({ risk: "ENG-3" })),
+    /may write only ENG-0, ENG-1 or ENG-2/,
+  );
+  assert.throws(
+    () => validateTask(task({ risk: "ENG-2" })),
+    /explicit AZYLGO_AGENT_ALLOW_ENG2=1/,
+  );
+  assert.equal(validateTask(task({ risk: "ENG-2" }), { allowEng2: true }).risk, "ENG-2");
+});
+
+test("rejects traversal, broad globs and protected write scopes", () => {
+  for (const allowedPaths of [
+    ["../outside.ts"],
+    ["app/**/*.tsx"],
+    [".github/**"],
+    ["tools/agent/**"],
+    ["package.json"],
+    ["db/**"],
+  ]) {
+    assert.throws(() => validateTask(task({ allowedPaths })), AgentPolicyError);
+  }
+});
+
+test("selector matching is exact unless a terminal directory selector is used", () => {
+  assert.equal(selectorMatchesPath("app/content/**", "app/content/example.ts"), true);
+  assert.equal(selectorMatchesPath("app/content/example.ts", "app/content/example.ts"), true);
+  assert.equal(selectorMatchesPath("app/content/example.ts", "app/content/other.ts"), false);
+  assert.equal(selectorsOverlap("app/content/**", "app/content/example.ts"), true);
+  assert.equal(selectorsOverlap("app/content/**", "app/components/**"), false);
+});
+
+test("post-run gate rejects protected and out-of-scope changes", () => {
+  const validated = validateTask(task());
+  assert.deepEqual(
+    assertChangedPaths(validated, ["app/content/landing-r1.ts"]),
+    ["app/content/landing-r1.ts"],
+  );
+  assert.throws(
+    () => assertChangedPaths(validated, ["app/components/LandingR1.tsx"]),
+    /outside task scope/,
+  );
+  assert.equal(isProtectedPath("wrangler.jsonc"), true);
+  assert.equal(isProtectedPath("scripts/deploy-cloudflare-direct.mjs"), true);
+});
+
+test("post-run gate enforces file and diff-size budgets", () => {
+  const validated = validateTask(task());
+  assert.throws(
+    () => assertChangedPaths(validated, [
+      "app/content/landing-r1.ts",
+      "tests/landing-r1-locale.test.mjs",
+      "app/content/extra.ts",
+    ]),
+    /task limit is 2/,
+  );
+  assert.equal(assertDiffLineLimit(validated, 120), 120);
+  assert.throws(() => assertDiffLineLimit(validated, 121), /task limit is 120/);
+});
+
+test("child process receives only a minimal environment and a bounded provider credential", () => {
+  const child = buildChildEnvironment({
+    PATH: "/usr/bin",
+    HOME: "/home/agent",
+    LANG: "C.UTF-8",
+    AZYLGO_AGENT_API_KEY: "disposable-local-gateway-token",
+    AZYLGO_AGENT_BASE_URL: "https://gateway.invalid/v1",
+    AZYLGO_AGENT_MODEL: "coding-model",
+    GITHUB_TOKEN: "must-not-pass",
+    GH_TOKEN: "must-not-pass",
+    CLOUDFLARE_API_TOKEN: "must-not-pass",
+    BETTER_AUTH_SECRET: "must-not-pass",
+    npm_config_token: "must-not-pass",
+    NODE_OPTIONS: "--require malicious.js",
+  });
+
+  assert.equal(child.OPENAI_API_KEY, "disposable-local-gateway-token");
+  assert.equal(child.OPENAI_BASE_URL, "https://gateway.invalid/v1");
+  assert.equal(child.OPENAI_MODEL, "coding-model");
+  assert.equal(child.QWEN_USAGE_STATISTICS_ENABLED, "false");
+  for (const forbidden of [
+    "GITHUB_TOKEN",
+    "GH_TOKEN",
+    "CLOUDFLARE_API_TOKEN",
+    "BETTER_AUTH_SECRET",
+    "npm_config_token",
+    "NODE_OPTIONS",
+  ]) {
+    assert.equal(forbidden in child, false);
+  }
+});
+
+test("Qwen invocation is pinned, bounded, non-daemon and cannot spawn subagents", () => {
+  const validated = validateTask(task());
+  const args = buildQwenArgs(validated);
+  assert.equal(QWEN_CODE_VERSION, "0.21.8");
+  assert.ok(args.includes("--safe-mode"));
+  assert.ok(args.includes("--yolo"));
+  assert.ok(args.includes("--max-wall-time"));
+  assert.ok(args.includes("--max-tool-calls"));
+  assert.deepEqual(args.slice(args.indexOf("--exclude-tools"), args.indexOf("--exclude-tools") + 2), [
+    "--exclude-tools",
+    "agent",
+  ]);
+  for (const forbidden of ["serve", "--continue", "--resume"]) {
+    assert.equal(args.includes(forbidden), false);
+  }
+});
+
+test("worker prompt preserves decision authority and release boundaries", () => {
+  const validated = validateTask(task());
+  const prompt = buildPrompt(validated, [
+    { path: "AGENTS.md", content: "Codex is the only production releaser." },
+  ]);
+  assert.match(prompt, /NO SPEC => DECISION_REQUIRED/);
+  assert.match(prompt, /Do not use git push, merge/);
+  assert.match(prompt, /Do not use gh, wrangler, Cloudflare APIs/);
+  assert.match(prompt, /Do not call other agents or create subagents/);
+  assert.match(prompt, /BEGIN TRUSTED CONTRACT: AGENTS\.md/);
+});
