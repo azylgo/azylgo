@@ -11,7 +11,9 @@ import { AZYLGO_RELEASE } from "../lib/release";
 
 type Env = CloudflareEnv & {
   AI?: Ai;
+  AZYLGO_BUILD_SHA?: string;
   BETTER_AUTH_SECRET?: string;
+  INTAKE_R2_ACCOUNT_ID?: string;
   IMAGES: {
     input(stream: ReadableStream): {
       transform(options: Record<string, unknown>): {
@@ -27,19 +29,34 @@ type Env = CloudflareEnv & {
 // dangerouslyAllowSVG: true in next.config.js and uncomment below:
 // const imageConfig: ImageConfig = { dangerouslyAllowSVG: true };
 
-const CONTENT_SECURITY_POLICY = [
-  "default-src 'self'",
-  "script-src 'self' 'unsafe-inline'",
-  "style-src 'self' 'unsafe-inline'",
-  "img-src 'self' data:",
-  "font-src 'self' data:",
-  "connect-src 'self'",
-  "object-src 'none'",
-  "base-uri 'self'",
-  "form-action 'self'",
-  "frame-ancestors 'none'",
-  "upgrade-insecure-requests",
-].join("; ");
+const R2_ACCOUNT_ID_PATTERN = /^[a-f0-9]{32}$/i;
+const BUILD_SHA_PATTERN = /^[a-f0-9]{40}$/;
+
+export function normalizeBuildSha(value: unknown) {
+  const candidate = String(value || "").trim().toLowerCase();
+  return BUILD_SHA_PATTERN.test(candidate) ? candidate : "unknown";
+}
+
+export function contentSecurityPolicy(intakeR2AccountId: unknown) {
+  const accountId = String(intakeR2AccountId || "").trim().toLowerCase();
+  const connectSources = ["'self'"];
+  if (R2_ACCOUNT_ID_PATTERN.test(accountId)) {
+    connectSources.push(`https://${accountId}.eu.r2.cloudflarestorage.com`);
+  }
+  return [
+    "default-src 'self'",
+    "script-src 'self' 'unsafe-inline'",
+    "style-src 'self' 'unsafe-inline'",
+    "img-src 'self' data:",
+    "font-src 'self' data:",
+    `connect-src ${connectSources.join(" ")}`,
+    "object-src 'none'",
+    "base-uri 'self'",
+    "form-action 'self'",
+    "frame-ancestors 'none'",
+    "upgrade-insecure-requests",
+  ].join("; ");
+}
 
 const PRIVATE_PATH_PREFIXES = [
   "/api/auth/",
@@ -49,7 +66,7 @@ const PRIVATE_PATH_PREFIXES = [
   "/sprawa",
 ] as const;
 
-function withSecurityHeaders(request: Request, response: Response): Response {
+function withSecurityHeaders(request: Request, response: Response, env: Env): Response {
   const headers = new Headers(response.headers);
   const url = new URL(request.url);
   headers.set(
@@ -71,7 +88,7 @@ function withSecurityHeaders(request: Request, response: Response): Response {
   }
 
   if (headers.get("content-type")?.toLowerCase().includes("text/html")) {
-    headers.set("Content-Security-Policy", CONTENT_SECURITY_POLICY);
+    headers.set("Content-Security-Policy", contentSecurityPolicy(env.INTAKE_R2_ACCOUNT_ID));
   }
 
   return new Response(response.body, {
@@ -94,15 +111,22 @@ function internalJson(body: Record<string, unknown>, status: number) {
 
 function healthResponse(request: Request, env: Env) {
   const ready = Boolean(env.DB && env.BUCKET && env.BETTER_AUTH_SECRET && env.BETTER_AUTH_SECRET.length >= 32);
+  const buildSha = normalizeBuildSha(env.AZYLGO_BUILD_SHA);
   const body = request.method === "HEAD"
     ? null
-    : JSON.stringify({ status: ready ? "ok" : "degraded", service: "azylgo", release: AZYLGO_RELEASE });
+    : JSON.stringify({
+        status: ready ? "ok" : "degraded",
+        service: "azylgo",
+        release: AZYLGO_RELEASE,
+        buildSha,
+      });
   return new Response(body, {
     status: ready ? 200 : 503,
     headers: {
       "content-type": "application/json; charset=utf-8",
       "cache-control": "no-store",
       "x-azylgo-release": AZYLGO_RELEASE,
+      "x-azylgo-build-sha": buildSha,
     },
   });
 }
@@ -153,15 +177,15 @@ const worker = {
     const url = new URL(request.url);
 
     if (url.pathname === "/healthz" && (request.method === "GET" || request.method === "HEAD")) {
-      return withSecurityHeaders(request, healthResponse(request, env));
+      return withSecurityHeaders(request, healthResponse(request, env), env);
     }
 
     if (url.pathname === "/favicon.ico" && request.method === "GET") {
-      return withSecurityHeaders(request, await env.ASSETS.fetch(new Request(new URL("/favicon.svg", request.url))));
+      return withSecurityHeaders(request, await env.ASSETS.fetch(new Request(new URL("/favicon.svg", request.url))), env);
     }
 
     if (url.pathname === "/api/internal/document-analysis") {
-      return withSecurityHeaders(request, await handleInternalDocumentAnalysis(request, env));
+      return withSecurityHeaders(request, await handleInternalDocumentAnalysis(request, env), env);
     }
 
     if (url.pathname === "/_vinext/image") {
@@ -173,11 +197,11 @@ const worker = {
           return result.response();
         },
       }, allowedWidths);
-      return withSecurityHeaders(request, response);
+      return withSecurityHeaders(request, response, env);
     }
 
     const response = await handler.fetch(request, env, ctx);
-    return withSecurityHeaders(request, response);
+    return withSecurityHeaders(request, response, env);
   },
 };
 

@@ -1,0 +1,899 @@
+import { env } from "cloudflare:workers";
+import type { PortalUser } from "../lib/portal-auth";
+import {
+  IntakePiiCryptoError,
+  decryptIntakePiiText,
+  encryptIntakePiiJson,
+  encryptIntakePiiText,
+  isIntakePiiEnvelope,
+  loadIntakePiiKeyring,
+  type IntakePiiKeyring,
+} from "../lib/intake-pii-crypto";
+import {
+  INTAKE_R1_SCHEMA_VERSION,
+  buildIntakeR1State,
+  emptyIntakeR1Input,
+  isIntakeR1CountryCode,
+  normalizeIntakeR1Input,
+  validateIntakeR1,
+  type IntakeR1Input,
+  type IntakeR1State,
+  type IntakeR1Step,
+  type IntakeR1Status,
+} from "../lib/intake-r1";
+import { getDashboard } from "./portal";
+import { synchronizeDetentionSession } from "./detention-session";
+
+type RuntimeEnv = CloudflareEnv & { DB?: D1Database };
+type DraftRow = {
+  id: string;
+  version: number;
+  status: IntakeR1Status;
+  current_step: IntakeR1Step;
+  location: IntakeR1Input["location"];
+  housing: IntakeR1Input["housing"];
+  protection_accepted: IntakeR1Input["protectionAccepted"];
+  return_decision: IntakeR1Input["returnDecision"];
+  identity_method: IntakeR1Input["identityMethod"];
+  given_names: string;
+  family_name: string;
+  birth_date: string;
+  tztc_number: string;
+  tztc_issued_at: string;
+  tztc_expires_at: string;
+  stateless: number;
+  phone_e164: string;
+  legacy_imported: number;
+  updated_at: string;
+  submitted_at: string | null;
+};
+type CitizenshipRow = { country_code: string };
+type RevisionRow = { version: number; payload_json: string };
+type PiiMigrationRow = { envelope_version: string; key_id: string };
+
+type Migration = { version: number; statements: readonly string[] };
+const MIGRATIONS: readonly Migration[] = [{
+  version: 1,
+  statements: [
+    `CREATE TABLE IF NOT EXISTS intake_r1_drafts (
+      id TEXT PRIMARY KEY,
+      account_id TEXT NOT NULL UNIQUE,
+      schema_version INTEGER NOT NULL DEFAULT 1 CHECK (schema_version = 1),
+      version INTEGER NOT NULL DEFAULT 1 CHECK (version >= 1),
+      status TEXT NOT NULL DEFAULT 'draft' CHECK (status IN ('draft','documents')),
+      current_step TEXT NOT NULL DEFAULT 'location' CHECK (current_step IN
+        ('location','housing','protection','return_decision','identity_method','identity','citizenship','phone','summary','documents')),
+      location TEXT CHECK (location IS NULL OR location IN ('liberty','detention')),
+      housing TEXT CHECK (housing IS NULL OR housing IN ('open_centre','private_accommodation','no_stable_housing')),
+      protection_accepted TEXT CHECK (protection_accepted IS NULL OR protection_accepted IN ('yes','no')),
+      return_decision TEXT CHECK (return_decision IS NULL OR return_decision IN ('yes','no','unknown')),
+      identity_method TEXT CHECK (identity_method IS NULL OR identity_method IN ('manual','photo','no_tztc')),
+      given_names TEXT NOT NULL DEFAULT '',
+      family_name TEXT NOT NULL DEFAULT '',
+      birth_date TEXT NOT NULL DEFAULT '',
+      tztc_number TEXT NOT NULL DEFAULT '',
+      tztc_issued_at TEXT NOT NULL DEFAULT '',
+      tztc_expires_at TEXT NOT NULL DEFAULT '',
+      stateless INTEGER NOT NULL DEFAULT 0 CHECK (stateless IN (0,1)),
+      phone_e164 TEXT NOT NULL DEFAULT '',
+      legacy_imported INTEGER NOT NULL DEFAULT 0 CHECK (legacy_imported IN (0,1)),
+      last_mutation_id TEXT NOT NULL,
+      submitted_at TEXT,
+      created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      FOREIGN KEY (account_id) REFERENCES accounts(id)
+    )`,
+    "CREATE INDEX IF NOT EXISTS intake_r1_draft_status_idx ON intake_r1_drafts(status, updated_at)",
+    `CREATE TABLE IF NOT EXISTS intake_r1_citizenships (
+      draft_id TEXT NOT NULL,
+      position INTEGER NOT NULL CHECK (position >= 0),
+      country_code TEXT NOT NULL CHECK (length(country_code) = 2 AND upper(country_code) = country_code),
+      created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      PRIMARY KEY (draft_id, country_code),
+      UNIQUE (draft_id, position),
+      FOREIGN KEY (draft_id) REFERENCES intake_r1_drafts(id) ON DELETE CASCADE
+    )`,
+    "CREATE INDEX IF NOT EXISTS intake_r1_citizenship_draft_idx ON intake_r1_citizenships(draft_id, position)",
+    `CREATE TABLE IF NOT EXISTS intake_r1_revisions (
+      draft_id TEXT NOT NULL,
+      version INTEGER NOT NULL,
+      account_id TEXT NOT NULL,
+      mutation_id TEXT NOT NULL UNIQUE,
+      change_kind TEXT NOT NULL CHECK (change_kind IN ('initialize','legacy_import','save','submit')),
+      status TEXT NOT NULL CHECK (status IN ('draft','documents')),
+      current_step TEXT NOT NULL,
+      payload_json TEXT NOT NULL,
+      created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      PRIMARY KEY (draft_id, version),
+      FOREIGN KEY (draft_id) REFERENCES intake_r1_drafts(id) ON DELETE CASCADE,
+      FOREIGN KEY (account_id) REFERENCES accounts(id)
+    )`,
+    "CREATE INDEX IF NOT EXISTS intake_r1_revision_account_idx ON intake_r1_revisions(account_id, created_at)",
+  ],
+}, {
+  version: 2,
+  statements: [
+    `CREATE TABLE IF NOT EXISTS intake_r1_pii_migrations (
+      draft_id TEXT PRIMARY KEY,
+      envelope_version TEXT NOT NULL,
+      key_id TEXT NOT NULL,
+      migrated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      FOREIGN KEY (draft_id) REFERENCES intake_r1_drafts(id) ON DELETE CASCADE
+    )`,
+    "CREATE INDEX IF NOT EXISTS intake_r1_pii_migration_key_idx ON intake_r1_pii_migrations(envelope_version, key_id)",
+  ],
+}];
+
+export async function ensureIntakeR1Schema(db: D1Database) {
+  await db.prepare(`CREATE TABLE IF NOT EXISTS intake_r1_schema_migrations (
+    version INTEGER PRIMARY KEY,
+    applied_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+  )`).run();
+  for (const migration of MIGRATIONS) {
+    const applied = await db.prepare(
+      "SELECT version FROM intake_r1_schema_migrations WHERE version = ?",
+    ).bind(migration.version).first<{ version: number }>();
+    if (applied) continue;
+    await db.batch([
+      ...migration.statements.map((statement) => db.prepare(statement)),
+      db.prepare(
+        "INSERT OR IGNORE INTO intake_r1_schema_migrations (version) VALUES (?)",
+      ).bind(migration.version),
+    ]);
+  }
+}
+
+export class IntakeR1StorageError extends Error {
+  constructor(
+    readonly code: string,
+    message: string,
+    readonly status: number,
+    readonly state?: IntakeR1State,
+  ) {
+    super(message);
+    this.name = "IntakeR1StorageError";
+  }
+}
+
+const PII_ENVELOPE_VERSION = "ag1";
+const PII_MIGRATION_ATTEMPTS = 3;
+
+type PiiDraftRow = Pick<
+  DraftRow,
+  | "id"
+  | "version"
+  | "given_names"
+  | "family_name"
+  | "birth_date"
+  | "tztc_number"
+  | "tztc_issued_at"
+  | "tztc_expires_at"
+  | "phone_e164"
+>;
+
+type StoredDraftPii = Omit<PiiDraftRow, "id" | "version">;
+
+function draftPiiContext(draftId: string, field: keyof StoredDraftPii) {
+  return `draft:${draftId}:field:${field}`;
+}
+
+function revisionPiiContext(draftId: string, version: number) {
+  return `draft:${draftId}:revision:${version}:payload`;
+}
+
+function piiStorageFailure(error: unknown) {
+  if (error instanceof IntakeR1StorageError) return error;
+  const keyUnavailable = error instanceof IntakePiiCryptoError
+    && error.code === "KEY_UNAVAILABLE";
+  return new IntakeR1StorageError(
+    keyUnavailable ? "PII_KEY_UNAVAILABLE" : "PII_DATA_UNAVAILABLE",
+    keyUnavailable
+      ? "Encrypted intake storage is temporarily unavailable."
+      : "Encrypted intake data could not be read safely.",
+    503,
+  );
+}
+
+async function requirePii<T>(operation: () => Promise<T>): Promise<T> {
+  try {
+    return await operation();
+  } catch (error) {
+    throw piiStorageFailure(error);
+  }
+}
+
+async function intakePiiKeyring() {
+  return requirePii(() => loadIntakePiiKeyring());
+}
+
+async function encryptDraftPii(
+  input: IntakeR1Input,
+  draftId: string,
+  keyring: IntakePiiKeyring,
+): Promise<StoredDraftPii> {
+  const [
+    givenNames,
+    familyName,
+    birthDate,
+    tztcNumber,
+    tztcIssuedAt,
+    tztcExpiresAt,
+    phone,
+  ] = await requirePii(() => Promise.all([
+    encryptIntakePiiText(input.givenNames, draftPiiContext(draftId, "given_names"), keyring),
+    encryptIntakePiiText(input.familyName, draftPiiContext(draftId, "family_name"), keyring),
+    encryptIntakePiiText(input.birthDate, draftPiiContext(draftId, "birth_date"), keyring),
+    encryptIntakePiiText(input.tztcNumber, draftPiiContext(draftId, "tztc_number"), keyring),
+    encryptIntakePiiText(input.tztcIssuedAt, draftPiiContext(draftId, "tztc_issued_at"), keyring),
+    encryptIntakePiiText(input.tztcExpiresAt, draftPiiContext(draftId, "tztc_expires_at"), keyring),
+    encryptIntakePiiText(input.phone, draftPiiContext(draftId, "phone_e164"), keyring),
+  ]));
+  return {
+    given_names: givenNames,
+    family_name: familyName,
+    birth_date: birthDate,
+    tztc_number: tztcNumber,
+    tztc_issued_at: tztcIssuedAt,
+    tztc_expires_at: tztcExpiresAt,
+    phone_e164: phone,
+  };
+}
+
+async function decryptDraftPii(
+  row: PiiDraftRow,
+  keyring: IntakePiiKeyring,
+) {
+  const [
+    givenNames,
+    familyName,
+    birthDate,
+    tztcNumber,
+    tztcIssuedAt,
+    tztcExpiresAt,
+    phone,
+  ] = await requirePii(() => Promise.all([
+    decryptIntakePiiText(row.given_names, draftPiiContext(row.id, "given_names"), keyring),
+    decryptIntakePiiText(row.family_name, draftPiiContext(row.id, "family_name"), keyring),
+    decryptIntakePiiText(row.birth_date, draftPiiContext(row.id, "birth_date"), keyring),
+    decryptIntakePiiText(row.tztc_number, draftPiiContext(row.id, "tztc_number"), keyring),
+    decryptIntakePiiText(row.tztc_issued_at, draftPiiContext(row.id, "tztc_issued_at"), keyring),
+    decryptIntakePiiText(row.tztc_expires_at, draftPiiContext(row.id, "tztc_expires_at"), keyring),
+    decryptIntakePiiText(row.phone_e164, draftPiiContext(row.id, "phone_e164"), keyring),
+  ]));
+  return {
+    givenNames,
+    familyName,
+    birthDate,
+    tztcNumber,
+    tztcIssuedAt,
+    tztcExpiresAt,
+    phone,
+  };
+}
+
+async function encryptedRevisionPayload(
+  input: IntakeR1Input,
+  currentStep: IntakeR1Step,
+  status: IntakeR1Status,
+  draftId: string,
+  version: number,
+  keyring: IntakePiiKeyring,
+) {
+  return requirePii(() => encryptIntakePiiJson({
+    schemaVersion: INTAKE_R1_SCHEMA_VERSION,
+    status,
+    currentStep,
+    input,
+  }, revisionPiiContext(draftId, version), keyring));
+}
+
+async function migrateStoredPiiValue(
+  stored: string,
+  context: string,
+  keyring: IntakePiiKeyring,
+) {
+  if (stored === "") return "";
+  if (isIntakePiiEnvelope(stored)) {
+    const plaintext = await decryptIntakePiiText(stored, context, keyring);
+    if (stored.startsWith(`${PII_ENVELOPE_VERSION}.${keyring.currentId}.`)) {
+      return stored;
+    }
+    return encryptIntakePiiText(plaintext, context, keyring);
+  }
+  if (/^ag[0-9]+\./.test(stored)) {
+    throw new IntakePiiCryptoError("INVALID_ENVELOPE");
+  }
+  return encryptIntakePiiText(stored, context, keyring);
+}
+
+async function migrateRevisionPayload(
+  row: RevisionRow,
+  draftId: string,
+  keyring: IntakePiiKeyring,
+) {
+  if (row.payload_json === "") {
+    throw new IntakePiiCryptoError("DECRYPT_FAILED");
+  }
+  if (!isIntakePiiEnvelope(row.payload_json)) {
+    try {
+      JSON.parse(row.payload_json);
+    } catch {
+      throw new IntakePiiCryptoError("DECRYPT_FAILED");
+    }
+  }
+  return migrateStoredPiiValue(
+    row.payload_json,
+    revisionPiiContext(draftId, row.version),
+    keyring,
+  );
+}
+
+async function ensureIntakePiiAtRest(
+  db: D1Database,
+  draftId: string,
+  keyring: IntakePiiKeyring,
+) {
+  for (let attempt = 0; attempt < PII_MIGRATION_ATTEMPTS; attempt += 1) {
+    const marker = await db.prepare(`SELECT envelope_version, key_id
+      FROM intake_r1_pii_migrations WHERE draft_id = ?`
+    ).bind(draftId).first<PiiMigrationRow>();
+    if (
+      marker?.envelope_version === PII_ENVELOPE_VERSION
+      && marker.key_id === keyring.currentId
+    ) {
+      return;
+    }
+
+    const row = await db.prepare(`SELECT id, version, given_names, family_name,
+      birth_date, tztc_number, tztc_issued_at, tztc_expires_at, phone_e164
+      FROM intake_r1_drafts WHERE id = ?`
+    ).bind(draftId).first<PiiDraftRow>();
+    if (!row) {
+      throw new IntakeR1StorageError(
+        "DRAFT_NOT_FOUND",
+        "Intake draft was not found.",
+        404,
+      );
+    }
+    const revisions = await db.prepare(`SELECT version, payload_json
+      FROM intake_r1_revisions WHERE draft_id = ? ORDER BY version`
+    ).bind(draftId).all<RevisionRow>();
+
+    const migrated = await requirePii(async () => {
+      const fields = await Promise.all([
+        migrateStoredPiiValue(row.given_names, draftPiiContext(draftId, "given_names"), keyring),
+        migrateStoredPiiValue(row.family_name, draftPiiContext(draftId, "family_name"), keyring),
+        migrateStoredPiiValue(row.birth_date, draftPiiContext(draftId, "birth_date"), keyring),
+        migrateStoredPiiValue(row.tztc_number, draftPiiContext(draftId, "tztc_number"), keyring),
+        migrateStoredPiiValue(row.tztc_issued_at, draftPiiContext(draftId, "tztc_issued_at"), keyring),
+        migrateStoredPiiValue(row.tztc_expires_at, draftPiiContext(draftId, "tztc_expires_at"), keyring),
+        migrateStoredPiiValue(row.phone_e164, draftPiiContext(draftId, "phone_e164"), keyring),
+      ]);
+      const revisionPayloads = await Promise.all(
+        revisions.results.map((revision) => migrateRevisionPayload(revision, draftId, keyring)),
+      );
+      return { fields, revisionPayloads };
+    });
+
+    const [
+      givenNames,
+      familyName,
+      birthDate,
+      tztcNumber,
+      tztcIssuedAt,
+      tztcExpiresAt,
+      phone,
+    ] = migrated.fields;
+    const statements: D1PreparedStatement[] = [
+      db.prepare(`UPDATE intake_r1_drafts SET
+        given_names = ?, family_name = ?, birth_date = ?, tztc_number = ?,
+        tztc_issued_at = ?, tztc_expires_at = ?, phone_e164 = ?
+        WHERE id = ? AND version = ? AND given_names = ? AND family_name = ?
+          AND birth_date = ? AND tztc_number = ? AND tztc_issued_at = ?
+          AND tztc_expires_at = ? AND phone_e164 = ?`
+      ).bind(
+        givenNames,
+        familyName,
+        birthDate,
+        tztcNumber,
+        tztcIssuedAt,
+        tztcExpiresAt,
+        phone,
+        draftId,
+        row.version,
+        row.given_names,
+        row.family_name,
+        row.birth_date,
+        row.tztc_number,
+        row.tztc_issued_at,
+        row.tztc_expires_at,
+        row.phone_e164,
+      ),
+    ];
+    revisions.results.forEach((revision, index) => {
+      const payload = migrated.revisionPayloads[index];
+      if (payload === revision.payload_json) return;
+      statements.push(db.prepare(`UPDATE intake_r1_revisions SET payload_json = ?
+        WHERE draft_id = ? AND version = ? AND payload_json = ?`
+      ).bind(payload, draftId, revision.version, revision.payload_json));
+    });
+
+    const prefix = `${PII_ENVELOPE_VERSION}.${keyring.currentId}.`;
+    statements.push(db.prepare(`INSERT INTO intake_r1_pii_migrations
+      (draft_id, envelope_version, key_id, migrated_at)
+      SELECT id, ?, ?, CURRENT_TIMESTAMP FROM intake_r1_drafts
+      WHERE id = ? AND version = ? AND given_names = ? AND family_name = ?
+        AND birth_date = ? AND tztc_number = ? AND tztc_issued_at = ?
+        AND tztc_expires_at = ? AND phone_e164 = ?
+        AND NOT EXISTS (
+          SELECT 1 FROM intake_r1_revisions
+          WHERE draft_id = ? AND substr(payload_json, 1, ?) <> ?
+        )
+      ON CONFLICT(draft_id) DO UPDATE SET
+        envelope_version = excluded.envelope_version,
+        key_id = excluded.key_id,
+        migrated_at = CURRENT_TIMESTAMP`
+    ).bind(
+      PII_ENVELOPE_VERSION,
+      keyring.currentId,
+      draftId,
+      row.version,
+      givenNames,
+      familyName,
+      birthDate,
+      tztcNumber,
+      tztcIssuedAt,
+      tztcExpiresAt,
+      phone,
+      draftId,
+      prefix.length,
+      prefix,
+    ));
+
+    const results = await db.batch(statements);
+    if (results.at(-1)?.meta.changes) return;
+  }
+  throw new IntakeR1StorageError(
+    "PII_MIGRATION_CONFLICT",
+    "The intake changed while encrypted storage was being prepared.",
+    409,
+  );
+}
+
+function database() {
+  const db = (env as RuntimeEnv).DB;
+  if (!db) {
+    throw new IntakeR1StorageError(
+      "DATABASE_UNAVAILABLE",
+      "Intake storage is unavailable.",
+      503,
+    );
+  }
+  return db;
+}
+
+async function verifiedAccountId(user: PortalUser) {
+  if (!user.emailVerified) {
+    throw new IntakeR1StorageError(
+      "EMAIL_NOT_VERIFIED",
+      "Verify the account email before onboarding.",
+      403,
+    );
+  }
+  const dashboard = await getDashboard(user);
+  if (dashboard.account.mode !== "self") {
+    throw new IntakeR1StorageError(
+      "SELF_ACCOUNT_REQUIRED",
+      "This intake belongs to a self account.",
+      403,
+    );
+  }
+  return dashboard.account.id;
+}
+
+function legacyInput(payload: Record<string, unknown>) {
+  const input = emptyIntakeR1Input();
+  if (payload.location === "at_liberty" || payload.location === "recently_released") {
+    input.location = "liberty";
+  } else if (payload.location === "detained") {
+    input.location = "detention";
+  }
+
+  if (input.location === "liberty") {
+    if (payload.accommodation === "open_centre") input.housing = "open_centre";
+    else if (payload.accommodation === "outside_centre") input.housing = "private_accommodation";
+    else if (payload.accommodation === "no_stable_place") input.housing = "no_stable_housing";
+  }
+  if (payload.applicationStatus === "accepted") input.protectionAccepted = "yes";
+  else if (
+    payload.applicationStatus === "not_applied"
+    || payload.applicationStatus === "intent_not_accepted"
+  ) {
+    input.protectionAccepted = "no";
+  }
+  if (typeof payload.birthDate === "string") input.birthDate = payload.birthDate;
+  if (input.location === "detention") input.identityMethod = "manual";
+  else if (payload.idDocumentStatus === "none") input.identityMethod = "no_tztc";
+
+  if (typeof payload.nationality === "string") {
+    const code = payload.nationality.trim().toUpperCase();
+    if (isIntakeR1CountryCode(code)) input.citizenships = [code];
+  }
+  return normalizeIntakeR1Input(input);
+}
+
+async function readLegacySeed(db: D1Database, accountId: string) {
+  const exists = await db.prepare(
+    "SELECT 1 AS present FROM sqlite_master WHERE type = 'table' AND name = 'v118_onboarding_drafts'",
+  ).first<{ present: number }>();
+  if (!exists) return { input: emptyIntakeR1Input(), imported: false };
+  const row = await db.prepare(
+    "SELECT payload_json FROM v118_onboarding_drafts WHERE account_id = ?",
+  ).bind(accountId).first<{ payload_json: string }>();
+  if (!row) return { input: emptyIntakeR1Input(), imported: false };
+  try {
+    const parsed: unknown = JSON.parse(row.payload_json);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return { input: emptyIntakeR1Input(), imported: false };
+    }
+    return {
+      input: legacyInput(parsed as Record<string, unknown>),
+      imported: true,
+    };
+  } catch {
+    return { input: emptyIntakeR1Input(), imported: false };
+  }
+}
+
+async function ensureDraft(
+  db: D1Database,
+  accountId: string,
+  keyring: IntakePiiKeyring,
+) {
+  const existing = await db.prepare(
+    "SELECT id FROM intake_r1_drafts WHERE account_id = ?",
+  ).bind(accountId).first<{ id: string }>();
+  if (existing) return existing.id;
+
+  const seed = await readLegacySeed(db, accountId);
+  const input = normalizeIntakeR1Input(seed.input);
+  const currentStep = validateIntakeR1(input).nextStep;
+  const id = crypto.randomUUID();
+  const mutationId = crypto.randomUUID();
+  const initialization = seed.imported ? "legacy_import" : "initialize";
+  const pii = await encryptDraftPii(input, id, keyring);
+  const revision = await encryptedRevisionPayload(
+    input,
+    currentStep,
+    "draft",
+    id,
+    1,
+    keyring,
+  );
+  const statements: D1PreparedStatement[] = [
+    db.prepare(`INSERT INTO intake_r1_drafts (
+      id, account_id, schema_version, version, status, current_step,
+      location, housing, protection_accepted, return_decision, identity_method,
+      given_names, family_name, birth_date, tztc_number, tztc_issued_at,
+      tztc_expires_at, stateless, phone_e164, legacy_imported, last_mutation_id
+    ) VALUES (?, ?, 1, 1, 'draft', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(account_id) DO NOTHING`).bind(
+      id,
+      accountId,
+      currentStep,
+      input.location,
+      input.housing,
+      input.protectionAccepted,
+      input.returnDecision,
+      input.identityMethod,
+      pii.given_names,
+      pii.family_name,
+      pii.birth_date,
+      pii.tztc_number,
+      pii.tztc_issued_at,
+      pii.tztc_expires_at,
+      input.stateless ? 1 : 0,
+      pii.phone_e164,
+      seed.imported ? 1 : 0,
+      mutationId,
+    ),
+  ];
+  statements.push(db.prepare(`INSERT OR IGNORE INTO intake_r1_citizenships
+      (draft_id, position, country_code)
+      SELECT d.id, CAST(j.key AS INTEGER), CAST(j.value AS TEXT)
+      FROM intake_r1_drafts d, json_each(?) AS j
+      WHERE d.id = ? AND d.last_mutation_id = ?`
+    ).bind(JSON.stringify(input.citizenships), id, mutationId));
+  statements.push(db.prepare(`INSERT OR IGNORE INTO intake_r1_revisions
+    (draft_id, version, account_id, mutation_id, change_kind, status, current_step, payload_json)
+    SELECT id, version, account_id, last_mutation_id, ?, status, current_step, ?
+    FROM intake_r1_drafts WHERE id = ? AND last_mutation_id = ?`
+  ).bind(initialization, revision, id, mutationId));
+  statements.push(db.prepare(`INSERT OR IGNORE INTO intake_r1_pii_migrations
+    (draft_id, envelope_version, key_id, migrated_at)
+    SELECT id, ?, ?, CURRENT_TIMESTAMP FROM intake_r1_drafts
+    WHERE id = ? AND last_mutation_id = ?`
+  ).bind(PII_ENVELOPE_VERSION, keyring.currentId, id, mutationId));
+  await db.batch(statements);
+
+  const created = await db.prepare(
+    "SELECT id FROM intake_r1_drafts WHERE account_id = ?",
+  ).bind(accountId).first<{ id: string }>();
+  if (!created) {
+    throw new IntakeR1StorageError(
+      "DRAFT_INITIALIZATION_FAILED",
+      "Could not initialize intake.",
+      503,
+    );
+  }
+  return created.id;
+}
+
+async function readState(
+  db: D1Database,
+  accountId: string,
+  keyring: IntakePiiKeyring,
+): Promise<IntakeR1State> {
+  const row = await db.prepare(`SELECT id, version, status, current_step,
+    location, housing, protection_accepted, return_decision, identity_method,
+    given_names, family_name, birth_date, tztc_number, tztc_issued_at,
+    tztc_expires_at, stateless, phone_e164, legacy_imported, updated_at, submitted_at
+    FROM intake_r1_drafts WHERE account_id = ?`
+  ).bind(accountId).first<DraftRow>();
+  if (!row) {
+    throw new IntakeR1StorageError(
+      "DRAFT_NOT_FOUND",
+      "Intake draft was not found.",
+      404,
+    );
+  }
+  const [citizenships, pii] = await Promise.all([
+    db.prepare(`SELECT country_code FROM intake_r1_citizenships
+      WHERE draft_id = ? ORDER BY position`
+    ).bind(row.id).all<CitizenshipRow>(),
+    decryptDraftPii(row, keyring),
+  ]);
+  return buildIntakeR1State({
+    version: row.version,
+    status: row.status,
+    currentStep: row.current_step,
+    input: normalizeIntakeR1Input({
+      location: row.location,
+      housing: row.housing,
+      protectionAccepted: row.protection_accepted,
+      returnDecision: row.return_decision,
+      identityMethod: row.identity_method,
+      givenNames: pii.givenNames,
+      familyName: pii.familyName,
+      birthDate: pii.birthDate,
+      tztcNumber: pii.tztcNumber,
+      tztcIssuedAt: pii.tztcIssuedAt,
+      tztcExpiresAt: pii.tztcExpiresAt,
+      citizenships: citizenships.results.map((item) => item.country_code),
+      stateless: Boolean(row.stateless),
+      phone: pii.phone,
+    }),
+    updatedAt: row.updated_at,
+    submittedAt: row.submitted_at,
+    legacyImported: Boolean(row.legacy_imported),
+  });
+}
+
+async function context(user: PortalUser) {
+  const accountId = await verifiedAccountId(user);
+  const db = database();
+  const keyring = await intakePiiKeyring();
+  await ensureIntakeR1Schema(db);
+  const draftId = await ensureDraft(db, accountId, keyring);
+  await ensureIntakePiiAtRest(db, draftId, keyring);
+  return { accountId, db, draftId, keyring };
+}
+
+async function synchronizedState(
+  user: PortalUser,
+  db: D1Database,
+  accountId: string,
+  keyring: IntakePiiKeyring,
+) {
+  const state = await readState(db, accountId, keyring);
+  await synchronizeDetentionSession(user, state.input.location);
+  return state;
+}
+
+export async function getIntakeR1State(user: PortalUser) {
+  const { accountId, db, keyring } = await context(user);
+  return synchronizedState(user, db, accountId, keyring);
+}
+
+export type SaveIntakeR1Command = {
+  expectedVersion: number;
+  currentStep: IntakeR1Step;
+  input: IntakeR1Input;
+};
+
+function requireVersion(expectedVersion: number) {
+  if (!Number.isInteger(expectedVersion) || expectedVersion < 1) {
+    throw new IntakeR1StorageError(
+      "INVALID_VERSION",
+      "expectedVersion must be a positive integer.",
+      400,
+    );
+  }
+}
+
+function versionConflict(state: IntakeR1State) {
+  return new IntakeR1StorageError(
+    "VERSION_CONFLICT",
+    "The intake changed in another request. Reload the current state.",
+    409,
+    state,
+  );
+}
+
+export async function saveIntakeR1Draft(
+  user: PortalUser,
+  command: SaveIntakeR1Command,
+) {
+  requireVersion(command.expectedVersion);
+  if (command.currentStep === "documents") {
+    throw new IntakeR1StorageError(
+      "INVALID_STEP",
+      "A draft cannot be saved at the documents step.",
+      400,
+    );
+  }
+  const { accountId, db, draftId, keyring } = await context(user);
+  const current = await readState(db, accountId, keyring);
+  if (current.status === "documents") {
+    throw new IntakeR1StorageError(
+      "INTAKE_ALREADY_SUBMITTED",
+      "The onboarding is already complete.",
+      409,
+      current,
+    );
+  }
+  if (current.version !== command.expectedVersion) throw versionConflict(current);
+
+  const input = normalizeIntakeR1Input(command.input);
+  const targetVersion = command.expectedVersion + 1;
+  const mutationId = crypto.randomUUID();
+  const pii = await encryptDraftPii(input, draftId, keyring);
+  const revision = await encryptedRevisionPayload(
+    input,
+    command.currentStep,
+    "draft",
+    draftId,
+    targetVersion,
+    keyring,
+  );
+  const statements: D1PreparedStatement[] = [
+    db.prepare(`UPDATE intake_r1_drafts SET
+      location = ?, housing = ?, protection_accepted = ?, return_decision = ?,
+      identity_method = ?, given_names = ?, family_name = ?, birth_date = ?,
+      tztc_number = ?, tztc_issued_at = ?, tztc_expires_at = ?, stateless = ?,
+      phone_e164 = ?, current_step = ?, version = ?, last_mutation_id = ?,
+      updated_at = CURRENT_TIMESTAMP
+      WHERE account_id = ? AND version = ? AND status = 'draft'`
+    ).bind(
+      input.location,
+      input.housing,
+      input.protectionAccepted,
+      input.returnDecision,
+      input.identityMethod,
+      pii.given_names,
+      pii.family_name,
+      pii.birth_date,
+      pii.tztc_number,
+      pii.tztc_issued_at,
+      pii.tztc_expires_at,
+      input.stateless ? 1 : 0,
+      pii.phone_e164,
+      command.currentStep,
+      targetVersion,
+      mutationId,
+      accountId,
+      command.expectedVersion,
+    ),
+    db.prepare(`DELETE FROM intake_r1_citizenships
+      WHERE draft_id = (
+        SELECT id FROM intake_r1_drafts WHERE account_id = ? AND last_mutation_id = ?
+      )`
+    ).bind(accountId, mutationId),
+  ];
+  statements.push(db.prepare(`INSERT INTO intake_r1_citizenships
+      (draft_id, position, country_code)
+      SELECT d.id, CAST(j.key AS INTEGER), CAST(j.value AS TEXT)
+      FROM intake_r1_drafts d, json_each(?) AS j
+      WHERE d.account_id = ? AND d.last_mutation_id = ?`
+    ).bind(JSON.stringify(input.citizenships), accountId, mutationId));
+  statements.push(db.prepare(`INSERT OR IGNORE INTO intake_r1_revisions
+    (draft_id, version, account_id, mutation_id, change_kind, status, current_step, payload_json)
+    SELECT id, version, account_id, last_mutation_id, 'save', status, current_step, ?
+    FROM intake_r1_drafts WHERE account_id = ? AND last_mutation_id = ?`
+  ).bind(revision, accountId, mutationId));
+
+  const results = await db.batch(statements);
+  if (!results[0]?.meta.changes) {
+    throw versionConflict(await readState(db, accountId, keyring));
+  }
+  return synchronizedState(user, db, accountId, keyring);
+}
+
+export async function summarizeIntakeR1Draft(
+  user: PortalUser,
+  expectedVersion: number,
+) {
+  requireVersion(expectedVersion);
+  const { accountId, db, keyring } = await context(user);
+  const state = await readState(db, accountId, keyring);
+  if (state.version !== expectedVersion) throw versionConflict(state);
+  await synchronizeDetentionSession(user, state.input.location);
+  return state;
+}
+
+export async function submitIntakeR1Draft(
+  user: PortalUser,
+  expectedVersion: number,
+) {
+  requireVersion(expectedVersion);
+  const { accountId, db, draftId, keyring } = await context(user);
+  const current = await readState(db, accountId, keyring);
+  if (current.status === "documents") return current;
+  if (current.version !== expectedVersion) throw versionConflict(current);
+  if (!current.validation.complete) {
+    throw new IntakeR1StorageError(
+      "INTAKE_INCOMPLETE",
+      "Complete the required onboarding fields before continuing.",
+      422,
+      current,
+    );
+  }
+
+  const targetVersion = expectedVersion + 1;
+  const mutationId = crypto.randomUUID();
+  const revision = await encryptedRevisionPayload(
+    current.input,
+    "documents",
+    "documents",
+    draftId,
+    targetVersion,
+    keyring,
+  );
+  const results = await db.batch([
+    db.prepare(`UPDATE intake_r1_drafts SET
+      status = 'documents', current_step = 'documents', version = ?,
+      last_mutation_id = ?, submitted_at = COALESCE(submitted_at, CURRENT_TIMESTAMP),
+      updated_at = CURRENT_TIMESTAMP
+      WHERE account_id = ? AND version = ? AND status = 'draft'`
+    ).bind(targetVersion, mutationId, accountId, expectedVersion),
+    db.prepare(`INSERT OR IGNORE INTO intake_r1_revisions
+      (draft_id, version, account_id, mutation_id, change_kind, status, current_step, payload_json)
+      SELECT id, version, account_id, last_mutation_id, 'submit', status, current_step, ?
+      FROM intake_r1_drafts WHERE account_id = ? AND last_mutation_id = ?`
+    ).bind(revision, accountId, mutationId),
+  ]);
+  if (!results[0]?.meta.changes) {
+    throw versionConflict(await readState(db, accountId, keyring));
+  }
+  return synchronizedState(user, db, accountId, keyring);
+}
+
+export async function assertIntakeReady(user: PortalUser) {
+  const { accountId, db } = await context(user);
+  const row = await db.prepare(
+    "SELECT id, status, location FROM intake_r1_drafts WHERE account_id = ?",
+  ).bind(accountId).first<{
+    id: string;
+    status: IntakeR1Status;
+    location: IntakeR1Input["location"];
+  }>();
+  if (!row || row.status !== "documents") {
+    throw new IntakeR1StorageError(
+      "INTAKE_NOT_READY",
+      "Complete onboarding before adding documents.",
+      409,
+    );
+  }
+  await synchronizeDetentionSession(user, row.location);
+  return { accountId, intakeId: row.id };
+}

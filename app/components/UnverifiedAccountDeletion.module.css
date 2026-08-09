@@ -1,0 +1,132 @@
+.root {
+  display: grid;
+  gap: 10px;
+  margin-block-start: 18px;
+  padding-block-start: 14px;
+  border-block-start: 1px solid #dce5eb;
+}
+
+.root > p {
+  margin: 0;
+  color: #566c7f;
+  font-size: 0.86rem;
+  line-height: 1.5;
+}
+
+.open {
+  min-block-size: 44px;
+  border: 1px solid #d7b5b5;
+  border-radius: 10px;
+  background: #fffafa;
+  color: #8a2525;
+  cursor: pointer;
+  font: inherit;
+  font-weight: 800;
+}
+
+.dialog {
+  inline-size: min(520px, calc(100vw - 32px));
+  max-block-size: calc(100dvh - 32px);
+  margin: auto;
+  padding: 0;
+  overflow: auto;
+  border: 1px solid #d5e0e7;
+  border-radius: 18px;
+  background: #fff;
+  color: #0b1f33;
+  box-shadow: 0 24px 80px rgb(11 31 51 / 28%);
+}
+
+.dialog::backdrop {
+  background: rgb(11 31 51 / 58%);
+}
+
+.form {
+  display: grid;
+  gap: 16px;
+  padding: clamp(20px, 4vw, 30px);
+}
+
+.form h2,
+.form p {
+  margin: 0;
+}
+
+.form > p {
+  color: #40586c;
+  line-height: 1.55;
+}
+
+.form label {
+  display: grid;
+  gap: 7px;
+  color: #19364f;
+  font-weight: 800;
+}
+
+.form input {
+  min-block-size: 48px;
+  inline-size: 100%;
+  padding-inline: 12px;
+  border: 1px solid #aebfcb;
+  border-radius: 10px;
+  background: #fff;
+  color: #0b1f33;
+  font: inherit;
+}
+
+.open:focus-visible,
+.form input:focus-visible,
+.actions button:focus-visible {
+  outline: 3px solid rgb(23 107 255 / 24%);
+  outline-offset: 2px;
+}
+
+.error {
+  padding: 11px 13px;
+  border: 1px solid #e5b4b4;
+  border-radius: 10px;
+  background: #fff4f4;
+  color: #8a2525 !important;
+  font-weight: 750;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 10px;
+}
+
+.actions button {
+  min-block-size: 46px;
+  padding-inline: 16px;
+  border: 1px solid #b9cad5;
+  border-radius: 10px;
+  background: #f8fafb;
+  color: #19364f;
+  cursor: pointer;
+  font: inherit;
+  font-weight: 850;
+}
+
+.actions .confirm {
+  border-color: #a62d2d;
+  background: #a62d2d;
+  color: #fff;
+}
+
+.actions button:disabled {
+  cursor: wait;
+  opacity: 0.6;
+}
+
+@media (max-width: 520px) {
+  .actions {
+    display: grid;
+  }
+
+  .actions button {
+    inline-size: 100%;
+  }
+}

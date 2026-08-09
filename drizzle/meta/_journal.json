@@ -141,6 +141,13 @@
       "when": 1786204800000,
       "tag": "0019_v127_legal_mvp",
       "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "6",
+      "when": 1786233600000,
+      "tag": "0020_intake_r1_v2",
+      "breakpoints": true
     }
   ]
 }

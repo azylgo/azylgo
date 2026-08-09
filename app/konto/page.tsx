@@ -1,24 +1,23 @@
+import Image from "next/image";
 import Link from "next/link";
+import { resolveAuthPageLocale } from "../components/auth-page-locale";
 import { getMessages } from "../content";
 import { handoverPl } from "../content/handover-pl";
 import { v118NavigationPl } from "../content/v118-navigation-pl";
 import { getDashboard } from "../../db/portal";
-import { getV118WorkspaceState } from "../../db/v118";
-import { cleanupExpiredV118Uploads } from "../../db/v118-cleanup";
 import { canOpenV118Review } from "../../db/v118-review-policy";
-import { getV122LegalCoreState } from "../../db/v122-legal-core";
-import { getV127LegalWorkspaceState } from "../../db/v127-legal-workspace";
 import { getPortalUser } from "../../lib/portal-auth";
+import type { AzylGoLocale } from "../../lib/azylgo-locale";
 import { AZYLGO_RELEASE } from "../../lib/release";
+import { isIntakeR1Enabled, isReviewUiEnabled } from "../../lib/intake-r1-feature";
 import { isV118Enabled } from "../../lib/v118-feature";
-import { supplementalFlowApplies } from "../../lib/v118-supplemental";
 import AccountDashboard from "./AccountDashboard";
+import AccountLocaleSelect from "./AccountLocaleSelect";
+import IntakeDocumentsR1 from "./IntakeDocumentsR1";
+import IntakeR1 from "./IntakeR1";
 import ProfileHandoverManager from "./ProfileHandoverManager";
-import V118Onboarding from "./V118Onboarding";
-import V118Timeline from "./V118Timeline";
-import V118Workspace from "./V118Workspace";
-import V122LegalMap from "./V122LegalMap";
-import V127LegalWorkspace from "./V127LegalWorkspace";
+import SelfAccountActions from "./SelfAccountActions";
+import selfChromeStyles from "./SelfAccountActions.module.css";
 
 export const dynamic = "force-dynamic";
 
@@ -40,7 +39,7 @@ function Header({
 }) {
   return (
     <header className="navigator-header">
-      <Link href="/" className="navigator-brand" aria-label="AzylGo"><img src="/azylgo-logo.svg" alt="AzylGo" /></Link>
+      <Link href="/" className="navigator-brand" aria-label="AzylGo"><Image src="/azylgo-logo.svg" alt="AzylGo" width={131} height={38} priority /></Link>
       <div className="navigator-header-meta">
         {showSituation && <Link href="/konto/sytuacja">{v118NavigationPl.editSituation}</Link>}
         {showReconstruction && <Link href="/konto/rekonstrukcja">Uzupełnij sytuację</Link>}
@@ -48,6 +47,21 @@ function Header({
         {showHandover && <Link href="/konto#profile-handover">{handoverPl.helper.navigationLabel}</Link>}
         {showReview && <Link href="/konto/review">Kontrola spraw</Link>}
         <span>AzylGo {AZYLGO_RELEASE}</span><span className="language-static">{c.languageShort}</span>
+      </div>
+    </header>
+  );
+}
+
+function SelfHeader({ locale }: { locale: AzylGoLocale }) {
+  return (
+    <header className="navigator-header">
+      <Link href="/" className="navigator-brand" aria-label="AzylGo">
+        <Image src="/azylgo-logo.svg" alt="AzylGo" width={131} height={38} priority />
+      </Link>
+      <div className={`navigator-header-meta ${selfChromeStyles.selfMeta}`}>
+        <span>AzylGo {AZYLGO_RELEASE}</span>
+        <AccountLocaleSelect locale={locale} />
+        <SelfAccountActions locale={locale} />
       </div>
     </header>
   );
@@ -88,79 +102,34 @@ export default async function AccountPage() {
   let dashboard = null;
   try {
     dashboard = await getDashboard(user);
-  } catch (error) {
-    console.error("account.page", error);
+  } catch {
+    console.error(JSON.stringify({ event: "account.dashboard_load_failed" }));
   }
 
   if (!dashboard) return <AccountUnavailable />;
 
-  const v118Enabled = isV118Enabled();
-  let showReview = false;
-  if (v118Enabled) {
-    try {
-      showReview = await canOpenV118Review(user);
-    } catch (reviewNavigationError) {
-      console.error("account.v118_review_navigation", reviewNavigationError);
-    }
-  }
-
-  if (v118Enabled && dashboard.account.mode === "self") {
-    try {
-      await cleanupExpiredV118Uploads(user);
-    } catch (cleanupError) {
-      console.error("account.v118_cleanup", cleanupError);
-    }
-
-    let v118State: Awaited<ReturnType<typeof getV118WorkspaceState>> | null = null;
-    try {
-      v118State = await getV118WorkspaceState(user, dashboard);
-    } catch (error) {
-      console.error("account.v118", error);
-    }
-
-    if (!v118State) return <AccountUnavailable retry />;
-
-    let v122LegalState: Awaited<ReturnType<typeof getV122LegalCoreState>> | null = null;
-    let v127LegalState: Awaited<ReturnType<typeof getV127LegalWorkspaceState>> | null = null;
-    if (v118State.onboardingCompleted) {
-      try {
-        v122LegalState = await getV122LegalCoreState(user, { dashboard, workspace: v118State });
-        v127LegalState = await getV127LegalWorkspaceState(user, {
-          dashboard,
-          workspace: v118State,
-          legalCore: v122LegalState,
-        });
-      } catch (error) {
-        console.error("account.v127_legal_workspace", error);
-      }
-    }
-
-    const showReconstruction = v118State.onboardingCompleted && supplementalFlowApplies(v118State.onboarding);
+  if (dashboard.account.mode === "self") {
+    if (!user.emailVerified || !isIntakeR1Enabled()) return <AccountUnavailable />;
+    const { locale } = await resolveAuthPageLocale(undefined, user);
     return (
       <main className="account-page">
-        <Header
-          showAccess={dashboard.profiles.length > 0}
-          showSituation={v118State.onboardingCompleted}
-          showReconstruction={showReconstruction}
+        <SelfHeader locale={locale} />
+        <IntakeR1
+          initialLocale={locale}
+          documentsView={<IntakeDocumentsR1 initialLocale={locale} />}
         />
-        {v118State.onboardingCompleted ? (
-          <>
-            {v127LegalState && (
-              <V127LegalWorkspace
-                initialState={v127LegalState}
-                applicantName={
-                  dashboard.profiles.find((profile) => profile.id === v118State.profileId)?.fullName
-                  ?? dashboard.account.displayName
-                }
-              />
-            )}
-            {v122LegalState && <V122LegalMap state={v122LegalState} showPrimaryAction={!v127LegalState} />}
-            <V118Workspace initialState={v118State} dashboard={dashboard} showPrimaryAction={!v127LegalState} />
-            <V118Timeline state={v118State} />
-          </>
-        ) : <V118Onboarding initialState={v118State} />}
       </main>
     );
+  }
+
+  const v118Enabled = isV118Enabled();
+  let showReview = false;
+  if (v118Enabled && isReviewUiEnabled()) {
+    try {
+      showReview = await canOpenV118Review(user);
+    } catch {
+      console.error(JSON.stringify({ event: "account.review_navigation_failed" }));
+    }
   }
 
   const showHandover = dashboard.account.mode === "helper"

@@ -1,0 +1,169 @@
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import test from "node:test";
+
+const read = (path) => readFile(new URL(path, import.meta.url), "utf8");
+
+test("Intake R1 exposes stable UI types and one GET PUT POST endpoint", async () => {
+  const [domain, route] = await Promise.all([
+    read("../lib/intake-r1.ts"),
+    read("../app/api/portal/intake/route.ts"),
+  ]);
+  assert.match(domain, /export type IntakeR1State/);
+  assert.match(domain, /export type IntakeR1Input/);
+  assert.match(domain, /export type IntakeR1Step/);
+  assert.match(route, /export async function GET/);
+  assert.match(route, /export async function PUT/);
+  assert.match(route, /export async function POST/);
+  assert.match(route, /payload\.action === "summary"/);
+  assert.match(route, /payload\.action === "submit"/);
+});
+
+test("route and storage reject unverified accounts and guests", async () => {
+  const [storage, route] = await Promise.all([
+    read("../db/intake-r1.ts"),
+    read("../app/api/portal/intake/route.ts"),
+  ]);
+  assert.match(route, /!user\.emailVerified/);
+  assert.match(route, /EMAIL_NOT_VERIFIED/);
+  assert.match(storage, /!user\.emailVerified/);
+  assert.match(storage, /dashboard\.account\.mode !== "self"/);
+  assert.doesNotMatch(route, /guest/i);
+  assert.doesNotMatch(storage, /guest/i);
+});
+
+test("Intake R1 errors use bounded allowlisted problem details without PII", async () => {
+  const route = await read("../app/api/portal/intake/route.ts");
+  assert.match(route, /application\/problem\+json/);
+  assert.match(route, /type: "about:blank"/);
+  assert.match(route, /code: safeCode/);
+  assert.match(route, /retryable: meta\.retryable/);
+  assert.doesNotMatch(route, /error\.message|String\(error\)/);
+  const safeState = route.match(/function safeProblemState[\s\S]*?\r?\n}\r?\n\r?\nfunction errorResponse/)?.[0] ?? "";
+  assert.ok(safeState);
+  assert.doesNotMatch(safeState, /input|summary|givenNames|familyName|phone|tztc/i);
+});
+
+test("D1 bootstrap is additive, versioned, and idempotent", async () => {
+  const [schema, storage] = await Promise.all([
+    read("../db/intake-r1-schema.ts"),
+    read("../db/intake-r1.ts"),
+  ]);
+  assert.match(schema, /intake_r1_drafts/);
+  assert.match(schema, /intake_r1_citizenships/);
+  assert.match(schema, /intake_r1_revisions/);
+  assert.match(storage, /intake_r1_schema_migrations/);
+  assert.match(storage, /CREATE TABLE IF NOT EXISTS intake_r1_drafts/);
+  assert.match(storage, /INSERT OR IGNORE INTO intake_r1_schema_migrations/);
+  assert.match(storage, /last_mutation_id/);
+  assert.match(storage, /db\.batch/);
+});
+
+test("draft writes use optimistic CAS and append a revision", async () => {
+  const storage = await read("../db/intake-r1.ts");
+  assert.match(
+    storage,
+    /WHERE account_id = \? AND version = \? AND status = 'draft'/,
+  );
+  assert.match(storage, /VERSION_CONFLICT/);
+  assert.match(storage, /INSERT OR IGNORE INTO intake_r1_revisions/);
+  assert.match(storage, /'save'/);
+  assert.match(storage, /'submit'/);
+});
+
+test("legacy v118 compatibility is read-only", async () => {
+  const storage = await read("../db/intake-r1.ts");
+  assert.match(storage, /SELECT payload_json FROM v118_onboarding_drafts/);
+  assert.doesNotMatch(storage, /INSERT\s+(?:OR\s+\w+\s+)?INTO\s+v118_/i);
+  assert.doesNotMatch(storage, /UPDATE\s+v118_/i);
+  assert.doesNotMatch(storage, /DELETE\s+FROM\s+v118_/i);
+});
+
+test("onboarding submit advances only to documents", async () => {
+  const [storage, route] = await Promise.all([
+    read("../db/intake-r1.ts"),
+    read("../app/api/portal/intake/route.ts"),
+  ]);
+  assert.match(
+    storage,
+    /status = 'documents', current_step = 'documents'/,
+  );
+  assert.match(
+    storage,
+    /if \(current\.status === "documents"\) return current/,
+  );
+  assert.doesNotMatch(
+    storage,
+    /submitDocument|documentPackage|uploadPackage/i,
+  );
+  assert.doesNotMatch(
+    route,
+    /submitDocument|documentPackage|uploadPackage/i,
+  );
+});
+
+test("working documentation records the isolated boundary", async () => {
+  const docs = await read("../docs/working-intake-r1-backend.md");
+  assert.match(docs, /\/api\/portal\/intake/);
+  assert.match(docs, /does not submit a document package/i);
+  assert.match(docs, /v118/i);
+});
+
+test("location choice is persisted before the detention guard mounts", async () => {
+  const ui = await read("../app/konto/IntakeR1.tsx");
+  assert.match(ui, /async function updateLocation/);
+  assert.match(ui, /currentStep: "location"/);
+  assert.match(ui, /expectedVersion: previousState.version/);
+  assert.match(ui, /remoteState\?\.input\.location === "detention"/);
+  assert.match(ui, /detentionGuardActive[\s\S]*input\.location === "detention"/);
+  assert.doesNotMatch(ui, /{input.location === "detention" && <DetentionSessionGuard/);
+});
+
+test("TZTC photo capture mounts only for liberty photo identity", async () => {
+  const ui = await read("../app/konto/IntakeR1.tsx");
+  assert.match(ui, /import TztcPhotoCapture from "\.\/TztcPhotoCapture"/);
+  assert.doesNotMatch(ui, /value: "photo"[\s\S]{0,240}disabled: true/);
+  assert.match(
+    ui,
+    /input\.location === "liberty" && input\.identityMethod === "photo" \? \([\s\S]{0,320}<TztcPhotoCapture/,
+  );
+  assert.match(ui, /state=\{remoteState\}/);
+  assert.match(ui, /onState=\{\(next\) => applyRemoteState\(next, false\)\}/);
+  assert.equal(ui.match(/<TztcPhotoCapture/g)?.length, 1);
+});
+
+test("problem client prefers top-level codes and recovers safe conflict projections", async () => {
+  const ui = await read("../app/konto/IntakeR1.tsx");
+  const parser = ui.match(/function errorCode[\s\S]*?\r?\n}\r?\n\r?\nfunction localizedApiError/)?.[0] ?? "";
+  assert.ok(parser);
+  assert.ok(parser.indexOf("payload.code") < parser.indexOf("payload.error?.code"));
+  assert.match(ui, /async function showRequestError/);
+  assert.match(
+    ui,
+    /if \(!newest && recoverable\)[\s\S]{0,260}fetch\(INTAKE_ENDPOINT,[\s\S]{0,180}credentials: "same-origin"/,
+  );
+  assert.equal(ui.match(/await showRequestError\(/g)?.length, 4);
+  assert.match(
+    ui,
+    /const recovered = await showRequestError\(payload\);\s*if \(!recovered\) applyRemoteState\(previousState, false\)/,
+  );
+});
+
+test("phone choice is inferred only after completion and Polish prefix is one-shot", async () => {
+  const ui = await read("../app/konto/IntakeR1.tsx");
+  const inference = ui.match(/function inferNoPhone[\s\S]*?\r?\n}/)?.[0] ?? "";
+  assert.match(inference, /state\.status === "documents"/);
+  assert.match(inference, /state\.currentStep === "summary"/);
+  assert.match(inference, /state\.currentStep === "documents"/);
+  assert.doesNotMatch(inference, /currentStep !== "phone"/);
+  assert.match(ui, /phonePrefilledRef\.current = true;[\s\S]{0,180}phone: "\+48"/);
+  assert.match(ui, /else \{\s*phonePrefilledRef\.current = true;\s*updateInput\(\{ phone: "\+48" \}\);/);
+});
+
+test("self account never falls through to the legacy dashboard when Intake R1 is disabled", async () => {
+  const page = await read("../app/konto/page.tsx");
+  assert.match(page, /dashboard\.account\.mode === "self"/);
+  assert.match(page, /!isIntakeR1Enabled\(\)/);
+  assert.match(page, /v118Enabled && isReviewUiEnabled\(\)/);
+  assert.match(page, /return <AccountUnavailable \/>/);
+});

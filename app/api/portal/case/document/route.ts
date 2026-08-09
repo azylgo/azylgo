@@ -6,6 +6,7 @@ import {
   PortalActionError,
   registerCaseDocument,
 } from "../../../../../db/portal";
+import { assertR1LegacyRouteAccess } from "../../../../../db/v118";
 import { getPortalUser } from "../../../../../lib/portal-auth";
 
 export const dynamic = "force-dynamic";
@@ -71,6 +72,7 @@ export async function POST(request: Request) {
   if (Number.isFinite(contentLength) && contentLength > MAX_MULTIPART_BYTES) return jsonError("Plik jest większy niż 12 MB.", 413);
 
   try {
+    await assertR1LegacyRouteAccess(user);
     const formData = await request.formData();
     const caseId = text(formData.get("caseId"), 64);
     const category = text(formData.get("category"), 20);
@@ -118,6 +120,7 @@ export async function GET(request: Request) {
   const documentId = new URL(request.url).searchParams.get("documentId")?.slice(0, 64) ?? "";
   if (!validId(documentId)) return jsonError("Nieprawidłowy identyfikator dokumentu.");
   try {
+    await assertR1LegacyRouteAccess(user);
     const document = await getCaseDocument(user, documentId);
     const object = await portalBucket().get(document.objectKey);
     if (!object) return jsonError("Plik nie istnieje w prywatnym magazynie.", 404);
@@ -136,4 +139,3 @@ export async function GET(request: Request) {
     return safeFailure(error, "portal.case.document.download");
   }
 }
-

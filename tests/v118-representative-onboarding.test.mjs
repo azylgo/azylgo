@@ -8,10 +8,7 @@ test("registration preserves ordinary helper, authorised representative and lawy
   const persistence = await readFile(new URL("../db/v118-representative-onboarding.ts", import.meta.url), "utf8");
   const migration = await readFile(new URL("../drizzle/0018_v118_onboarding_drafts.sql", import.meta.url), "utf8");
 
-  assert.match(form, /action: "configure_account"/);
-  assert.match(form, /helperKind: registrationPath === "helping" \? helpingKind : "not_applicable"/);
-  assert.match(form, /registrationPath === "own-case"/);
-  assert.match(form, /helpingKind === "lawyer"/);
+  assert.doesNotMatch(form, /configure_account|registrationPath|helpingKind/);
   assert.match(route, /configureV118Registration/);
   assert.match(route, /HELPER_KINDS/);
   assert.match(persistence, /ordinary_helper/);

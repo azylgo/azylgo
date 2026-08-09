@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
+import { getDashboard } from "../../../db/portal";
 import { getV118WorkspaceState } from "../../../db/v118";
 import { getV122LegalCoreState } from "../../../db/v122-legal-core";
 import { getPortalUser } from "../../../lib/portal-auth";
@@ -12,6 +13,8 @@ export const dynamic = "force-dynamic";
 export default async function LegalMapPage() {
   const user = await getPortalUser();
   if (!user) redirect("/logowanie?returnTo=%2Fkonto%2Fmapa-prawna");
+  const dashboard = await getDashboard(user);
+  if (dashboard.account.mode === "self") redirect("/konto");
   if (!isV118Enabled()) redirect("/konto");
   const workspace = await getV118WorkspaceState(user);
   if (!workspace.onboardingCompleted || !workspace.onboarding) redirect("/konto");

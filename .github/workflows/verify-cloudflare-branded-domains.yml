@@ -13,12 +13,12 @@ permissions:
   statuses: write
 
 concurrency:
-  group: cloudflare-branded-domains
-  cancel-in-progress: true
+  group: cloudflare-branded-domains-verify
+  cancel-in-progress: false
 
 jobs:
   verify:
-    name: Apply zone baseline and verify public domains
+    name: Verify public domains without mutation
     if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -26,33 +26,19 @@ jobs:
       name: production
       url: https://azylgo.pl
     env:
-      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_ZONE_SECURITY_API_TOKEN }}
-      CLOUDFLARE_ZONE_NAME: azylgo.pl
       AZYLGO_PRODUCTION_HOSTNAMES: azylgo.pl,app.azylgo.pl
+      AZYLGO_EXPECTED_BUILD_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
 
     steps:
-      - name: Check out current main
+      - name: Check out the deployed commit
         uses: actions/checkout@v6
         with:
-          ref: main
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
 
       - name: Use Node.js 22.13
         uses: actions/setup-node@v6
         with:
           node-version: 22.13.0
-
-      - name: Verify dedicated zone credential is configured
-        shell: bash
-        run: |
-          set -euo pipefail
-          if [[ -z "${CLOUDFLARE_API_TOKEN:-}" ]]; then
-            echo "Missing CLOUDFLARE_ZONE_SECURITY_API_TOKEN in the production environment." >&2
-            exit 78
-          fi
-          echo "::add-mask::${CLOUDFLARE_API_TOKEN}"
-
-      - name: Apply the public-application accessibility baseline
-        run: node scripts/ensure-cloudflare-accessibility-safe.mjs
 
       - name: Verify branded domains against the deployed release
         shell: bash
@@ -61,7 +47,13 @@ jobs:
           node --input-type=module <<'NODE'
           import { verifyProductionHostname } from "./scripts/ensure-cloudflare-domains.mjs";
 
-          const canonicalUrl = "https://azylgo.viachaslaupanasiuk95.workers.dev/healthz";
+          const expectedBuildSha = String(process.env.AZYLGO_EXPECTED_BUILD_SHA || "")
+            .trim()
+            .toLowerCase();
+          if (!/^[a-f0-9]{40}$/.test(expectedBuildSha)) {
+            throw new Error("The deployed commit SHA is missing or invalid.");
+          }
+          const canonicalUrl = "https://azylgo.pl/healthz";
           const canonicalResponse = await fetch(canonicalUrl, {
             headers: {
               accept: "application/json",
@@ -74,7 +66,12 @@ jobs:
             throw new Error(`Canonical Worker health failed with HTTP ${canonicalResponse.status}.`);
           }
           const canonical = await canonicalResponse.json();
-          if (canonical?.status !== "ok" || canonical?.service !== "azylgo" || !canonical?.release) {
+          if (
+            canonical?.status !== "ok"
+            || canonical?.service !== "azylgo"
+            || !canonical?.release
+            || canonical?.buildSha !== expectedBuildSha
+          ) {
             throw new Error("Canonical Worker returned an unexpected health payload.");
           }
 
@@ -87,11 +84,16 @@ jobs:
             verified.push(await verifyProductionHostname({
               hostname,
               release: canonical.release,
+              buildSha: expectedBuildSha,
               attempts: 18,
               delayMs: 5_000,
             }));
           }
-          console.log(JSON.stringify({ expectedRelease: canonical.release, verified }));
+          console.log(JSON.stringify({
+            expectedRelease: canonical.release,
+            expectedBuildSha,
+            verified,
+          }));
           NODE
 
       - name: Publish branded-domain verification result

@@ -2,6 +2,7 @@ import Link from "next/link";
 import { listV118ReviewQueueForVerifiedReviewer } from "../../../db/v118-review-policy";
 import { PortalActionError } from "../../../db/portal";
 import { getPortalUser } from "../../../lib/portal-auth";
+import { isReviewUiEnabled } from "../../../lib/intake-r1-feature";
 import { isV118Enabled } from "../../../lib/v118-feature";
 import { AZYLGO_RELEASE } from "../../../lib/release";
 import V118ReviewQueue from "../V118ReviewQueue";
@@ -40,6 +41,7 @@ export default async function ReviewPage() {
   if (!user) {
     return <ClosedState title="Zaloguj się, aby otworzyć kolejkę sprawdzenia." href="/logowanie" action="Zaloguj się →" />;
   }
+  if (!isReviewUiEnabled()) return <ClosedState title="Review UI is disabled." />;
   if (!isV118Enabled()) {
     return <ClosedState title="Ta część nie jest jeszcze włączona." />;
   }

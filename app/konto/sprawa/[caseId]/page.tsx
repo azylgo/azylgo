@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { getMessages } from "../../../content";
-import { getPortalCase } from "../../../../db/portal";
+import { getDashboard, getPortalCase } from "../../../../db/portal";
 import { getPortalUser } from "../../../../lib/portal-auth";
 import CaseWorkspace from "./CaseWorkspace";
 
@@ -22,6 +22,8 @@ function Header() {
 export default async function CasePage({ params }: { params: Promise<{ caseId: string }> }) {
   const user = await getPortalUser();
   if (!user) redirect("/konto");
+  const dashboard = await getDashboard(user);
+  if (dashboard.account.mode === "self") redirect("/konto");
   const { caseId } = await params;
   let portalCase = null;
   try {
@@ -46,4 +48,3 @@ export default async function CasePage({ params }: { params: Promise<{ caseId: s
 
   return <main className="account-page"><Header /><CaseWorkspace initialCase={portalCase} /></main>;
 }
-

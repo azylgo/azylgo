@@ -5,6 +5,7 @@ import {
 } from "../../../../../db/v118-review-policy";
 import { PortalActionError } from "../../../../../db/portal";
 import { getPortalUser } from "../../../../../lib/portal-auth";
+import { isReviewUiEnabled } from "../../../../../lib/intake-r1-feature";
 import { isV118Enabled } from "../../../../../lib/v118-feature";
 
 export const dynamic = "force-dynamic";
@@ -18,6 +19,7 @@ function jsonError(message: string, status = 400) {
 }
 
 function disabled() {
+  if (!isReviewUiEnabled()) return jsonError("Review UI is disabled.", 404);
   return !isV118Enabled() ? jsonError("Funkcja nie jest jeszcze włączona.", 404) : null;
 }
 

@@ -6,6 +6,7 @@ import {
   type V118RegistrationRole,
 } from "../../../../db/v118-representative-onboarding";
 import { PortalActionError } from "../../../../db/portal";
+import { assertR1LegacyRouteAccess } from "../../../../db/v118";
 import { getPortalUser } from "../../../../lib/portal-auth";
 import { isV118Locale } from "../../../../lib/v118-locale";
 
@@ -73,6 +74,7 @@ export async function POST(request: Request) {
   if (!user) return jsonError("Zaloguj się, aby skonfigurować konto.", 401);
 
   try {
+    await assertR1LegacyRouteAccess(user);
     const body = await boundedJson(request);
     const action = text(body.action, 32) || "configure_account";
     const locale = text(body.locale, 8) || "pl";

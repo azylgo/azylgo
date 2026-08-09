@@ -138,10 +138,10 @@ test("the browser keeps the capability out of request URLs and preserves the cla
   assert.match(claim, /const returnTo = encodeURIComponent\("\/konto\/przejmij"\)/);
   assert.doesNotMatch(claim, /searchParams.*token|[?&]token=/u);
   assert.match(authForm, /callbackURL: returnTo/);
-  assert.match(authForm, /encodeURIComponent\(returnTo\)/);
-  assert.match(authForm, /fixedRole \?\? \(registrationPath/);
-  assert.match(registration, /isProfileHandover = returnTo === "\/konto\/przejmij"/);
-  assert.match(registration, /fixedRole=\{isProfileHandover \? "applicant" : undefined\}/);
+  assert.match(authForm, /new URLSearchParams\(\{ lang: locale, returnTo, \.\.\.extra \}\)/);
+  assert.match(registration, /safeAuthReturnTo/);
+  assert.match(registration, /returnTo=\{returnTo\}/);
+  assert.doesNotMatch(registration, /fixedRole|isProfileHandover/);
 });
 
 test("the helper sees a separate, explicit and revocable handover workflow", async () => {

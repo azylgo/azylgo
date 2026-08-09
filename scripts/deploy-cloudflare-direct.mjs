@@ -7,10 +7,12 @@ import { pathToFileURL } from "node:url";
 
 export const CLOUDFLARE_API_ROOT = "https://api.cloudflare.com/client/v4";
 export const PRESERVED_BINDING_TYPES = Object.freeze([
-  "ai",
   "d1",
+  "durable_object_namespace",
   "r2_bucket",
   "secret_text",
+  "secrets_store_secret",
+  "service",
 ]);
 
 const MODULE_TYPES = new Map([
@@ -383,7 +385,7 @@ export async function main(argv = process.argv.slice(2)) {
     mainModule: artifact.mainModule,
     githubSha: process.env.GITHUB_SHA || "manual",
   });
-  console.log(`Uploading ${modules.length} Worker modules while preserving D1, R2, AI and secrets...`);
+  console.log(`Uploading ${modules.length} Worker modules while preserving D1, R2 and secrets...`);
   const result = await uploadWorkerScript({
     accountId,
     workerName: artifact.workerName,

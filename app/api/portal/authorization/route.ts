@@ -6,6 +6,7 @@ import {
   PortalActionError,
   portalBucket,
 } from "../../../../db/portal";
+import { assertR1LegacyRouteAccess } from "../../../../db/v118";
 import { getPortalUser } from "../../../../lib/portal-auth";
 
 export const dynamic = "force-dynamic";
@@ -72,6 +73,7 @@ export async function POST(request: Request) {
   let stored = false;
 
   try {
+    await assertR1LegacyRouteAccess(user);
     const { account } = await ensureAccount(user);
     objectKey = `authorizations/${account.id}/${crypto.randomUUID()}.${extensionFor(contentType)}`;
     bucket = portalBucket();
@@ -100,4 +102,3 @@ export async function POST(request: Request) {
     return jsonError("Nie udało się bezpiecznie zapisać upoważnienia. Spróbuj ponownie później.", 503);
   }
 }
-

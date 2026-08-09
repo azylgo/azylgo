@@ -8,6 +8,9 @@ const CLOUDFLARE_WORKERS_STUB =
         return globalThis.__AZYLGO_TEST_ENV__?.[property];
       }
     });
+    export function waitUntil(promise) {
+      return Promise.resolve(promise);
+    }
   `);
 
 export async function resolve(specifier, context, nextResolve) {

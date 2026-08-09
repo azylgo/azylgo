@@ -1,0 +1,35 @@
+{
+  // Architecture fragment only. Do not merge before every documented gate passes.
+  "$schema": "../../node_modules/wrangler/config-schema.json",
+  "name": "azylgo-intake-processing-reconcile-eu",
+  "main": "../../worker/intake-processing-reconcile-scheduler.ts",
+  "compatibility_date": "2026-08-09",
+  "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": false,
+  "preview_urls": false,
+  "services": [
+    {
+      "binding": "INTAKE_PROCESSING_SERVICE",
+      "service": "azylgo-intake-processing-eu"
+    }
+  ],
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "INTAKE_PROCESSING_RECONCILE_SCHEDULER",
+        "class_name": "IntakeProcessingReconcileScheduler"
+      }
+    ]
+  },
+  "migrations": [
+    {
+      "tag": "intake-processing-reconcile-r1",
+      "new_sqlite_classes": ["IntakeProcessingReconcileScheduler"]
+    }
+  ],
+  "observability": {
+    "enabled": true,
+    "logs": { "enabled": true, "head_sampling_rate": 1 },
+    "traces": { "enabled": true, "head_sampling_rate": 0.01 }
+  }
+}

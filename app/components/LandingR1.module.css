@@ -1,0 +1,547 @@
+.page,
+.pickerPage {
+  min-block-size: 100vh;
+  background: var(--human-paper);
+  color: var(--azyl-ink);
+}
+
+.header,
+.pickerHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+  inline-size: min(100%, 1280px);
+  min-block-size: 88px;
+  margin-inline: auto;
+  padding: 18px 32px;
+}
+
+.brand,
+.pickerHeader img {
+  display: inline-flex;
+  flex: 0 0 auto;
+}
+
+.brand img,
+.pickerHeader img,
+.footer img {
+  display: block;
+  inline-size: 145px;
+  block-size: auto;
+}
+
+.headerActions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+  min-inline-size: 0;
+}
+
+.headerSignIn,
+.headerSignUp,
+.primaryButton,
+.nextStepButton {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-block-size: 52px;
+  border-radius: 13px;
+  padding: 12px 20px;
+  font-weight: 800;
+  line-height: 1.25;
+  text-align: center;
+}
+
+.headerSignIn {
+  min-block-size: 44px;
+  border: 1px solid var(--border);
+  padding-block: 9px;
+  background: var(--white);
+}
+
+.headerSignUp,
+.primaryButton {
+  border: 1px solid var(--route-blue);
+  background: var(--route-blue);
+  color: var(--white);
+}
+
+.headerSignIn:hover,
+.headerSignIn:focus-visible,
+.headerSignUp:hover,
+.headerSignUp:focus-visible,
+.primaryButton:hover,
+.primaryButton:focus-visible,
+.nextStepButton:hover,
+.nextStepButton:focus-visible,
+.secondaryLink:hover,
+.secondaryLink:focus-visible,
+.footer a:hover,
+.footer a:focus-visible {
+  text-decoration: underline;
+  text-decoration-thickness: 2px;
+  text-underline-offset: 4px;
+}
+
+.languageSelect {
+  position: relative;
+  display: inline-flex;
+  min-inline-size: min(250px, 32vw);
+}
+
+.languageSelect select {
+  inline-size: 100%;
+  min-block-size: 44px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding-block: 8px;
+  padding-inline: 13px;
+  background: var(--white);
+  color: var(--azyl-ink);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 750;
+  cursor: pointer;
+}
+
+.main {
+  display: grid;
+  gap: 28px;
+  inline-size: min(100%, 1344px);
+  margin-inline: auto;
+  padding: 36px 32px 28px;
+}
+
+.deletionNotice {
+  display: grid;
+  gap: 6px;
+  border: 1px solid #d3a942;
+  border-radius: 16px;
+  padding: 16px 18px;
+  background: #fff8df;
+  color: #493a17;
+  line-height: 1.5;
+}
+
+.deletionNotice strong,
+.deletionNotice p {
+  margin: 0;
+}
+
+.deletionNotice strong {
+  font-size: 16px;
+}
+
+.deletionNotice p {
+  max-inline-size: 760px;
+  font-size: 14px;
+}
+
+.hero {
+  display: grid;
+  align-items: stretch;
+  gap: clamp(40px, 7vw, 96px);
+  grid-template-columns: minmax(0, 1fr) minmax(360px, 0.72fr);
+  min-block-size: min(690px, calc(100vh - 160px));
+  border-radius: 30px;
+  padding: clamp(44px, 7vw, 88px);
+  background: var(--white);
+  border: 1px solid var(--border);
+}
+
+.heroCopy {
+  align-self: center;
+  max-inline-size: 760px;
+}
+
+.eyebrow {
+  margin: 0 0 16px;
+  color: var(--route-blue);
+  font-size: 12px;
+  font-weight: 850;
+  letter-spacing: 0.11em;
+  line-height: 1.4;
+  text-transform: uppercase;
+}
+
+.hero h1 {
+  max-inline-size: 850px;
+  margin: 0;
+  font-size: clamp(46px, 6.8vw, 88px);
+  font-weight: 800;
+  letter-spacing: -0.055em;
+  line-height: 0.99;
+  overflow-wrap: anywhere;
+}
+
+.lead {
+  max-inline-size: 650px;
+  margin: 28px 0 0;
+  color: #496278;
+  font-size: clamp(18px, 2vw, 21px);
+  line-height: 1.6;
+}
+
+.heroActions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 14px 22px;
+  margin-block-start: 36px;
+}
+
+.secondaryLink {
+  min-block-size: 44px;
+  padding: 10px 4px;
+  color: var(--route-blue);
+  font-weight: 800;
+}
+
+.storageWarning {
+  max-inline-size: 620px;
+  margin: 20px 0 0;
+  border-inline-start: 4px solid var(--warning-amber);
+  padding-inline-start: 14px;
+  color: #5e4a25;
+  font-size: 14px;
+  line-height: 1.55;
+}
+
+.routePanel {
+  align-self: center;
+  border-radius: 26px;
+  padding: clamp(26px, 4vw, 42px);
+  background: var(--azyl-ink);
+  color: var(--white);
+}
+
+.routePanel ol {
+  display: grid;
+  gap: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.routePanel li {
+  display: grid;
+  align-items: center;
+  gap: 16px;
+  grid-template-columns: 34px minmax(0, 1fr);
+  min-block-size: 82px;
+  border-block-end: 1px solid rgba(255, 255, 255, 0.18);
+}
+
+.routePanel li:first-child {
+  border-block-start: 1px solid rgba(255, 255, 255, 0.18);
+}
+
+.routePanel li span {
+  color: var(--safe-mint);
+  font-size: 12px;
+  font-weight: 850;
+}
+
+.routePanel li strong {
+  font-size: clamp(17px, 2vw, 22px);
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.routePanel p {
+  margin: 26px 0 0;
+  color: #d9e5ee;
+  font-size: 14px;
+  line-height: 1.6;
+}
+
+.nextStep {
+  display: grid;
+  align-items: center;
+  gap: 32px;
+  grid-template-columns: minmax(0, 1fr) auto;
+  border-radius: 30px;
+  padding: clamp(38px, 6vw, 68px);
+  background: var(--route-blue);
+  color: var(--white);
+}
+
+.nextStep .eyebrow {
+  color: var(--white);
+  opacity: 0.82;
+}
+
+.nextStep h2 {
+  max-inline-size: 800px;
+  margin: 0;
+  font-size: clamp(30px, 4vw, 52px);
+  font-weight: 800;
+  letter-spacing: -0.04em;
+  line-height: 1.08;
+  overflow-wrap: anywhere;
+}
+
+.nextStepButton {
+  min-inline-size: 180px;
+  border: 1px solid var(--white);
+  background: var(--white);
+  color: var(--route-blue);
+}
+
+.footer {
+  display: grid;
+  align-items: center;
+  gap: 28px;
+  grid-template-columns: 1fr auto;
+  inline-size: min(100%, 1280px);
+  margin-inline: auto;
+  padding: 54px 32px 64px;
+}
+
+.footer nav {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 12px 28px;
+}
+
+.footer a {
+  min-block-size: 44px;
+  padding-block: 10px;
+  color: var(--route-blue);
+  font-weight: 750;
+}
+
+.pickerPage {
+  display: grid;
+  align-content: start;
+  min-block-size: 100vh;
+  padding-block-end: 48px;
+}
+
+.pickerPanel {
+  inline-size: min(calc(100% - 40px), 880px);
+  margin: 32px auto 0;
+  border: 1px solid var(--border);
+  border-radius: 28px;
+  padding: clamp(28px, 5vw, 56px);
+  background: var(--white);
+}
+
+.pickerPanel h1 {
+  max-inline-size: 720px;
+  margin: 0;
+  font-size: clamp(38px, 6vw, 64px);
+  font-weight: 800;
+  letter-spacing: -0.045em;
+  line-height: 1.05;
+}
+
+.pickerForm {
+  display: grid;
+  gap: 28px;
+  margin-block-start: 36px;
+}
+
+.languageGrid {
+  display: grid;
+  gap: 10px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  margin: 0;
+  border: 0;
+  padding: 0;
+}
+
+.languageOption,
+.languageOptionSelected {
+  display: grid;
+  align-items: center;
+  gap: 12px;
+  grid-template-columns: auto minmax(0, 1fr);
+  min-block-size: 60px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 10px 14px;
+  background: var(--white);
+  cursor: pointer;
+}
+
+.languageOptionSelected {
+  border: 2px solid var(--route-blue);
+  padding: 9px 13px;
+  background: #edf4ff;
+}
+
+.languageOption:hover {
+  border-color: var(--route-blue);
+}
+
+.languageOption input,
+.languageOptionSelected input {
+  inline-size: 20px;
+  block-size: 20px;
+  margin: 0;
+  accent-color: var(--route-blue);
+}
+
+.languageOption span,
+.languageOptionSelected span {
+  display: grid;
+  gap: 2px;
+  min-inline-size: 0;
+}
+
+.languageOption strong,
+.languageOptionSelected strong {
+  font-size: 16px;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.languageOption small,
+.languageOptionSelected small {
+  color: #496278;
+  font-size: 13px;
+  line-height: 1.35;
+}
+
+.pickerForm .primaryButton {
+  justify-self: start;
+  min-inline-size: 180px;
+}
+
+.srOnly {
+  position: absolute;
+  overflow: hidden;
+  inline-size: 1px;
+  block-size: 1px;
+  margin: -1px;
+  border: 0;
+  padding: 0;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+@media (max-width: 900px) {
+  .hero {
+    grid-template-columns: 1fr;
+    min-block-size: 0;
+  }
+
+  .routePanel {
+    inline-size: 100%;
+  }
+}
+
+@media (max-width: 680px) {
+  .header,
+  .pickerHeader {
+    min-block-size: 76px;
+    padding: 14px 18px;
+  }
+
+  .brand img,
+  .pickerHeader img {
+    inline-size: 112px;
+  }
+
+  .headerActions {
+    margin-inline-start: auto;
+  }
+
+  .headerSignIn,
+  .headerSignUp {
+    display: none;
+  }
+
+  .languageSelect {
+    min-inline-size: min(210px, 58vw);
+  }
+
+  .main {
+    gap: 0;
+    padding: 20px 0 0;
+  }
+
+  .hero,
+  .nextStep {
+    border-radius: 0;
+    border-inline: 0;
+    padding: 56px 18px;
+  }
+
+  .hero {
+    gap: 48px;
+  }
+
+  .hero h1 {
+    font-size: clamp(43px, 13.5vw, 62px);
+  }
+
+  .heroActions {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .heroActions .primaryButton {
+    inline-size: 100%;
+  }
+
+  .secondaryLink {
+    align-self: flex-start;
+  }
+
+  .routePanel {
+    border-radius: 22px;
+    padding: 24px 20px;
+  }
+
+  .nextStep {
+    grid-template-columns: 1fr;
+  }
+
+  .nextStepButton {
+    inline-size: 100%;
+  }
+
+  .footer {
+    grid-template-columns: 1fr;
+    padding: 48px 18px;
+  }
+
+  .footer nav {
+    display: grid;
+    justify-content: start;
+  }
+
+  .pickerPanel {
+    inline-size: calc(100% - 28px);
+    margin-block-start: 20px;
+    border-radius: 22px;
+    padding: 26px 18px;
+  }
+
+  .pickerPanel h1 {
+    font-size: clamp(36px, 11vw, 48px);
+  }
+
+  .languageGrid {
+    grid-template-columns: 1fr;
+  }
+
+  .pickerForm .primaryButton {
+    inline-size: 100%;
+  }
+}
+
+@media (forced-colors: active) {
+  .headerSignUp,
+  .primaryButton,
+  .nextStep,
+  .nextStepButton,
+  .languageOptionSelected {
+    border: 2px solid ButtonText;
+  }
+}

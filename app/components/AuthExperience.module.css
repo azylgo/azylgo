@@ -1,7 +1,7 @@
 .languageSelect {
   position: relative;
   display: inline-flex;
-  min-inline-size: 132px;
+  min-inline-size: min(260px, 62vw);
 }
 
 .languageSelect select {
@@ -36,7 +36,7 @@
 
 @media (max-width: 420px) {
   .languageSelect {
-    min-inline-size: 116px;
+    min-inline-size: min(220px, 68vw);
   }
 
   .languageSelect select {

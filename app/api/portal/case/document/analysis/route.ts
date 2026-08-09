@@ -8,6 +8,7 @@ import {
   PortalActionError,
   startCaseDocumentAnalysis,
 } from "../../../../../../db/portal";
+import { assertR1LegacyRouteAccess } from "../../../../../../db/v118";
 import {
   analyzeDocumentWithAi,
   encodeAnalysisFilename,
@@ -140,6 +141,7 @@ export async function POST(request: Request) {
 
   let documentId = "";
   try {
+    await assertR1LegacyRouteAccess(user);
     const payload: unknown = await request.json();
     if (typeof payload !== "object" || payload === null || Array.isArray(payload)) return jsonError("Nieprawidłowe dane.");
     const candidate = (payload as Record<string, unknown>).documentId;
@@ -196,6 +198,7 @@ export async function GET(request: Request) {
   const documentId = new URL(request.url).searchParams.get("documentId")?.slice(0, 64) ?? "";
   if (!validId(documentId)) return jsonError("Nieprawidłowy identyfikator dokumentu.");
   try {
+    await assertR1LegacyRouteAccess(user);
     const { document, objectKey } = await getCaseDocumentAnalysisText(user, documentId);
     const object = await portalBucket().get(objectKey);
     if (!object) return jsonError("Rozpoznany tekst nie istnieje w prywatnym magazynie.", 404);
@@ -214,4 +217,3 @@ export async function GET(request: Request) {
     return jsonError("Nie udało się pobrać rozpoznanego tekstu.", 503);
   }
 }
-

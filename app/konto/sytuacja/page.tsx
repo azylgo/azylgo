@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { redirect } from "next/navigation";
 import { getDashboard } from "../../../db/portal";
 import { getV118WorkspaceState } from "../../../db/v118";
 import { getPortalUser } from "../../../lib/portal-auth";
@@ -60,6 +61,7 @@ export default async function SituationPage() {
       />
     );
   }
+  if (dashboard.account.mode === "self") redirect("/konto");
   if (dashboard.account.mode !== "self") {
     return <ClosedState title="Ten formularz dotyczy osoby prowadzącej własną sprawę." />;
   }
