@@ -248,3 +248,38 @@ test("SigV4 authorizes one exact R2 key and multipart operation for fifteen minu
     url.searchParams.get("X-Amz-Signature"),
   );
 });
+
+test("SigV4 uses only the explicitly selected default R2 endpoint", async () => {
+  const config = resolveIntakeDocumentR2Config({
+    INTAKE_R2_ACCOUNT_ID: "0123456789abcdef0123456789abcdef",
+    INTAKE_R2_BUCKET_NAME: "azylgo-documents",
+    INTAKE_R2_S3_ACCESS_KEY_ID: "R2SCOPEDACCESSKEY",
+    INTAKE_R2_S3_SECRET_ACCESS_KEY: "scoped-secret-value-for-test-only",
+    INTAKE_R2_JURISDICTION: "default",
+  });
+  const signed = await presignIntakeDocumentR2Put({
+    config,
+    objectKey: "intake-r1/objects/0123456789abcdef0123456789abcdef",
+    now: new Date("2026-08-09T10:11:12.000Z"),
+  });
+  assert.equal(
+    new URL(signed.url).origin,
+    "https://0123456789abcdef0123456789abcdef.r2.cloudflarestorage.com",
+  );
+  assert.equal(config.jurisdiction, "default");
+});
+
+test("direct R2 rejects unknown jurisdiction labels", () => {
+  assert.throws(
+    () => resolveIntakeDocumentR2Config({
+      INTAKE_R2_ACCOUNT_ID: "0123456789abcdef0123456789abcdef",
+      INTAKE_R2_BUCKET_NAME: "azylgo-documents",
+      INTAKE_R2_S3_ACCESS_KEY_ID: "R2SCOPEDACCESSKEY",
+      INTAKE_R2_S3_SECRET_ACCESS_KEY: "scoped-secret-value-for-test-only",
+      INTAKE_R2_JURISDICTION: "wnam",
+    }),
+    (error) => error instanceof IntakeDocumentError
+      && error.code === "UPLOAD_CONFIGURATION_UNAVAILABLE"
+      && error.status === 503,
+  );
+});

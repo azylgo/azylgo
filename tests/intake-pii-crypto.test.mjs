@@ -123,3 +123,20 @@ test("Secrets Store bindings support rotation and fail closed on access errors",
     (error) => error instanceof IntakePiiCryptoError && error.code === "KEY_UNAVAILABLE",
   );
 });
+
+test("temporary deployments can read one ordinary Worker secret without weakening key validation", async () => {
+  const currentSecret = secret(9);
+  const ring = await loadIntakePiiKeyring({
+    INTAKE_PII_KEY_ID: "temporary_2026_08",
+    INTAKE_PII_KEY_CURRENT: currentSecret,
+  });
+  assert.equal(ring.currentId, "temporary_2026_08");
+  assert.deepEqual([...ring.keys.keys()], ["temporary_2026_08"]);
+  await assert.rejects(
+    loadIntakePiiKeyring({
+      INTAKE_PII_KEY_ID: "temporary_2026_08",
+      INTAKE_PII_KEY_CURRENT: "   ",
+    }),
+    (error) => error instanceof IntakePiiCryptoError && error.code === "KEY_UNAVAILABLE",
+  );
+});

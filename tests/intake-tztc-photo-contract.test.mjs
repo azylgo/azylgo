@@ -44,7 +44,7 @@ test("TZTC capture DDL is additive, idempotent, bounded, and retention-addressab
   db.close();
 });
 
-test("the Worker authorizes metadata only and R2 receives the image directly in EU", async () => {
+test("the Worker authorizes metadata only and R2 receives the image at one exact configured endpoint", async () => {
   const [route, storage, signer, component] = await Promise.all([
     read("../app/api/portal/intake/tztc-photo/route.ts"),
     read("../lib/intake-tztc-photo-storage.ts"),
@@ -53,12 +53,12 @@ test("the Worker authorizes metadata only and R2 receives the image directly in 
   ]);
   assert.doesNotMatch(route, /formData\(|arrayBuffer\(|request\.blob\(/);
   assert.doesNotMatch(storage, /filename|original_filename/i);
-  assert.match(signer, /\.eu\.r2\.cloudflarestorage\.com/);
+  assert.match(signer, /jurisdiction === "eu" \? "\.eu" : ""/);
   assert.match(storage, /"if-none-match": "\*"/);
   assert.match(storage, /"x-amz-meta-capture"/);
   assert.match(storage, /"x-amz-meta-owner-binding"/);
   assert.match(storage, /"x-amz-meta-upload-nonce"/);
-  assert.match(component, /\^\[a-f0-9\]\{32\}\\\.eu\\\.r2\\\.cloudflarestorage\\\.com\$/);
+  assert.match(component, /\(\?:\\\.eu\)\?\\\.r2\\\.cloudflarestorage\\\.com\$/);
   assert.match(component, /credentials: "omit"/);
   assert.match(component, /referrerPolicy: "no-referrer"/);
   assert.match(component, /body: file/);
