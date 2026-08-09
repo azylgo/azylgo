@@ -170,7 +170,7 @@ function uploadPartWithProgress(input: {
     }
     if (
       target.protocol !== "https:"
-      || !/^[a-f0-9]{32}\.eu\.r2\.cloudflarestorage\.com$/i.test(target.hostname)
+      || !/^[a-f0-9]{32}(?:\.eu)?\.r2\.cloudflarestorage\.com$/i.test(target.hostname)
       || Boolean(target.username)
       || Boolean(target.password)
     ) {
