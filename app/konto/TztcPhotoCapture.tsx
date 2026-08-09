@@ -112,14 +112,14 @@ function uploadContentType(file: File) {
   return "";
 }
 
-function assertPrivateEuR2Url(raw: string) {
+function assertPrivateR2Url(raw: string) {
   const url = new URL(raw);
   if (
     url.protocol !== "https:"
     || url.port
     || url.username
     || url.password
-    || !/^[a-f0-9]{32}\.eu\.r2\.cloudflarestorage\.com$/i.test(url.hostname)
+    || !/^[a-f0-9]{32}(?:\.eu)?\.r2\.cloudflarestorage\.com$/i.test(url.hostname)
   ) throw new Error("UNSAFE_UPLOAD_TARGET");
   return url.toString();
 }
@@ -221,7 +221,7 @@ export default function TztcPhotoCapture({ locale, state, disabled = false, onSt
         throw new Error("INVALID_UPLOAD_PLAN");
       }
       const plan = initial as UploadPlan;
-      const uploaded = await fetch(assertPrivateEuR2Url(plan.upload.url), {
+      const uploaded = await fetch(assertPrivateR2Url(plan.upload.url), {
         method: "PUT",
         mode: "cors",
         credentials: "omit",
