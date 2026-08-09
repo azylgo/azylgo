@@ -191,6 +191,27 @@ test("PII encryption key is one protected Secrets Store binding", () => {
   );
 });
 
+test("CORS covers every signed document and TZTC browser-upload header", async () => {
+  const documentStorage = await readFile(
+    new URL("../lib/intake-documents-storage.ts", import.meta.url),
+    "utf8",
+  );
+  const tztcStorage = await readFile(
+    new URL("../lib/intake-tztc-photo-storage.ts", import.meta.url),
+    "utf8",
+  );
+  const signedHeaders = [
+    ["x-amz-meta-upload", documentStorage],
+    ["x-amz-meta-capture", tztcStorage],
+    ["x-amz-meta-owner-binding", tztcStorage],
+    ["x-amz-meta-upload-nonce", tztcStorage],
+  ];
+  for (const [header, source] of signedHeaders) {
+    assert.match(source, new RegExp('"' + header + '"'));
+    assert.ok(EXPECTED_R2_CORS.headers.includes(header));
+  }
+});
+
 test("only the exact current default D1 and R2 resources pass", () => {
   assert.equal(assertTemporaryD1({
     uuid: EXPECTED_D1_DATABASE_ID,
