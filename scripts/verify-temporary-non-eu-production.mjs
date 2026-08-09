@@ -647,6 +647,14 @@ async function verifyCloudflareState({
     fail("production Worker secrets are missing: "
       + missingSecrets.join(", ") + ".");
   }
+  const piiWorkerSecrets = [
+    "INTAKE_PII_KEY_CURRENT",
+    "INTAKE_PII_KEY_PREVIOUS",
+  ].filter((name) => secretNames.includes(name));
+  if (piiWorkerSecrets.length) {
+    fail("PII key material exists as an ordinary Worker secret: "
+      + piiWorkerSecrets.join(", ") + ".");
+  }
 
   if (!postDeploy) {
     return {
