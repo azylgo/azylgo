@@ -13,9 +13,9 @@ test("admin routes fail closed and repeat authorization in data access", async (
     read("../lib/admin-host.ts"), read("../lib/auth.ts"), read("../wrangler.jsonc"),
   ]);
   assert.match(home, /host === "admin\.azylgo\.pl"/);
-  assert.match(home, /redirect\(user \? "\/admin" : "\/logowanie\?returnTo=\/admin"\)/);
+  assert.match(home, /redirect\(user \? "\/admin" : "\/logowanie\?returnTo=\/admin&lang=pl"\)/);
   assert.match(layout, /getPortalUser\(\)/);
-  assert.match(layout, /redirect\("\/logowanie\?returnTo=\/admin"\)/);
+  assert.match(layout, /redirect\("\/logowanie\?returnTo=\/admin&lang=pl"\)/);
   assert.match(layout, /isAdminUiEnabled\(\)/);
   assert.match(layout, /requireSystemAdmin\(user\)/);
   assert.match(page, /isAdminUiEnabled\(\)/);

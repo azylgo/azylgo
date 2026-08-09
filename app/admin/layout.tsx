@@ -25,7 +25,7 @@ function ClosedState({ disabled }: { disabled: boolean }) {
 export default async function AdminLayout({ children }: { children: React.ReactNode }) {
   if (!(await isAdminRequestHost())) redirect("https://" + ADMIN_PRODUCTION_HOST);
   const user = await getPortalUser();
-  if (!user) redirect("/logowanie?returnTo=/admin");
+  if (!user) redirect("/logowanie?returnTo=/admin&lang=pl");
 
   const enabled = isAdminUiEnabled();
   let allowed = false;

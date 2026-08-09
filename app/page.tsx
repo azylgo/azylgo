@@ -16,7 +16,7 @@ export default async function Home({
   const user = await getPortalUser();
   const host = (await headers()).get("host")?.trim().toLowerCase().split(":", 1)[0];
   if (host === "admin.azylgo.pl") {
-    redirect(user ? "/admin" : "/logowanie?returnTo=/admin");
+    redirect(user ? "/admin" : "/logowanie?returnTo=/admin&lang=pl");
   }
   const language = await resolveAuthPageLocale(params.lang, user);
   const forcePicker = shouldForceLandingLanguagePicker(params.pickLanguage);
