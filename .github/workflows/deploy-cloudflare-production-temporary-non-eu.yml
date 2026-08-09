@@ -307,7 +307,6 @@ jobs:
         run: >-
           npx --no-install wrangler deploy
           --config dist/server/wrangler.json
-          --strict
           --tag "$GITHUB_SHA"
           --message "AzylGo temporary non-EU production $GITHUB_SHA"
 
