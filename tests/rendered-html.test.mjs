@@ -726,6 +726,30 @@ test("creates an encrypted V2 intake and reaches document waiting state", async 
     'SELECT COUNT(*) AS count FROM "user" WHERE email = ?',
   ).bind(credentials.email).first();
   assert.equal(Number(duplicateCount?.count), 1);
+  const removableCredentials = {
+    name: "Temporary account",
+    email: "delete-unverified@example.org",
+    password: "Delete-This-Unverified-Account-2026!",
+  };
+  const removableSignUp = await authPost("sign-up/email", {
+    ...removableCredentials,
+    callbackURL: "/konto",
+  });
+  assert.equal(removableSignUp.status, 200, await removableSignUp.text());
+  const deletion = await authPost("delete-unverified-user", {
+    email: removableCredentials.email,
+    password: removableCredentials.password,
+  });
+  const deletionText = await deletion.text();
+  assert.equal(deletion.status, 200, deletionText);
+  const removedCount = await DB.prepare(
+    'SELECT COUNT(*) AS count FROM "user" WHERE email = ?',
+  ).bind(removableCredentials.email).first();
+  assert.equal(Number(removedCount?.count), 0);
+  const removedCredentials = await DB.prepare(
+    'SELECT COUNT(*) AS count FROM "account" WHERE userId IN (SELECT id FROM "user" WHERE email = ?)',
+  ).bind(removableCredentials.email).first();
+  assert.equal(Number(removedCredentials?.count), 0);
 
   await DB.prepare(
     'UPDATE "user" SET "emailVerified" = 1 WHERE email = ?',

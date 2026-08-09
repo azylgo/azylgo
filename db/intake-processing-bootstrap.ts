@@ -114,12 +114,22 @@ export async function ensureIntakeProcessingSchema() {
   const db = portalDb();
   if (activeDatabase === db && activeBootstrap) return activeBootstrap;
   activeDatabase = db;
-  const statements = INTAKE_PROCESSING_SCHEMA.map((statement, index) => (
-    index === INTAKE_PROCESSING_SCHEMA.length - 1
-      ? db.prepare(statement).bind(INTAKE_PROCESSING_SCHEMA_VERSION)
-      : db.prepare(statement)
-  ));
-  const bootstrap = db.batch(statements).then(() => undefined);
+  const bootstrap = (async () => {
+    try {
+      const ready = await db.prepare(
+        "SELECT version FROM intake_processing_schema_migrations WHERE version = ?",
+      ).bind(INTAKE_PROCESSING_SCHEMA_VERSION).first<{ version: number }>();
+      if (ready) return;
+    } catch {
+      // A fresh database falls through to the idempotent bootstrap.
+    }
+    const statements = INTAKE_PROCESSING_SCHEMA.map((statement, index) => (
+      index === INTAKE_PROCESSING_SCHEMA.length - 1
+        ? db.prepare(statement).bind(INTAKE_PROCESSING_SCHEMA_VERSION)
+        : db.prepare(statement)
+    ));
+    await db.batch(statements);
+  })();
   activeBootstrap = bootstrap.catch((error) => {
     if (activeDatabase === db) {
       activeDatabase = null;

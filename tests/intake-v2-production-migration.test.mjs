@@ -4,6 +4,7 @@ import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 
 const MIGRATION_NAME = "0020_intake_r1_v2.sql";
+const LATEST_MIGRATION_NAME = "0021_detention_session_two_minutes.sql";
 const drizzleDirectory = new URL("../drizzle/", import.meta.url);
 const read = (path) => readFile(new URL(path, import.meta.url), "utf8");
 
@@ -20,7 +21,7 @@ async function migratedDatabase() {
   const names = (await readdir(drizzleDirectory))
     .filter((name) => /^\d{4}_.+\.sql$/.test(name))
     .sort();
-  assert.equal(names.at(-1), MIGRATION_NAME);
+  assert.equal(names.at(-1), LATEST_MIGRATION_NAME);
   const db = new DatabaseSync(":memory:");
   db.exec("PRAGMA foreign_keys = ON");
   for (const name of names) await applyMigration(db, name);
@@ -262,12 +263,12 @@ test("0020 enforces the V2 size, immutable-submit, encryption, and retention bou
   db.exec(`INSERT INTO detention_session_leases(
     auth_session_id,auth_user_id,status,activated_at_ms,
     last_confirmed_activity_at_ms,expires_at_ms,updated_at_ms
-  ) VALUES ('session-v2','auth-v2','active',1000,1000,31000,1000)`);
+  ) VALUES ('session-v2','auth-v2','active',1000,1000,121000,1000)`);
   assert.throws(
     () => db.exec(`INSERT INTO detention_session_leases(
       auth_session_id,auth_user_id,status,activated_at_ms,
       last_confirmed_activity_at_ms,expires_at_ms,updated_at_ms
-    ) VALUES ('session-invalid','auth-v2','active',1000,1000,30999,1000)`),
+    ) VALUES ('session-invalid','auth-v2','active',1000,1000,120999,1000)`),
     /CHECK constraint failed/,
   );
 

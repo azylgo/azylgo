@@ -11,6 +11,7 @@ import {
 } from "../../lib/azylgo-locale";
 import { authR1Messages } from "../content/auth-r1";
 import { accountChromeR1Messages } from "../content/account-chrome-r1";
+import { getMessages } from "../content";
 import { landingR1Href } from "./landing-r1-links";
 import styles from "./LandingR1.module.css";
 
@@ -36,6 +37,7 @@ export default function LandingR1({
 
   const meta = AZYLGO_LOCALE_META[locale];
   const messages = authR1Messages(locale);
+  const legacyLanding = getMessages("pl").home;
   const chrome = accountChromeR1Messages[locale];
   const links = useMemo(() => ({
     home: landingR1Href("/", locale),
@@ -214,6 +216,86 @@ export default function LandingR1({
             <p>{messages.email.verificationIntro}</p>
           </aside>
         </section>
+
+        {locale === "pl" && (
+          <>
+            <section className="landing-benefits" id="jak-pomagamy" aria-labelledby="benefits-title">
+              <div className="landing-benefits-intro">
+                <p className="landing-eyebrow">{legacyLanding.benefits.eyebrow}</p>
+                <h2 id="benefits-title">{legacyLanding.benefits.title}</h2>
+                <p>{legacyLanding.benefits.lead}</p>
+              </div>
+              <div className="landing-benefit-cards">
+                {legacyLanding.benefits.items.map((item) => (
+                  <article className="landing-benefit-card" key={item.number}>
+                    <span>{item.number}</span><h3>{item.title}</h3><p>{item.text}</p><small>{item.detail}</small>
+                  </article>
+                ))}
+              </div>
+            </section>
+
+            <section className="landing-how" aria-labelledby="how-title">
+              <div className="landing-section-heading">
+                <p className="landing-eyebrow">{legacyLanding.how.eyebrow}</p>
+                <h2 id="how-title">{legacyLanding.how.title}</h2>
+                <p>{legacyLanding.how.lead}</p>
+              </div>
+              <ol className="landing-how-steps" aria-label={legacyLanding.how.stepsAria}>
+                {legacyLanding.how.steps.map((item) => (
+                  <li key={item.number}><span>{item.number}</span><h3>{item.title}</h3><p>{item.text}</p></li>
+                ))}
+              </ol>
+            </section>
+
+            <section className="landing-case-space" id="jedna-sprawa" aria-labelledby="case-space-title">
+              <div className="landing-case-copy">
+                <p className="landing-eyebrow">{legacyLanding.caseSpace.eyebrow}</p>
+                <h2 id="case-space-title">{legacyLanding.caseSpace.title}</h2>
+                <p>{legacyLanding.caseSpace.lead}</p>
+              </div>
+              <div className="landing-case-panel">
+                <div className="landing-case-list">
+                  {legacyLanding.caseSpace.items.map((item, index) => (
+                    <div key={item.label}>
+                      <span className="landing-case-index">{String(index + 1).padStart(2, "0")}</span>
+                      <span><small>{item.label}</small><strong>{item.value}</strong></span>
+                      <em>{item.status}</em>
+                    </div>
+                  ))}
+                </div>
+                <div className="landing-case-activity">
+                  <p>{legacyLanding.caseSpace.activityLabel}</p>
+                  <strong>{legacyLanding.caseSpace.activity}</strong>
+                  <small>{legacyLanding.caseSpace.activityMeta}</small>
+                </div>
+              </div>
+            </section>
+
+            <section className="landing-audience" id="dla-kogo" aria-labelledby="audience-title">
+              <div className="landing-audience-copy">
+                <p className="landing-eyebrow">{legacyLanding.audience.eyebrow}</p>
+                <h2 id="audience-title">{legacyLanding.audience.title}</h2>
+                <p>{legacyLanding.audience.lead}</p>
+                <div className="landing-scope-note"><strong>{legacyLanding.audience.boundaryTitle}</strong><p>{legacyLanding.audience.boundaryText}</p></div>
+              </div>
+              <ul>{legacyLanding.audience.items.map((item) => <li key={item}><span aria-hidden="true">+</span>{item}</li>)}</ul>
+            </section>
+
+            <section className="landing-trust" id="bezpieczenstwo" aria-labelledby="trust-title">
+              <div className="landing-trust-heading">
+                <p className="landing-eyebrow">{legacyLanding.trust.eyebrow}</p>
+                <h2 id="trust-title">{legacyLanding.trust.title}</h2>
+                <p>{legacyLanding.trust.lead}</p>
+              </div>
+              <div className="landing-trust-list">
+                {legacyLanding.trust.items.map((item, index) => (
+                  <article key={item.title}><span aria-hidden="true">{String(index + 1).padStart(2, "0")}</span><h3>{item.title}</h3><p>{item.text}</p></article>
+                ))}
+              </div>
+              <p className="landing-independence-note">{legacyLanding.trust.independence}</p>
+            </section>
+          </>
+        )}
 
         <section className={styles.nextStep} aria-labelledby="landing-next-step">
           <div>

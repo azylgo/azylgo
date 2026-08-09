@@ -73,7 +73,48 @@ const core: Record<Exclude<AzylGoLocale, "en">, Core> = {
   am: { language: "ቋንቋ", choose: "ቋንቋ ይምረጡ", continue: "ቀጥል", signInTitle: "ወደ AzylGo ይግቡ", signUpTitle: "የAzylGo መለያ ይፍጠሩ", email: "ኢሜይል", password: "የይለፍ ቃል", repeat: "የይለፍ ቃሉን ይድገሙ", create: "መለያ ይፍጠሩ", signIn: "ይግቡ", forgot: "የይለፍ ቃል ረሱ?", sendReset: "አገናኝ ላክ", resetAction: "አዲስ የይለፍ ቃል", checkEmail: "ኢሜይልዎን ይመልከቱ", verified: "ኢሜይሉ ተረጋግጧል", invalidLink: "ይህ አገናኝ አይሰራም", verificationSubject: "የAzylGo ኢሜይልዎን ያረጋግጡ", verificationIntro: "መለያውን ለመክፈት ኢሜይሉን ያረጋግጡ።", resetSubject: "የAzylGo የይለፍ ቃል ዳግም ያስጀምሩ", resetIntro: "የይለፍ ቃል ለመቀየር ጥያቄ ቀርቧል።", ignore: "ካልጠየቁት መልዕክቱን ችላ ይበሉ።" },
 };
 
-function localized(value: Core): AuthR1Messages {
+const FORM_OVERRIDES: Partial<Record<Exclude<AzylGoLocale, "en">, Partial<AuthR1Messages["form"]>>> = {
+  pl: {
+    emailHint: "Wpisz adres e-mail, kt\u00f3rego chcesz u\u017cywa\u0107 w AzylGo.",
+    passwordHint: "12\u2013128 znak\u00f3w. Mo\u017cesz u\u017cy\u0107 \u0142atwej do zapami\u0119tania frazy.",
+    wait: "Prosz\u0119 czeka\u0107\u2026",
+    already: "Masz ju\u017c konto?",
+    newAccount: "Nie masz jeszcze konta?",
+    register: "Utw\u00f3rz konto",
+    backToSignIn: "Wr\u00f3\u0107 do logowania",
+    retry: "Spr\u00f3buj ponownie",
+    verificationSentLead: "Wys\u0142ali\u015bmy link potwierdzaj\u0105cy. Otw\u00f3rz go w ci\u0105gu 24 godzin.",
+    resendVerification: "Wy\u015blij link ponownie",
+    resending: "Wysy\u0142anie\u2026",
+    resent: "Nowy link zosta\u0142 wys\u0142any.",
+    changeEmail: "U\u017cyj innego e-maila",
+    resetSentLead: "Je\u015bli konto istnieje, wys\u0142ali\u015bmy link wa\u017cny przez 30 minut.",
+    resetDoneTitle: "Has\u0142o zmienione",
+    resetDoneLead: "Mo\u017cesz teraz zalogowa\u0107 si\u0119 nowym has\u0142em.",
+    invalidLinkLead: "Link jest nieprawid\u0142owy, wygas\u0142 albo zosta\u0142 ju\u017c u\u017cyty.",
+  },
+  be: {
+    emailHint: "\u0423\u0432\u044f\u0434\u0437\u0456\u0446\u0435 \u0430\u0434\u0440\u0430\u0441 e-mail \u0434\u043b\u044f \u0432\u0430\u0448\u0430\u0433\u0430 \u0430\u043a\u0430\u045e\u043d\u0442\u0430.",
+    passwordHint: "12\u2013128 \u0441\u0456\u043c\u0432\u0430\u043b\u0430\u045e. \u041c\u043e\u0436\u043d\u0430 \u0432\u044b\u043a\u0430\u0440\u044b\u0441\u0442\u0430\u0446\u044c \u0444\u0440\u0430\u0437\u0443, \u044f\u043a\u0443\u044e \u043b\u0451\u0433\u043a\u0430 \u0437\u0430\u043f\u043e\u043c\u043d\u0456\u0446\u044c.",
+    wait: "\u041a\u0430\u043b\u0456 \u043b\u0430\u0441\u043a\u0430, \u043f\u0430\u0447\u0430\u043a\u0430\u0439\u0446\u0435\u2026",
+    already: "\u0423\u0436\u043e \u043c\u0430\u0435\u0446\u0435 \u0430\u043a\u0430\u045e\u043d\u0442?",
+    newAccount: "\u042f\u0448\u0447\u044d \u043d\u044f\u043c\u0430 \u0430\u043a\u0430\u045e\u043d\u0442\u0430?",
+    register: "\u0421\u0442\u0432\u0430\u0440\u044b\u0446\u044c \u0430\u043a\u0430\u045e\u043d\u0442",
+    backToSignIn: "\u0412\u044f\u0440\u043d\u0443\u0446\u0446\u0430 \u0434\u0430 \u045e\u0432\u0430\u0445\u043e\u0434\u0443",
+    retry: "\u041f\u0430\u0441\u043f\u0440\u0430\u0431\u0430\u0432\u0430\u0446\u044c \u0437\u043d\u043e\u045e",
+    verificationSentLead: "\u041c\u044b \u0434\u0430\u0441\u043b\u0430\u043b\u0456 \u0441\u043f\u0430\u0441\u044b\u043b\u043a\u0443 \u0434\u043b\u044f \u043f\u0430\u0446\u0432\u044f\u0440\u0434\u0436\u044d\u043d\u043d\u044f. \u0410\u0434\u043a\u0440\u044b\u0439\u0446\u0435 \u044f\u0435 \u0446\u044f\u0433\u0430\u043c 24 \u0433\u0430\u0434\u0437\u0456\u043d.",
+    resendVerification: "\u0414\u0430\u0441\u043b\u0430\u0446\u044c \u0441\u043f\u0430\u0441\u044b\u043b\u043a\u0443 \u0437\u043d\u043e\u045e",
+    resending: "\u0410\u0434\u043f\u0440\u0430\u045e\u043a\u0430\u2026",
+    resent: "\u041d\u043e\u0432\u0430\u044f \u0441\u043f\u0430\u0441\u044b\u043b\u043a\u0430 \u0430\u0434\u043f\u0440\u0430\u045e\u043b\u0435\u043d\u0430.",
+    changeEmail: "\u0412\u044b\u043a\u0430\u0440\u044b\u0441\u0442\u0430\u0446\u044c \u0456\u043d\u0448\u044b e-mail",
+    resetSentLead: "\u041a\u0430\u043b\u0456 \u0430\u043a\u0430\u045e\u043d\u0442 \u0456\u0441\u043d\u0443\u0435, \u043c\u044b \u0434\u0430\u0441\u043b\u0430\u043b\u0456 \u0441\u043f\u0430\u0441\u044b\u043b\u043a\u0443, \u0441\u0430\u043f\u0440\u0430\u045e\u0434\u043d\u0443\u044e 30 \u0445\u0432\u0456\u043b\u0456\u043d.",
+    resetDoneTitle: "\u041f\u0430\u0440\u043e\u043b\u044c \u0437\u043c\u0435\u043d\u0435\u043d\u044b",
+    resetDoneLead: "\u0426\u044f\u043f\u0435\u0440 \u043c\u043e\u0436\u043d\u0430 \u045e\u0432\u0430\u0439\u0441\u0446\u0456 \u0437 \u043d\u043e\u0432\u044b\u043c \u043f\u0430\u0440\u043e\u043b\u0435\u043c.",
+    invalidLinkLead: "\u0421\u043f\u0430\u0441\u044b\u043b\u043a\u0430 \u043f\u0430\u043c\u044b\u043b\u043a\u043e\u0432\u0430\u044f, \u043f\u0440\u0430\u0442\u044d\u0440\u043c\u0456\u043d\u0430\u0432\u0430\u043d\u0430\u044f \u0430\u0431\u043e \u045e\u0436\u043e \u0432\u044b\u043a\u0430\u0440\u044b\u0441\u0442\u0430\u043d\u0430\u044f.",
+  },
+};
+
+function localized(locale: Exclude<AzylGoLocale, "en">, value: Core): AuthR1Messages {
   return {
     ...en,
     language: { ...en.language, label: value.language, title: value.choose, choose: value.choose, continue: value.continue },
@@ -96,6 +137,7 @@ function localized(value: Core): AuthR1Messages {
       resetSentTitle: value.checkEmail,
       verifiedTitle: value.verified,
       invalidLinkTitle: value.invalidLink,
+      ...(FORM_OVERRIDES[locale] ?? {}),
     },
     email: {
       ...en.email,
@@ -110,18 +152,18 @@ function localized(value: Core): AuthR1Messages {
 
 export const authR1LocaleRegistry: Record<AzylGoLocale, AuthR1Messages> = {
   en,
-  pl: localized(core.pl),
-  uk: localized(core.uk),
-  ru: localized(core.ru),
-  be: localized(core.be),
-  fr: localized(core.fr),
-  ar: localized(core.ar),
-  "fa-AF": localized(core["fa-AF"]),
-  "fa-IR": localized(core["fa-IR"]),
-  ps: localized(core.ps),
-  ur: localized(core.ur),
-  so: localized(core.so),
-  am: localized(core.am),
+  pl: localized("pl", core.pl),
+  uk: localized("uk", core.uk),
+  ru: localized("ru", core.ru),
+  be: localized("be", core.be),
+  fr: localized("fr", core.fr),
+  ar: localized("ar", core.ar),
+  "fa-AF": localized("fa-AF", core["fa-AF"]),
+  "fa-IR": localized("fa-IR", core["fa-IR"]),
+  ps: localized("ps", core.ps),
+  ur: localized("ur", core.ur),
+  so: localized("so", core.so),
+  am: localized("am", core.am)
 };
 
 export function authR1Messages(locale: AzylGoLocale) {

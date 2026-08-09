@@ -52,7 +52,7 @@ export async function ensureDetentionSessionSchema() {
       expired_at_ms INTEGER,
       released_at_ms INTEGER,
       updated_at_ms INTEGER NOT NULL,
-      CHECK (expires_at_ms = last_confirmed_activity_at_ms + 30000),
+      CHECK (expires_at_ms = last_confirmed_activity_at_ms + 120000),
       CHECK (last_event_sequence >= 0),
       CHECK (
         last_event_kind IS NULL

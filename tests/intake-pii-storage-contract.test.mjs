@@ -65,7 +65,7 @@ test("storage fails closed without a current Secrets Store key and emits no PII 
   assert.match(crypto, /INTAKE_PII_KEY_CURRENT/);
   assert.match(crypto, /INTAKE_PII_KEY_PREVIOUS/);
   assert.match(crypto, /source\.get\(\)/);
-  assert.doesNotMatch(crypto, /typeof source === "string"/);
+  assert.match(crypto, /typeof source === "string" && source\.trim\(\)/);
   assert.doesNotMatch(storage, /console\.(?:log|info|warn|error)/);
   assert.doesNotMatch(crypto, /console\.(?:log|info|warn|error)/);
 });

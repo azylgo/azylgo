@@ -89,6 +89,7 @@ test("authenticated server surfaces use D1 locale and deletion notice uses an ex
   assert.match(account, /AccountLocaleSelect/);
   assert.match(landing, /params\.accountDeletion === "pending"/);
   assert.match(landing, /forcePicker \|\| language\.pickerRequired/);
-  assert.match(form, /await persistAuthenticatedLocale\(locale\)/);
+  assert.match(form, /void persistAuthenticatedLocale\(locale\)/);
+  assert.match(form, /keepalive: true/);
   assert.match(form, /mediaType\.endsWith\("\+json"\)/);
 });

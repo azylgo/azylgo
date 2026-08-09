@@ -64,7 +64,6 @@ export default function AuthExperience({
       if (resolution.supported) persistLocale(resolution.locale);
     });
     return () => window.cancelAnimationFrame(frame);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [detectDeviceLocale]);
 
   useEffect(() => {
@@ -121,10 +120,7 @@ export default function AuthExperience({
       </header>
       <section className="auth-card auth-card-wide">
         <div className="auth-intro">
-          <p className="navigator-eyebrow">{intro.eyebrow}</p>
           <h1>{intro.title}</h1>
-          <p>{intro.lead}</p>
-          {mode === "sign-up" && <div className="auth-trust"><p>{messages.form.storageNotice}</p></div>}
         </div>
         <AuthForm mode={mode} returnTo={returnTo} locale={locale} messages={messages} resetToken={resetToken} verificationReady={verificationReady} />
       </section>

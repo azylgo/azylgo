@@ -763,8 +763,41 @@ export function portalBucket(): R2Bucket {
   return binding;
 }
 
-export async function ensurePortalSchema() {
+let activePortalSchemaDatabase: D1Database | null = null;
+let activePortalSchemaBootstrap: Promise<void> | null = null;
+
+export function ensurePortalSchema() {
   const db = portalDb();
+  if (activePortalSchemaDatabase === db && activePortalSchemaBootstrap) {
+    return activePortalSchemaBootstrap;
+  }
+  activePortalSchemaDatabase = db;
+  const bootstrap = preparePortalSchema(db);
+  activePortalSchemaBootstrap = bootstrap.catch((error) => {
+    if (activePortalSchemaDatabase === db) {
+      activePortalSchemaDatabase = null;
+      activePortalSchemaBootstrap = null;
+    }
+    throw error;
+  });
+  return activePortalSchemaBootstrap;
+}
+
+async function preparePortalSchema(db: D1Database) {
+  try {
+    const row = await db.prepare(`SELECT COUNT(*) AS count FROM sqlite_master
+      WHERE type = 'table' AND name IN (
+        'accounts', 'account_roles', 'representative_profiles',
+        'intake_account_deletion_locks'
+      )`).first<{ count: number }>();
+    if (Number(row?.count ?? 0) === 4) return;
+  } catch {
+    // A fresh database falls through to the idempotent bootstrap.
+  }
+  await bootstrapPortalSchema(db);
+}
+
+async function bootstrapPortalSchema(db: D1Database) {
   await db.batch(SCHEMA_STATEMENTS.map((statement) => db.prepare(statement)));
   const accountColumns = await db.prepare("PRAGMA table_info(accounts)").all<{ name: string }>();
   if (!accountColumns.results.some((column) => column.name === "auth_user_id")) {

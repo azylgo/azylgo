@@ -124,7 +124,36 @@ const MIGRATIONS: readonly Migration[] = [{
   ],
 }];
 
-export async function ensureIntakeR1Schema(db: D1Database) {
+let activeIntakeR1Database: D1Database | null = null;
+let activeIntakeR1Bootstrap: Promise<void> | null = null;
+
+export function ensureIntakeR1Schema(db: D1Database) {
+  if (activeIntakeR1Database === db && activeIntakeR1Bootstrap) return activeIntakeR1Bootstrap;
+  activeIntakeR1Database = db;
+  const bootstrap = prepareIntakeR1Schema(db);
+  activeIntakeR1Bootstrap = bootstrap.catch((error) => {
+    if (activeIntakeR1Database === db) {
+      activeIntakeR1Database = null;
+      activeIntakeR1Bootstrap = null;
+    }
+    throw error;
+  });
+  return activeIntakeR1Bootstrap;
+}
+
+async function prepareIntakeR1Schema(db: D1Database) {
+  try {
+    const ready = await db.prepare(
+      "SELECT version FROM intake_r1_schema_migrations WHERE version = ?",
+    ).bind(INTAKE_R1_SCHEMA_VERSION).first<{ version: number }>();
+    if (ready) return;
+  } catch {
+    // A fresh database falls through to the idempotent bootstrap.
+  }
+  await bootstrapIntakeR1Schema(db);
+}
+
+async function bootstrapIntakeR1Schema(db: D1Database) {
   await db.prepare(`CREATE TABLE IF NOT EXISTS intake_r1_schema_migrations (
     version INTEGER PRIMARY KEY,
     applied_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP

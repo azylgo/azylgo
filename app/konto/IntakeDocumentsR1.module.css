@@ -324,10 +324,9 @@
 }
 
 .submittedFile {
-  display: flex;
+  display: grid;
   gap: 12px;
-  align-items: center;
-  justify-content: space-between;
+  min-inline-size: 0;
   padding: 11px 12px;
   border: 1px solid #d9e1e7;
   border-radius: 12px;
@@ -351,7 +350,7 @@
 }
 
 .submittedFile button {
-  flex: 0 0 auto;
+  justify-self: start;
   min-block-size: 44px;
   padding-inline: 12px;
   border: 1px solid #c9a59e;
