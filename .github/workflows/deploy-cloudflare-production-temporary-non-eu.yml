@@ -1,0 +1,381 @@
+name: Deploy temporary non-EU Cloudflare production
+
+on:
+  workflow_dispatch:
+    inputs:
+      approval:
+        description: Type I_APPROVE_TEMPORARY_NON_EU_DATA_RESIDENCY exactly
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  statuses: write
+
+concurrency:
+  group: cloudflare-production
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Build, gate and deploy temporary non-EU production
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    environment:
+      name: production
+      url: https://azylgo.pl
+    env:
+      CI: "true"
+      WORKERS_CI: "1"
+      AZYLGO_TEMPORARY_NON_EU_APPROVAL: ${{ inputs.approval }}
+      AZYLGO_SECRETS_STORE_DEPLOY_PERMISSION_VERIFIED: ${{ vars.AZYLGO_SECRETS_STORE_DEPLOY_PERMISSION_VERIFIED }}
+      CLOUDFLARE_ACCOUNT_ID: "1838cabc3da8f0c0a3cc1df697d60ec3"
+      CLOUDFLARE_D1_DATABASE_ID: "8461e55b-993f-4800-b973-d34a3bf7979e"
+      CLOUDFLARE_D1_DATABASE_NAME: "azylgo-portal"
+      CLOUDFLARE_R2_BUCKET_NAME: "azylgo-documents"
+      CLOUDFLARE_SECRETS_STORE_ID: ${{ vars.CLOUDFLARE_SECRETS_STORE_ID }}
+      CLOUDFLARE_WORKER_NAME: "azylgo"
+      INTAKE_PII_KEY_CURRENT_SECRET_NAME: ${{ vars.INTAKE_PII_KEY_CURRENT_SECRET_NAME }}
+      INTAKE_PII_KEY_ID: ${{ vars.INTAKE_PII_KEY_ID }}
+
+    steps:
+      - name: Check out the selected main commit
+        uses: actions/checkout@v6
+
+      - name: Use Node.js 22.13
+        uses: actions/setup-node@v6
+        with:
+          node-version: 22.13.0
+
+      - name: Require main and exact temporary approval
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_REF" != "refs/heads/main" ]]; then
+            echo "Temporary production may only be dispatched from main." >&2
+            exit 78
+          fi
+          if [[ "$AZYLGO_TEMPORARY_NON_EU_APPROVAL" != "I_APPROVE_TEMPORARY_NON_EU_DATA_RESIDENCY" ]]; then
+            echo "The exact temporary non-EU approval phrase is required." >&2
+            exit 78
+          fi
+          if [[ "$AZYLGO_SECRETS_STORE_DEPLOY_PERMISSION_VERIFIED" != "account-secrets-store-edit:verified" ]]; then
+            echo "The protected environment has not attested Account Secrets Store Edit permission." >&2
+            exit 78
+          fi
+          if [[ -z "$CLOUDFLARE_API_TOKEN" ]]; then
+            echo "Missing CLOUDFLARE_API_TOKEN in the protected production environment." >&2
+            exit 78
+          fi
+          echo "::add-mask::$CLOUDFLARE_API_TOKEN"
+
+      - name: Install locked dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Build and test the production artifact
+        shell: bash
+        run: |
+          set -euo pipefail
+          chmod +x scripts/*.sh
+          npm test
+
+      - name: Prepare exact temporary production bindings
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --input-type=module <<'NODE'
+          import { readFile, writeFile } from "node:fs/promises";
+          import {
+            EXPECTED_ACCOUNT_ID,
+            EXPECTED_D1_DATABASE_ID,
+            EXPECTED_D1_DATABASE_NAME,
+            EXPECTED_DATA_RESIDENCY_MODE,
+            EXPECTED_PROCESSING_MODE,
+            EXPECTED_R2_BUCKET_NAME,
+            EXPECTED_WORKER_NAME,
+          } from "./scripts/verify-temporary-non-eu-production.mjs";
+
+          const configPath = "dist/server/wrangler.json";
+          const config = JSON.parse(await readFile(configPath, "utf8"));
+          const accountId = String(process.env.CLOUDFLARE_ACCOUNT_ID || "").trim();
+          const databaseId = String(process.env.CLOUDFLARE_D1_DATABASE_ID || "").trim();
+          const databaseName = String(process.env.CLOUDFLARE_D1_DATABASE_NAME || "").trim();
+          const bucketName = String(process.env.CLOUDFLARE_R2_BUCKET_NAME || "").trim();
+          const workerName = String(process.env.CLOUDFLARE_WORKER_NAME || "").trim();
+          const secretStoreId = String(process.env.CLOUDFLARE_SECRETS_STORE_ID || "").trim();
+          const piiSecretName = String(
+            process.env.INTAKE_PII_KEY_CURRENT_SECRET_NAME || "",
+          ).trim();
+          const piiKeyId = String(process.env.INTAKE_PII_KEY_ID || "").trim();
+          const buildSha = String(process.env.GITHUB_SHA || "").trim().toLowerCase();
+
+          const exactTargets = [
+            [accountId, EXPECTED_ACCOUNT_ID, "CLOUDFLARE_ACCOUNT_ID"],
+            [databaseId, EXPECTED_D1_DATABASE_ID, "CLOUDFLARE_D1_DATABASE_ID"],
+            [databaseName, EXPECTED_D1_DATABASE_NAME, "CLOUDFLARE_D1_DATABASE_NAME"],
+            [bucketName, EXPECTED_R2_BUCKET_NAME, "CLOUDFLARE_R2_BUCKET_NAME"],
+            [workerName, EXPECTED_WORKER_NAME, "CLOUDFLARE_WORKER_NAME"],
+          ];
+          for (const [actual, expected, label] of exactTargets) {
+            if (actual !== expected) throw new Error(label + " is not the reviewed temporary target.");
+          }
+          if (!/^[a-f0-9]{32}$/i.test(secretStoreId)) {
+            throw new Error("CLOUDFLARE_SECRETS_STORE_ID must reference a protected existing store.");
+          }
+          if (!/^[^\s\u0000-\u001F\u007F]{1,128}$/.test(piiSecretName)) {
+            throw new Error("INTAKE_PII_KEY_CURRENT_SECRET_NAME is invalid.");
+          }
+          if (!/^[A-Za-z0-9_-]{1,32}$/.test(piiKeyId)) {
+            throw new Error("INTAKE_PII_KEY_ID is invalid.");
+          }
+          if (!/^[a-f0-9]{40}$/.test(buildSha)) {
+            throw new Error("GITHUB_SHA must identify the exact production build.");
+          }
+
+          config.name = workerName;
+          config.workers_dev = false;
+          config.preview_urls = false;
+          config.routes = [
+            { pattern: "azylgo.pl", custom_domain: true },
+            { pattern: "app.azylgo.pl", custom_domain: true },
+          ];
+          config.services = [];
+          config.images = { binding: "IMAGES" };
+          for (const name of [
+            "ai",
+            "queues",
+            "triggers",
+            "workflows",
+            "containers",
+            "durable_objects",
+            "dispatch_namespaces",
+            "pipelines",
+            "vectorize",
+            "hyperdrive",
+          ]) {
+            delete config[name];
+          }
+          config.vars = {
+            ...(config.vars || {}),
+            AZYLGO_INTAKE_R1_ENABLED: "true",
+            AZYLGO_REVIEW_UI_ENABLED: "false",
+            AZYLGO_POST_REVIEW_UNLOCK_ENABLED: "false",
+            AZYLGO_BUILD_SHA: buildSha,
+            AZYLGO_DATA_RESIDENCY_MODE: EXPECTED_DATA_RESIDENCY_MODE,
+            AZYLGO_PROCESSING_MODE: EXPECTED_PROCESSING_MODE,
+            INTAKE_R2_ACCOUNT_ID: accountId,
+            INTAKE_R2_BUCKET_NAME: bucketName,
+            INTAKE_R2_JURISDICTION: "default",
+            INTAKE_PII_KEY_ID: piiKeyId,
+          };
+          delete config.vars.INTAKE_PII_PREVIOUS_KEY_ID;
+          delete config.secrets;
+          config.secrets_store_secrets = [{
+            binding: "INTAKE_PII_KEY_CURRENT",
+            store_id: secretStoreId,
+            secret_name: piiSecretName,
+          }];
+          config.d1_databases = [{
+            binding: "DB",
+            database_name: databaseName,
+            database_id: databaseId,
+            migrations_dir: "../../drizzle",
+            migrations_table: "d1_migrations",
+          }];
+          config.r2_buckets = [{
+            binding: "BUCKET",
+            bucket_name: bucketName,
+          }];
+
+          await writeFile(configPath, JSON.stringify(config, null, 2) + "\n", "utf8");
+          console.log(JSON.stringify({
+            configPath,
+            dataResidency: EXPECTED_DATA_RESIDENCY_MODE,
+            processing: EXPECTED_PROCESSING_MODE,
+            services: config.services,
+            customDomains: config.routes.map((route) => route.pattern),
+            piiKeyBinding: "secrets_store",
+          }));
+          NODE
+
+      - name: Verify fail-closed generated configuration
+        run: >-
+          node scripts/verify-temporary-non-eu-production.mjs
+          --config-only
+          --config dist/server/wrangler.json
+
+      - name: Capture active Worker version for automatic rollback
+        id: previous_deployment
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          npx --no-install wrangler deployments list \
+            --name "$CLOUDFLARE_WORKER_NAME" \
+            --config dist/server/wrangler.json \
+            --json > "$RUNNER_TEMP/azylgo-deployments.json"
+          node --input-type=module <<'NODE'
+          import { appendFile, readFile } from "node:fs/promises";
+          const deployments = JSON.parse(await readFile(
+            process.env.RUNNER_TEMP + "/azylgo-deployments.json",
+            "utf8",
+          ));
+          const versions = deployments?.[0]?.versions;
+          if (!Array.isArray(versions) || versions.length !== 1) {
+            throw new Error("Production must have one active Worker version before deployment.");
+          }
+          const versionId = String(versions[0]?.version_id || "").trim();
+          if (!/^[a-f0-9-]{32,64}$/i.test(versionId)) {
+            throw new Error("The active Worker version ID is missing or invalid.");
+          }
+          await appendFile(
+            process.env.GITHUB_OUTPUT,
+            "version_id=" + versionId + "\n",
+            "utf8",
+          );
+          console.log(JSON.stringify({ rollbackVersionCaptured: true }));
+          NODE
+
+      - name: Verify strict Wrangler production dry run
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: >-
+          npx --no-install wrangler deploy
+          --config dist/server/wrangler.json
+          --dry-run
+          --strict
+
+      - name: Verify direct R2 upload payload
+        run: node scripts/deploy-cloudflare-direct.mjs --dry-run
+
+      - name: Apply exact default R2 browser-upload policies
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          npx --no-install wrangler r2 bucket cors set \
+            "$CLOUDFLARE_R2_BUCKET_NAME" \
+            --file config/r2-temporary-non-eu-cors.json \
+            --force
+          npx --no-install wrangler r2 bucket lifecycle set \
+            "$CLOUDFLARE_R2_BUCKET_NAME" \
+            --file config/r2-temporary-non-eu-lifecycle.json \
+            --force
+
+      - name: Verify existing temporary resources and upload policies
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: >-
+          node scripts/verify-temporary-non-eu-production.mjs
+          --config dist/server/wrangler.json
+
+      - name: Apply reviewed additive D1 migrations before deployment
+        id: migrations
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: >-
+          npx --no-install wrangler d1 migrations apply
+          "$CLOUDFLARE_D1_DATABASE_NAME"
+          --remote
+          --config dist/server/wrangler.json
+
+      - name: Deploy exact temporary production Worker
+        id: deploy
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: >-
+          npx --no-install wrangler deploy
+          --config dist/server/wrangler.json
+          --strict
+          --tag "$GITHUB_SHA"
+          --message "AzylGo temporary non-EU production $GITHUB_SHA"
+
+      - name: Verify deployed bindings and exact release SHA
+        id: post_gates
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          AZYLGO_EXPECTED_DEPLOY_SHA: ${{ github.sha }}
+        run: >-
+          node scripts/verify-temporary-non-eu-production.mjs
+          --post-deploy
+          --config dist/server/wrangler.json
+
+      - name: Verify branded production domains and health
+        id: branded
+        env:
+          AZYLGO_EXPECTED_BUILD_SHA: ${{ github.sha }}
+        run: node scripts/ensure-cloudflare-domains.mjs --verify-only
+
+      - name: Roll back Worker after failed deployment verification
+        id: rollback
+        if: ${{ failure() && (steps.deploy.outcome == 'success' || steps.deploy.outcome == 'failure') && steps.previous_deployment.outputs.version_id != '' }}
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: >-
+          npx --no-install wrangler rollback
+          "${{ steps.previous_deployment.outputs.version_id }}"
+          --name "$CLOUDFLARE_WORKER_NAME"
+          --config dist/server/wrangler.json
+          --message "Automated rollback after failed temporary production verification for $GITHUB_SHA"
+          --yes
+
+      - name: Verify rollback restored a healthy public Worker
+        if: ${{ always() && steps.rollback.outcome == 'success' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --input-type=module <<'NODE'
+          for (const hostname of ["azylgo.pl", "app.azylgo.pl"]) {
+            const response = await fetch("https://" + hostname + "/healthz", {
+              headers: {
+                accept: "application/json",
+                "cache-control": "no-cache",
+              },
+              signal: AbortSignal.timeout(30_000),
+            });
+            const body = await response.json();
+            if (
+              !response.ok
+              || body?.status !== "ok"
+              || body?.service !== "azylgo"
+            ) {
+              throw new Error("Rollback health verification failed for " + hostname + ".");
+            }
+          }
+          console.log(JSON.stringify({ rollbackHealth: "ok" }));
+          NODE
+
+      - name: Publish temporary production result
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          JOB_STATUS: ${{ job.status }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "$JOB_STATUS" == "success" ]]; then
+            state="success"
+            description="Temporary non-EU production approved and verified"
+          else
+            state="failure"
+            description="Temporary non-EU production gate or deployment failed"
+          fi
+          echo "Production URL: https://azylgo.pl"
+          payload="$(jq -cn \
+            --arg state "$state" \
+            --arg context "azylgo/temporary-non-eu-production" \
+            --arg description "$description" \
+            --arg target_url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
+            '{state:$state,context:$context,description:$description,target_url:$target_url}')"
+          curl --silent --show-error --fail-with-body \
+            --request POST \
+            --header "Authorization: Bearer $GH_TOKEN" \
+            --header "Accept: application/vnd.github+json" \
+            --header "X-GitHub-Api-Version: 2022-11-28" \
+            --header "Content-Type: application/json" \
+            --data "$payload" \
+            "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" >/dev/null
