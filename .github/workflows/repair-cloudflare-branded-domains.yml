@@ -30,7 +30,7 @@ jobs:
       CLOUDFLARE_ACCOUNT_ID: "1838cabc3da8f0c0a3cc1df697d60ec3"
       CLOUDFLARE_ZONE_NAME: "azylgo.pl"
       CLOUDFLARE_WORKER_NAME: "azylgo"
-      AZYLGO_PRODUCTION_HOSTNAMES: "azylgo.pl,app.azylgo.pl"
+      AZYLGO_PRODUCTION_HOSTNAMES: "azylgo.pl,app.azylgo.pl,admin.azylgo.pl"
       AZYLGO_EXPECTED_RELEASE: "v1.27"
 
     steps:
@@ -98,6 +98,7 @@ jobs:
           set -euo pipefail
           node --input-type=module <<'NODE'
           import {
+            ensureRegionalHostnames,
             ensureWorkerDomains,
             normalizeHostnames,
             verifyProductionHostname,
@@ -116,6 +117,11 @@ jobs:
             workerName: process.env.CLOUDFLARE_WORKER_NAME,
             hostnames,
           });
+          const regional = await ensureRegionalHostnames({
+            token: process.env.CLOUDFLARE_API_TOKEN,
+            zoneName: process.env.CLOUDFLARE_ZONE_NAME,
+            hostnames,
+          });
           const verified = [];
           for (const hostname of hostnames) {
             verified.push(await verifyProductionHostname({
@@ -125,7 +131,7 @@ jobs:
               delayMs: 5_000,
             }));
           }
-          console.log(JSON.stringify({ domains, verified }));
+          console.log(JSON.stringify({ domains, regional, verified }));
           NODE
 
       - name: Publish branded-domain result
@@ -145,7 +151,7 @@ jobs:
             && "${ACCESSIBILITY_OUTCOME}" == "success" \
             && "${DOMAINS_OUTCOME}" == "success" ]]; then
             state="success"
-            description="azylgo.pl and app.azylgo.pl verified"
+            description="all three azylgo.pl production hosts verified"
           else
             state="failure"
             description="branded-domain repair or verification failed"

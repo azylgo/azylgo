@@ -23,6 +23,7 @@ type AuthRuntimeEnv = CloudflareEnv & {
 const AUTH_HOSTS = [
   "azylgo.pl",
   "app.azylgo.pl",
+  "admin.azylgo.pl",
   "localhost",
   "127.0.0.1",
 ] as const;
@@ -30,6 +31,7 @@ const AUTH_HOSTS = [
 const TRUSTED_ORIGINS = [
   "https://azylgo.pl",
   "https://app.azylgo.pl",
+  "https://admin.azylgo.pl",
   "http://localhost:*",
   "http://127.0.0.1:*",
 ] as const;

@@ -33,10 +33,12 @@ function productionConfig() {
     routes: [
       { pattern: "azylgo.pl", custom_domain: true },
       { pattern: "app.azylgo.pl", custom_domain: true },
+      { pattern: "admin.azylgo.pl", custom_domain: true },
     ],
     images: { binding: "IMAGES" },
     vars: {
       AZYLGO_INTAKE_R1_ENABLED: "true",
+      AZYLGO_ADMIN_UI_ENABLED: "true",
       AZYLGO_REVIEW_UI_ENABLED: "false",
       AZYLGO_POST_REVIEW_UNLOCK_ENABLED: "false",
       INTAKE_R2_ACCOUNT_ID: "0123456789abcdef0123456789abcdef",
@@ -66,6 +68,7 @@ function productionConfig() {
 test("source and generated configs are branded-only and keep review surfaces off", () => {
   const config = productionConfig();
   assert.deepEqual(validateProductionConfig(config, { requireResources: true }).hostnames, [
+    "admin.azylgo.pl",
     "app.azylgo.pl",
     "azylgo.pl",
   ]);
@@ -75,7 +78,7 @@ test("source and generated configs are branded-only and keep review surfaces off
   assert.deepEqual(validateProductionConfig(deployConfig, {
     requireResources: true,
     requireSecretDeclarations: false,
-  }).hostnames, ["app.azylgo.pl", "azylgo.pl"]);
+  }).hostnames, ["admin.azylgo.pl", "app.azylgo.pl", "azylgo.pl"]);
 
   assert.throws(
     () => validateProductionConfig({ ...config, workers_dev: true }, { requireResources: true }),
@@ -316,6 +319,7 @@ test("regional execution, CMB, bindings and fallback routes fail closed", () => 
       secret_name: "intake-pii-current",
     },
     { name: "AZYLGO_INTAKE_R1_ENABLED", type: "plain_text", text: "true" },
+    { name: "AZYLGO_ADMIN_UI_ENABLED", type: "plain_text", text: "true" },
     { name: "AZYLGO_REVIEW_UI_ENABLED", type: "plain_text", text: "false" },
     { name: "AZYLGO_POST_REVIEW_UNLOCK_ENABLED", type: "plain_text", text: "false" },
   ];

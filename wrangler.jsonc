@@ -14,11 +14,16 @@
     {
       "pattern": "app.azylgo.pl",
       "custom_domain": true
+    },
+    {
+      "pattern": "admin.azylgo.pl",
+      "custom_domain": true
     }
   ],
   "vars": {
     "AZYLGO_V118_ENABLED": "true",
     "AZYLGO_INTAKE_R1_ENABLED": "true",
+    "AZYLGO_ADMIN_UI_ENABLED": "true",
     "AZYLGO_REVIEW_UI_ENABLED": "false",
     "AZYLGO_POST_REVIEW_UNLOCK_ENABLED": "false"
   },
