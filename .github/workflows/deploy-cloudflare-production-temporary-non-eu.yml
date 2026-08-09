@@ -223,7 +223,12 @@ jobs:
             process.env.RUNNER_TEMP + "/azylgo-deployments.json",
             "utf8",
           ));
-          const versions = deployments?.[0]?.versions;
+          const active = (Array.isArray(deployments) ? [...deployments] : [])
+            .sort((left, right) =>
+              String(right?.created_on || "").localeCompare(
+                String(left?.created_on || ""),
+              ))[0];
+          const versions = active?.versions;
           if (!Array.isArray(versions) || versions.length !== 1) {
             throw new Error("Production must have one active Worker version before deployment.");
           }
