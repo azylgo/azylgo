@@ -1,0 +1,66 @@
+name: Clean temporary agent-foundation artifacts
+
+on:
+  push:
+    branches:
+      - agent/ai-worker-foundation-v2
+    paths:
+      - .github/workflows/cleanup-agent-foundation.yml
+
+permissions:
+  contents: write
+
+concurrency:
+  group: cleanup-agent-foundation
+  cancel-in-progress: false
+
+jobs:
+  cleanup:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+
+    steps:
+      - name: Check out exact branch
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - name: Remove one-time transfer files and normalize documentation
+        shell: bash
+        run: |
+          set -euo pipefail
+          rm -f .github/agent-sync/part-0{0,1,2,3,4,5,6,7}
+          rmdir .github/agent-sync 2>/dev/null || true
+          rm -f \
+            .github/workflows/apply-agent-source-sync.yml \
+            .github/workflows/cleanup-agent-foundation.yml
+          python3 - <<'PY'
+          from pathlib import Path
+          path = Path('docs/engineering/ai-worker-foundation.md')
+          lines = path.read_text(encoding='utf-8').splitlines()
+          path.write_text('\n'.join(line.rstrip() for line in lines) + '\n', encoding='utf-8')
+          PY
+          git diff --check
+
+      - name: Run focused foundation validation
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --check tools/agent/policy.mjs
+          node --check tools/agent/host-guard.mjs
+          node --check tools/agent/run-qwen.mjs
+          bash -n ops/agent-worker/run-container.sh
+          node --test \
+            tests/agent-worker-policy.test.mjs \
+            tests/agent-worker-host-guard.test.mjs \
+            tests/agent-worker-container.test.mjs
+
+      - name: Commit clean foundation
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config user.name "AzylGo release automation"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -m "chore(agent): remove temporary transfer artifacts"
+          git push origin HEAD:agent/ai-worker-foundation-v2
