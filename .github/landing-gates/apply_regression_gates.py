@@ -75,6 +75,6 @@ test("landing product content is keyed and is not rendered through a Polish-only
 '''
 if "landing product content is keyed and is not rendered through a Polish-only branch" in locale_source:
     raise SystemExit("Landing product source test already exists")
-locale_test.write_text(locale_source.rstrip() + addition + "\n", encoding="utf-8")
+locale_test.write_text(locale_source.rstrip() + addition.rstrip() + "\n", encoding="utf-8")
 
 Path(__file__).unlink()
