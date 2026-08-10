@@ -11,10 +11,22 @@ import {
   landingR1Href,
   shouldForceLandingLanguagePicker,
 } from "../app/components/landing-r1-links.ts";
+import {
+  landingR3IncompleteLocales,
+  landingR3Messages,
+} from "../app/content/landing-r3.ts";
 
 const expectedLocales = [
   "pl", "en", "uk", "ru", "be", "fr", "ar", "fa-AF", "fa-IR", "ps", "ur", "so", "am",
 ];
+
+function shape(value) {
+  if (Array.isArray(value)) return value.map(shape);
+  if (value && typeof value === "object") {
+    return Object.fromEntries(Object.entries(value).map(([key, nested]) => [key, shape(nested)]));
+  }
+  return typeof value;
+}
 
 test("landing exposes the agreed 13 language choices without flags", () => {
   assert.deepEqual([...AZYLGO_LOCALE_VALUES], expectedLocales);
@@ -57,4 +69,39 @@ test("landing handoff is wired to signed locale storage and document direction",
   assert.match(source, /AZYLGO_LOCALE_VALUES\.map/);
   assert.match(page, /forcePicker \|\| language\.pickerRequired/);
   assert.match(layout, /<html lang=\{locale\.htmlLang\} dir=\{locale\.direction\}/);
+});
+
+test("R3 Polish and Russian product-copy checkpoints have exact key parity", () => {
+  const englishShape = shape(landingR3Messages("en"));
+  assert.deepEqual(shape(landingR3Messages("pl")), englishShape);
+  assert.deepEqual(shape(landingR3Messages("ru")), englishShape);
+  assert.match(landingR3Messages("pl").hero.title, /nie wiesz, co zrobić dalej/i);
+  assert.match(landingR3Messages("ru").hero.title, /не знаете, что делать дальше/i);
+  assert.match(landingR3Messages("pl").professionals.lead, /kodem|zaproszenie/i);
+  assert.match(landingR3Messages("ru").professionals.lead, /коду|приглашение/i);
+});
+
+test("R3 explicitly blocks merge until every native-language pack replaces its draft alias", () => {
+  assert.deepEqual([...landingR3IncompleteLocales], [
+    "uk", "be", "fr", "ar", "fa-AF", "fa-IR", "ps", "ur", "so", "am",
+  ]);
+});
+
+test("R3 landing leads with human problems rather than registration mechanics", () => {
+  const source = fs.readFileSync(new URL("../app/components/LandingR1.tsx", import.meta.url), "utf8");
+  const page = fs.readFileSync(new URL("../app/page.tsx", import.meta.url), "utf8");
+
+  assert.match(source, /landingR3Messages\(locale\)/);
+  assert.match(source, /landing\.problems\.items\.map/);
+  assert.match(source, /landing\.useCases\.items\.map/);
+  assert.match(source, /landing\.professionals\.items\.map/);
+  assert.doesNotMatch(source, /locale\s*===\s*["']pl["']/);
+  assert.doesNotMatch(source, /getMessages\(["']pl["']\)/);
+  assert.doesNotMatch(source, /legacyLanding/);
+  assert.doesNotMatch(source, /messages\.email|form\.email|form\.password|verificationIntro|verificationSentTitle/);
+  assert.doesNotMatch(source, /type=["']email["']|type=["']password["']|type=["']file["']|<textarea\b/);
+
+  assert.match(page, /export async function generateMetadata/);
+  assert.match(page, /landingR3Messages\(language\.locale\)/);
+  assert.match(page, /redirect\(user \? "\/admin" : "\/logowanie\?returnTo=\/admin&lang=pl"\)/);
 });
