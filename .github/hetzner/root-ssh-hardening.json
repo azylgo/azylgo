@@ -1,6 +1,0 @@
-{
-  "status": "success",
-  "observed_at": "2026-08-10T07:35:29Z",
-  "root_login_with_bootstrap_key": false,
-  "sshd_effective": "permitrootlogin no\npubkeyauthentication yes\npasswordauthentication no\nkbdinteractiveauthentication no"
-}

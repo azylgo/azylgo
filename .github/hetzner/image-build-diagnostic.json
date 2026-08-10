@@ -1,8 +1,0 @@
-{
-  "info_status": 125,
-  "build_status": 125,
-  "image_state": "absent",
-  "info_tail": "cannot chdir to /home/azylgo-admin: Permission denied\nError: setting up the process",
-  "build_tail": "cannot chdir to /home/azylgo-admin: Permission denied\nError: setting up the process",
-  "observed_at": "2026-08-10T07:24:57Z"
-}
