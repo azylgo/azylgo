@@ -1,0 +1,464 @@
+name: Provision AzylGo agent VPS
+
+on:
+  push:
+    branches:
+      - ops/hetzner-provision-20260810
+    paths:
+      - .github/workflows/provision-azylgo-agent-01.yml
+
+permissions:
+  contents: write
+
+concurrency:
+  group: provision-azylgo-agent-01
+  cancel-in-progress: false
+
+jobs:
+  provision:
+    if: github.repository == 'azylgo/azylgo' && github.ref == 'refs/heads/ops/hetzner-provision-20260810'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      HETZNER_API_TOKEN: ${{ secrets.HETZNER_API_TOKEN }}
+
+    steps:
+      - name: Check out isolated provisioning branch
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - name: Provision exactly one bounded VPS
+        id: provision
+        continue-on-error: true
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p .github/hetzner
+          python3 <<'PY'
+          from __future__ import annotations
+
+          import datetime as dt
+          import json
+          import os
+          import socket
+          import sys
+          import time
+          import urllib.error
+          import urllib.parse
+          import urllib.request
+          from decimal import Decimal
+          from pathlib import Path
+
+          API = "https://api.hetzner.cloud/v1"
+          TOKEN = os.environ.get("HETZNER_API_TOKEN", "").strip()
+          RESULT_PATH = Path(".github/hetzner/azylgo-agent-01.json")
+          SERVER_NAME = "azylgo-agent-01"
+          SERVER_TYPE = "cx43"
+          IMAGE = "ubuntu-24.04"
+          PREFERRED_LOCATIONS = ("nbg1", "fsn1", "hel1")
+          MAX_MONTHLY_GROSS_EUR = Decimal("25.00")
+          SSH_KEY_NAME = "azylgo-agent-worker-20260810"
+          SSH_PUBLIC_KEY = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEN2YBLLAwfxZCA6n+8KCH0CJhhDvg5mlCWRpiD3JoHF azylgo-agent-worker-20260810"
+          SSH_FINGERPRINT = "SHA256:wVbFpzHG77g9LGO387vSq0hUV+tk9zssTM2oTGVvCT8"
+          FIREWALL_NAME = "azylgo-agent-01-key-only"
+          partial: dict = {}
+
+
+          class ApiError(RuntimeError):
+              def __init__(self, method: str, path: str, status: int, body: str):
+                  super().__init__(f"{method} {path} failed with HTTP {status}: {body[:1500]}")
+                  self.status = status
+                  self.body = body
+
+
+          def now_iso() -> str:
+              return dt.datetime.now(dt.timezone.utc).replace(microsecond=0).isoformat()
+
+
+          def write_result(payload: dict) -> None:
+              RESULT_PATH.parent.mkdir(parents=True, exist_ok=True)
+              payload = {"generated_at": now_iso(), **payload}
+              RESULT_PATH.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+
+
+          def api(method: str, path: str, payload: dict | None = None) -> dict:
+              data = None
+              headers = {
+                  "Authorization": f"Bearer {TOKEN}",
+                  "Accept": "application/json",
+              }
+              if payload is not None:
+                  data = json.dumps(payload, separators=(",", ":")).encode("utf-8")
+                  headers["Content-Type"] = "application/json"
+              request = urllib.request.Request(API + path, data=data, headers=headers, method=method)
+              try:
+                  with urllib.request.urlopen(request, timeout=45) as response:
+                      raw = response.read().decode("utf-8")
+                      return json.loads(raw) if raw else {}
+              except urllib.error.HTTPError as error:
+                  body = error.read().decode("utf-8", errors="replace")
+                  raise ApiError(method, path, error.code, body) from None
+
+
+          def query(path: str, **params: str) -> dict:
+              return api("GET", path + "?" + urllib.parse.urlencode(params))
+
+
+          def normalize_public_key(value: str) -> str:
+              fields = value.strip().split()
+              return " ".join(fields[:2])
+
+
+          def ensure_ssh_key() -> dict:
+              matches = query("/ssh_keys", name=SSH_KEY_NAME).get("ssh_keys", [])
+              if len(matches) > 1:
+                  raise RuntimeError(f"More than one Hetzner SSH key is named {SSH_KEY_NAME}.")
+              if matches:
+                  key = matches[0]
+                  if normalize_public_key(key.get("public_key", "")) != normalize_public_key(SSH_PUBLIC_KEY):
+                      raise RuntimeError(f"Existing SSH key {SSH_KEY_NAME} has unexpected key material.")
+                  return key
+              return api("POST", "/ssh_keys", {
+                  "name": SSH_KEY_NAME,
+                  "public_key": SSH_PUBLIC_KEY,
+                  "labels": {
+                      "managed-by": "github-actions",
+                      "purpose": "azylgo-agent-worker",
+                  },
+              })["ssh_key"]
+
+
+          def exact_firewall_rules() -> list[dict]:
+              return [
+                  {
+                      "direction": "in",
+                      "protocol": "tcp",
+                      "port": "22",
+                      "source_ips": ["0.0.0.0/0", "::/0"],
+                      "description": "SSH with public-key authentication only",
+                  },
+                  {
+                      "direction": "in",
+                      "protocol": "icmp",
+                      "source_ips": ["0.0.0.0/0", "::/0"],
+                      "description": "Bounded network diagnostics",
+                  },
+              ]
+
+
+          def ensure_firewall() -> dict:
+              matches = query("/firewalls", name=FIREWALL_NAME).get("firewalls", [])
+              if len(matches) > 1:
+                  raise RuntimeError(f"More than one Hetzner firewall is named {FIREWALL_NAME}.")
+              if matches:
+                  return matches[0]
+              return api("POST", "/firewalls", {
+                  "name": FIREWALL_NAME,
+                  "rules": exact_firewall_rules(),
+                  "labels": {
+                      "managed-by": "github-actions",
+                      "purpose": "azylgo-agent-worker",
+                  },
+              })["firewall"]
+
+
+          def validate_server_type() -> tuple[dict, dict[str, Decimal]]:
+              matches = query("/server_types", name=SERVER_TYPE).get("server_types", [])
+              if len(matches) != 1:
+                  raise RuntimeError(f"Expected exactly one {SERVER_TYPE} server type, found {len(matches)}.")
+              server_type = matches[0]
+              expected = {
+                  "cores": 8,
+                  "memory": 16.0,
+                  "architecture": "x86",
+              }
+              for field, value in expected.items():
+                  if server_type.get(field) != value:
+                      raise RuntimeError(
+                          f"Refusing changed {SERVER_TYPE} definition: {field}={server_type.get(field)!r}, expected {value!r}."
+                      )
+              disk = int(server_type.get("disk", 0))
+              if not 100 <= disk <= 250:
+                  raise RuntimeError(f"Refusing unexpected {SERVER_TYPE} disk size: {disk} GB.")
+
+              prices: dict[str, Decimal] = {}
+              for price in server_type.get("prices", []):
+                  location = price.get("location")
+                  monthly = price.get("price_monthly", {})
+                  value = monthly.get("gross") or monthly.get("net")
+                  if location and value is not None:
+                      prices[location] = Decimal(str(value))
+              eligible = {
+                  location: prices[location]
+                  for location in PREFERRED_LOCATIONS
+                  if location in prices and prices[location] <= MAX_MONTHLY_GROSS_EUR
+              }
+              if not eligible:
+                  rendered = {name: str(value) for name, value in prices.items() if name in PREFERRED_LOCATIONS}
+                  raise RuntimeError(
+                      f"No approved location offers {SERVER_TYPE} at or below EUR {MAX_MONTHLY_GROSS_EUR}; prices={rendered}."
+                  )
+              return server_type, eligible
+
+
+          def cloud_init() -> str:
+              return f"""#cloud-config
+          package_update: true
+          package_upgrade: false
+          ssh_pwauth: false
+          disable_root: false
+          users:
+            - default
+            - name: azylgo-admin
+              gecos: AzylGo host administrator
+              groups: [sudo]
+              shell: /bin/bash
+              lock_passwd: true
+              sudo: [\"ALL=(ALL) NOPASSWD:ALL\"]
+              ssh_authorized_keys:
+                - {SSH_PUBLIC_KEY}
+            - name: azylgo-agent
+              gecos: AzylGo unprivileged worker
+              shell: /bin/bash
+              lock_passwd: true
+          packages:
+            - acl
+            - buildah
+            - ca-certificates
+            - curl
+            - fail2ban
+            - fuse-overlayfs
+            - git
+            - jq
+            - podman
+            - rsync
+            - slirp4netns
+            - uidmap
+            - ufw
+            - unattended-upgrades
+          write_files:
+            - path: /etc/ssh/sshd_config.d/99-azylgo-hardening.conf
+              owner: root:root
+              permissions: '0644'
+              content: |
+                PasswordAuthentication no
+                KbdInteractiveAuthentication no
+                ChallengeResponseAuthentication no
+                PubkeyAuthentication yes
+                PermitRootLogin prohibit-password
+                X11Forwarding no
+                AllowTcpForwarding no
+                PermitTunnel no
+                MaxAuthTries 3
+                LoginGraceTime 30
+                AllowUsers root azylgo-admin
+            - path: /etc/fail2ban/jail.d/azylgo-sshd.local
+              owner: root:root
+              permissions: '0644'
+              content: |
+                [sshd]
+                enabled = true
+                maxretry = 5
+                findtime = 10m
+                bantime = 1h
+            - path: /etc/apt/apt.conf.d/20auto-upgrades
+              owner: root:root
+              permissions: '0644'
+              content: |
+                APT::Periodic::Update-Package-Lists \"1\";
+                APT::Periodic::Unattended-Upgrade \"1\";
+          runcmd:
+            - [bash, -lc, \"grep -q '^azylgo-agent:' /etc/subuid || echo 'azylgo-agent:100000:65536' >> /etc/subuid\"]
+            - [bash, -lc, \"grep -q '^azylgo-agent:' /etc/subgid || echo 'azylgo-agent:100000:65536' >> /etc/subgid\"]
+            - [bash, -lc, \"install -d -m 0750 -o azylgo-agent -g azylgo-agent /srv/azylgo-agent /srv/azylgo-agent/control /srv/azylgo-agent/repositories /srv/azylgo-agent/workers /srv/azylgo-agent/tasks /srv/azylgo-agent/provider /srv/azylgo-agent/logs\"]
+            - [bash, -lc, \"loginctl enable-linger azylgo-agent || true\"]
+            - [bash, -lc, \"ufw default deny incoming && ufw default allow outgoing && ufw allow 22/tcp comment 'SSH key-only' && ufw --force enable\"]
+            - [bash, -lc, \"systemctl enable --now fail2ban\"]
+            - [bash, -lc, \"systemctl restart ssh || systemctl restart sshd\"]
+            - [bash, -lc, \"install -d -m 0755 /var/lib/azylgo-bootstrap && date -u +%FT%TZ > /var/lib/azylgo-bootstrap/cloud-init-complete\"]
+          final_message: \"AzylGo base host bootstrap completed\"
+          """
+
+
+          def find_existing_server() -> dict | None:
+              matches = query("/servers", name=SERVER_NAME).get("servers", [])
+              if len(matches) > 1:
+                  raise RuntimeError(f"More than one server is named {SERVER_NAME}; refusing to choose.")
+              return matches[0] if matches else None
+
+
+          def verify_existing_server(server: dict) -> None:
+              actual_type = server.get("server_type", {}).get("name")
+              if actual_type != SERVER_TYPE:
+                  raise RuntimeError(f"Existing {SERVER_NAME} uses {actual_type}, expected {SERVER_TYPE}.")
+              ipv4 = server.get("public_net", {}).get("ipv4", {}).get("ip")
+              if not ipv4:
+                  raise RuntimeError(f"Existing {SERVER_NAME} has no public IPv4 address.")
+
+
+          def create_server(ssh_key: dict, firewall: dict, eligible_prices: dict[str, Decimal]) -> tuple[dict, str]:
+              last_unavailable = None
+              for location in PREFERRED_LOCATIONS:
+                  if location not in eligible_prices:
+                      continue
+                  payload = {
+                      "name": SERVER_NAME,
+                      "server_type": SERVER_TYPE,
+                      "image": IMAGE,
+                      "location": location,
+                      "ssh_keys": [ssh_key["id"]],
+                      "firewalls": [{"firewall": firewall["id"]}],
+                      "public_net": {"enable_ipv4": True, "enable_ipv6": True},
+                      "automount": False,
+                      "start_after_create": True,
+                      "user_data": cloud_init(),
+                      "labels": {
+                          "managed-by": "github-actions",
+                          "purpose": "azylgo-agent-worker",
+                          "cost-ceiling": "25-eur-gross-monthly",
+                      },
+                  }
+                  try:
+                      response = api("POST", "/servers", payload)
+                      return response["server"], location
+                  except ApiError as error:
+                      if error.status in {409, 412} or "resource_unavailable" in error.body:
+                          last_unavailable = str(error)
+                          continue
+                      raise
+              raise RuntimeError(
+                  "The approved cx43 server was unavailable in nbg1, fsn1 and hel1. "
+                  + (last_unavailable or "No API detail was returned.")
+              )
+
+
+          def wait_for_running(server_id: int) -> dict:
+              deadline = time.monotonic() + 240
+              last = None
+              while time.monotonic() < deadline:
+                  last = api("GET", f"/servers/{server_id}")["server"]
+                  if last.get("status") == "running":
+                      return last
+                  time.sleep(5)
+              raise RuntimeError(f"Server {server_id} did not reach running state; last={last and last.get('status')}.")
+
+
+          def wait_for_ssh(ipv4: str) -> bool:
+              deadline = time.monotonic() + 240
+              while time.monotonic() < deadline:
+                  try:
+                      with socket.create_connection((ipv4, 22), timeout=5):
+                          return True
+                  except OSError:
+                      time.sleep(5)
+              return False
+
+
+          try:
+              if not TOKEN:
+                  raise RuntimeError("GitHub secret HETZNER_API_TOKEN is missing or empty.")
+
+              server_type, eligible_prices = validate_server_type()
+              partial.update({
+                  "server_type": server_type["name"],
+                  "cores": server_type["cores"],
+                  "memory_gb": server_type["memory"],
+                  "disk_gb": server_type["disk"],
+              })
+              existing = find_existing_server()
+              created = existing is None
+              ssh_key = ensure_ssh_key()
+              partial.update({
+                  "ssh_key_name": SSH_KEY_NAME,
+                  "ssh_key_id": ssh_key.get("id"),
+                  "ssh_key_fingerprint_hetzner": ssh_key.get("fingerprint"),
+              })
+              firewall = ensure_firewall()
+              partial["firewall_id"] = firewall.get("id")
+
+              if existing is None:
+                  server, selected_location = create_server(ssh_key, firewall, eligible_prices)
+              else:
+                  verify_existing_server(existing)
+                  server = existing
+                  selected_location = server.get("datacenter", {}).get("location", {}).get("name", "unknown")
+
+              partial.update({
+                  "created": created,
+                  "server_id": server.get("id"),
+                  "location": selected_location,
+                  "public_ipv4": server.get("public_net", {}).get("ipv4", {}).get("ip"),
+              })
+              server = wait_for_running(int(server["id"]))
+              verify_existing_server(server)
+              ipv4 = server["public_net"]["ipv4"]["ip"]
+              ipv6_network = server.get("public_net", {}).get("ipv6", {}).get("ip")
+              gross_price = eligible_prices.get(selected_location)
+              ssh_reachable = wait_for_ssh(ipv4)
+
+              write_result({
+                  "status": "success",
+                  "created": created,
+                  "server_id": server["id"],
+                  "server_name": SERVER_NAME,
+                  "server_status": server.get("status"),
+                  "server_type": server_type["name"],
+                  "cores": server_type["cores"],
+                  "memory_gb": server_type["memory"],
+                  "disk_gb": server_type["disk"],
+                  "location": selected_location,
+                  "monthly_price_gross_eur": str(gross_price) if gross_price is not None else None,
+                  "public_ipv4": ipv4,
+                  "public_ipv6_network": ipv6_network,
+                  "ssh_port_reachable": ssh_reachable,
+                  "ssh_key_name": SSH_KEY_NAME,
+                  "ssh_key_fingerprint_expected": SSH_FINGERPRINT,
+                  "ssh_key_fingerprint_hetzner": ssh_key.get("fingerprint"),
+                  "firewall_id": firewall["id"],
+                  "cloud_init": "submitted; package bootstrap may still be finishing",
+                  "safety": {
+                      "backups_enabled": False,
+                      "extra_volumes": False,
+                      "additional_servers_created": 0,
+                      "maximum_approved_monthly_gross_eur": str(MAX_MONTHLY_GROSS_EUR),
+                  },
+              })
+              print(f"Provisioned {SERVER_NAME} at {ipv4}; created={created}; ssh_port_reachable={ssh_reachable}")
+          except Exception as error:
+              write_result({
+                  "status": "failure",
+                  "server_name": SERVER_NAME,
+                  **partial,
+                  "error": str(error)[:2000],
+                  "safety": {
+                      "requested_server_type": SERVER_TYPE,
+                      "maximum_approved_monthly_gross_eur": str(MAX_MONTHLY_GROSS_EUR),
+                  },
+              })
+              print(f"::error::Hetzner provisioning failed: {error}")
+              sys.exit(1)
+          PY
+
+      - name: Record the public result and remove the bootstrap workflow
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          result=.github/hetzner/azylgo-agent-01.json
+          if [[ ! -f "${result}" ]]; then
+            printf '%s\n' '{"status":"failure","error":"Provisioning step ended before it could write a result."}' > "${result}"
+          fi
+          rm -f .github/workflows/provision-azylgo-agent-01.yml
+          git config user.name "AzylGo infrastructure automation"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add "${result}" .github/workflows/provision-azylgo-agent-01.yml
+          if ! git diff --cached --quiet; then
+            git commit -m "chore(ops): record agent host provisioning result"
+            git push origin "HEAD:${GITHUB_REF_NAME}"
+          fi
+
+      - name: Fail after preserving diagnostics
+        if: steps.provision.outcome == 'failure'
+        shell: bash
+        run: exit 1
