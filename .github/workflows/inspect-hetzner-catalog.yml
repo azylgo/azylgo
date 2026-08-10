@@ -1,0 +1,64 @@
+name: Inspect Hetzner catalog shape
+
+on:
+  push:
+    branches:
+      - ops/hetzner-provision-20260810
+    paths:
+      - .github/workflows/inspect-hetzner-catalog.yml
+
+permissions:
+  contents: write
+
+jobs:
+  inspect:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      HETZNER_API_TOKEN: ${{ secrets.HETZNER_API_TOKEN }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - name: Inspect sanitized catalog metadata
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p .github/hetzner
+          python3 <<'PY'
+          import json, os, urllib.request
+          from pathlib import Path
+          token=os.environ['HETZNER_API_TOKEN']
+          headers={'Authorization':f'Bearer {token}','Accept':'application/json'}
+          def get(path):
+            req=urllib.request.Request('https://api.hetzner.cloud/v1'+path,headers=headers)
+            with urllib.request.urlopen(req,timeout=45) as r: return json.loads(r.read())
+          types=get('/server_types?per_page=100').get('server_types',[])
+          dcs=get('/datacenters?per_page=100').get('datacenters',[])
+          out={
+            'type_count':len(types),
+            'types':[{
+              'id':t.get('id'),'name':t.get('name'),'cores':t.get('cores'),'memory':t.get('memory'),
+              'disk':t.get('disk'),'architecture':t.get('architecture'),'cpu_type':t.get('cpu_type'),
+              'deprecated':t.get('deprecated'),'price_locations':[p.get('location') for p in t.get('prices',[])],
+              'sample_monthly':(t.get('prices') or [{}])[0].get('price_monthly')
+            } for t in types],
+            'datacenters':[{
+              'name':d.get('name'),'location':d.get('location',{}).get('name'),
+              'server_types':d.get('server_types')
+            } for d in dcs]
+          }
+          Path('.github/hetzner/catalog-inspection.json').write_text(json.dumps(out,indent=2,sort_keys=True)+'\n')
+          PY
+      - name: Commit inspection and remove workflow
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -f .github/hetzner/catalog-inspection.json || printf '%s\n' '{"status":"failure"}' > .github/hetzner/catalog-inspection.json
+          rm -f .github/workflows/inspect-hetzner-catalog.yml
+          git config user.name "AzylGo infrastructure automation"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add .github/hetzner/catalog-inspection.json .github/workflows/inspect-hetzner-catalog.yml
+          git commit -m "chore(ops): inspect Hetzner catalog availability"
+          git push origin "HEAD:${GITHUB_REF_NAME}"
