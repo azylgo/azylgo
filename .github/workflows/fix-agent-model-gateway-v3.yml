@@ -1,0 +1,115 @@
+name: Finalize AzylGo model gateway runtime
+
+on:
+  push:
+    branches:
+      - ops/hetzner-provision-20260810
+    paths:
+      - .github/workflows/fix-agent-model-gateway-v3.yml
+
+permissions:
+  contents: write
+
+jobs:
+  fix:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      SERVER_IP: 89.167.63.56
+      EXPECTED_FINGERPRINT: SHA256:wVbFpzHG77g9LGO387vSq0hUV+tk9zssTM2oTGVvCT8
+
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - name: Prepare SSH
+        shell: bash
+        env:
+          SSH_PRIVATE_KEY: ${{ secrets.AZYLGO_AGENT_SSH_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          install -d -m 0700 "${HOME}/.ssh"
+          printf '%s\n' "${SSH_PRIVATE_KEY}" > "${HOME}/.ssh/id_ed25519"
+          chmod 0600 "${HOME}/.ssh/id_ed25519"
+          ssh-keygen -y -f "${HOME}/.ssh/id_ed25519" > /tmp/key.pub
+          test "$(ssh-keygen -lf /tmp/key.pub -E sha256 | awk '{print $2}')" = "${EXPECTED_FINGERPRINT}"
+          ssh-keyscan -T 10 -H "${SERVER_IP}" > "${HOME}/.ssh/known_hosts" 2>/dev/null
+
+      - name: Start and validate gateway
+        id: remote
+        continue-on-error: true
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat > /tmp/fix-gateway.sh <<'REMOTE'
+          #!/usr/bin/env bash
+          set -Eeuo pipefail
+          report=/var/lib/azylgo-bootstrap/gateway-report.json
+          failure=/var/lib/azylgo-bootstrap/gateway-failure.json
+          rm -f "${report}" "${failure}"
+          on_error() {
+            code=$?
+            journal="$(journalctl --no-pager -u azylgo-model-gateway.service -n 80 2>/dev/null | tail -c 10000)"
+            jq -n --arg status failure --argjson exit_code "${code}" --arg journal_tail "${journal}" '{status:$status,exit_code:$exit_code,journal_tail:$journal_tail}' > "${failure}"
+            chmod 0644 "${failure}"
+            exit "${code}"
+          }
+          trap on_error ERR
+
+          sed -i 's#^ExecStart=.*#ExecStart=/usr/local/bin/node /opt/azylgo-gateway/server.mjs#' /etc/systemd/system/azylgo-model-gateway.service
+          sed -i 's/^MemoryDenyWriteExecute=.*/MemoryDenyWriteExecute=no/' /etc/systemd/system/azylgo-model-gateway.service
+          systemctl daemon-reload
+          systemctl reset-failed azylgo-model-gateway.service || true
+          systemctl restart azylgo-model-gateway.service
+          for attempt in $(seq 1 30); do
+            curl --silent --show-error --fail http://127.0.0.1:8787/healthz > /tmp/health.json && break
+            sleep 2
+          done
+          jq -e '.status=="ok" and .service=="azylgo-model-gateway" and .providerConfigured==false' /tmp/health.json >/dev/null
+          systemctl is-active --quiet azylgo-model-gateway.service
+          ss -ltn | grep -Eq '127\.0\.0\.1:8787'
+          ! ss -ltn | grep -Eq '0\.0\.0\.0:8787|\[::\]:8787'
+
+          agent_uid="$(id -u azylgo-agent)"
+          install -d -m 0700 -o azylgo-agent -g azylgo-agent "/run/user/${agent_uid}"
+          container_health="$(cd / && sudo -u azylgo-agent env HOME=/home/azylgo-agent XDG_RUNTIME_DIR="/run/user/${agent_uid}" PATH=/usr/local/bin:/usr/bin:/bin podman run --rm --pull=never --read-only --network=slirp4netns:allow_host_loopback=true --cap-drop=all --security-opt=no-new-privileges --entrypoint node localhost/azylgo-qwen-worker:0.21.8 --input-type=module -e 'const r=await fetch("http://host.containers.internal:8787/healthz");const b=await r.json();if(!r.ok||b.status!=="ok")process.exit(1);console.log(b.service);')"
+          test "${container_health}" = azylgo-model-gateway
+
+          jq -n \
+            --arg status success \
+            --arg installed_at "$(date -u +%FT%TZ)" \
+            --arg service "$(systemctl is-active azylgo-model-gateway.service)" \
+            --arg container_health "${container_health}" \
+            --arg script_sha256 "$(sha256sum /opt/azylgo-gateway/server.mjs | awk '{print $1}')" \
+            '{status:$status,installed_at:$installed_at,service:$service,listen:"127.0.0.1:8787",model:"qwen/qwen3-coder-next",container_to_host_health:$container_health,provider_credential_installed:false,provider_auto_recharge_enabled:false,worker_receives_direct_provider_key:false,max_concurrent_requests:1,max_output_tokens:8192,node_jit_enabled:true,memory_deny_write_execute:false,script_sha256:$script_sha256}' > "${report}"
+          chmod 0644 "${report}"
+          rm -f "${failure}"
+          trap - ERR
+          REMOTE
+
+          set +e
+          ssh -i "${HOME}/.ssh/id_ed25519" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o ServerAliveInterval=15 -o ServerAliveCountMax=20 "azylgo-admin@${SERVER_IP}" 'sudo bash -s' < /tmp/fix-gateway.sh
+          code=$?
+          set -e
+          echo "exit_code=${code}" >> "${GITHUB_OUTPUT}"
+          ssh -i "${HOME}/.ssh/id_ed25519" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes "azylgo-admin@${SERVER_IP}" 'if sudo test -s /var/lib/azylgo-bootstrap/gateway-report.json; then sudo cat /var/lib/azylgo-bootstrap/gateway-report.json; else sudo cat /var/lib/azylgo-bootstrap/gateway-failure.json; fi' > /tmp/gateway-bootstrap.json
+          jq -e . /tmp/gateway-bootstrap.json >/dev/null
+
+      - name: Save result and clean workflow
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -s /tmp/gateway-bootstrap.json || echo '{"status":"gateway_fix_failed"}' > /tmp/gateway-bootstrap.json
+          cp /tmp/gateway-bootstrap.json .github/hetzner/gateway-bootstrap.json
+          rm -f .github/workflows/fix-agent-model-gateway-v3.yml
+          git config user.name "AzylGo release automation"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -m "ops(agent): finalize fail-closed model gateway"
+          git push origin HEAD:ops/hetzner-provision-20260810
+
+      - name: Fail on validation error
+        if: steps.remote.outputs.exit_code != '0'
+        run: exit 1
