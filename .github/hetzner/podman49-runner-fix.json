@@ -1,0 +1,11 @@
+{
+  "status": "success",
+  "applied_at": "2026-08-10T09:48:14Z",
+  "podman": "podman version 4.9.3",
+  "runner_sha256": "979c35965d23a47d7df6c704e08b0b08db1ac2ac97bb85371c75f54b00b1e858",
+  "contract_tests": "passed",
+  "home_tmpfs_mode": "1777",
+  "home_tmpfs_uid_gid_options": false,
+  "default_memory": "2g",
+  "default_cpus": "1.5"
+}
