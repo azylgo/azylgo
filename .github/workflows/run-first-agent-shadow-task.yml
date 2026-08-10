@@ -39,15 +39,30 @@ jobs:
           test "$(ssh-keygen -lf /tmp/key.pub -E sha256 | awk '{print $2}')" = "${EXPECTED_SSH_FINGERPRINT}"
           ssh-keyscan -T 10 -H "${SERVER_IP}" > "${HOME}/.ssh/known_hosts" 2>/dev/null
 
-      - name: Execute disposable shadow task
+      - name: Execute disposable shadow task and retain sanitized result
         shell: bash
         run: |
           set -euo pipefail
           options=(-i "${HOME}/.ssh/id_ed25519" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o ServerAliveInterval=15 -o ServerAliveCountMax=30)
+          set +e
           ssh "${options[@]}" "azylgo-admin@${SERVER_IP}" 'sudo bash -s' \
             < .github/agent-activation/run-first-shadow.sh \
-            > /tmp/first-shadow-run.json
-          jq -e '.status=="success" and .mode=="shadow" and .risk=="ENG-0" and .pushed==false and .merged==false and .deployed==false and (.changed_paths|length)==1' /tmp/first-shadow-run.json >/dev/null
+            > /tmp/shadow-stdout.json \
+            2> /tmp/shadow-stderr.log
+          exit_code=$?
+          set -e
+          if [[ ${exit_code} -eq 0 ]]; then
+            cp /tmp/shadow-stdout.json /tmp/first-shadow-run.json
+          else
+            jq -n \
+              --arg status failure \
+              --arg observed_at "$(date -u +%FT%TZ)" \
+              --arg stdout "$(tail -c 5000 /tmp/shadow-stdout.json)" \
+              --arg stderr "$(tail -c 5000 /tmp/shadow-stderr.log)" \
+              --argjson exit_code "${exit_code}" \
+              '{status:$status,observed_at:$observed_at,exit_code:$exit_code,stdout:$stdout,stderr:$stderr,pushed:false,merged:false,deployed:false}' \
+              > /tmp/first-shadow-run.json
+          fi
 
       - name: Record sanitized shadow evidence
         shell: bash
@@ -60,6 +75,10 @@ jobs:
           git commit -m "ops(agent): record first bounded Qwen shadow run"
           git pull --rebase origin ops/hetzner-provision-20260810
           git push origin HEAD:ops/hetzner-provision-20260810
+
+      - name: Require successful bounded execution
+        shell: bash
+        run: jq -e '.status=="success" and .mode=="shadow" and .risk=="ENG-0" and .pushed==false and .merged==false and .deployed==false and (.changed_paths|length)==1' /tmp/first-shadow-run.json >/dev/null
 
       - name: Remove runner SSH material
         if: always()
