@@ -1,0 +1,57 @@
+name: Apply safe Qwen edit boundary from operations
+
+on:
+  push:
+    branches:
+      - ops/hetzner-provision-20260810
+    paths:
+      - .github/workflows/apply-safe-edit-boundary-from-ops.yml
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: apply-safe-qwen-edit-boundary
+  cancel-in-progress: false
+
+jobs:
+  apply:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - name: Check out target release branch
+        uses: actions/checkout@v6
+        with:
+          ref: fix/agent-qwen-safe-edit-boundary
+          fetch-depth: 0
+
+      - name: Apply reviewed safe-edit boundary
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 .github/agent-hardening/apply_safe_edit_boundary.py
+          git diff --check
+
+      - name: Run focused contract validation
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --check tools/agent/policy.mjs
+          node --check tools/agent/host-guard.mjs
+          node --check tools/agent/run-qwen.mjs
+          bash -n ops/agent-worker/run-container.sh
+          node --test \
+            tests/agent-worker-policy.test.mjs \
+            tests/agent-worker-host-guard.test.mjs \
+            tests/agent-worker-container.test.mjs
+
+      - name: Commit reviewed boundary to target branch
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config user.name "AzylGo release automation"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -m "fix(agent): enforce verified Qwen edit-only surface"
+          git push origin HEAD:fix/agent-qwen-safe-edit-boundary
