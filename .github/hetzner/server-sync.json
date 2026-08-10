@@ -1,0 +1,13 @@
+{
+  "status": "success",
+  "synced_at": "2026-08-10T08:10:54Z",
+  "merged_sha": "8a82761d3dacaba15fc611d6524f061659157ea9",
+  "image_id": "b29d55868d455d6ebfb2213bd07aac964dd8a14ec8e84a19b7df36e93391000a",
+  "node": "v22.13.0",
+  "podman": "podman version 4.9.3",
+  "focused_contract_tests": "passed",
+  "container_smoke": "passed",
+  "provider_credential_installed": false,
+  "production_credential_installed": false,
+  "paid_model_connected": false
+}
