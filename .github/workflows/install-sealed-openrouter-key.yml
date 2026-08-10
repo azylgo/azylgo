@@ -1,0 +1,133 @@
+name: Install sealed OpenRouter credential on agent host
+
+on:
+  push:
+    branches:
+      - ops/hetzner-provision-20260810
+    paths:
+      - .github/workflows/install-sealed-openrouter-key.yml
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  install:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      SERVER_IP: 89.167.63.56
+      EXPECTED_SSH_FINGERPRINT: SHA256:wVbFpzHG77g9LGO387vSq0hUV+tk9zssTM2oTGVvCT8
+      SEALED_PATH: .github/hetzner/openrouter-key.sealed
+      METADATA_PATH: .github/hetzner/openrouter-key-sealed.json
+      RESULT_PATH: .github/hetzner/openrouter-gateway-smoke.json
+
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - name: Verify ciphertext and SSH identity
+        shell: bash
+        env:
+          SSH_PRIVATE_KEY: ${{ secrets.AZYLGO_AGENT_SSH_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          expected_ciphertext="$(jq -r '.ciphertext_sha256' "${METADATA_PATH}")"
+          test "$(sha256sum "${SEALED_PATH}" | awk '{print $1}')" = "${expected_ciphertext}"
+          test -n "${SSH_PRIVATE_KEY:-}"
+          install -d -m 0700 "${HOME}/.ssh"
+          printf '%s\n' "${SSH_PRIVATE_KEY}" > "${HOME}/.ssh/id_ed25519"
+          chmod 0600 "${HOME}/.ssh/id_ed25519"
+          ssh-keygen -y -f "${HOME}/.ssh/id_ed25519" > /tmp/key.pub
+          test "$(ssh-keygen -lf /tmp/key.pub -E sha256 | awk '{print $2}')" = "${EXPECTED_SSH_FINGERPRINT}"
+          ssh-keyscan -T 10 -H "${SERVER_IP}" > "${HOME}/.ssh/known_hosts" 2>/dev/null
+
+      - name: Decrypt only on the server and run paid gateway smoke
+        shell: bash
+        run: |
+          set -euo pipefail
+          options=(-i "${HOME}/.ssh/id_ed25519" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=10)
+          scp "${options[@]}" "${SEALED_PATH}" "azylgo-admin@${SERVER_IP}:/home/azylgo-admin/openrouter-key.sealed"
+          ssh "${options[@]}" "azylgo-admin@${SERVER_IP}" 'sudo bash -s' <<'REMOTE' > /tmp/gateway-result.json
+          set -Eeuo pipefail
+          umask 077
+          openssl pkeyutl -decrypt \
+            -inkey /etc/azylgo-gateway/seal/private.pem \
+            -pkeyopt rsa_padding_mode:oaep \
+            -pkeyopt rsa_oaep_md:sha256 \
+            -in /home/azylgo-admin/openrouter-key.sealed \
+            -out /tmp/openrouter.key
+          rm -f /home/azylgo-admin/openrouter-key.sealed
+          grep -Eq '^sk-or-v1-[A-Za-z0-9_-]{20,}$' /tmp/openrouter.key
+          install -m 0640 -o root -g azylgo-gateway /tmp/openrouter.key /etc/azylgo-gateway/openrouter.key
+          shred -u /tmp/openrouter.key 2>/dev/null || rm -f /tmp/openrouter.key
+
+          provider_key="$(cat /etc/azylgo-gateway/openrouter.key)"
+          curl --fail --silent --show-error \
+            --header "Authorization: Bearer ${provider_key}" \
+            https://openrouter.ai/api/v1/key > /tmp/key-before.json
+          jq -e '.data.is_management_key==false and .data.is_provisioning_key==false and .data.limit<=10.000001 and .data.limit_reset==null' /tmp/key-before.json >/dev/null
+
+          systemctl restart azylgo-model-gateway.service
+          for attempt in $(seq 1 30); do
+            curl --fail --silent http://127.0.0.1:8787/healthz > /tmp/health.json || true
+            jq -e '.providerConfigured==true' /tmp/health.json >/dev/null 2>&1 && break
+            sleep 2
+          done
+          jq -e '.status=="ok" and .providerConfigured==true' /tmp/health.json >/dev/null
+
+          local_token="$(cat /etc/azylgo-gateway/worker.token)"
+          smoke_code="$(curl --silent --show-error --output /tmp/chat.json --write-out '%{http_code}' \
+            --request POST \
+            --header "Authorization: Bearer ${local_token}" \
+            --header 'Content-Type: application/json' \
+            --data '{"model":"qwen/qwen3-coder-next","messages":[{"role":"user","content":"Reply with exactly AZYLGO_GATEWAY_OK"}],"temperature":0,"max_tokens":24}' \
+            http://127.0.0.1:8787/v1/chat/completions)"
+          test "${smoke_code}" = 200
+          jq -e '.choices[0].message.content | type=="string" and length>0' /tmp/chat.json >/dev/null
+
+          sleep 2
+          curl --fail --silent --show-error \
+            --header "Authorization: Bearer ${provider_key}" \
+            https://openrouter.ai/api/v1/key > /tmp/key-after.json
+
+          agent_key_access="$(sudo -u azylgo-agent test -r /etc/azylgo-gateway/openrouter.key && echo readable || echo blocked)"
+          public_listener=false
+          ss -ltn | grep -Eq '0\.0\.0\.0:8787|\[::\]:8787' && public_listener=true || true
+          container_health="$(cd / && sudo -u azylgo-agent env HOME=/home/azylgo-agent XDG_RUNTIME_DIR=/run/user/$(id -u azylgo-agent) PATH=/usr/local/bin:/usr/bin:/bin podman run --rm --pull=never --read-only --network=slirp4netns:allow_host_loopback=true --add-host=host.containers.internal:10.0.2.2 --cap-drop=all --security-opt=no-new-privileges --entrypoint node localhost/azylgo-qwen-worker:0.21.8 --input-type=module -e 'const r=await fetch("http://host.containers.internal:8787/healthz");const b=await r.json();if(!r.ok||b.status!=="ok")process.exit(1);console.log(b.service)')"
+          test "${container_health}" = azylgo-model-gateway
+
+          jq -n \
+            --arg status success \
+            --arg activated_at "$(date -u +%FT%TZ)" \
+            --arg service "$(systemctl is-active azylgo-model-gateway.service)" \
+            --arg response "$(jq -r '.choices[0].message.content' /tmp/chat.json | head -c 160)" \
+            --arg agent_key_access "${agent_key_access}" \
+            --arg container_health "${container_health}" \
+            --arg key_mode "$(stat -c '%a' /etc/azylgo-gateway/openrouter.key)" \
+            --arg key_owner "$(stat -c '%U:%G' /etc/azylgo-gateway/openrouter.key)" \
+            --argjson public_listener "${public_listener}" \
+            --argjson limit_usd "$(jq '.data.limit' /tmp/key-after.json)" \
+            --argjson limit_remaining_usd "$(jq '.data.limit_remaining' /tmp/key-after.json)" \
+            --argjson usage_before_usd "$(jq '.data.usage' /tmp/key-before.json)" \
+            --argjson usage_after_usd "$(jq '.data.usage' /tmp/key-after.json)" \
+            '{status:$status,activated_at:$activated_at,service:$service,model:"qwen/qwen3-coder-next",smoke_response:$response,container_to_gateway:$container_health,provider_configured:true,worker_direct_key_access:$agent_key_access,provider_key_mode:$key_mode,provider_key_owner:$key_owner,public_gateway_listener:$public_listener,key_limit_usd:$limit_usd,key_limit_remaining_usd:$limit_remaining_usd,usage_before_usd:$usage_before_usd,usage_after_usd:$usage_after_usd,smoke_cost_usd:((($usage_after_usd-$usage_before_usd)*100000000|round)/100000000)}'
+          REMOTE
+          jq -e '.status=="success" and .service=="active" and .container_to_gateway=="azylgo-model-gateway" and .worker_direct_key_access=="blocked" and .provider_key_mode=="640" and .provider_key_owner=="root:azylgo-gateway" and .public_gateway_listener==false and .key_limit_usd<=10.000001' /tmp/gateway-result.json >/dev/null
+
+      - name: Record sanitized activation evidence
+        shell: bash
+        run: |
+          set -euo pipefail
+          cp /tmp/gateway-result.json "${RESULT_PATH}"
+          git config user.name "AzylGo release automation"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add "${RESULT_PATH}"
+          git commit -m "ops(agent): record paid gateway smoke"
+          git pull --rebase origin ops/hetzner-provision-20260810
+          git push origin HEAD:ops/hetzner-provision-20260810
+
+      - name: Remove runner SSH material
+        if: always()
+        run: rm -f "${HOME}/.ssh/id_ed25519" /tmp/key.pub
