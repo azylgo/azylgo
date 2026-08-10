@@ -1,0 +1,115 @@
+name: Export committed Ukrainian and Russian landing locales
+
+on:
+  push:
+    branches:
+      - ops/hetzner-provision-20260810
+    paths:
+      - .github/workflows/recover-landing-localization-commits.yml
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  export:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    env:
+      SERVER_IP: 89.167.63.56
+      EXPECTED_SSH_FINGERPRINT: SHA256:wVbFpzHG77g9LGO387vSq0hUV+tk9zssTM2oTGVvCT8
+      TARGET_BRANCH: fix/landing-ux-localization-r1
+      TARGET_SHA: 188311ee88b8759d0bdac2d6361ed4246f5bb53b
+      OPS_BRANCH: ops/hetzner-provision-20260810
+      RESULT_PATH: .github/hetzner/landing-localization-recovery.json
+
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ env.TARGET_BRANCH }}
+          fetch-depth: 0
+
+      - name: Prepare verified SSH access
+        shell: bash
+        env:
+          SSH_PRIVATE_KEY: ${{ secrets.AZYLGO_AGENT_SSH_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "${TARGET_SHA}"
+          install -d -m 0700 "${HOME}/.ssh"
+          printf '%s\n' "${SSH_PRIVATE_KEY}" > "${HOME}/.ssh/id_ed25519"
+          chmod 0600 "${HOME}/.ssh/id_ed25519"
+          ssh-keygen -y -f "${HOME}/.ssh/id_ed25519" > /tmp/key.pub
+          test "$(ssh-keygen -lf /tmp/key.pub -E sha256 | awk '{print $2}')" = "${EXPECTED_SSH_FINGERPRINT}"
+          ssh-keyscan -T 10 -H "${SERVER_IP}" > "${HOME}/.ssh/known_hosts" 2>/dev/null
+
+      - name: Export only committed checkpoint changes
+        shell: bash
+        run: |
+          set -euo pipefail
+          options=(-i "${HOME}/.ssh/id_ed25519" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes)
+          ssh "${options[@]}" "azylgo-admin@${SERVER_IP}" "sudo bash -s -- '${TARGET_SHA}'" <<'REMOTE' > /tmp/recovery.json
+          set -Eeuo pipefail
+          ORIGINAL_SHA="$1"
+          CHECKPOINT_SHA=ace709f76bd584c116a07d208b220c748633d374
+          REPO=/srv/azylgo-agent/repositories/landing-localization-r1
+          OUT=/home/azylgo-admin/landing-localization-v3/recovered-uk-ru.patch
+          AGENT_UID="$(id -u azylgo-agent)"
+          run_agent() {
+            sudo -u azylgo-agent env HOME=/home/azylgo-agent XDG_RUNTIME_DIR="/run/user/${AGENT_UID}" PATH=/usr/local/bin:/usr/bin:/bin GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_TERMINAL_PROMPT=0 "$@"
+          }
+          test -d "${REPO}/.git"
+          test "$(run_agent git -C "${REPO}" rev-parse "${CHECKPOINT_SHA}")" = "${CHECKPOINT_SHA}"
+          test "$(run_agent git -C "${REPO}" diff --name-only "${ORIGINAL_SHA}" "${CHECKPOINT_SHA}" -- | sed '/^$/d')" = app/content/landing-r1.ts
+          committed="$(run_agent git -C "${REPO}" show "${CHECKPOINT_SHA}:app/content/landing-r1.ts")"
+          grep -Fq 'const uk: LandingR1Messages = {' <<< "${committed}"
+          grep -Fq 'const ru: LandingR1Messages = {' <<< "${committed}"
+          grep -Fq '  uk: uk,' <<< "${committed}"
+          grep -Fq '  ru: ru,' <<< "${committed}"
+          grep -Fq '  be: en,' <<< "${committed}"
+          run_agent git -C "${REPO}" diff --check "${ORIGINAL_SHA}" "${CHECKPOINT_SHA}" --
+          run_agent git -C "${REPO}" diff --binary "${ORIGINAL_SHA}" "${CHECKPOINT_SHA}" -- app/content/landing-r1.ts > "${OUT}"
+          test -s "${OUT}"
+          chown azylgo-admin:azylgo-admin "${OUT}"
+          chmod 0600 "${OUT}"
+          jq -n --arg status success --arg base_sha "${ORIGINAL_SHA}" --arg checkpoint_sha "${CHECKPOINT_SHA}" '{status:$status,base_sha:$base_sha,checkpoint_sha:$checkpoint_sha,recovered_locales:["uk","ru"],ignored_uncommitted_locale:"be",changed_paths:["app/content/landing-r1.ts"],pushed:false,merged:false,deployed:false}'
+          REMOTE
+          scp "${options[@]}" "azylgo-admin@${SERVER_IP}:/home/azylgo-admin/landing-localization-v3/recovered-uk-ru.patch" /tmp/recovered.patch
+          jq -e '.status=="success" and .recovered_locales==["uk","ru"]' /tmp/recovery.json >/dev/null
+
+      - name: Apply committed locale patch
+        shell: bash
+        run: |
+          set -euo pipefail
+          git apply --check /tmp/recovered.patch
+          git apply /tmp/recovered.patch
+          test "$(git status --short | sed '/^$/d' | wc -l)" -eq 1
+          git diff --check
+          grep -Fq '  uk: uk,' app/content/landing-r1.ts
+          grep -Fq '  ru: ru,' app/content/landing-r1.ts
+          grep -Fq '  be: en,' app/content/landing-r1.ts
+          git config user.name "AzylGo release automation"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add app/content/landing-r1.ts
+          git commit -m "feat(landing): add Ukrainian and Russian product copy"
+          git push origin HEAD:"${TARGET_BRANCH}"
+          jq '.pushed=true' /tmp/recovery.json > /tmp/recovery.final.json
+          mv /tmp/recovery.final.json /tmp/recovery.json
+
+      - name: Publish evidence
+        if: always()
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test -s /tmp/recovery.json || jq -n --arg status missing '{status:$status}' > /tmp/recovery.json
+          encoded="$(base64 -w0 /tmp/recovery.json)"
+          current_sha="$(gh api "repos/${GITHUB_REPOSITORY}/contents/${RESULT_PATH}?ref=${OPS_BRANCH}" --jq .sha 2>/dev/null || true)"
+          args=(--method PUT "repos/${GITHUB_REPOSITORY}/contents/${RESULT_PATH}" -f message='ops(agent): record committed landing locales' -f content="${encoded}" -f branch="${OPS_BRANCH}")
+          [[ -z "${current_sha}" ]] || args+=( -f sha="${current_sha}" )
+          gh api "${args[@]}" >/dev/null
+
+      - name: Remove runner material
+        if: always()
+        run: rm -f "${HOME}/.ssh/id_ed25519" /tmp/key.pub /tmp/recovered.patch
