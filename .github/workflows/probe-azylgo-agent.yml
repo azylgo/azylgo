@@ -1,0 +1,97 @@
+name: Probe AzylGo agent host
+
+on:
+  push:
+    branches:
+      - ops/hetzner-provision-20260810
+    paths:
+      - .github/workflows/probe-azylgo-agent.yml
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  probe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    env:
+      SERVER_IP: 89.167.63.56
+      RESULT_PATH: .github/hetzner/bootstrap-probe.json
+      EXPECTED_SSH_KEY_FINGERPRINT: SHA256:wVbFpzHG77g9LGO387vSq0hUV+tk9zssTM2oTGVvCT8
+
+    steps:
+      - name: Probe without exposing credentials
+        id: probe
+        shell: bash
+        env:
+          SSH_PRIVATE_KEY: ${{ secrets.AZYLGO_AGENT_SSH_PRIVATE_KEY }}
+        run: |
+          set -u
+          install -d -m 0700 "${HOME}/.ssh"
+          printf '%s\n' "${SSH_PRIVATE_KEY:-}" > "${HOME}/.ssh/id_ed25519"
+          chmod 0600 "${HOME}/.ssh/id_ed25519"
+          status="failed"
+          access_user=""
+          error=""
+          details='{}'
+
+          if [[ -z "${SSH_PRIVATE_KEY:-}" ]]; then
+            error="AZYLGO_AGENT_SSH_PRIVATE_KEY is missing"
+          elif ! ssh-keygen -y -f "${HOME}/.ssh/id_ed25519" > /tmp/key.pub 2>/tmp/key-error; then
+            error="SSH private key is not parseable"
+          else
+            fingerprint="$(ssh-keygen -lf /tmp/key.pub -E sha256 | awk '{print $2}')"
+            if [[ "${fingerprint}" != "${EXPECTED_SSH_KEY_FINGERPRINT}" ]]; then
+              error="SSH private key fingerprint does not match the provisioned server key"
+            else
+              : > "${HOME}/.ssh/known_hosts"
+              for attempt in $(seq 1 12); do
+                ssh-keyscan -T 5 -H "${SERVER_IP}" >> "${HOME}/.ssh/known_hosts" 2>/dev/null && break
+                sleep 5
+              done
+              sort -u "${HOME}/.ssh/known_hosts" -o "${HOME}/.ssh/known_hosts"
+              ssh_options=(
+                -i "${HOME}/.ssh/id_ed25519"
+                -o BatchMode=yes
+                -o IdentitiesOnly=yes
+                -o StrictHostKeyChecking=yes
+                -o ConnectTimeout=8
+              )
+              remote_command='sudo bash -lc '\''jq -n --arg cloud_init "$(cloud-init status 2>/dev/null | tr "\n" " " | head -c 300)" --arg node "$(node --version 2>/dev/null || true)" --arg podman "$(podman --version 2>/dev/null || true)" --arg report "$(test -s /var/lib/azylgo-bootstrap/report.json && echo present || echo absent)" --arg apt "$(pgrep -af "apt|dpkg" 2>/dev/null | head -c 500 || true)" --arg build "$(pgrep -af "podman build|npm install|bootstrap-host" 2>/dev/null | head -c 500 || true)" '\''{cloud_init:$cloud_init,node:$node,podman:$podman,report:$report,apt_processes:$apt,build_processes:$build}'\'' '\'''
+              if details="$(ssh "${ssh_options[@]}" "azylgo-admin@${SERVER_IP}" "${remote_command}" 2>/tmp/ssh-error)"; then
+                status="reachable"
+                access_user="azylgo-admin"
+              elif details="$(ssh "${ssh_options[@]}" "root@${SERVER_IP}" "${remote_command}" 2>/tmp/ssh-error)"; then
+                status="reachable"
+                access_user="root"
+              else
+                error="$(tail -c 500 /tmp/ssh-error 2>/dev/null || true)"
+                details='{}'
+              fi
+            fi
+          fi
+
+          jq -n \
+            --arg status "${status}" \
+            --arg observed_at "$(date --utc +%Y-%m-%dT%H:%M:%SZ)" \
+            --arg access_user "${access_user}" \
+            --arg error "${error}" \
+            --argjson details "${details:-{}}" \
+            '{status:$status,observed_at:$observed_at,access_user:$access_user,error:$error,details:$details}' \
+            > /tmp/bootstrap-probe.json
+          rm -f "${HOME}/.ssh/id_ed25519" /tmp/key.pub
+
+      - name: Publish sanitized probe
+        if: always()
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test -s /tmp/bootstrap-probe.json || echo '{"status":"probe_step_failed"}' > /tmp/bootstrap-probe.json
+          encoded="$(base64 -w 0 /tmp/bootstrap-probe.json)"
+          current_sha="$(gh api "repos/${GITHUB_REPOSITORY}/contents/${RESULT_PATH}?ref=${GITHUB_REF_NAME}" --jq .sha 2>/dev/null || true)"
+          args=(--method PUT "repos/${GITHUB_REPOSITORY}/contents/${RESULT_PATH}" -f message='ops(agent): record bootstrap probe' -f content="${encoded}" -f branch="${GITHUB_REF_NAME}")
+          [[ -z "${current_sha}" ]] || args+=( -f sha="${current_sha}" )
+          gh api "${args[@]}" >/dev/null
