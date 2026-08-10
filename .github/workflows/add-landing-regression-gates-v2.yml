@@ -1,0 +1,47 @@
+name: Add landing regression gates v2
+
+on:
+  push:
+    branches:
+      - ops/hetzner-provision-20260810
+    paths:
+      - .github/workflows/add-landing-regression-gates-v2.yml
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  gates:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: fix/landing-component-r1
+          fetch-depth: 0
+      - name: Apply one-shot test update
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = dd3df81ed0d9ff721d8020d86c11c212ba95eeeb
+          python3 .github/landing-gates/apply_regression_gates.py
+          test ! -e .github/landing-gates/apply_regression_gates.py
+          git diff --check
+      - name: Install locked dependencies
+        run: npm run install:ci
+      - name: Run full build, tests and lint
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm test
+          npm run lint
+      - name: Commit verified gates
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config user.name "AzylGo release automation"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -m "test(landing): preserve product page and auth handoff"
+          git push origin HEAD:fix/landing-component-r1
