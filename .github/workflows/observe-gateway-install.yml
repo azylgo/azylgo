@@ -1,0 +1,78 @@
+name: Observe AzylGo model gateway installation
+
+on:
+  push:
+    branches:
+      - ops/hetzner-provision-20260810
+    paths:
+      - .github/workflows/observe-gateway-install.yml
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  observe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    env:
+      TARGET_SHA: dfa27a2d6218f0f4a8ea4fa26537f8ae0cfe3417
+      RESULT_PATH: .github/hetzner/gateway-install-run.json
+
+    steps:
+      - name: Wait for gateway installer and collect failure details
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          run_id=""
+          status=""
+          conclusion=""
+          for attempt in $(seq 1 60); do
+            gh api "repos/${GITHUB_REPOSITORY}/actions/runs?head_sha=${TARGET_SHA}&per_page=20" > /tmp/runs.json
+            run_id="$(jq -r '.workflow_runs[] | select(.path==".github/workflows/install-agent-model-gateway.yml" and .event=="push") | .id' /tmp/runs.json | head -n1)"
+            if [[ -n "${run_id}" ]]; then
+              status="$(jq -r --argjson id "${run_id}" '.workflow_runs[] | select(.id==$id) | .status' /tmp/runs.json)"
+              conclusion="$(jq -r --argjson id "${run_id}" '.workflow_runs[] | select(.id==$id) | .conclusion // ""' /tmp/runs.json)"
+              [[ "${status}" != completed ]] || break
+            fi
+            sleep 10
+          done
+          log_tail=""
+          if [[ -n "${run_id}" && "${conclusion}" != success ]]; then
+            set +e
+            gh run view "${run_id}" --repo "${GITHUB_REPOSITORY}" --log-failed > /tmp/failed.log 2>&1
+            set -e
+            log_tail="$(tail -c 20000 /tmp/failed.log | sed -E 's/(token|secret|password|authorization)[^[:space:]]*/[redacted]/Ig')"
+          fi
+          jq -n \
+            --arg observed_at "$(date -u +%FT%TZ)" \
+            --arg target_sha "${TARGET_SHA}" \
+            --arg run_id "${run_id}" \
+            --arg status "${status}" \
+            --arg conclusion "${conclusion}" \
+            --arg log_tail "${log_tail}" \
+            '{observed_at:$observed_at,target_sha:$target_sha,run_id:$run_id,status:$status,conclusion:$conclusion,failed_log_tail:$log_tail}' \
+            > /tmp/gateway-install-run.json
+
+      - name: Publish observation and remove observer
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          encoded="$(base64 -w0 /tmp/gateway-install-run.json)"
+          existing="$(gh api "repos/${GITHUB_REPOSITORY}/contents/${RESULT_PATH}?ref=${GITHUB_REF_NAME}" --jq .sha 2>/dev/null || true)"
+          args=(--method PUT "repos/${GITHUB_REPOSITORY}/contents/${RESULT_PATH}" -f message='ops(agent): record gateway install run' -f content="${encoded}" -f branch="${GITHUB_REF_NAME}")
+          [[ -z "${existing}" ]] || args+=( -f sha="${existing}" )
+          gh api "${args[@]}" >/dev/null
+          git clone --quiet "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" /tmp/ops-gateway-observer
+          cd /tmp/ops-gateway-observer
+          git checkout --quiet ops/hetzner-provision-20260810
+          rm -f .github/workflows/observe-gateway-install.yml
+          git config user.name "AzylGo release automation"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -m 'ops(agent): remove gateway install observer'
+          git push origin HEAD:ops/hetzner-provision-20260810
