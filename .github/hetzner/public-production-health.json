@@ -1,0 +1,33 @@
+{
+  "status": "healthy",
+  "checked_at": "2026-08-10T08:13:54.427Z",
+  "results": [
+    {
+      "host": "azylgo.pl",
+      "ok": true,
+      "status": 200,
+      "elapsed_ms": 413,
+      "service": "azylgo",
+      "release": "v1.27",
+      "build_sha": "7ac985fe0d51e46614b778a4a0bc740e266b1ca2"
+    },
+    {
+      "host": "app.azylgo.pl",
+      "ok": true,
+      "status": 200,
+      "elapsed_ms": 197,
+      "service": "azylgo",
+      "release": "v1.27",
+      "build_sha": "7ac985fe0d51e46614b778a4a0bc740e266b1ca2"
+    },
+    {
+      "host": "admin.azylgo.pl",
+      "ok": true,
+      "status": 200,
+      "elapsed_ms": 205,
+      "service": "azylgo",
+      "release": "v1.27",
+      "build_sha": "7ac985fe0d51e46614b778a4a0bc740e266b1ca2"
+    }
+  ]
+}
