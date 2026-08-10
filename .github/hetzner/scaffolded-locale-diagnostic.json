@@ -1,0 +1,11 @@
+{
+  "status": "diagnostic",
+  "repository_exists": true,
+  "head": "6f128ccee085e34600ef17d0a42eeb9fa647bebd",
+  "worktree_status": " M app/content/landing-r1.ts",
+  "recent_commits": "6f128ccee085e34600ef17d0a42eeb9fa647bebd host(landing): scaffold be\na3e9d746fb5c9e08149abc2a0b3534170014b3b6 feat(landing): add Ukrainian and Russian product copy\n188311ee88b8759d0bdac2d6361ed4246f5bb53b feat(landing): add typed 13-locale product content contract\n48680e0cdfaf3fea5d1fde84e0994bc6ca560cee docs(product): define corrected landing and UX localization scope",
+  "be_constant": true,
+  "be_mapping": true,
+  "be_alias": false,
+  "english_sentinels": 0
+}
