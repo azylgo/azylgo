@@ -1,4 +1,4 @@
-name: Test explicit Qwen write permissions
+name: Test Qwen auto-edit write permissions
 
 on:
   push:
@@ -44,9 +44,8 @@ jobs:
           ssh "${options[@]}" "azylgo-admin@${SERVER_IP}" 'sudo bash -s' <<'REMOTE' > /tmp/qwen-allowed-tools-probe.json
           set -Eeuo pipefail
           umask 077
-          REPO=/srv/azylgo-agent/repositories/qwen-allowed-tools-probe
+          REPO=/srv/azylgo-agent/repositories/qwen-auto-edit-probe
           AGENT_UID="$(id -u azylgo-agent)"
-          AGENT_GID="$(id -g azylgo-agent)"
           rm -rf "${REPO}"
           install -d -m 0750 -o azylgo-agent -g azylgo-agent "${REPO}"
           run_agent() {
@@ -57,7 +56,7 @@ jobs:
           }
           run_agent git -C "${REPO}" init -q
           run_agent git -C "${REPO}" fetch -q /srv/azylgo-agent/source/azylgo.bundle refs/heads/bundle/main
-          run_agent git -C "${REPO}" checkout -q -b worker/qwen-allowed-tools-probe FETCH_HEAD
+          run_agent git -C "${REPO}" checkout -q -b worker/qwen-auto-edit-probe FETCH_HEAD
           test -z "$(run_agent git -C "${REPO}" remote)"
           install -d -m 0750 -o azylgo-agent -g azylgo-agent "${REPO}/docs/agent-shadow"
 
@@ -91,15 +90,14 @@ jobs:
             --entrypoint qwen \
             localhost/azylgo-qwen-worker:0.21.8 \
             --bare \
-            --yolo \
+            --approval-mode auto-edit \
             --chat-recording=false \
             --output-format stream-json \
             --max-session-turns 8 \
             --max-wall-time 180s \
             --max-tool-calls 12 \
             --max-subagent-depth 1 \
-            --core-tools read_file,write_file,edit,grep_search,glob,list_directory \
-            --allowed-tools read_file,write_file,edit,grep_search,glob,list_directory \
+            --allowed-tools write_file,edit,read_file \
             --exclude-tools run_shell_command,monitor,web_fetch,web_search,agent,skill \
             -p 'Create /workspace/docs/agent-shadow/allowed-tools-probe.md with exactly two lines: first line # Qwen write permission probe and second line PASS. Do not change any other file.' \
             > /tmp/qwen-permission-stream.jsonl 2> /tmp/qwen-permission-error.log
@@ -110,21 +108,20 @@ jobs:
           correct=false
           [[ -f "${REPO}/docs/agent-shadow/allowed-tools-probe.md" ]] && exists=true
           if [[ "${exists}" == true ]] && [[ "$(cat "${REPO}/docs/agent-shadow/allowed-tools-probe.md")" == $'# Qwen write permission probe\nPASS' ]]; then correct=true; fi
-          denials="$(grep -o 'permission_denials[^}]*' /tmp/qwen-permission-stream.jsonl | tail -c 4000 || true)"
           tools_line="$(head -n 1 /tmp/qwen-permission-stream.jsonl | head -c 5000)"
           jq -n \
             --arg status "$([[ "${exit_code}" -eq 0 && "${correct}" == true ]] && echo success || echo failure)" \
             --arg observed_at "$(date -u +%FT%TZ)" \
             --arg started_at "${started}" \
-            --arg stream_tail "$(tail -c 12000 /tmp/qwen-permission-stream.jsonl)" \
+            --arg mode auto-edit \
+            --arg stream_tail "$(tail -c 16000 /tmp/qwen-permission-stream.jsonl)" \
             --arg error_tail "$(tail -c 5000 /tmp/qwen-permission-error.log)" \
             --arg init_event "${tools_line}" \
-            --arg permission_denials "${denials}" \
             --argjson exit_code "${exit_code}" \
             --argjson elapsed_seconds "${elapsed}" \
             --argjson file_exists "${exists}" \
             --argjson content_correct "${correct}" \
-            '{status:$status,observed_at:$observed_at,started_at:$started_at,exit_code:$exit_code,elapsed_seconds:$elapsed_seconds,file_exists:$file_exists,content_correct:$content_correct,init_event:$init_event,permission_denials:$permission_denials,stream_tail:$stream_tail,error_tail:$error_tail}'
+            '{status:$status,observed_at:$observed_at,started_at:$started_at,approval_mode:$mode,exit_code:$exit_code,elapsed_seconds:$elapsed_seconds,file_exists:$file_exists,content_correct:$content_correct,init_event:$init_event,stream_tail:$stream_tail,error_tail:$error_tail}'
           rm -rf "${REPO}"
           REMOTE
 
@@ -136,13 +133,13 @@ jobs:
           set -euo pipefail
           encoded="$(base64 -w0 /tmp/qwen-allowed-tools-probe.json)"
           current_sha="$(gh api "repos/${GITHUB_REPOSITORY}/contents/${RESULT_PATH}?ref=${OPS_BRANCH}" --jq .sha 2>/dev/null || true)"
-          args=(--method PUT "repos/${GITHUB_REPOSITORY}/contents/${RESULT_PATH}" -f message='ops(agent): record Qwen allowed-tools probe' -f content="${encoded}" -f branch="${OPS_BRANCH}")
+          args=(--method PUT "repos/${GITHUB_REPOSITORY}/contents/${RESULT_PATH}" -f message='ops(agent): record Qwen auto-edit probe' -f content="${encoded}" -f branch="${OPS_BRANCH}")
           [[ -z "${current_sha}" ]] || args+=( -f sha="${current_sha}" )
           gh api "${args[@]}" >/dev/null
 
       - name: Require successful write permission
         shell: bash
-        run: jq -e '.status=="success" and .file_exists==true and .content_correct==true and .exit_code==0' /tmp/qwen-allowed-tools-probe.json >/dev/null
+        run: jq -e '.status=="success" and .approval_mode=="auto-edit" and .file_exists==true and .content_correct==true and .exit_code==0' /tmp/qwen-allowed-tools-probe.json >/dev/null
 
       - name: Remove SSH material
         if: always()
