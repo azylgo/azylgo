@@ -39,8 +39,8 @@ TASK_FILE="$(realpath -e -- "$2")"
 ENV_FILE="$(realpath -e -- "$3")"
 IMAGE="${AZYLGO_AGENT_IMAGE:-localhost/azylgo-qwen-worker:0.21.8}"
 NETWORK="${AZYLGO_AGENT_NETWORK:-slirp4netns:allow_host_loopback=true}"
-MEMORY="${AZYLGO_AGENT_MEMORY:-6g}"
-CPUS="${AZYLGO_AGENT_CPUS:-3}"
+MEMORY="${AZYLGO_AGENT_MEMORY:-2g}"
+CPUS="${AZYLGO_AGENT_CPUS:-1.5}"
 LOCK_FILE="${AZYLGO_AGENT_LOCK_FILE:-/tmp/azylgo-agent-writer.lock}"
 
 case "${WORKTREE}/" in
@@ -193,7 +193,7 @@ timeout --foreground --signal=TERM --kill-after=20s "${WATCHDOG_SECONDS}s" \
     --log-driver=none \
     --stop-timeout=10 \
     --tmpfs /tmp:rw,noexec,nosuid,nodev,size=512m,mode=1777 \
-    --tmpfs /home/agent:rw,nosuid,nodev,size=256m,mode=0700,uid=10001,gid=10001 \
+    --tmpfs /home/agent:rw,nosuid,nodev,size=256m,mode=1777 \
     --volume "${WORKTREE}:/workspace:rw,z" \
     --volume "${WORKTREE}/.git:/workspace/.git:ro" \
     --volume "${TASK_FILE}:/task/task.json:ro,z" \
