@@ -34,4 +34,4 @@ jobs:
           [[ -z "${current_sha}" ]] || args+=( -f sha="${current_sha}" )
           gh api "${args[@]}" >/dev/null
 
-# Refreshed after splitting landing localization into one bounded task per locale.
+# Status refresh.
