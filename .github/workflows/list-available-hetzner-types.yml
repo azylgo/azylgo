@@ -1,0 +1,73 @@
+name: List available Hetzner types
+
+on:
+  push:
+    branches:
+      - ops/hetzner-provision-20260810
+    paths:
+      - .github/workflows/list-available-hetzner-types.yml
+
+permissions:
+  contents: write
+
+jobs:
+  list:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      HETZNER_API_TOKEN: ${{ secrets.HETZNER_API_TOKEN }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - name: List exact available types
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p .github/hetzner
+          python3 <<'PY'
+          import json, os, urllib.request
+          from pathlib import Path
+          token=os.environ['HETZNER_API_TOKEN']
+          headers={'Authorization':f'Bearer {token}','Accept':'application/json'}
+          def get(path):
+            req=urllib.request.Request('https://api.hetzner.cloud/v1'+path,headers=headers)
+            with urllib.request.urlopen(req,timeout=45) as r: return json.loads(r.read())
+          types=get('/server_types?per_page=100').get('server_types',[])
+          dcs=get('/datacenters?per_page=100').get('datacenters',[])
+          locations=('nbg1','fsn1','hel1')
+          available={loc:set() for loc in locations}
+          for dc in dcs:
+            loc=dc.get('location',{}).get('name')
+            if loc in available:
+              available[loc].update(dc.get('server_types',{}).get('available',[]))
+          rows=[]
+          for t in types:
+            locs=[loc for loc in locations if t.get('id') in available[loc]]
+            if not locs: continue
+            price_rows={}
+            for p in t.get('prices',[]):
+              loc=p.get('location')
+              if loc in locs:
+                price_rows[loc]=p.get('price_monthly')
+            rows.append({
+              'id':t.get('id'),'name':t.get('name'),'description':t.get('description'),
+              'architecture':t.get('architecture'),'cpu_type':t.get('cpu_type'),
+              'cores':t.get('cores'),'memory_gb':t.get('memory'),'disk_gb':t.get('disk'),
+              'available_locations':locs,'monthly_prices':price_rows
+            })
+          rows.sort(key=lambda x:(x['architecture'],x['memory_gb'],x['cores'],x['name']))
+          Path('.github/hetzner/available-types.json').write_text(json.dumps({'types':rows},indent=2,sort_keys=True)+'\n')
+          PY
+      - name: Commit result and remove workflow
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -f .github/hetzner/available-types.json || printf '%s\n' '{"status":"failure"}' > .github/hetzner/available-types.json
+          rm -f .github/workflows/list-available-hetzner-types.yml
+          git config user.name "AzylGo infrastructure automation"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add .github/hetzner/available-types.json .github/workflows/list-available-hetzner-types.yml
+          git commit -m "chore(ops): record exact available Hetzner types"
+          git push origin "HEAD:${GITHUB_REF_NAME}"
