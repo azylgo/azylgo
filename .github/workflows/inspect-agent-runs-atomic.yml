@@ -1,0 +1,35 @@
+name: Inspect agent runs atomically
+
+on:
+  push:
+    branches:
+      - ops/hetzner-provision-20260810
+    paths:
+      - .github/workflows/inspect-agent-runs-atomic.yml
+  workflow_dispatch:
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  inspect:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Publish current agent workflow state
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RESULT_PATH: .github/hetzner/activation-runs-latest.json
+          OPS_BRANCH: ops/hetzner-provision-20260810
+        run: |
+          set -euo pipefail
+          gh api "repos/${GITHUB_REPOSITORY}/actions/runs?branch=ops%2Fhetzner-provision-20260810&per_page=50" \
+            --jq '{observed_at:(now|todateiso8601),runs:[.workflow_runs[] | select(.name | test("agent|Qwen|landing|localization|shadow|sync";"i")) | {id,name,path,status,conclusion,head_sha,created_at,updated_at}]}' \
+            > /tmp/runs.json
+          encoded="$(base64 -w0 /tmp/runs.json)"
+          current_sha="$(gh api "repos/${GITHUB_REPOSITORY}/contents/${RESULT_PATH}?ref=${OPS_BRANCH}" --jq .sha 2>/dev/null || true)"
+          args=(--method PUT "repos/${GITHUB_REPOSITORY}/contents/${RESULT_PATH}" -f message='ops(agent): record current workflow state' -f content="${encoded}" -f branch="${OPS_BRANCH}")
+          [[ -z "${current_sha}" ]] || args+=( -f sha="${current_sha}" )
+          gh api "${args[@]}" >/dev/null
