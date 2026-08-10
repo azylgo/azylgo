@@ -1,7 +1,7 @@
 # AI worker foundation for AzylGo
 
-**Status:** proposed foundation, not production-active  
-**Owner:** Codex technical lead  
+**Status:** proposed foundation, not production-active
+**Owner:** Codex technical lead
 **Goal:** increase accepted development throughput while reducing lead-model time spent on
 mechanical repository work.
 
