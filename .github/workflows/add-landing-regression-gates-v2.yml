@@ -24,7 +24,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = dd3df81ed0d9ff721d8020d86c11c212ba95eeeb
+          test "$(git rev-parse HEAD)" = 7d6d33411c49e202b353a9eca950759980c5d48b
           python3 .github/landing-gates/apply_regression_gates.py
           test ! -e .github/landing-gates/apply_regression_gates.py
           git diff --check
@@ -46,4 +46,4 @@ jobs:
           git commit -m "test(landing): preserve product page and auth handoff"
           git push origin HEAD:fix/landing-component-r1
 
-# One-shot trigger after staging the test transformation script.
+# Corrected one-shot script head.
