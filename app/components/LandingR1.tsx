@@ -11,7 +11,7 @@ import {
 } from "../../lib/azylgo-locale";
 import { authR1Messages } from "../content/auth-r1";
 import { accountChromeR1Messages } from "../content/account-chrome-r1";
-import { getMessages } from "../content";
+import { landingR1Messages, type LandingR1Messages } from "../content/landing-r1";
 import { landingR1Href } from "./landing-r1-links";
 import styles from "./LandingR1.module.css";
 
@@ -36,8 +36,7 @@ export default function LandingR1({
   const selectedLanguage = useRef<HTMLInputElement | null>(null);
 
   const meta = AZYLGO_LOCALE_META[locale];
-  const messages = authR1Messages(locale);
-  const legacyLanding = getMessages("pl").home;
+  const landing = landingR1Messages(locale);
   const chrome = accountChromeR1Messages[locale];
   const links = useMemo(() => ({
     home: landingR1Href("/", locale),
@@ -108,12 +107,12 @@ export default function LandingR1({
     return (
       <main className={styles.pickerPage} lang={meta.htmlLang} dir={meta.direction}>
         <header className={styles.pickerHeader}>
-          <Image src="/azylgo-logo.svg" alt="AzylGo" width={145} height={42} priority />
+          <Image src="/azylgo-logo.svg" alt={landing.navigation.brandAria} width={145} height={42} priority />
         </header>
 
         <section className={styles.pickerPanel} aria-labelledby="landing-language-title">
           <p className={styles.eyebrow}>AZYLGO</p>
-          <h1 id="landing-language-title">{messages.language.title}</h1>
+          <h1 id="landing-language-title">{landing.navigation.languageLabel}</h1>
           {accountDeletionPending && (
             <div className={styles.deletionNotice} role="status">
               <strong>{chrome.deletionPendingTitle}</strong>
@@ -129,7 +128,7 @@ export default function LandingR1({
             }}
           >
             <fieldset className={styles.languageGrid}>
-              <legend className={styles.srOnly}>{messages.language.choose}</legend>
+              <legend className={styles.srOnly}>{landing.navigation.languageLabel}</legend>
               {AZYLGO_LOCALE_VALUES.map((value) => {
                 const option = AZYLGO_LOCALE_META[value];
                 const selected = value === locale;
@@ -158,7 +157,7 @@ export default function LandingR1({
             </fieldset>
 
             <button className={styles.primaryButton} type="submit">
-              {messages.language.continue}
+              {authR1Messages(locale).language.continue}
             </button>
           </form>
         </section>
@@ -169,15 +168,15 @@ export default function LandingR1({
   return (
     <div className={styles.page} lang={meta.htmlLang} dir={meta.direction}>
       <header className={styles.header}>
-        <Link className={styles.brand} href={links.home} aria-label="AzylGo">
-          <Image src="/azylgo-logo.svg" alt="AzylGo" width={145} height={42} priority />
+        <Link className={styles.brand} href={links.home} aria-label={landing.navigation.brandAria}>
+          <Image src="/azylgo-logo.svg" alt={landing.navigation.brandAria} width={145} height={42} priority />
         </Link>
 
         <div className={styles.headerActions}>
-          <Link className={styles.headerSignIn} href={links.signIn}>{messages.form.signIn}</Link>
-          <Link className={styles.headerSignUp} href={links.signUp}>{messages.form.create}</Link>
+          <Link className={styles.headerSignIn} href={links.signIn}>{landing.navigation.signIn}</Link>
+          <Link className={styles.headerSignUp} href={links.signUp}>{landing.navigation.register}</Link>
           <label className={styles.languageSelect}>
-            <span className={styles.srOnly}>{messages.language.label}</span>
+            <span className={styles.srOnly}>{landing.navigation.languageLabel}</span>
             <select value={locale} onChange={(event) => changeLocale(event.target.value as AzylGoLocale)}>
               {AZYLGO_LOCALE_VALUES.map((value) => (
                 <option value={value} key={value}>{AZYLGO_LOCALE_META[value].selectorLabel}</option>
@@ -194,124 +193,170 @@ export default function LandingR1({
             <p>{chrome.deletionPendingLead}</p>
           </section>
         )}
-        <section className={styles.hero} aria-labelledby="landing-title">
+
+        <section className={styles.hero} aria-labelledby="landing-hero-title">
           <div className={styles.heroCopy}>
-            <p className={styles.eyebrow}>{messages.intro["sign-up"].eyebrow}</p>
-            <h1 id="landing-title">{messages.intro["sign-up"].title}</h1>
-            <p className={styles.lead}>{messages.email.verificationIntro}</p>
+            <p className={styles.eyebrow}>{landing.hero.eyebrow}</p>
+            <h1 id="landing-hero-title">{landing.hero.title}</h1>
+            <p className={styles.lead}>{landing.hero.lead}</p>
+            <p className={styles.lead} style={{ maxWidth: "650px" }}>{landing.hero.context}</p>
 
             <div className={styles.heroActions}>
-              <Link className={styles.primaryButton} href={links.signUp}>{messages.form.create}</Link>
-              <Link className={styles.secondaryLink} href={links.signIn}>{messages.form.signIn}</Link>
+              <Link className={styles.primaryButton} href={links.signUp}>{landing.hero.primary}</Link>
+              <Link className={styles.secondaryLink} href={links.signIn}>{landing.hero.secondary}</Link>
             </div>
-
           </div>
 
-          <aside className={styles.routePanel} aria-label={messages.intro["sign-up"].title}>
-            <ol>
-              <li><span>01</span><strong>{messages.form.email}</strong></li>
-              <li><span>02</span><strong>{messages.form.password}</strong></li>
-              <li><span>03</span><strong>{messages.form.verificationSentTitle}</strong></li>
-            </ol>
-            <p>{messages.email.verificationIntro}</p>
+          <aside className={styles.routePanel} aria-label={landing.productExample.aria}>
+            <p className={styles.eyebrow}>{landing.productExample.demoLabel}</p>
+            <h2 className={styles.srOnly}>{landing.productExample.title}</h2>
+            <div className={styles.productExampleItem}>
+              <span className={styles.productExampleLabel}>{landing.productExample.caseLabel}</span>
+              <h3 className={styles.productExampleTitle}>{landing.productExample.title}</h3>
+              <p className={styles.productExampleLead}>{landing.productExample.lead}</p>
+            </div>
+
+            <div className={styles.productExampleSection}>
+              <span className={styles.productExampleIcon} aria-hidden="true">✅</span>
+              <div>
+                <span className={styles.productExampleLabel}>{landing.productExample.actionLabel}</span>
+                <strong className={styles.productExampleTitle}>{landing.productExample.actionTitle}</strong>
+                <span className={styles.productExampleMeta}>{landing.productExample.actionMeta}</span>
+              </div>
+            </div>
+
+            <div className={styles.productExampleSection}>
+              <span className={styles.productExampleIcon} aria-hidden="true">📅</span>
+              <div>
+                <span className={styles.productExampleLabel}>{landing.productExample.dateLabel}</span>
+                <strong className={styles.productExampleTitle}>{landing.productExample.dateTitle}</strong>
+                <span className={styles.productExampleMeta}>{landing.productExample.dateMeta}</span>
+              </div>
+            </div>
+
+            <div className={styles.productExampleSection}>
+              <span className={styles.productExampleIcon} aria-hidden="true">🤝</span>
+              <div>
+                <span className={styles.productExampleLabel}>{landing.productExample.collaboratorLabel}</span>
+                <strong className={styles.productExampleTitle}>{landing.productExample.collaboratorTitle}</strong>
+                <span className={styles.productExampleMeta}>{landing.productExample.collaboratorMeta}</span>
+              </div>
+            </div>
+
+            <p className={styles.productExamplePrivacy}>{landing.productExample.privacy}</p>
           </aside>
         </section>
 
-        {locale === "pl" && (
-          <>
-            <section className="landing-benefits" id="jak-pomagamy" aria-labelledby="benefits-title">
-              <div className="landing-benefits-intro">
-                <p className="landing-eyebrow">{legacyLanding.benefits.eyebrow}</p>
-                <h2 id="benefits-title">{legacyLanding.benefits.title}</h2>
-                <p>{legacyLanding.benefits.lead}</p>
-              </div>
-              <div className="landing-benefit-cards">
-                {legacyLanding.benefits.items.map((item) => (
-                  <article className="landing-benefit-card" key={item.number}>
-                    <span>{item.number}</span><h3>{item.title}</h3><p>{item.text}</p><small>{item.detail}</small>
-                  </article>
-                ))}
-              </div>
-            </section>
-
-            <section className="landing-how" aria-labelledby="how-title">
-              <div className="landing-section-heading">
-                <p className="landing-eyebrow">{legacyLanding.how.eyebrow}</p>
-                <h2 id="how-title">{legacyLanding.how.title}</h2>
-                <p>{legacyLanding.how.lead}</p>
-              </div>
-              <ol className="landing-how-steps" aria-label={legacyLanding.how.stepsAria}>
-                {legacyLanding.how.steps.map((item) => (
-                  <li key={item.number}><span>{item.number}</span><h3>{item.title}</h3><p>{item.text}</p></li>
-                ))}
-              </ol>
-            </section>
-
-            <section className="landing-case-space" id="jedna-sprawa" aria-labelledby="case-space-title">
-              <div className="landing-case-copy">
-                <p className="landing-eyebrow">{legacyLanding.caseSpace.eyebrow}</p>
-                <h2 id="case-space-title">{legacyLanding.caseSpace.title}</h2>
-                <p>{legacyLanding.caseSpace.lead}</p>
-              </div>
-              <div className="landing-case-panel">
-                <div className="landing-case-list">
-                  {legacyLanding.caseSpace.items.map((item, index) => (
-                    <div key={item.label}>
-                      <span className="landing-case-index">{String(index + 1).padStart(2, "0")}</span>
-                      <span><small>{item.label}</small><strong>{item.value}</strong></span>
-                      <em>{item.status}</em>
-                    </div>
-                  ))}
-                </div>
-                <div className="landing-case-activity">
-                  <p>{legacyLanding.caseSpace.activityLabel}</p>
-                  <strong>{legacyLanding.caseSpace.activity}</strong>
-                  <small>{legacyLanding.caseSpace.activityMeta}</small>
-                </div>
-              </div>
-            </section>
-
-            <section className="landing-audience" id="dla-kogo" aria-labelledby="audience-title">
-              <div className="landing-audience-copy">
-                <p className="landing-eyebrow">{legacyLanding.audience.eyebrow}</p>
-                <h2 id="audience-title">{legacyLanding.audience.title}</h2>
-                <p>{legacyLanding.audience.lead}</p>
-                <div className="landing-scope-note"><strong>{legacyLanding.audience.boundaryTitle}</strong><p>{legacyLanding.audience.boundaryText}</p></div>
-              </div>
-              <ul>{legacyLanding.audience.items.map((item) => <li key={item}><span aria-hidden="true">+</span>{item}</li>)}</ul>
-            </section>
-
-            <section className="landing-trust" id="bezpieczenstwo" aria-labelledby="trust-title">
-              <div className="landing-trust-heading">
-                <p className="landing-eyebrow">{legacyLanding.trust.eyebrow}</p>
-                <h2 id="trust-title">{legacyLanding.trust.title}</h2>
-                <p>{legacyLanding.trust.lead}</p>
-              </div>
-              <div className="landing-trust-list">
-                {legacyLanding.trust.items.map((item, index) => (
-                  <article key={item.title}><span aria-hidden="true">{String(index + 1).padStart(2, "0")}</span><h3>{item.title}</h3><p>{item.text}</p></article>
-                ))}
-              </div>
-              <p className="landing-independence-note">{legacyLanding.trust.independence}</p>
-            </section>
-          </>
-        )}
-
-        <section className={styles.nextStep} aria-labelledby="landing-next-step">
-          <div>
-            <p className={styles.eyebrow}>{messages.form.verificationSentTitle}</p>
-            <h2 id="landing-next-step">{messages.email.verificationIntro}</h2>
+        <section className={styles.benefits} aria-labelledby="landing-benefits-title">
+          <div className={styles.sectionIntro}>
+            <p className={styles.eyebrow}>{landing.benefits.eyebrow}</p>
+            <h2 id="landing-benefits-title">{landing.benefits.title}</h2>
+            <p className={styles.lead}>{landing.benefits.lead}</p>
           </div>
-          <Link className={styles.nextStepButton} href={links.signUp}>{messages.form.create}</Link>
+          <div className={styles.benefitsGrid}>
+            {landing.benefits.items.map((item) => (
+              <article className={styles.benefitCard} key={item.number}>
+                <span className={styles.benefitNumber}>{item.number}</span>
+                <h3>{item.title}</h3>
+                <p>{item.text}</p>
+                <p className={styles.benefitDetail}>{item.detail}</p>
+              </article>
+            ))}
+          </div>
+        </section>
+
+        <section className={styles.how} aria-labelledby="landing-how-title">
+          <div className={styles.sectionIntro}>
+            <p className={styles.eyebrow}>{landing.how.eyebrow}</p>
+            <h2 id="landing-how-title">{landing.how.title}</h2>
+            <p className={styles.lead}>{landing.how.lead}</p>
+          </div>
+          <ol className={styles.howSteps} aria-label={landing.how.stepsAria}>
+            {landing.how.steps.map((item) => (
+              <li key={item.number}>
+                <span className={styles.stepNumber}>{item.number}</span>
+                <h3>{item.title}</h3>
+                <p>{item.text}</p>
+              </li>
+            ))}
+          </ol>
+        </section>
+
+        <section className={styles.audience} aria-labelledby="landing-audience-title">
+          <div className={styles.sectionIntro}>
+            <p className={styles.eyebrow}>{landing.audience.eyebrow}</p>
+            <h2 id="landing-audience-title">{landing.audience.title}</h2>
+            <p className={styles.lead}>{landing.audience.lead}</p>
+          </div>
+          <ul className={styles.audienceList}>
+            {landing.audience.items.map((item) => (
+              <li key={item}><span className={styles.audienceBullet}>✓</span>{item}</li>
+            ))}
+          </ul>
+          <div className={styles.boundaryNotice}>
+            <strong className={styles.boundaryTitle}>{landing.audience.boundaryTitle}</strong>
+            <p className={styles.boundaryText}>{landing.audience.boundaryText}</p>
+          </div>
+        </section>
+
+        <section className={styles.trust} aria-labelledby="landing-trust-title">
+          <div className={styles.sectionIntro}>
+            <p className={styles.eyebrow}>{landing.trust.eyebrow}</p>
+            <h2 id="landing-trust-title">{landing.trust.title}</h2>
+            <p className={styles.lead}>{landing.trust.lead}</p>
+          </div>
+          <div className={styles.trustGrid}>
+            {landing.trust.items.map((item, index) => (
+              <article key={item.title}>
+                <span className={styles.trustIcon} aria-hidden="true">{String(index + 1)}</span>
+                <h3>{item.title}</h3>
+                <p>{item.text}</p>
+              </article>
+            ))}
+          </div>
+          <p className={styles.independenceNote}>{landing.trust.independence}</p>
+        </section>
+
+        <section className={styles.professionals} aria-labelledby="landing-professionals-title">
+          <div className={styles.sectionIntro}>
+            <p className={styles.eyebrow}>{landing.professionals.eyebrow}</p>
+            <h2 id="landing-professionals-title">{landing.professionals.title}</h2>
+            <p className={styles.lead}>{landing.professionals.lead}</p>
+          </div>
+          <ul className={styles.professionalsList}>
+            {landing.professionals.items.map((item) => (
+              <li key={item}>{item}</li>
+            ))}
+          </ul>
+          <p className={styles.professionalsNote}>{landing.professionals.note}</p>
+          <div className={styles.professionalsActions}>
+            <Link className={styles.primaryButton} href={links.signUp}>{landing.professionals.action}</Link>
+          </div>
+        </section>
+
+        <section className={styles.finalCta} aria-labelledby="landing-final-title">
+          <div className={styles.finalIntro}>
+            <p className={styles.eyebrow}>{landing.finalCta.eyebrow}</p>
+            <h2 id="landing-final-title">{landing.finalCta.title}</h2>
+            <p className={styles.lead}>{landing.finalCta.lead}</p>
+          </div>
+          <div className={styles.finalActions}>
+            <Link className={styles.primaryButton} href={links.signUp}>{landing.finalCta.primary}</Link>
+            <Link className={styles.secondaryLink} href={links.signIn}>{landing.finalCta.secondary}</Link>
+          </div>
         </section>
       </main>
 
-      <footer className={styles.footer}>
-        <Image src="/azylgo-logo.svg" alt="AzylGo" width={145} height={42} />
-        <nav aria-label={messages.intro["sign-in"].title}>
-          <Link href={links.signIn}>{messages.form.signIn}</Link>
-          <Link href={links.signUp}>{messages.form.create}</Link>
-        </nav>
+      <footer className={styles.footer} aria-label={landing.footer.navigationAria}>
+        <Image src="/azylgo-logo.svg" alt={landing.navigation.brandAria} width={145} height={42} />
+        <div className={styles.footerContent}>
+          <p className={styles.footerSlogan}>{landing.footer.slogan}</p>
+          <nav>
+            <Link href={links.signIn}>{landing.footer.signIn}</Link>
+            <Link href={links.signUp}>{landing.footer.register}</Link>
+          </nav>
+        </div>
+        <p className={styles.footerMeta}>{landing.footer.meta}</p>
       </footer>
     </div>
   );

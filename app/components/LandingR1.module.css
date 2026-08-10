@@ -545,3 +545,552 @@
     border: 2px solid ButtonText;
   }
 }
+
+/* Landing R1 specific styles */
+
+.productExampleItem {
+  margin-block-end: 18px;
+}
+
+.productExampleLabel {
+  display: block;
+  font-size: 12px;
+  font-weight: 700;
+  color: #9ab1c3;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  margin-block-end: 4px;
+}
+
+.productExampleTitle {
+  font-size: clamp(17px, 2vw, 20px);
+  line-height: 1.35;
+  margin: 0 0 4px;
+}
+
+.productExampleLead {
+  max-inline-size: 520px;
+  margin: 0 0 18px;
+  color: #496278;
+  font-size: clamp(15px, 1.8vw, 17px);
+  line-height: 1.6;
+}
+
+.productExampleSection {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+  padding-block: 10px;
+  border-block-end: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.productExampleSection:last-child {
+  border-block-end: 0;
+}
+
+.productExampleIcon {
+  flex: 0 0 auto;
+  font-size: 24px;
+  line-height: 1;
+  margin-block-start: 2px;
+}
+
+.productExampleMeta {
+  display: block;
+  font-size: 13px;
+  color: #d9e5ee;
+  line-height: 1.4;
+}
+
+.productExamplePrivacy {
+  margin-top: 16px;
+  font-size: 12px;
+  color: #b4c7d8;
+  line-height: 1.4;
+}
+
+.benefits {
+  padding-block: clamp(36px, 5vw, 56px);
+  background: var(--white);
+  border-block-start: 1px solid var(--border);
+}
+
+.sectionIntro {
+  max-inline-size: 800px;
+  margin-inline: auto 16px;
+}
+
+.sectionIntro .eyebrow {
+  color: var(--route-blue);
+}
+
+.benefitsGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: clamp(24px, 3vw, 36px);
+  margin-inline: auto;
+  max-inline-size: 960px;
+  padding-inline: 20px;
+}
+
+.benefitCard {
+  padding: clamp(24px, 3vw, 36px);
+  background: var(--white);
+  border: 1px solid var(--border);
+  border-radius: 24px;
+}
+
+.benefitCard h3 {
+  font-size: clamp(20px, 2.2vw, 26px);
+  font-weight: 700;
+  line-height: 1.35;
+  margin: 0 0 8px;
+}
+
+.benefitCard p {
+  margin: 0;
+  color: var(--azyl-ink);
+  font-size: clamp(15px, 1.8vw, 17px);
+  line-height: 1.6;
+}
+
+.benefitNumber {
+  display: block;
+  font-size: 12px;
+  font-weight: 850;
+  color: var(--route-blue);
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  margin-block-end: 16px;
+}
+
+.benefitDetail {
+  margin-top: 10px;
+  font-size: clamp(14px, 1.6vw, 15px);
+  color: #6b869d;
+  line-height: 1.55;
+}
+
+.how {
+  padding-block: clamp(36px, 5vw, 56px);
+  background: var(--white);
+}
+
+.howSteps {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: clamp(24px, 3vw, 36px);
+  margin-inline: auto;
+  max-inline-size: 1120px;
+  padding-inline: 20px;
+  list-style: none;
+  margin-block-start: 28px;
+  padding-block-start: 0;
+}
+
+.howSteps li {
+  display: grid;
+  gap: 16px;
+  align-content: start;
+  padding: clamp(24px, 3vw, 36px);
+  background: var(--white);
+  border: 1px solid var(--border);
+  border-radius: 24px;
+}
+
+.howSteps li h3 {
+  font-size: clamp(20px, 2.2vw, 26px);
+  font-weight: 700;
+  line-height: 1.35;
+  margin: 0;
+}
+
+.howSteps li p {
+  margin: 0;
+  color: var(--azyl-ink);
+  font-size: clamp(15px, 1.8vw, 17px);
+  line-height: 1.6;
+}
+
+.stepNumber {
+  display: block;
+  font-size: 12px;
+  font-weight: 850;
+  color: var(--route-blue);
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+
+.audience {
+  padding-block: clamp(36px, 5vw, 56px);
+  background: var(--white);
+  border-block-start: 1px solid var(--border);
+}
+
+.audienceList {
+  list-style: none;
+  margin: 0;
+  padding: 28px 20px clamp(28px, 4vw, 48px);
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: clamp(16px, 2vw, 24px);
+  max-inline-size: 960px;
+  margin-inline: auto;
+}
+
+.audienceList li {
+  font-size: clamp(16px, 1.8vw, 18px);
+  line-height: 1.6;
+  padding-inline-start: 24px;
+  position: relative;
+}
+
+.audienceBullet {
+  position: absolute;
+  left: 0;
+  top: 2px;
+  color: var(--route-blue);
+  font-weight: 800;
+  font-size: 18px;
+}
+
+.boundaryNotice {
+  margin-inline: auto;
+  max-inline-size: 760px;
+  padding: clamp(18px, 2.5vw, 28px);
+  background: #eef7ff;
+  border-radius: 20px;
+  margin-block-start: clamp(24px, 3vw, 36px);
+}
+
+.boundaryTitle {
+  display: block;
+  font-size: clamp(18px, 2vw, 22px);
+  font-weight: 700;
+  line-height: 1.4;
+  color: #1a3d5c;
+  margin-block-end: 8px;
+}
+
+.boundaryText {
+  margin: 0;
+  font-size: clamp(15px, 1.6vw, 17px);
+  line-height: 1.6;
+  color: #496278;
+}
+
+.trust {
+  padding-block: clamp(36px, 5vw, 56px);
+  background: var(--white);
+}
+
+.trustGrid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: clamp(24px, 3vw, 36px);
+  margin-inline: auto;
+  max-inline-size: 1040px;
+  padding-inline: 20px;
+  margin-block-start: 28px;
+}
+
+.trustGrid article {
+  padding: clamp(24px, 3vw, 36px);
+  background: var(--white);
+  border: 1px solid var(--border);
+  border-radius: 24px;
+}
+
+.trustGrid h3 {
+  font-size: clamp(19px, 2vw, 24px);
+  font-weight: 700;
+  line-height: 1.4;
+  margin: 0 0 10px;
+}
+
+.trustGrid p {
+  margin: 0;
+  font-size: clamp(15px, 1.6vw, 17px);
+  line-height: 1.6;
+  color: var(--azyl-ink);
+}
+
+.trustIcon {
+  display: block;
+  font-size: 14px;
+  font-weight: 850;
+  color: var(--route-blue);
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  margin-block-end: 12px;
+}
+
+.independenceNote {
+  margin: clamp(20px, 2.5vw, 32px) auto;
+  max-inline-size: 800px;
+  padding: clamp(18px, 2.5vw, 24px);
+  background: #f8fafc;
+  border-radius: 16px;
+  text-align: center;
+  font-size: clamp(14px, 1.6vw, 16px);
+  line-height: 1.6;
+  color: #496278;
+  border: 1px solid var(--border);
+  margin-inline: 20px;
+}
+
+.professionals {
+  padding-block: clamp(36px, 5vw, 56px);
+  background: var(--white);
+  border-block-start: 1px solid var(--border);
+}
+
+.professionalsList {
+  list-style: none;
+  margin: 0;
+  padding: 28px 20px clamp(28px, 4vw, 48px);
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: clamp(16px, 2vw, 24px);
+  max-inline-size: 960px;
+  margin-inline: auto;
+}
+
+.professionalsList li {
+  font-size: clamp(16px, 1.8vw, 18px);
+  line-height: 1.6;
+  padding-inline-start: 24px;
+  position: relative;
+}
+
+.professionalsList li::before {
+  content: "✓";
+  position: absolute;
+  left: 0;
+  top: 2px;
+  color: var(--route-blue);
+  font-weight: 800;
+}
+
+.professionalsNote {
+  margin: 0;
+  padding: 0 20px clamp(20px, 3vw, 32px);
+  max-inline-size: 720px;
+  margin-inline: auto;
+  font-size: clamp(14px, 1.6vw, 16px);
+  line-height: 1.6;
+  color: #6b869d;
+}
+
+.professionalsActions {
+  text-align: center;
+  padding-block: 20px;
+}
+
+.professionalsActions .primaryButton {
+  min-inline-size: 220px;
+}
+
+.finalCta {
+  padding-block: clamp(48px, 7vw, 88px);
+  background: var(--route-blue);
+  color: var(--white);
+  text-align: center;
+}
+
+.finalIntro {
+  max-inline-size: 800px;
+  margin-inline: auto 20px;
+}
+
+.finalIntro .eyebrow {
+  color: var(--white);
+  opacity: 0.82;
+}
+
+.finalIntro h2 {
+  font-size: clamp(34px, 4vw, 56px);
+  font-weight: 800;
+  line-height: 1.08;
+  margin: 12px 0 16px;
+}
+
+.finalIntro .lead {
+  max-inline-size: 620px;
+  margin: 0 auto 36px;
+  font-size: clamp(18px, 2vw, 21px);
+  line-height: 1.65;
+  opacity: 0.9;
+}
+
+.finalActions {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 16px 24px;
+}
+
+.finalActions .primaryButton {
+  min-inline-size: 200px;
+}
+
+.finalActions .secondaryLink {
+  color: var(--white);
+  text-decoration-color: rgba(255, 255, 255, 0.6);
+}
+
+.finalActions .secondaryLink:hover,
+.finalActions .secondaryLink:focus-visible {
+  text-decoration-color: var(--white);
+}
+
+.footer {
+  padding-block: clamp(48px, 6vw, 72px);
+  border-block-start: 1px solid var(--border);
+  background: var(--white);
+}
+
+.footer img {
+  display: block;
+  inline-size: 120px;
+}
+
+.footerContent {
+  display: grid;
+  align-items: center;
+  gap: 16px;
+  margin-block: 24px;
+}
+
+.footerContent nav {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 12px 24px;
+}
+
+.footerContent nav a {
+  min-block-size: 44px;
+  padding-block: 10px;
+  color: var(--route-blue);
+  font-weight: 750;
+}
+
+.footerSlogan {
+  max-inline-size: 700px;
+  margin: 0;
+  font-size: clamp(14px, 1.6vw, 16px);
+  line-height: 1.6;
+  color: #496278;
+}
+
+.footerMeta {
+  margin: 0;
+  font-size: clamp(12px, 1.4vw, 13px);
+  line-height: 1.6;
+  color: #8a9bb0;
+  text-align: center;
+}
+
+@media (max-width: 900px) {
+  .hero {
+    grid-template-columns: 1fr;
+    min-block-size: 0;
+  }
+
+  .routePanel {
+    inline-size: 100%;
+  }
+
+  .benefitsGrid {
+    grid-template-columns: 1fr;
+  }
+
+  .howSteps {
+    grid-template-columns: 1fr;
+  }
+
+  .audienceList {
+    grid-template-columns: 1fr;
+  }
+
+  .trustGrid {
+    grid-template-columns: 1fr;
+  }
+
+  .professionalsList {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 680px) {
+  .main {
+    gap: 0;
+    padding: 20px 0 0;
+  }
+
+  .benefits,
+  .how,
+  .audience,
+  .trust,
+  .professionals,
+  .finalCta {
+    padding-inline: 18px;
+  }
+
+  .sectionIntro {
+    margin-inline: auto;
+  }
+
+  .benefitsGrid,
+  .howSteps,
+  .audienceList,
+  .trustGrid,
+  .professionalsList {
+    padding-inline: 0;
+    margin-inline: auto;
+  }
+
+  .trustGrid,
+  .professionalsList {
+    gap: 16px;
+  }
+
+  .trustGrid article,
+  .howSteps li,
+  .benefitCard,
+  .audienceList li {
+    padding: 18px;
+  }
+
+  .boundaryNotice {
+    padding: 16px;
+  }
+
+  .footerContent {
+    grid-template-columns: 1fr;
+  }
+
+  .footerContent nav {
+    justify-content: center;
+  }
+
+  .footerSlogan,
+  .footerMeta {
+    text-align: center;
+  }
+
+  .professionalsActions .primaryButton {
+    inline-size: 100%;
+  }
+
+  .finalActions {
+    flex-direction: column;
+  }
+
+  .finalActions .primaryButton,
+  .finalActions .secondaryLink {
+    inline-size: 100%;
+  }
+}
