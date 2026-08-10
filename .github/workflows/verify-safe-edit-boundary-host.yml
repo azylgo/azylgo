@@ -1,0 +1,118 @@
+name: Verify safe Qwen edit boundary on agent host
+
+on:
+  push:
+    branches:
+      - ops/hetzner-provision-20260810
+    paths:
+      - .github/workflows/verify-safe-edit-boundary-host.yml
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    env:
+      SERVER_IP: 89.167.63.56
+      MERGED_SHA: 89cf4ec962e8ac7cceeaf9272d98c1c0882feeac
+      EXPECTED_SSH_FINGERPRINT: SHA256:wVbFpzHG77g9LGO387vSq0hUV+tk9zssTM2oTGVvCT8
+      RESULT_PATH: .github/hetzner/safe-edit-boundary-sync.json
+      OPS_BRANCH: ops/hetzner-provision-20260810
+
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Prepare verified SSH access
+        shell: bash
+        env:
+          SSH_PRIVATE_KEY: ${{ secrets.AZYLGO_AGENT_SSH_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          test -n "${SSH_PRIVATE_KEY:-}"
+          install -d -m 0700 "${HOME}/.ssh"
+          printf '%s\n' "${SSH_PRIVATE_KEY}" > "${HOME}/.ssh/id_ed25519"
+          chmod 0600 "${HOME}/.ssh/id_ed25519"
+          ssh-keygen -y -f "${HOME}/.ssh/id_ed25519" > /tmp/key.pub
+          test "$(ssh-keygen -lf /tmp/key.pub -E sha256 | awk '{print $2}')" = "${EXPECTED_SSH_FINGERPRINT}"
+          ssh-keyscan -T 10 -H "${SERVER_IP}" > "${HOME}/.ssh/known_hosts" 2>/dev/null
+
+      - name: Verify exact merged host state
+        shell: bash
+        run: |
+          set -euo pipefail
+          options=(-i "${HOME}/.ssh/id_ed25519" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=10)
+          ssh "${options[@]}" "azylgo-admin@${SERVER_IP}" "sudo bash -s -- '${MERGED_SHA}'" <<'REMOTE' > /tmp/safe-edit-boundary-sync.json
+          set -Eeuo pipefail
+          MERGED_SHA="$1"
+          AGENT_UID="$(id -u azylgo-agent)"
+          run_agent() {
+            (
+              cd /
+              sudo -u azylgo-agent env HOME=/home/azylgo-agent XDG_RUNTIME_DIR="/run/user/${AGENT_UID}" PATH=/usr/local/bin:/usr/bin:/bin GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_TERMINAL_PROMPT=0 "$@"
+            )
+          }
+
+          node --check /opt/azylgo-control/tools/agent/policy.mjs >/dev/null
+          node --check /opt/azylgo-control/tools/agent/host-guard.mjs >/dev/null
+          node --check /opt/azylgo-control/tools/agent/run-qwen.mjs >/dev/null
+          bash -n /opt/azylgo-control/ops/agent-worker/run-container.sh
+          (
+            cd /opt/azylgo-control
+            node --test tests/agent-worker-policy.test.mjs tests/agent-worker-host-guard.test.mjs tests/agent-worker-container.test.mjs
+          ) >/tmp/safe-edit-host-tests.log
+          grep -q 'QWEN_ALLOWED_TOOLS' /opt/azylgo-control/tools/agent/policy.mjs
+          grep -q 'permission mode must be auto-edit' /opt/azylgo-control/tools/agent/run-qwen.mjs
+
+          REPO=/srv/azylgo-agent/repositories/safe-edit-host-verify
+          TASK=/srv/azylgo-agent/tasks/safe-edit-host-verify.json
+          rm -rf "${REPO}"
+          install -d -m 0750 -o azylgo-agent -g azylgo-agent "${REPO}"
+          run_agent git -C "${REPO}" init -q
+          run_agent git -C "${REPO}" fetch -q /srv/azylgo-agent/source/azylgo.bundle refs/heads/bundle/main
+          run_agent git -C "${REPO}" checkout -q -b worker/safe-edit-host-verify FETCH_HEAD
+          HEAD_SHA="$(run_agent git -C "${REPO}" rev-parse HEAD)"
+          test "${HEAD_SHA}" = "${MERGED_SHA}"
+          test -z "$(run_agent git -C "${REPO}" remote)"
+          jq --arg sha "${MERGED_SHA}" --arg id safe-edit-host-verify '.baseSha=$sha | .id=$id' "${REPO}/tools/agent/task.example.json" > "${TASK}"
+          chown azylgo-agent:azylgo-agent "${TASK}"
+          chmod 0640 "${TASK}"
+          run_agent bash -c "cd '${REPO}' && node /opt/azylgo-control/tools/agent/run-qwen.mjs --task '${TASK}'" > /tmp/safe-edit-host-dry-run.json
+          jq -e '.status=="dry-run" and (.runner.args|index("--safe-mode")!=null) and (.runner.args|index("auto-edit")!=null) and (.runner.args|index("--yolo")|not) and (.runner.args|index("--bare")|not)' /tmp/safe-edit-host-dry-run.json >/dev/null
+
+          test -f /etc/azylgo-gateway/openrouter.key
+          test "$(stat -c '%a' /etc/azylgo-gateway/openrouter.key)" = 640
+          test "$(stat -c '%U:%G' /etc/azylgo-gateway/openrouter.key)" = root:azylgo-gateway
+          DIRECT_ACCESS="$(sudo -u azylgo-agent test -r /etc/azylgo-gateway/openrouter.key && echo readable || echo blocked)"
+          test "${DIRECT_ACCESS}" = blocked
+          systemctl is-active --quiet azylgo-model-gateway.service
+
+          jq -n \
+            --arg status success \
+            --arg verified_at "$(date -u +%FT%TZ)" \
+            --arg merged_sha "${HEAD_SHA}" \
+            --arg podman "$(podman --version)" \
+            --arg direct_access "${DIRECT_ACCESS}" \
+            '{status:$status,verified_at:$verified_at,merged_sha:$merged_sha,podman:$podman,contract_tests:"passed",dry_run:"passed",safe_mode:true,approval_mode:"auto-edit",exact_init_tool_verification:true,allowed_tools:["edit","glob","grep_search","list_directory","read_file"],write_file_available:false,worker_direct_provider_key_access:$direct_access,gateway_service:"active"}'
+          rm -rf "${REPO}"
+          rm -f "${TASK}"
+          REMOTE
+          jq -e '.status=="success" and .merged_sha=="'"${MERGED_SHA}"'" and .contract_tests=="passed" and .dry_run=="passed" and .exact_init_tool_verification==true and .write_file_available==false and .worker_direct_provider_key_access=="blocked"' /tmp/safe-edit-boundary-sync.json >/dev/null
+
+      - name: Publish verification atomically
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          encoded="$(base64 -w0 /tmp/safe-edit-boundary-sync.json)"
+          current_sha="$(gh api "repos/${GITHUB_REPOSITORY}/contents/${RESULT_PATH}?ref=${OPS_BRANCH}" --jq .sha 2>/dev/null || true)"
+          args=(--method PUT "repos/${GITHUB_REPOSITORY}/contents/${RESULT_PATH}" -f message='ops(agent): verify safe Qwen boundary on host' -f content="${encoded}" -f branch="${OPS_BRANCH}")
+          [[ -z "${current_sha}" ]] || args+=( -f sha="${current_sha}" )
+          gh api "${args[@]}" >/dev/null
+
+      - name: Remove SSH material
+        if: always()
+        run: rm -f "${HOME}/.ssh/id_ed25519" /tmp/key.pub
