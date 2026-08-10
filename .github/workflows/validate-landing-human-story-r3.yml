@@ -33,10 +33,37 @@ jobs:
           python3 .github/landing-r3/apply_rendered_test.py
           test ! -e .github/landing-r3/apply_rendered_test.py
           git diff --check
-          grep -Fq 'landingR3Messages(locale)' app/components/LandingR1.tsx
-          ! grep -Eq 'messages\.(email|form\.(email|password))|verificationIntro|verificationSentTitle' app/components/LandingR1.tsx
-          ! grep -Eq 'locale\s*===\s*["'"']pl["'"']|getMessages\(["'"']pl["'"']\)|legacyLanding' app/components/LandingR1.tsx
-          grep -Fq 'landingR3IncompleteLocales' app/content/landing-r3.ts
+          python3 - <<'PY'
+          from pathlib import Path
+          source = Path('app/components/LandingR1.tsx').read_text(encoding='utf-8')
+          required = [
+              'landingR3Messages(locale)',
+              'landing.problems.items.map',
+              'landing.useCases.items.map',
+              'landing.professionals.items.map',
+          ]
+          forbidden = [
+              'messages.email',
+              'form.email',
+              'form.password',
+              'verificationIntro',
+              'verificationSentTitle',
+              'locale === "pl"',
+              "locale === 'pl'",
+              'getMessages("pl")',
+              "getMessages('pl')",
+              'legacyLanding',
+          ]
+          missing = [value for value in required if value not in source]
+          present = [value for value in forbidden if value in source]
+          if missing:
+              raise SystemExit('Missing R3 source anchors: ' + ', '.join(missing))
+          if present:
+              raise SystemExit('Rejected landing mechanics remain: ' + ', '.join(present))
+          content = Path('app/content/landing-r3.ts').read_text(encoding='utf-8')
+          if 'landingR3IncompleteLocales' not in content:
+              raise SystemExit('Missing incomplete-locale merge gate')
+          PY
 
       - name: Install locked dependencies
         run: npm run install:ci
