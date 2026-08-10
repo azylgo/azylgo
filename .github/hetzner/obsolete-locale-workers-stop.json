@@ -1,0 +1,8 @@
+{
+  "status": "success",
+  "stopped_at": "2026-08-10T17:20:15Z",
+  "scope": "obsolete-disposable-landing-so-am-only",
+  "stopped_containers": [],
+  "production_touched": false,
+  "github_credentials_touched": false
+}
