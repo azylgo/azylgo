@@ -11,6 +11,10 @@ The Qwen process starts in safe and bare modes with chat recording disabled. Its
 allowlist contains only repository file reading, searching and editing tools; shell,
 monitor, web, skill and subagent tools are explicitly unavailable.
 
+The worker accepts only a non-provider `local-gateway-*` token and a
+`host.containers.internal` endpoint. The real provider credential must remain in a
+root-managed gateway outside the worker account and container.
+
 The host currently contains:
 
 - the reviewed bounded-worker control files;
