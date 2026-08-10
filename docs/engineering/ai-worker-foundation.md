@@ -125,7 +125,8 @@ It is pinned to a reviewed version and launched with:
 - safe mode;
 - streaming structured output;
 - finite wall-time, turn and top-level tool-call budgets;
-- subagent exclusion;
+- a filesystem-only core-tool allowlist;
+- explicit exclusion of shell, monitor, web and agent tools;
 - automatic tool approval only inside the already-isolated outer container.
 
 Do not use daemon, persistent goal, resume, agent-team or computer-use modes in the first

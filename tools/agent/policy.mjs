@@ -400,7 +400,9 @@ export function assertChangedByteLimit(task, changedBytes) {
 export function buildQwenArgs(task) {
   return [
     "--safe-mode",
+    "--bare",
     "--yolo",
+    "--chat-recording=false",
     "--output-format",
     "stream-json",
     "--max-session-turns",
@@ -409,8 +411,12 @@ export function buildQwenArgs(task) {
     `${task.limits.maxWallSeconds}s`,
     "--max-tool-calls",
     String(task.limits.maxToolCalls),
+    "--max-subagent-depth",
+    "1",
+    "--core-tools",
+    "read_file,write_file,edit,grep_search,glob,list_directory",
     "--exclude-tools",
-    "agent,shell",
+    "run_shell_command,monitor,web_fetch,web_search,agent,skill",
   ];
 }
 

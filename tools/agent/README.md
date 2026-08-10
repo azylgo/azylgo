@@ -43,8 +43,9 @@ meaningful.
 ## Execution environment
 
 The initial worker is Qwen Code in single-shot headless mode. Do not use its daemon,
-resume, persistent-goal or agent-team modes. The runner already supplies safe mode,
-structured streaming output, finite turn/tool/time budgets and `--exclude-tools agent`.
+resume, persistent-goal or agent-team modes. The runner already supplies safe mode, bare startup, structured streaming output,
+finite turn/tool/time budgets and a filesystem-only `--core-tools` allowlist. Shell,
+monitor, web-fetch, web-search, skill and agent tools are explicitly excluded.
 It uses `--yolo` only because the entire process must already be contained by an outer
 rootless container. `--yolo` is never acceptable directly on the VPS host.
 

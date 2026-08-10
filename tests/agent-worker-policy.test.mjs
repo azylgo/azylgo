@@ -180,17 +180,30 @@ test("child process receives only a minimal environment and a bounded provider c
   }
 });
 
-test("Qwen invocation is pinned, bounded, non-daemon and cannot spawn subagents or shell", () => {
+test("Qwen invocation is pinned, bounded and exposes only filesystem tools", () => {
   const validated = validateTask(task());
   const args = buildQwenArgs(validated);
   assert.equal(QWEN_CODE_VERSION, "0.21.8");
-  assert.ok(args.includes("--safe-mode"));
-  assert.ok(args.includes("--yolo"));
-  assert.ok(args.includes("--max-wall-time"));
-  assert.ok(args.includes("--max-tool-calls"));
+  for (const required of [
+    "--safe-mode",
+    "--bare",
+    "--yolo",
+    "--chat-recording=false",
+    "--max-wall-time",
+    "--max-tool-calls",
+    "--max-subagent-depth",
+    "--core-tools",
+    "--exclude-tools",
+  ]) {
+    assert.ok(args.includes(required), `missing Qwen boundary: ${required}`);
+  }
+  assert.deepEqual(args.slice(args.indexOf("--core-tools"), args.indexOf("--core-tools") + 2), [
+    "--core-tools",
+    "read_file,write_file,edit,grep_search,glob,list_directory",
+  ]);
   assert.deepEqual(args.slice(args.indexOf("--exclude-tools"), args.indexOf("--exclude-tools") + 2), [
     "--exclude-tools",
-    "agent,shell",
+    "run_shell_command,monitor,web_fetch,web_search,agent,skill",
   ]);
   for (const forbidden of ["serve", "--continue", "--resume"]) {
     assert.equal(args.includes(forbidden), false);
