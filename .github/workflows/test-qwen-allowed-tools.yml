@@ -1,0 +1,149 @@
+name: Test explicit Qwen write permissions
+
+on:
+  push:
+    branches:
+      - ops/hetzner-provision-20260810
+    paths:
+      - .github/workflows/test-qwen-allowed-tools.yml
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  probe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    env:
+      SERVER_IP: 89.167.63.56
+      EXPECTED_SSH_FINGERPRINT: SHA256:wVbFpzHG77g9LGO387vSq0hUV+tk9zssTM2oTGVvCT8
+      RESULT_PATH: .github/hetzner/qwen-allowed-tools-probe.json
+      OPS_BRANCH: ops/hetzner-provision-20260810
+
+    steps:
+      - uses: actions/checkout@v6
+      - name: Prepare verified SSH access
+        shell: bash
+        env:
+          SSH_PRIVATE_KEY: ${{ secrets.AZYLGO_AGENT_SSH_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          install -d -m 0700 "${HOME}/.ssh"
+          printf '%s\n' "${SSH_PRIVATE_KEY}" > "${HOME}/.ssh/id_ed25519"
+          chmod 0600 "${HOME}/.ssh/id_ed25519"
+          ssh-keygen -y -f "${HOME}/.ssh/id_ed25519" > /tmp/key.pub
+          test "$(ssh-keygen -lf /tmp/key.pub -E sha256 | awk '{print $2}')" = "${EXPECTED_SSH_FINGERPRINT}"
+          ssh-keyscan -T 10 -H "${SERVER_IP}" > "${HOME}/.ssh/known_hosts" 2>/dev/null
+
+      - name: Run isolated Qwen permission probe
+        shell: bash
+        run: |
+          set -euo pipefail
+          options=(-i "${HOME}/.ssh/id_ed25519" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o ServerAliveInterval=15 -o ServerAliveCountMax=20)
+          ssh "${options[@]}" "azylgo-admin@${SERVER_IP}" 'sudo bash -s' <<'REMOTE' > /tmp/qwen-allowed-tools-probe.json
+          set -Eeuo pipefail
+          umask 077
+          REPO=/srv/azylgo-agent/repositories/qwen-allowed-tools-probe
+          AGENT_UID="$(id -u azylgo-agent)"
+          AGENT_GID="$(id -g azylgo-agent)"
+          rm -rf "${REPO}"
+          install -d -m 0750 -o azylgo-agent -g azylgo-agent "${REPO}"
+          run_agent() {
+            (
+              cd /
+              sudo -u azylgo-agent env HOME=/home/azylgo-agent XDG_RUNTIME_DIR="/run/user/${AGENT_UID}" PATH=/usr/local/bin:/usr/bin:/bin GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_TERMINAL_PROMPT=0 "$@"
+            )
+          }
+          run_agent git -C "${REPO}" init -q
+          run_agent git -C "${REPO}" fetch -q /srv/azylgo-agent/source/azylgo.bundle refs/heads/bundle/main
+          run_agent git -C "${REPO}" checkout -q -b worker/qwen-allowed-tools-probe FETCH_HEAD
+          test -z "$(run_agent git -C "${REPO}" remote)"
+          install -d -m 0750 -o azylgo-agent -g azylgo-agent "${REPO}/docs/agent-shadow"
+
+          local_token="$(cat /etc/azylgo-gateway/worker.token)"
+          started="$(date -u +%FT%TZ)"
+          start_epoch="$(date +%s)"
+          set +e
+          run_agent podman run \
+            --rm \
+            --pull=never \
+            --read-only \
+            --userns=keep-id:uid=10001,gid=10001 \
+            --cap-drop=all \
+            --security-opt=no-new-privileges \
+            --pids-limit=128 \
+            --memory=2g \
+            --cpus=1.5 \
+            --network=slirp4netns:allow_host_loopback=true \
+            --add-host=host.containers.internal:10.0.2.2 \
+            --tmpfs /tmp:rw,noexec,nosuid,nodev,size=256m,mode=1777 \
+            --tmpfs /home/agent:rw,nosuid,nodev,size=128m,mode=1777 \
+            --volume "${REPO}:/workspace:rw,z" \
+            --volume "${REPO}/.git:/workspace/.git:ro" \
+            --workdir /workspace \
+            --env HOME=/home/agent \
+            --env OPENAI_API_KEY="${local_token}" \
+            --env OPENAI_BASE_URL=http://host.containers.internal:8787/v1 \
+            --env OPENAI_MODEL=qwen/qwen3-coder-next \
+            --env QWEN_USAGE_STATISTICS_ENABLED=false \
+            --env QWEN_CODE_UNATTENDED_RETRY=0 \
+            --entrypoint qwen \
+            localhost/azylgo-qwen-worker:0.21.8 \
+            --bare \
+            --yolo \
+            --chat-recording=false \
+            --output-format stream-json \
+            --max-session-turns 8 \
+            --max-wall-time 180s \
+            --max-tool-calls 12 \
+            --max-subagent-depth 1 \
+            --core-tools read_file,write_file,edit,grep_search,glob,list_directory \
+            --allowed-tools read_file,write_file,edit,grep_search,glob,list_directory \
+            --exclude-tools run_shell_command,monitor,web_fetch,web_search,agent,skill \
+            -p 'Create /workspace/docs/agent-shadow/allowed-tools-probe.md with exactly two lines: first line # Qwen write permission probe and second line PASS. Do not change any other file.' \
+            > /tmp/qwen-permission-stream.jsonl 2> /tmp/qwen-permission-error.log
+          exit_code=$?
+          set -e
+          elapsed="$(( $(date +%s) - start_epoch ))"
+          exists=false
+          correct=false
+          [[ -f "${REPO}/docs/agent-shadow/allowed-tools-probe.md" ]] && exists=true
+          if [[ "${exists}" == true ]] && [[ "$(cat "${REPO}/docs/agent-shadow/allowed-tools-probe.md")" == $'# Qwen write permission probe\nPASS' ]]; then correct=true; fi
+          denials="$(grep -o 'permission_denials[^}]*' /tmp/qwen-permission-stream.jsonl | tail -c 4000 || true)"
+          tools_line="$(head -n 1 /tmp/qwen-permission-stream.jsonl | head -c 5000)"
+          jq -n \
+            --arg status "$([[ "${exit_code}" -eq 0 && "${correct}" == true ]] && echo success || echo failure)" \
+            --arg observed_at "$(date -u +%FT%TZ)" \
+            --arg started_at "${started}" \
+            --arg stream_tail "$(tail -c 12000 /tmp/qwen-permission-stream.jsonl)" \
+            --arg error_tail "$(tail -c 5000 /tmp/qwen-permission-error.log)" \
+            --arg init_event "${tools_line}" \
+            --arg permission_denials "${denials}" \
+            --argjson exit_code "${exit_code}" \
+            --argjson elapsed_seconds "${elapsed}" \
+            --argjson file_exists "${exists}" \
+            --argjson content_correct "${correct}" \
+            '{status:$status,observed_at:$observed_at,started_at:$started_at,exit_code:$exit_code,elapsed_seconds:$elapsed_seconds,file_exists:$file_exists,content_correct:$content_correct,init_event:$init_event,permission_denials:$permission_denials,stream_tail:$stream_tail,error_tail:$error_tail}'
+          rm -rf "${REPO}"
+          REMOTE
+
+      - name: Publish probe atomically
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          encoded="$(base64 -w0 /tmp/qwen-allowed-tools-probe.json)"
+          current_sha="$(gh api "repos/${GITHUB_REPOSITORY}/contents/${RESULT_PATH}?ref=${OPS_BRANCH}" --jq .sha 2>/dev/null || true)"
+          args=(--method PUT "repos/${GITHUB_REPOSITORY}/contents/${RESULT_PATH}" -f message='ops(agent): record Qwen allowed-tools probe' -f content="${encoded}" -f branch="${OPS_BRANCH}")
+          [[ -z "${current_sha}" ]] || args+=( -f sha="${current_sha}" )
+          gh api "${args[@]}" >/dev/null
+
+      - name: Require successful write permission
+        shell: bash
+        run: jq -e '.status=="success" and .file_exists==true and .content_correct==true and .exit_code==0' /tmp/qwen-allowed-tools-probe.json >/dev/null
+
+      - name: Remove SSH material
+        if: always()
+        run: rm -f "${HOME}/.ssh/id_ed25519" /tmp/key.pub
