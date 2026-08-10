@@ -1,0 +1,15 @@
+{
+  "status": "candidate",
+  "source_run_policy_status": "rejected-two-files-in-one-file-task",
+  "base_sha": "188311ee88b8759d0bdac2d6361ed4246f5bb53b",
+  "changed_paths": [
+    "app/components/LandingR1.tsx",
+    "app/components/LandingR1.module.css"
+  ],
+  "requires_independent_build": true,
+  "pushed": true,
+  "merged": false,
+  "deployed": false,
+  "independent_build": "passed",
+  "independent_lint": "passed"
+}
