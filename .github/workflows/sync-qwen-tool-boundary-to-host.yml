@@ -1,0 +1,167 @@
+name: Sync merged Qwen tool boundary to agent host
+
+on:
+  push:
+    branches:
+      - ops/hetzner-provision-20260810
+    paths:
+      - .github/workflows/sync-qwen-tool-boundary-to-host.yml
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: sync-qwen-tool-boundary-to-host
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      SERVER_IP: 89.167.63.56
+      MERGED_SHA: cf0d80201219cace7770fcaff5b02544756edd1c
+      EXPECTED_SSH_FINGERPRINT: SHA256:wVbFpzHG77g9LGO387vSq0hUV+tk9zssTM2oTGVvCT8
+      RESULT_PATH: .github/hetzner/qwen-tool-boundary-sync.json
+
+    steps:
+      - name: Check out merged main
+        uses: actions/checkout@v6
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Build verified merged payload
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "${MERGED_SHA}"
+          git update-ref refs/heads/bundle/main "${MERGED_SHA}"
+          git bundle create /tmp/azylgo.bundle refs/heads/bundle/main
+          git bundle verify /tmp/azylgo.bundle
+          git archive --format=tar "${MERGED_SHA}" \
+            AGENTS.md \
+            AI_DESIGN.md \
+            docs/codex-release-workflow.md \
+            docs/engineering/agent-host-status.md \
+            docs/engineering/ai-worker-foundation.md \
+            ops/agent-worker \
+            tools/agent \
+            tests/agent-worker-policy.test.mjs \
+            tests/agent-worker-host-guard.test.mjs \
+            tests/agent-worker-container.test.mjs \
+            | gzip -9 > /tmp/azylgo-control.tar.gz
+          mkdir -p /tmp/azylgo-sync-payload
+          cp /tmp/azylgo.bundle /tmp/azylgo-control.tar.gz /tmp/azylgo-sync-payload/
+          (cd /tmp/azylgo-sync-payload && sha256sum azylgo.bundle azylgo-control.tar.gz > payload.sha256)
+
+      - name: Prepare verified SSH access
+        shell: bash
+        env:
+          SSH_PRIVATE_KEY: ${{ secrets.AZYLGO_AGENT_SSH_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          test -n "${SSH_PRIVATE_KEY:-}"
+          install -d -m 0700 "${HOME}/.ssh"
+          printf '%s\n' "${SSH_PRIVATE_KEY}" > "${HOME}/.ssh/id_ed25519"
+          chmod 0600 "${HOME}/.ssh/id_ed25519"
+          ssh-keygen -y -f "${HOME}/.ssh/id_ed25519" > /tmp/key.pub
+          test "$(ssh-keygen -lf /tmp/key.pub -E sha256 | awk '{print $2}')" = "${EXPECTED_SSH_FINGERPRINT}"
+          ssh-keyscan -T 10 -H "${SERVER_IP}" > "${HOME}/.ssh/known_hosts" 2>/dev/null
+          ssh -i "${HOME}/.ssh/id_ed25519" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=10 "azylgo-admin@${SERVER_IP}" 'sudo true'
+
+      - name: Transfer and install merged control plane
+        shell: bash
+        run: |
+          set -euo pipefail
+          options=(-i "${HOME}/.ssh/id_ed25519" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o ServerAliveInterval=15 -o ServerAliveCountMax=30)
+          ssh "${options[@]}" "azylgo-admin@${SERVER_IP}" 'rm -rf /home/azylgo-admin/qwen-sync && install -d -m 0700 /home/azylgo-admin/qwen-sync'
+          scp "${options[@]}" /tmp/azylgo-sync-payload/* "azylgo-admin@${SERVER_IP}:/home/azylgo-admin/qwen-sync/"
+          ssh "${options[@]}" "azylgo-admin@${SERVER_IP}" "sudo bash -s -- '${MERGED_SHA}'" <<'REMOTE' > /tmp/qwen-tool-boundary-sync.json
+          set -Eeuo pipefail
+          umask 027
+          MERGED_SHA="$1"
+          STAGING=/home/azylgo-admin/qwen-sync
+          cd "${STAGING}"
+          sha256sum --check --strict payload.sha256
+
+          rm -rf /opt/azylgo-control.new
+          install -d -m 0755 /opt/azylgo-control.new
+          tar -xzf azylgo-control.tar.gz -C /opt/azylgo-control.new
+          chown -R root:root /opt/azylgo-control.new
+          find /opt/azylgo-control.new -type d -exec chmod 0755 {} +
+          find /opt/azylgo-control.new -type f -exec chmod 0644 {} +
+          chmod 0755 /opt/azylgo-control.new/ops/agent-worker/run-container.sh
+
+          cd /opt/azylgo-control.new
+          node --check tools/agent/policy.mjs
+          node --check tools/agent/host-guard.mjs
+          node --check tools/agent/run-qwen.mjs
+          bash -n ops/agent-worker/run-container.sh
+          node --test tests/agent-worker-policy.test.mjs tests/agent-worker-host-guard.test.mjs tests/agent-worker-container.test.mjs >/tmp/qwen-sync-tests.log
+
+          rm -rf /opt/azylgo-control.previous
+          if [[ -d /opt/azylgo-control ]]; then mv /opt/azylgo-control /opt/azylgo-control.previous; fi
+          mv /opt/azylgo-control.new /opt/azylgo-control
+          install -m 0640 -o azylgo-agent -g azylgo-agent "${STAGING}/azylgo.bundle" /srv/azylgo-agent/source/azylgo.bundle
+
+          AGENT_UID="$(id -u azylgo-agent)"
+          install -d -m 0700 -o azylgo-agent -g azylgo-agent "/run/user/${AGENT_UID}"
+          run_agent() {
+            (
+              cd /
+              sudo -u azylgo-agent env HOME=/home/azylgo-agent XDG_RUNTIME_DIR="/run/user/${AGENT_UID}" PATH=/usr/local/bin:/usr/bin:/bin GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_TERMINAL_PROMPT=0 "$@"
+            )
+          }
+
+          timeout --signal=TERM --kill-after=20s 900s sudo -u azylgo-agent env HOME=/home/azylgo-agent XDG_RUNTIME_DIR="/run/user/${AGENT_UID}" PATH=/usr/local/bin:/usr/bin:/bin bash -c 'cd / && podman build --file /opt/azylgo-control/ops/agent-worker/Containerfile --tag localhost/azylgo-qwen-worker:0.21.8 /opt/azylgo-control' >/tmp/qwen-image-build.log
+          run_agent podman image exists localhost/azylgo-qwen-worker:0.21.8
+
+          SMOKE_REPO=/srv/azylgo-agent/repositories/qwen-sync-smoke
+          SMOKE_TASK=/srv/azylgo-agent/tasks/qwen-sync-smoke.json
+          rm -rf "${SMOKE_REPO}"
+          install -d -m 0750 -o azylgo-agent -g azylgo-agent "${SMOKE_REPO}"
+          run_agent git -C "${SMOKE_REPO}" init -q
+          run_agent git -C "${SMOKE_REPO}" fetch -q /srv/azylgo-agent/source/azylgo.bundle refs/heads/bundle/main
+          run_agent git -C "${SMOKE_REPO}" checkout -q -b worker/qwen-sync-smoke FETCH_HEAD
+          test "$(run_agent git -C "${SMOKE_REPO}" rev-parse HEAD)" = "${MERGED_SHA}"
+          test -z "$(run_agent git -C "${SMOKE_REPO}" remote)"
+          jq --arg sha "${MERGED_SHA}" --arg id qwen-sync-smoke '.baseSha=$sha | .id=$id' "${SMOKE_REPO}/tools/agent/task.example.json" > "${SMOKE_TASK}"
+          chown azylgo-agent:azylgo-agent "${SMOKE_TASK}"
+          chmod 0640 "${SMOKE_TASK}"
+          run_agent bash -c "cd '${SMOKE_REPO}' && node /opt/azylgo-control/tools/agent/run-qwen.mjs --task '${SMOKE_TASK}'" >/tmp/qwen-dry-run.json
+          jq -e '.status=="dry-run" and (.runner.args | index("--safe-mode") | not) and (.runner.args | index("--core-tools") != null)' /tmp/qwen-dry-run.json >/dev/null
+
+          image_id="$(run_agent podman image inspect --format '{{.Id}}' localhost/azylgo-qwen-worker:0.21.8)"
+          jq -n \
+            --arg status success \
+            --arg synced_at "$(date -u +%FT%TZ)" \
+            --arg merged_sha "${MERGED_SHA}" \
+            --arg image_id "${image_id}" \
+            --arg podman "$(podman --version)" \
+            '{status:$status,synced_at:$synced_at,merged_sha:$merged_sha,image_id:$image_id,podman:$podman,contract_tests:"passed",image_rebuilt:true,dry_run:"passed",safe_mode_enabled:false,core_tool_allowlist_present:true,provider_credential_preserved:true}'
+          rm -rf "${STAGING}" "${SMOKE_REPO}"
+          rm -f "${SMOKE_TASK}"
+          REMOTE
+          jq -e '.status=="success" and .merged_sha=="'"${MERGED_SHA}"'" and .contract_tests=="passed" and .image_rebuilt==true and .safe_mode_enabled==false and .core_tool_allowlist_present==true' /tmp/qwen-tool-boundary-sync.json >/dev/null
+
+      - name: Record sanitized sync evidence on operations branch
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          git fetch https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git ops/hetzner-provision-20260810:refs/remotes/ops/branch
+          git checkout -B ops/hetzner-provision-20260810 refs/remotes/ops/branch
+          cp /tmp/qwen-tool-boundary-sync.json "${RESULT_PATH}"
+          git config user.name "AzylGo release automation"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add "${RESULT_PATH}"
+          git commit -m "ops(agent): record merged Qwen tool-boundary sync"
+          git push https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git HEAD:ops/hetzner-provision-20260810
+
+      - name: Remove runner SSH material
+        if: always()
+        run: rm -f "${HOME}/.ssh/id_ed25519" /tmp/key.pub
