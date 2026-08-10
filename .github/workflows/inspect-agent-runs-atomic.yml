@@ -33,3 +33,5 @@ jobs:
           args=(--method PUT "repos/${GITHUB_REPOSITORY}/contents/${RESULT_PATH}" -f message='ops(agent): record current workflow state' -f content="${encoded}" -f branch="${OPS_BRANCH}")
           [[ -z "${current_sha}" ]] || args+=( -f sha="${current_sha}" )
           gh api "${args[@]}" >/dev/null
+
+# Refreshed after splitting landing localization into one bounded task per locale.
