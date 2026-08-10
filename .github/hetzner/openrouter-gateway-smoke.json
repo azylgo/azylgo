@@ -1,0 +1,18 @@
+{
+  "status": "success",
+  "activated_at": "2026-08-10T09:38:18Z",
+  "service": "active",
+  "model": "qwen/qwen3-coder-next",
+  "smoke_response": "AZYLGO_GATEWAY_OK",
+  "container_to_gateway": "azylgo-model-gateway",
+  "provider_configured": true,
+  "worker_direct_key_access": "blocked",
+  "provider_key_mode": "640",
+  "provider_key_owner": "root:azylgo-gateway",
+  "public_gateway_listener": false,
+  "key_limit_usd": 10,
+  "key_limit_remaining_usd": 10,
+  "usage_before_usd": 0,
+  "usage_after_usd": 0,
+  "smoke_cost_usd": 0
+}
