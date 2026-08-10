@@ -1,0 +1,68 @@
+name: Inspect foundation gateway hardening run
+
+on:
+  push:
+    branches:
+      - ops/hetzner-provision-20260810
+    paths:
+      - .github/workflows/inspect-foundation-gateway-run.yml
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  inspect:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      TARGET_SHA: 89294429330a0ad7a3713eadcb3abb501f531383
+      RESULT_PATH: .github/hetzner/foundation-gateway-run.json
+
+    steps:
+      - name: Inspect runs at target SHA
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api "repos/${GITHUB_REPOSITORY}/actions/runs?head_sha=${TARGET_SHA}&per_page=20" > /tmp/runs.json
+          run_id="$(jq -r '.workflow_runs[] | select(.event=="push" and (.path | contains("require-local-model-gateway.yml"))) | .id' /tmp/runs.json | head -n1)"
+          log_tail=""
+          if [[ -n "${run_id}" ]]; then
+            set +e
+            gh run view "${run_id}" --repo "${GITHUB_REPOSITORY}" --log-failed > /tmp/failed.log 2>&1
+            set -e
+            log_tail="$(tail -c 12000 /tmp/failed.log | sed -E 's/(token|secret|password|authorization)[^[:space:]]*/[redacted]/Ig')"
+          fi
+          jq \
+            --arg run_id "${run_id}" \
+            --arg log_tail "${log_tail}" \
+            '{
+              inspected_at:(now | todateiso8601),
+              target_sha:"'"${TARGET_SHA}"'",
+              selected_run_id:$run_id,
+              runs:[.workflow_runs[] | {id,name,path,event,status,conclusion,head_sha,created_at,updated_at}],
+              failed_log_tail:$log_tail
+            }' /tmp/runs.json > /tmp/foundation-gateway-run.json
+
+      - name: Publish result and remove observer
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          encoded="$(base64 -w0 /tmp/foundation-gateway-run.json)"
+          existing="$(gh api "repos/${GITHUB_REPOSITORY}/contents/${RESULT_PATH}?ref=${GITHUB_REF_NAME}" --jq .sha 2>/dev/null || true)"
+          args=(--method PUT "repos/${GITHUB_REPOSITORY}/contents/${RESULT_PATH}" -f message='ops(agent): record foundation hardening run' -f content="${encoded}" -f branch="${GITHUB_REF_NAME}")
+          [[ -z "${existing}" ]] || args+=( -f sha="${existing}" )
+          gh api "${args[@]}" >/dev/null
+          git clone --quiet "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" /tmp/ops-clean
+          cd /tmp/ops-clean
+          git checkout --quiet ops/hetzner-provision-20260810
+          rm -f .github/workflows/inspect-foundation-gateway-run.yml
+          git config user.name "AzylGo release automation"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -m 'ops(agent): remove run observer'
+          git push origin HEAD:ops/hetzner-provision-20260810
