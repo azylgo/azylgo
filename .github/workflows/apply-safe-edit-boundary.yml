@@ -56,3 +56,5 @@ jobs:
             .github/agent-hardening/apply_safe_edit_boundary.py
           git commit -m "fix(agent): enforce verified Qwen edit-only surface"
           git push origin HEAD:fix/agent-qwen-safe-edit-boundary
+
+# Triggered after both the patch script and workflow existed on this branch.
