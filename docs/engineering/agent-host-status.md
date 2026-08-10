@@ -7,6 +7,10 @@ foundation smoke checks. It runs the reviewed Qwen Code worker image under rootl
 Podman, with key-only non-root administration, password and root SSH disabled, an active
 host firewall, fail2ban, unattended security updates and an 8 GB swap file.
 
+The Qwen process starts in safe and bare modes with chat recording disabled. Its core-tool
+allowlist contains only repository file reading, searching and editing tools; shell,
+monitor, web, skill and subagent tools are explicitly unavailable.
+
 The host currently contains:
 
 - the reviewed bounded-worker control files;
