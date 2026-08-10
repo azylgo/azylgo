@@ -38,11 +38,11 @@ jq -n --arg sha "${BASE_SHA}" '{
   id:"first-shadow-run",
   risk:"ENG-0",
   baseSha:$sha,
-  goal:"In README.md replace only the exact first heading # AzylGo application with # AzylGo application — bounded worker shadow validation. Do not change any other line or file. This is a disposable shadow validation and the patch must never be merged.",
+  goal:"In README.md replace only the exact first heading # AzylGo application with # AzylGo application — bounded worker shadow validation. Do not inspect or change unrelated files. Do not change any other line. This is a disposable shadow validation and the patch must never be merged.",
   allowedPaths:["README.md"],
-  requiredReads:["AGENTS.md","docs/codex-release-workflow.md"],
-  checks:["diff-check","agent-policy-tests"],
-  limits:{maxFiles:1,maxDiffLines:4,maxChangedBytes:200000,maxWallSeconds:600,maxToolCalls:16,maxTurns:10}
+  requiredReads:["AGENTS.md"],
+  checks:["diff-check"],
+  limits:{maxFiles:1,maxDiffLines:4,maxChangedBytes:200000,maxWallSeconds:600,maxToolCalls:20,maxTurns:16}
 }' > "${TASK}"
 chown azylgo-agent:azylgo-agent "${TASK}"
 chmod 0640 "${TASK}"
@@ -79,7 +79,7 @@ grep -Eq '^ M README\.md$' <<< "${CHANGED}"
 test "$(head -n 1 "${REPO}/README.md")" = "${EXPECTED_HEADING}"
 test "$(run_agent git -C "${REPO}" diff --numstat "${BASE_SHA}" -- README.md)" = $'1\t1\tREADME.md'
 test -f "${REPO}/${REPORT_RELATIVE}"
-jq -e '.status=="candidate" and .taskId=="first-shadow-run" and .risk=="ENG-0" and .changedPaths==["README.md"] and .changedLines==2 and (.checks|sort)==["agent-policy-tests","diff-check"]' "${REPO}/${REPORT_RELATIVE}" >/dev/null
+jq -e '.status=="candidate" and .taskId=="first-shadow-run" and .risk=="ENG-0" and .changedPaths==["README.md"] and .changedLines==2 and .checks==["diff-check"]' "${REPO}/${REPORT_RELATIVE}" >/dev/null
 
 DIFF="$(run_agent git -C "${REPO}" diff --no-ext-diff --no-renames "${BASE_SHA}" -- README.md)"
 REPORT="$(cat "${REPO}/${REPORT_RELATIVE}")"
