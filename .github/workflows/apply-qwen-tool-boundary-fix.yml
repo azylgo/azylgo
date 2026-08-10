@@ -30,25 +30,21 @@ jobs:
           def replace_once(path, old, new):
               file = Path(path)
               content = file.read_text(encoding='utf-8')
-              if content.count(old) != 1:
-                  raise SystemExit(f'{path}: expected one replacement anchor, found {content.count(old)}')
+              count = content.count(old)
+              if count != 1:
+                  raise SystemExit(f'{path}: expected one replacement anchor, found {count}')
               file.write_text(content.replace(old, new), encoding='utf-8')
 
-          replace_once(
-              'tools/agent/policy.mjs',
-              '  return [\n    "--safe-mode",\n    "--bare",',
-              '  return [\n    "--bare",',
-          )
-          replace_once(
-              'tools/agent/policy.mjs',
-              '  target.QWEN_CODE_SAFE_MODE = "true";\n',
-              '',
-          )
-          replace_once(
-              'ops/agent-worker/Containerfile',
-              '    QWEN_USAGE_STATISTICS_ENABLED=false \\\n    QWEN_CODE_SAFE_MODE=true \\\n    QWEN_CODE_UNATTENDED_RETRY=0 \\\n',
-              '    QWEN_USAGE_STATISTICS_ENABLED=false \\\n    QWEN_CODE_UNATTENDED_RETRY=0 \\\n',
-          )
+          replace_once('tools/agent/policy.mjs', '    "--safe-mode",\n', '')
+          replace_once('tools/agent/policy.mjs', '  target.QWEN_CODE_SAFE_MODE = "true";\n', '')
+
+          container = Path('ops/agent-worker/Containerfile')
+          container_lines = container.read_text(encoding='utf-8').splitlines()
+          filtered = [line for line in container_lines if 'QWEN_CODE_SAFE_MODE=' not in line]
+          if len(filtered) != len(container_lines) - 1:
+              raise SystemExit('Containerfile safe-mode environment line was not found exactly once')
+          container.write_text('\n'.join(filtered) + '\n', encoding='utf-8')
+
           replace_once(
               'tests/agent-worker-policy.test.mjs',
               '  assert.equal(child.QWEN_USAGE_STATISTICS_ENABLED, "false");\n  assert.equal(child.QWEN_CODE_UNATTENDED_RETRY, "0");',
@@ -56,8 +52,8 @@ jobs:
           )
           replace_once(
               'tests/agent-worker-policy.test.mjs',
-              '  for (const required of [\n    "--safe-mode",\n    "--bare",',
-              '  for (const required of [\n    "--bare",',
+              '    "--safe-mode",\n',
+              '',
           )
           replace_once(
               'tests/agent-worker-policy.test.mjs',
@@ -79,42 +75,6 @@ jobs:
               'The runner already supplies safe mode, bare startup, structured streaming output,\nfinite turn/tool/time budgets and a filesystem-only `--core-tools` allowlist.',
               'The runner supplies bare startup, structured streaming output, finite turn/tool/time\nbudgets and a filesystem-only `--core-tools` allowlist. Qwen safe mode is intentionally\nnot used because Qwen Code 0.21.8 disables the explicit core-tool allowlist in safe mode.',
           )
-
-          host = Path('docs/engineering/agent-host-status.md')
-          host.write_text('''# External implementation host status
-
-**Status:** provisioned, audited and connected to a bounded prepaid model gateway; live work remains shadow-only.
-
-The first AzylGo worker host exists outside the application deployment and has passed the
-foundation smoke checks. It runs the reviewed Qwen Code worker image under rootless
-Podman, with key-only non-root administration, password and root SSH disabled, an active
-host firewall, fail2ban, unattended security updates and an 8 GB swap file.
-
-The Qwen process starts in bare single-shot mode with chat recording disabled. Its
-explicit core-tool allowlist contains only repository file reading, searching and editing
-tools; shell, monitor, web, skill and subagent tools are explicitly unavailable. Qwen safe
-mode is not enabled because version 0.21.8 ignores `--core-tools` while safe mode is active.
-
-The worker accepts only a non-provider `local-gateway-*` token and a
-`host.containers.internal` endpoint. The real OpenRouter credential is readable only by
-the root-managed gateway service. The key is non-management, has a lifetime USD 10 limit,
-no limit reset, and the gateway is bound only to host loopback.
-
-The host currently contains:
-
-- the reviewed bounded-worker control files;
-- a local Git bundle for disposable no-remote worker clones;
-- the pinned Qwen Code worker image;
-- the host-side model gateway and bounded provider credential;
-- no direct-provider-key path in the worker runner;
-- no GitHub repository credential in the worker account or container;
-- no Cloudflare or production credential;
-- no application secret or real user data.
-
-The first runs remain disposable shadow-mode `ENG-0/1` tasks whose patches cannot push,
-merge or deploy. A second worker is not enabled until the first worker produces stable,
-accepted patches with measured cost.
-''', encoding='utf-8')
           PY
           git diff --check
 
@@ -142,7 +102,6 @@ accepted patches with measured cost.
             tests/agent-worker-policy.test.mjs \
             tests/agent-worker-container.test.mjs \
             docs/engineering/ai-worker-foundation.md \
-            docs/engineering/agent-host-status.md \
             tools/agent/README.md
           git commit -m "fix(agent): keep explicit Qwen filesystem tools enabled"
           git push origin HEAD:fix/agent-podman-49-tmpfs
