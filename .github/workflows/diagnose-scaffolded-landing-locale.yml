@@ -1,0 +1,108 @@
+name: Diagnose scaffolded landing locale state
+
+on:
+  push:
+    branches:
+      - ops/hetzner-provision-20260810
+    paths:
+      - .github/workflows/diagnose-scaffolded-landing-locale.yml
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  diagnose:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    env:
+      SERVER_IP: 89.167.63.56
+      EXPECTED_SSH_FINGERPRINT: SHA256:wVbFpzHG77g9LGO387vSq0hUV+tk9zssTM2oTGVvCT8
+      OPS_BRANCH: ops/hetzner-provision-20260810
+      RESULT_PATH: .github/hetzner/scaffolded-locale-diagnostic.json
+      ORIGINAL_SHA: a3e9d746fb5c9e08149abc2a0b3534170014b3b6
+
+    steps:
+      - name: Prepare verified SSH access
+        shell: bash
+        env:
+          SSH_PRIVATE_KEY: ${{ secrets.AZYLGO_AGENT_SSH_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          install -d -m 0700 "${HOME}/.ssh"
+          printf '%s\n' "${SSH_PRIVATE_KEY}" > "${HOME}/.ssh/id_ed25519"
+          chmod 0600 "${HOME}/.ssh/id_ed25519"
+          ssh-keygen -y -f "${HOME}/.ssh/id_ed25519" > /tmp/key.pub
+          test "$(ssh-keygen -lf /tmp/key.pub -E sha256 | awk '{print $2}')" = "${EXPECTED_SSH_FINGERPRINT}"
+          ssh-keyscan -T 10 -H "${SERVER_IP}" > "${HOME}/.ssh/known_hosts" 2>/dev/null
+
+      - name: Inspect saved worktree
+        shell: bash
+        run: |
+          set -euo pipefail
+          options=(-i "${HOME}/.ssh/id_ed25519" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes)
+          ssh "${options[@]}" "azylgo-admin@${SERVER_IP}" "sudo bash -s -- '${ORIGINAL_SHA}'" <<'REMOTE' > /tmp/diagnostic.json
+          set -u
+          ORIGINAL_SHA="$1"
+          REPO=/srv/azylgo-agent/repositories/landing-scaffolded
+          AGENT_UID="$(id -u azylgo-agent)"
+          run_agent() {
+            sudo -u azylgo-agent env HOME=/home/azylgo-agent XDG_RUNTIME_DIR="/run/user/${AGENT_UID}" PATH=/usr/local/bin:/usr/bin:/bin GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_TERMINAL_PROMPT=0 "$@"
+          }
+          exists=false
+          [[ -d "${REPO}/.git" ]] && exists=true
+          head=""
+          worktree_status=""
+          recent_commits=""
+          be_constant=false
+          be_mapping=false
+          be_alias=false
+          english_sentinels=0
+          if [[ "${exists}" == true ]]; then
+            head="$(run_agent git -C "${REPO}" rev-parse HEAD 2>&1 || true)"
+            worktree_status="$(run_agent git -C "${REPO}" status --porcelain=v1 --untracked-files=all 2>&1 || true)"
+            recent_commits="$(run_agent git -C "${REPO}" log -4 --pretty=format:'%H %s' 2>&1 || true)"
+            file="${REPO}/app/content/landing-r1.ts"
+            grep -Fq 'const be: LandingR1Messages = {' "${file}" && be_constant=true
+            grep -Fq '  be: be,' "${file}" && be_mapping=true
+            grep -Fq '  be: en,' "${file}" && be_alias=true
+            english_sentinels="$(python3 - "${file}" <<'PY'
+          import sys
+          from pathlib import Path
+          text = Path(sys.argv[1]).read_text(encoding='utf-8')
+          try:
+              start = text.index('const be: LandingR1Messages = {')
+              end = text.index('// The feature branch deliberately starts', start)
+              block = text[start:end]
+          except ValueError:
+              print(99)
+              raise SystemExit
+          sentinels = [
+              'Understand your case. Know what to do next.',
+              'Create a protected account',
+              'For people who are already in Poland.',
+              'AzylGo does not help people enter Poland or cross the border.',
+              'You decide who can see your case.',
+          ]
+          print(sum(value in block for value in sentinels))
+          PY
+          )"
+          fi
+          jq -n --arg status diagnostic --arg head "${head}" --arg worktree_status "${worktree_status}" --arg recent_commits "${recent_commits}" --argjson repository_exists "${exists}" --argjson be_constant "${be_constant}" --argjson be_mapping "${be_mapping}" --argjson be_alias "${be_alias}" --argjson english_sentinels "${english_sentinels}" '{status:$status,repository_exists:$repository_exists,head:$head,worktree_status:$worktree_status,recent_commits:$recent_commits,be_constant:$be_constant,be_mapping:$be_mapping,be_alias:$be_alias,english_sentinels:$english_sentinels}'
+          REMOTE
+
+      - name: Publish diagnostic
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          encoded="$(base64 -w0 /tmp/diagnostic.json)"
+          current_sha="$(gh api "repos/${GITHUB_REPOSITORY}/contents/${RESULT_PATH}?ref=${OPS_BRANCH}" --jq .sha 2>/dev/null || true)"
+          args=(--method PUT "repos/${GITHUB_REPOSITORY}/contents/${RESULT_PATH}" -f message='ops(agent): record scaffolded locale diagnostic' -f content="${encoded}" -f branch="${OPS_BRANCH}")
+          [[ -z "${current_sha}" ]] || args+=( -f sha="${current_sha}" )
+          gh api "${args[@]}" >/dev/null
+
+      - name: Remove runner material
+        if: always()
+        run: rm -f "${HOME}/.ssh/id_ed25519" /tmp/key.pub
