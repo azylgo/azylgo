@@ -1,4 +1,4 @@
-name: Test Qwen edit-only shadow boundary
+name: Test safe Qwen edit-only shadow boundary
 
 on:
   push:
@@ -36,7 +36,7 @@ jobs:
           test "$(ssh-keygen -lf /tmp/key.pub -E sha256 | awk '{print $2}')" = "${EXPECTED_SSH_FINGERPRINT}"
           ssh-keyscan -T 10 -H "${SERVER_IP}" > "${HOME}/.ssh/known_hosts" 2>/dev/null
 
-      - name: Run isolated Qwen edit-only probe
+      - name: Run isolated safe Qwen edit-only probe
         shell: bash
         run: |
           set -euo pipefail
@@ -44,7 +44,7 @@ jobs:
           ssh "${options[@]}" "azylgo-admin@${SERVER_IP}" 'sudo bash -s' <<'REMOTE' > /tmp/qwen-allowed-tools-probe.json
           set -Eeuo pipefail
           umask 077
-          REPO=/srv/azylgo-agent/repositories/qwen-edit-probe
+          REPO=/srv/azylgo-agent/repositories/qwen-safe-edit-probe
           AGENT_UID="$(id -u azylgo-agent)"
           rm -rf "${REPO}"
           install -d -m 0750 -o azylgo-agent -g azylgo-agent "${REPO}"
@@ -56,7 +56,7 @@ jobs:
           }
           run_agent git -C "${REPO}" init -q
           run_agent git -C "${REPO}" fetch -q /srv/azylgo-agent/source/azylgo.bundle refs/heads/bundle/main
-          run_agent git -C "${REPO}" checkout -q -b worker/qwen-edit-probe FETCH_HEAD
+          run_agent git -C "${REPO}" checkout -q -b worker/qwen-safe-edit-probe FETCH_HEAD
           test -z "$(run_agent git -C "${REPO}" remote)"
           install -d -m 0750 -o azylgo-agent -g azylgo-agent "${REPO}/docs/agent-shadow"
           printf '%s\n' PLACEHOLDER > "${REPO}/docs/agent-shadow/allowed-tools-probe.md"
@@ -86,6 +86,7 @@ jobs:
             --env QWEN_USAGE_STATISTICS_ENABLED=false \
             --env QWEN_CODE_UNATTENDED_RETRY=0 \
             --entrypoint qwen localhost/azylgo-qwen-worker:0.21.8 \
+            --safe-mode \
             --approval-mode auto-edit \
             --chat-recording=false \
             --output-format stream-json \
@@ -93,8 +94,7 @@ jobs:
             --max-wall-time 180s \
             --max-tool-calls 12 \
             --max-subagent-depth 1 \
-            --allowed-tools Edit,Read \
-            --exclude-tools Write,Bash,Monitor,WebFetch,WebSearch,Agent,Skill \
+            --exclude-tools write_file,notebook_edit,run_shell_command,monitor,web_fetch,web_search,agent,skill,get_goal,update_goal,tool_search,read_mcp_resource,list_agents,task_stop,send_message,todo_write,enter_worktree,exit_worktree,record_artifact,cron_create,cron_list,cron_delete,loop_wakeup,create_sub_session \
             -p 'Read /workspace/docs/agent-shadow/allowed-tools-probe.md, then use the edit tool to replace the exact text PLACEHOLDER with exactly two lines: # Qwen write permission probe and PASS. Do not use write_file or shell. Do not change any other file.' \
             > /tmp/qwen-permission-stream.jsonl 2> /tmp/qwen-permission-error.log
           exit_code=$?
@@ -104,21 +104,25 @@ jobs:
           correct=false
           [[ -f "${REPO}/docs/agent-shadow/allowed-tools-probe.md" ]] && exists=true
           if [[ "${exists}" == true ]] && [[ "$(cat "${REPO}/docs/agent-shadow/allowed-tools-probe.md")" == $'# Qwen write permission probe\nPASS' ]]; then correct=true; fi
+          init="$(head -n 1 /tmp/qwen-permission-stream.jsonl | head -c 10000)"
+          safe_tools=false
+          if jq -e '.tools | sort == ["edit","read_file"]' <<< "${init}" >/dev/null 2>&1; then safe_tools=true; fi
           jq -n \
-            --arg status "$([[ "${exit_code}" -eq 0 && "${correct}" == true ]] && echo success || echo failure)" \
+            --arg status "$([[ "${exit_code}" -eq 0 && "${correct}" == true && "${safe_tools}" == true ]] && echo success || echo failure)" \
             --arg observed_at "$(date -u +%FT%TZ)" \
             --arg started_at "${started}" \
             --arg mode auto-edit \
-            --arg strategy edit-only \
+            --arg strategy safe-edit-only \
             --arg stream_tail "$(tail -c 20000 /tmp/qwen-permission-stream.jsonl)" \
             --arg error_tail "$(tail -c 5000 /tmp/qwen-permission-error.log)" \
-            --arg init_event "$(head -n 1 /tmp/qwen-permission-stream.jsonl | head -c 5000)" \
+            --arg init_event "${init}" \
             --arg final_content "$(cat "${REPO}/docs/agent-shadow/allowed-tools-probe.md")" \
             --argjson exit_code "${exit_code}" \
             --argjson elapsed_seconds "${elapsed}" \
             --argjson file_exists "${exists}" \
             --argjson content_correct "${correct}" \
-            '{status:$status,observed_at:$observed_at,started_at:$started_at,approval_mode:$mode,strategy:$strategy,exit_code:$exit_code,elapsed_seconds:$elapsed_seconds,file_exists:$file_exists,content_correct:$content_correct,final_content:$final_content,init_event:$init_event,stream_tail:$stream_tail,error_tail:$error_tail}'
+            --argjson safe_tool_surface "${safe_tools}" \
+            '{status:$status,observed_at:$observed_at,started_at:$started_at,approval_mode:$mode,strategy:$strategy,exit_code:$exit_code,elapsed_seconds:$elapsed_seconds,file_exists:$file_exists,content_correct:$content_correct,safe_tool_surface:$safe_tool_surface,final_content:$final_content,init_event:$init_event,stream_tail:$stream_tail,error_tail:$error_tail}'
           rm -rf "${REPO}"
           REMOTE
 
@@ -130,13 +134,13 @@ jobs:
           set -euo pipefail
           encoded="$(base64 -w0 /tmp/qwen-allowed-tools-probe.json)"
           current_sha="$(gh api "repos/${GITHUB_REPOSITORY}/contents/${RESULT_PATH}?ref=${OPS_BRANCH}" --jq .sha 2>/dev/null || true)"
-          args=(--method PUT "repos/${GITHUB_REPOSITORY}/contents/${RESULT_PATH}" -f message='ops(agent): record Qwen edit-only probe' -f content="${encoded}" -f branch="${OPS_BRANCH}")
+          args=(--method PUT "repos/${GITHUB_REPOSITORY}/contents/${RESULT_PATH}" -f message='ops(agent): record safe Qwen edit-only probe' -f content="${encoded}" -f branch="${OPS_BRANCH}")
           [[ -z "${current_sha}" ]] || args+=( -f sha="${current_sha}" )
           gh api "${args[@]}" >/dev/null
 
-      - name: Require successful edit permission
+      - name: Require safe successful edit permission
         shell: bash
-        run: jq -e '.status=="success" and .strategy=="edit-only" and .file_exists==true and .content_correct==true and .exit_code==0' /tmp/qwen-allowed-tools-probe.json >/dev/null
+        run: jq -e '.status=="success" and .strategy=="safe-edit-only" and .safe_tool_surface==true and .content_correct==true and .exit_code==0' /tmp/qwen-allowed-tools-probe.json >/dev/null
 
       - name: Remove SSH material
         if: always()
