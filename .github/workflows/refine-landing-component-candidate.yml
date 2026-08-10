@@ -1,0 +1,119 @@
+name: Refine validated landing component candidate
+
+on:
+  push:
+    branches:
+      - ops/hetzner-provision-20260810
+    paths:
+      - .github/workflows/refine-landing-component-candidate.yml
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  refine:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      TARGET_BRANCH: fix/landing-component-r1
+      TARGET_SHA: 92bf876c616096746586947456c2173043dbb106
+
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ env.TARGET_BRANCH }}
+          fetch-depth: 0
+
+      - name: Apply reviewed UX and RTL corrections
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "${TARGET_SHA}"
+          python3 - <<'PY'
+          from pathlib import Path
+
+          def replace_once(path: str, old: str, new: str) -> None:
+              target = Path(path)
+              source = target.read_text(encoding="utf-8")
+              count = source.count(old)
+              if count != 1:
+                  raise SystemExit(f"{path}: expected one anchor, found {count}")
+              target.write_text(source.replace(old, new), encoding="utf-8")
+
+          component = "app/components/LandingR1.tsx"
+          replace_once(
+              component,
+              'import { landingR1Messages, type LandingR1Messages } from "../content/landing-r1";',
+              'import { landingR1Messages } from "../content/landing-r1";',
+          )
+          replace_once(
+              component,
+              '<p className={styles.lead} style={{ maxWidth: "650px" }}>{landing.hero.context}</p>',
+              '<p className={styles.lead}>{landing.hero.context}</p>',
+          )
+          replace_once(component, '<span className={styles.productExampleIcon} aria-hidden="true">✅</span>', '<span className={styles.productExampleIcon} aria-hidden="true">01</span>')
+          replace_once(component, '<span className={styles.productExampleIcon} aria-hidden="true">📅</span>', '<span className={styles.productExampleIcon} aria-hidden="true">02</span>')
+          replace_once(component, '<span className={styles.productExampleIcon} aria-hidden="true">🤝</span>', '<span className={styles.productExampleIcon} aria-hidden="true">03</span>')
+
+          css = "app/components/LandingR1.module.css"
+          replace_once(
+              css,
+              ".productExampleLead {\n  max-inline-size: 520px;\n  margin: 0 0 18px;\n  color: #496278;",
+              ".productExampleLead {\n  max-inline-size: 520px;\n  margin: 0 0 18px;\n  color: #d9e5ee;",
+          )
+          replace_once(
+              css,
+              ".productExampleIcon {\n  flex: 0 0 auto;\n  font-size: 24px;\n  line-height: 1;\n  margin-block-start: 2px;\n}",
+              ".productExampleIcon {\n  display: inline-grid;\n  flex: 0 0 auto;\n  place-items: center;\n  min-inline-size: 32px;\n  min-block-size: 32px;\n  border: 1px solid rgba(255, 255, 255, 0.28);\n  border-radius: 999px;\n  color: var(--safe-mint);\n  font-size: 11px;\n  font-weight: 850;\n  letter-spacing: 0.08em;\n  line-height: 1;\n}",
+          )
+          replace_once(
+              css,
+              ".sectionIntro {\n  max-inline-size: 800px;\n  margin-inline: auto 16px;\n}",
+              ".sectionIntro {\n  max-inline-size: 800px;\n  margin-inline: auto;\n  padding-inline: 20px;\n}",
+          )
+          replace_once(
+              css,
+              ".finalIntro {\n  max-inline-size: 800px;\n  margin-inline: auto 20px;\n}",
+              ".finalIntro {\n  max-inline-size: 800px;\n  margin-inline: auto;\n  padding-inline: 20px;\n}",
+          )
+          replace_once(
+              css,
+              ".independenceNote {\n  margin: clamp(20px, 2.5vw, 32px) auto;\n  max-inline-size: 800px;\n  padding: clamp(18px, 2.5vw, 24px);",
+              ".independenceNote {\n  max-inline-size: min(800px, calc(100% - 40px));\n  margin: clamp(20px, 2.5vw, 32px) auto;\n  padding: clamp(18px, 2.5vw, 24px);",
+          )
+          replace_once(css, "  border: 1px solid var(--border);\n  margin-inline: 20px;\n}\n\n.professionals {", "  border: 1px solid var(--border);\n}\n\n.professionals {")
+
+          target = Path(css)
+          source = target.read_text(encoding="utf-8")
+          if source.count("  left: 0;") != 2:
+              raise SystemExit("Expected exactly two physical left offsets")
+          source = source.replace("  left: 0;", "  inset-inline-start: 0;")
+          target.write_text(source, encoding="utf-8")
+          PY
+          git diff --check
+          grep -Fq 'inset-inline-start: 0' app/components/LandingR1.module.css
+          ! grep -Fq 'left: 0' app/components/LandingR1.module.css
+          ! grep -Fq 'style={{ maxWidth' app/components/LandingR1.tsx
+          ! grep -Fq '✅' app/components/LandingR1.tsx
+
+      - name: Install locked dependencies
+        shell: bash
+        run: npm run install:ci
+
+      - name: Rebuild and lint corrected candidate
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm run build
+          npm run lint
+
+      - name: Commit reviewed corrections
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config user.name "AzylGo release automation"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add app/components/LandingR1.tsx app/components/LandingR1.module.css
+          git commit -m "fix(landing): tighten UX contrast and RTL layout"
+          git push origin HEAD:"${TARGET_BRANCH}"
