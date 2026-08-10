@@ -1,0 +1,13 @@
+{
+  "status": "diagnostic",
+  "repository_exists": true,
+  "head": "ace709f76bd584c116a07d208b220c748633d374",
+  "worktree_status": " M app/content/landing-r1.ts",
+  "changed_names": "app/content/landing-r1.ts",
+  "recent_commits": "ace709f76bd584c116a07d208b220c748633d374 agent(landing): localize ru\n88cc02558878ce60594a54182802f5ee7766eb7b agent(landing): localize uk\n188311ee88b8759d0bdac2d6361ed4246f5bb53b feat(landing): add typed 13-locale product content contract\n48680e0cdfaf3fea5d1fde84e0994bc6ca560cee docs(product): define corrected landing and UX localization scope\n89cf4ec962e8ac7cceeaf9272d98c1c0882feeac fix(agent): enforce verified Qwen edit-only tool surface",
+  "uk_constant": true,
+  "ru_constant": true,
+  "uk_mapping": true,
+  "ru_mapping": true,
+  "be_still_alias": false
+}
