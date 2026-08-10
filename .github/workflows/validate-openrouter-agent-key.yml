@@ -1,0 +1,71 @@
+name: Validate bounded OpenRouter agent key
+
+on:
+  push:
+    branches:
+      - ops/hetzner-provision-20260810
+    paths:
+      - .github/workflows/validate-openrouter-agent-key.yml
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  validate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    env:
+      RESULT_PATH: .github/hetzner/openrouter-key-validation.json
+      MODEL_ID: qwen/qwen3-coder-next
+
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Validate key without exposing it
+        shell: bash
+        env:
+          OPENROUTER_KEY: ${{ secrets.AZYLGO_AGENT_OPENROUTER_KEY }}
+        run: |
+          set -euo pipefail
+          test -n "${OPENROUTER_KEY:-}" || { echo "Missing AZYLGO_AGENT_OPENROUTER_KEY" >&2; exit 78; }
+          echo "::add-mask::${OPENROUTER_KEY}"
+          curl --fail --silent --show-error \
+            --header "Authorization: Bearer ${OPENROUTER_KEY}" \
+            https://openrouter.ai/api/v1/key > /tmp/key.json
+          curl --fail --silent --show-error \
+            --header "Authorization: Bearer ${OPENROUTER_KEY}" \
+            https://openrouter.ai/api/v1/models > /tmp/models.json
+          jq -e --arg model "${MODEL_ID}" '.data[] | select(.id == $model)' /tmp/models.json >/dev/null
+          jq -e '
+            .data.is_management_key == false
+            and .data.is_provisioning_key == false
+            and (.data.limit | type == "number")
+            and .data.limit > 0
+            and .data.limit <= 10.000001
+            and .data.limit_reset == null
+          ' /tmp/key.json >/dev/null
+          jq --arg model "${MODEL_ID}" '{
+            status:"success",
+            checked_at:(now | todateiso8601),
+            model:$model,
+            limit_usd:.data.limit,
+            limit_remaining_usd:.data.limit_remaining,
+            limit_reset:.data.limit_reset,
+            usage_usd:.data.usage,
+            is_management_key:.data.is_management_key,
+            is_provisioning_key:.data.is_provisioning_key,
+            expires_at:.data.expires_at
+          }' /tmp/key.json > /tmp/result.json
+
+      - name: Record sanitized validation
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$(dirname "${RESULT_PATH}")"
+          cp /tmp/result.json "${RESULT_PATH}"
+          git config user.name "AzylGo release automation"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add "${RESULT_PATH}"
+          git commit -m "ops(agent): record OpenRouter key validation"
+          git push origin HEAD:ops/hetzner-provision-20260810
