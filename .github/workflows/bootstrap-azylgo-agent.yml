@@ -1,0 +1,394 @@
+name: Bootstrap AzylGo agent host
+
+on:
+  push:
+    branches:
+      - ops/hetzner-provision-20260810
+    paths:
+      - .github/workflows/bootstrap-azylgo-agent.yml
+      - .github/hetzner/bootstrap-generation.txt
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: bootstrap-azylgo-agent-01
+  cancel-in-progress: false
+
+jobs:
+  bootstrap:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      SERVER_IP: 89.167.63.56
+      NODE_VERSION: 22.13.0
+      FOUNDATION_REF: agent/ai-worker-foundation-v2
+      EXPECTED_SSH_KEY_FINGERPRINT: SHA256:wVbFpzHG77g9LGO387vSq0hUV+tk9zssTM2oTGVvCT8
+
+    steps:
+      - name: Check out reviewed agent foundation
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ env.FOUNDATION_REF }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Prepare and verify one-time SSH identity
+        shell: bash
+        env:
+          SSH_PRIVATE_KEY: ${{ secrets.AZYLGO_AGENT_SSH_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          test -n "${SSH_PRIVATE_KEY}" || {
+            echo "AZYLGO_AGENT_SSH_PRIVATE_KEY is missing." >&2
+            exit 78
+          }
+          install -d -m 0700 "${HOME}/.ssh"
+          printf '%s\n' "${SSH_PRIVATE_KEY}" > "${HOME}/.ssh/id_ed25519"
+          chmod 0600 "${HOME}/.ssh/id_ed25519"
+          ssh-keygen -y -f "${HOME}/.ssh/id_ed25519" > /tmp/azylgo-agent-key.pub
+          ACTUAL_FINGERPRINT="$(ssh-keygen -lf /tmp/azylgo-agent-key.pub -E sha256 | awk '{print $2}')"
+          test "${ACTUAL_FINGERPRINT}" = "${EXPECTED_SSH_KEY_FINGERPRINT}" || {
+            echo "The GitHub secret contains a different SSH key." >&2
+            exit 77
+          }
+          : > "${HOME}/.ssh/known_hosts"
+          for attempt in $(seq 1 30); do
+            if ssh-keyscan -T 5 -H "${SERVER_IP}" >> "${HOME}/.ssh/known_hosts" 2>/dev/null; then
+              break
+            fi
+            sleep 5
+          done
+          test -s "${HOME}/.ssh/known_hosts" || {
+            echo "Could not collect the new server SSH host key." >&2
+            exit 69
+          }
+          sort -u "${HOME}/.ssh/known_hosts" -o "${HOME}/.ssh/known_hosts"
+          ssh \
+            -i "${HOME}/.ssh/id_ed25519" \
+            -o BatchMode=yes \
+            -o IdentitiesOnly=yes \
+            -o StrictHostKeyChecking=yes \
+            -o ConnectTimeout=10 \
+            "root@${SERVER_IP}" \
+            'printf "%s\n" azylgo-root-ssh-ok'
+
+      - name: Build reviewed control payload and local Git bundle
+        shell: bash
+        run: |
+          set -euo pipefail
+          git fetch --no-tags https://github.com/azylgo/azylgo.git \
+            main:refs/remotes/bootstrap/main
+          FOUNDATION_SHA="$(git rev-parse HEAD)"
+          MAIN_SHA="$(git rev-parse refs/remotes/bootstrap/main)"
+          git update-ref refs/heads/bundle/foundation "${FOUNDATION_SHA}"
+          git update-ref refs/heads/bundle/main "${MAIN_SHA}"
+          git bundle create /tmp/azylgo.bundle \
+            refs/heads/bundle/foundation \
+            refs/heads/bundle/main
+          git bundle verify /tmp/azylgo.bundle
+
+          tar -czf /tmp/azylgo-control.tar.gz \
+            AGENTS.md \
+            AI_DESIGN.md \
+            docs/codex-release-workflow.md \
+            docs/engineering/ai-worker-foundation.md \
+            ops/agent-worker \
+            tools/agent \
+            tests/agent-worker-policy.test.mjs \
+            tests/agent-worker-host-guard.test.mjs \
+            tests/agent-worker-container.test.mjs
+
+          printf '%s\n' "${FOUNDATION_SHA}" > /tmp/foundation-sha
+          printf '%s\n' "${MAIN_SHA}" > /tmp/main-sha
+
+          NODE_ARCHIVE="node-v${NODE_VERSION}-linux-x64.tar.xz"
+          curl --fail --silent --show-error --location \
+            "https://nodejs.org/dist/v${NODE_VERSION}/${NODE_ARCHIVE}" \
+            --output "/tmp/${NODE_ARCHIVE}"
+          curl --fail --silent --show-error --location \
+            "https://nodejs.org/dist/v${NODE_VERSION}/SHASUMS256.txt" \
+            --output /tmp/SHASUMS256.txt
+          (
+            cd /tmp
+            grep "  ${NODE_ARCHIVE}$" SHASUMS256.txt | sha256sum --check --strict
+          )
+
+      - name: Create idempotent host bootstrap script
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat > /tmp/bootstrap-host.sh <<'BOOTSTRAP'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          umask 027
+
+          FOUNDATION_SHA="$1"
+          MAIN_SHA="$2"
+          NODE_VERSION="$3"
+          STAGING_DIR="/root/azylgo-bootstrap"
+          NODE_ARCHIVE="node-v${NODE_VERSION}-linux-x64.tar.xz"
+
+          export DEBIAN_FRONTEND=noninteractive
+          cloud-init status --wait >/dev/null 2>&1 || true
+
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            ca-certificates \
+            curl \
+            dbus-user-session \
+            fuse-overlayfs \
+            git \
+            jq \
+            openssh-server \
+            podman \
+            rsync \
+            slirp4netns \
+            sudo \
+            uidmap \
+            ufw \
+            unattended-upgrades \
+            util-linux \
+            xz-utils
+
+          rm -rf "/opt/node-v${NODE_VERSION}-linux-x64"
+          tar -xJf "${STAGING_DIR}/${NODE_ARCHIVE}" -C /opt
+          ln -sfn "/opt/node-v${NODE_VERSION}-linux-x64/bin/node" /usr/local/bin/node
+          ln -sfn "/opt/node-v${NODE_VERSION}-linux-x64/bin/npm" /usr/local/bin/npm
+          ln -sfn "/opt/node-v${NODE_VERSION}-linux-x64/bin/npx" /usr/local/bin/npx
+          ln -sfn "/opt/node-v${NODE_VERSION}-linux-x64/bin/corepack" /usr/local/bin/corepack
+          node --version | grep -Fx "v${NODE_VERSION}"
+
+          if ! id -u azylgo-admin >/dev/null 2>&1; then
+            useradd --create-home --shell /bin/bash azylgo-admin
+          fi
+          usermod -aG sudo azylgo-admin
+          printf '%s\n' 'azylgo-admin ALL=(ALL) NOPASSWD:ALL' > /etc/sudoers.d/90-azylgo-admin
+          chmod 0440 /etc/sudoers.d/90-azylgo-admin
+          install -d -m 0700 -o azylgo-admin -g azylgo-admin /home/azylgo-admin/.ssh
+          install -m 0600 -o azylgo-admin -g azylgo-admin \
+            /root/.ssh/authorized_keys \
+            /home/azylgo-admin/.ssh/authorized_keys
+
+          if ! id -u azylgo-agent >/dev/null 2>&1; then
+            useradd --create-home --shell /bin/bash azylgo-agent
+          fi
+          passwd --lock azylgo-agent >/dev/null 2>&1 || true
+          AGENT_UID="$(id -u azylgo-agent)"
+          AGENT_GID="$(id -g azylgo-agent)"
+          grep -q '^azylgo-agent:' /etc/subuid || printf '%s\n' 'azylgo-agent:200000:65536' >> /etc/subuid
+          grep -q '^azylgo-agent:' /etc/subgid || printf '%s\n' 'azylgo-agent:200000:65536' >> /etc/subgid
+          install -d -m 0700 -o "${AGENT_UID}" -g "${AGENT_GID}" "/run/user/${AGENT_UID}"
+          loginctl enable-linger azylgo-agent >/dev/null 2>&1 || true
+
+          install -d -m 0755 /opt/azylgo-control
+          find /opt/azylgo-control -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
+          tar -xzf "${STAGING_DIR}/azylgo-control.tar.gz" -C /opt/azylgo-control
+          chown -R root:root /opt/azylgo-control
+          find /opt/azylgo-control -type d -exec chmod 0755 {} +
+          find /opt/azylgo-control -type f -exec chmod 0644 {} +
+          chmod 0755 /opt/azylgo-control/ops/agent-worker/run-container.sh
+
+          install -d -m 0750 -o azylgo-agent -g azylgo-agent /srv/azylgo-agent
+          for directory in source repositories tasks provider logs; do
+            install -d -m 0750 -o azylgo-agent -g azylgo-agent "/srv/azylgo-agent/${directory}"
+          done
+          install -m 0640 -o azylgo-agent -g azylgo-agent \
+            "${STAGING_DIR}/azylgo.bundle" \
+            /srv/azylgo-agent/source/azylgo.bundle
+
+          if ! swapon --show=NAME --noheadings | grep -qx '/swapfile'; then
+            if [[ ! -f /swapfile ]]; then
+              fallocate -l 8G /swapfile
+              chmod 0600 /swapfile
+              mkswap /swapfile >/dev/null
+            fi
+            swapon /swapfile
+          fi
+          grep -q '^/swapfile ' /etc/fstab || printf '%s\n' '/swapfile none swap sw 0 0' >> /etc/fstab
+          printf '%s\n' 'vm.swappiness=10' > /etc/sysctl.d/90-azylgo-agent.conf
+          sysctl --system >/dev/null
+
+          ufw default deny incoming
+          ufw default allow outgoing
+          ufw allow 22/tcp
+          ufw --force enable
+
+          install -d -m 0755 /etc/ssh/sshd_config.d
+          cat > /etc/ssh/sshd_config.d/90-azylgo-bootstrap.conf <<'SSHCFG'
+          PasswordAuthentication no
+          KbdInteractiveAuthentication no
+          ChallengeResponseAuthentication no
+          PermitEmptyPasswords no
+          PubkeyAuthentication yes
+          PermitRootLogin prohibit-password
+          X11Forwarding no
+          AllowAgentForwarding no
+          SSHCFG
+          sshd -t
+          systemctl reload ssh
+          systemctl enable --now unattended-upgrades >/dev/null 2>&1 || true
+
+          run_agent() {
+            sudo -u azylgo-agent \
+              XDG_RUNTIME_DIR="/run/user/${AGENT_UID}" \
+              HOME=/home/azylgo-agent \
+              "$@"
+          }
+
+          run_agent podman info >/tmp/azylgo-podman-info.txt
+          run_agent podman build \
+            --file /opt/azylgo-control/ops/agent-worker/Containerfile \
+            --tag localhost/azylgo-qwen-worker:0.21.8 \
+            /opt/azylgo-control
+
+          SMOKE_REPO=/srv/azylgo-agent/repositories/bootstrap-smoke
+          SMOKE_TASK=/srv/azylgo-agent/tasks/bootstrap-smoke.json
+          rm -rf "${SMOKE_REPO}"
+          install -d -m 0750 -o azylgo-agent -g azylgo-agent "${SMOKE_REPO}"
+          run_agent git -C "${SMOKE_REPO}" init
+          run_agent git -C "${SMOKE_REPO}" fetch \
+            /srv/azylgo-agent/source/azylgo.bundle \
+            refs/heads/bundle/foundation
+          run_agent git -C "${SMOKE_REPO}" checkout -b worker/bootstrap-smoke FETCH_HEAD
+          test "$(run_agent git -C "${SMOKE_REPO}" rev-parse HEAD)" = "${FOUNDATION_SHA}"
+          test -z "$(run_agent git -C "${SMOKE_REPO}" remote)"
+
+          jq --arg sha "${FOUNDATION_SHA}" --arg id bootstrap-smoke \
+            '.baseSha = $sha | .id = $id' \
+            "${SMOKE_REPO}/tools/agent/task.example.json" > "${SMOKE_TASK}"
+          chown azylgo-agent:azylgo-agent "${SMOKE_TASK}"
+          chmod 0640 "${SMOKE_TASK}"
+
+          (
+            cd /opt/azylgo-control
+            node --check tools/agent/policy.mjs
+            node --check tools/agent/host-guard.mjs
+            node --check tools/agent/run-qwen.mjs
+            bash -n ops/agent-worker/run-container.sh
+            node --test \
+              tests/agent-worker-policy.test.mjs \
+              tests/agent-worker-host-guard.test.mjs \
+              tests/agent-worker-container.test.mjs
+          )
+
+          run_agent bash -lc \
+            "cd '${SMOKE_REPO}' && node /opt/azylgo-control/tools/agent/run-qwen.mjs --task '${SMOKE_TASK}'"
+          run_agent podman run \
+            --rm \
+            --pull=never \
+            --read-only \
+            --userns=keep-id:uid=10001,gid=10001 \
+            --cap-drop=all \
+            --security-opt=no-new-privileges \
+            --volume /opt/azylgo-control:/workspace:ro \
+            --workdir /workspace \
+            localhost/azylgo-qwen-worker:0.21.8 \
+            --help >/tmp/azylgo-container-help.txt
+
+          IMAGE_ID="$(run_agent podman image inspect --format '{{.Id}}' localhost/azylgo-qwen-worker:0.21.8)"
+          PODMAN_VERSION="$(run_agent podman --version)"
+          NODE_ACTUAL="$(node --version)"
+          SWAP_BYTES="$(swapon --show=SIZE --bytes --noheadings | awk '{sum += $1} END {print sum + 0}')"
+
+          install -d -m 0755 /var/lib/azylgo-bootstrap
+          jq -n \
+            --arg status success \
+            --arg foundation_sha "${FOUNDATION_SHA}" \
+            --arg main_sha "${MAIN_SHA}" \
+            --arg node "${NODE_ACTUAL}" \
+            --arg podman "${PODMAN_VERSION}" \
+            --arg image_id "${IMAGE_ID}" \
+            --argjson swap_bytes "${SWAP_BYTES}" \
+            '{
+              status: $status,
+              foundation_sha: $foundation_sha,
+              main_sha: $main_sha,
+              node: $node,
+              podman: $podman,
+              image_id: $image_id,
+              swap_bytes: $swap_bytes,
+              users: ["azylgo-admin", "azylgo-agent"],
+              rootless_worker: true,
+              provider_credential_installed: false,
+              production_credential_installed: false,
+              paid_model_connected: false
+            }' > /var/lib/azylgo-bootstrap/report.json
+          chmod 0644 /var/lib/azylgo-bootstrap/report.json
+          rm -rf "${STAGING_DIR}"
+          BOOTSTRAP
+          chmod 0755 /tmp/bootstrap-host.sh
+
+      - name: Transfer reviewed payload to the new server
+        shell: bash
+        run: |
+          set -euo pipefail
+          NODE_ARCHIVE="node-v${NODE_VERSION}-linux-x64.tar.xz"
+          ssh_options=(
+            -i "${HOME}/.ssh/id_ed25519"
+            -o BatchMode=yes
+            -o IdentitiesOnly=yes
+            -o StrictHostKeyChecking=yes
+            -o ConnectTimeout=10
+          )
+          ssh "${ssh_options[@]}" "root@${SERVER_IP}" \
+            'install -d -m 0700 /root/azylgo-bootstrap'
+          scp "${ssh_options[@]}" \
+            /tmp/azylgo.bundle \
+            /tmp/azylgo-control.tar.gz \
+            "/tmp/${NODE_ARCHIVE}" \
+            /tmp/bootstrap-host.sh \
+            "root@${SERVER_IP}:/root/azylgo-bootstrap/"
+
+      - name: Bootstrap and validate the host
+        shell: bash
+        run: |
+          set -euo pipefail
+          FOUNDATION_SHA="$(cat /tmp/foundation-sha)"
+          MAIN_SHA="$(cat /tmp/main-sha)"
+          ssh \
+            -i "${HOME}/.ssh/id_ed25519" \
+            -o BatchMode=yes \
+            -o IdentitiesOnly=yes \
+            -o StrictHostKeyChecking=yes \
+            -o ServerAliveInterval=15 \
+            -o ServerAliveCountMax=20 \
+            "root@${SERVER_IP}" \
+            "bash /root/azylgo-bootstrap/bootstrap-host.sh '${FOUNDATION_SHA}' '${MAIN_SHA}' '${NODE_VERSION}'"
+
+      - name: Verify non-root administration and disable root SSH
+        shell: bash
+        run: |
+          set -euo pipefail
+          ssh_options=(
+            -i "${HOME}/.ssh/id_ed25519"
+            -o BatchMode=yes
+            -o IdentitiesOnly=yes
+            -o StrictHostKeyChecking=yes
+            -o ConnectTimeout=10
+          )
+          ssh "${ssh_options[@]}" "azylgo-admin@${SERVER_IP}" \
+            'sudo test -s /var/lib/azylgo-bootstrap/report.json && sudo cat /var/lib/azylgo-bootstrap/report.json'
+          ssh "${ssh_options[@]}" "azylgo-admin@${SERVER_IP}" \
+            "printf '%s\n' \
+              'PasswordAuthentication no' \
+              'KbdInteractiveAuthentication no' \
+              'ChallengeResponseAuthentication no' \
+              'PermitEmptyPasswords no' \
+              'PubkeyAuthentication yes' \
+              'PermitRootLogin no' \
+              'X11Forwarding no' \
+              'AllowAgentForwarding no' | sudo tee /etc/ssh/sshd_config.d/99-azylgo-hardening.conf >/dev/null && sudo sshd -t && sudo systemctl reload ssh"
+          if ssh "${ssh_options[@]}" "root@${SERVER_IP}" true 2>/dev/null; then
+            echo "Root SSH remained available after hardening." >&2
+            exit 77
+          fi
+          ssh "${ssh_options[@]}" "azylgo-admin@${SERVER_IP}" \
+            'sudo systemctl is-active ssh && sudo ufw status | sed -n "1,12p"'
+
+      - name: Remove local SSH material
+        if: always()
+        shell: bash
+        run: |
+          rm -f "${HOME}/.ssh/id_ed25519" /tmp/azylgo-agent-key.pub
