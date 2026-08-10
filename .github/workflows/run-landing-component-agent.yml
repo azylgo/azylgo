@@ -1,0 +1,224 @@
+name: Run bounded landing component tasks
+
+on:
+  push:
+    branches:
+      - ops/hetzner-provision-20260810
+    paths:
+      - .github/workflows/run-landing-component-agent.yml
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: bounded-landing-component-r1
+  cancel-in-progress: false
+
+jobs:
+  implement:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      SERVER_IP: 89.167.63.56
+      EXPECTED_SSH_FINGERPRINT: SHA256:wVbFpzHG77g9LGO387vSq0hUV+tk9zssTM2oTGVvCT8
+      TARGET_BRANCH: fix/landing-component-r1
+      TARGET_SHA: 188311ee88b8759d0bdac2d6361ed4246f5bb53b
+      RESULT_PATH: .github/hetzner/landing-component-r1.json
+      OPS_BRANCH: ops/hetzner-provision-20260810
+
+    steps:
+      - name: Check out exact component branch
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ env.TARGET_BRANCH }}
+          fetch-depth: 0
+
+      - name: Build verified source bundle
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "${TARGET_SHA}"
+          git update-ref refs/heads/bundle/task "${TARGET_SHA}"
+          git bundle create /tmp/landing-component.bundle refs/heads/bundle/task
+          git bundle verify /tmp/landing-component.bundle
+          sha256sum /tmp/landing-component.bundle > /tmp/landing-component.bundle.sha256
+
+      - name: Prepare verified SSH access
+        shell: bash
+        env:
+          SSH_PRIVATE_KEY: ${{ secrets.AZYLGO_AGENT_SSH_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          test -n "${SSH_PRIVATE_KEY:-}"
+          install -d -m 0700 "${HOME}/.ssh"
+          printf '%s\n' "${SSH_PRIVATE_KEY}" > "${HOME}/.ssh/id_ed25519"
+          chmod 0600 "${HOME}/.ssh/id_ed25519"
+          ssh-keygen -y -f "${HOME}/.ssh/id_ed25519" > /tmp/key.pub
+          test "$(ssh-keygen -lf /tmp/key.pub -E sha256 | awk '{print $2}')" = "${EXPECTED_SSH_FINGERPRINT}"
+          ssh-keyscan -T 10 -H "${SERVER_IP}" > "${HOME}/.ssh/known_hosts" 2>/dev/null
+
+      - name: Run bounded component and CSS tasks
+        shell: bash
+        run: |
+          set -euo pipefail
+          options=(-i "${HOME}/.ssh/id_ed25519" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o ServerAliveInterval=15 -o ServerAliveCountMax=50)
+          ssh "${options[@]}" "azylgo-admin@${SERVER_IP}" 'rm -rf /home/azylgo-admin/landing-component-r1 && install -d -m 0700 /home/azylgo-admin/landing-component-r1'
+          scp "${options[@]}" /tmp/landing-component.bundle /tmp/landing-component.bundle.sha256 "azylgo-admin@${SERVER_IP}:/home/azylgo-admin/landing-component-r1/"
+
+          set +e
+          ssh "${options[@]}" "azylgo-admin@${SERVER_IP}" "sudo bash -s -- '${TARGET_SHA}'" <<'REMOTE' > /tmp/result.json
+          set -Eeuo pipefail
+          umask 077
+          ORIGINAL_SHA="$1"
+          STAGING=/home/azylgo-admin/landing-component-r1
+          SOURCE=/srv/azylgo-agent/source/landing-component-r1.bundle
+          REPO=/srv/azylgo-agent/repositories/landing-component-r1
+          TASK_DIR=/srv/azylgo-agent/tasks
+          PROVIDER=/srv/azylgo-agent/provider/worker.env
+          AGENT_UID="$(id -u azylgo-agent)"
+
+          cd "${STAGING}"
+          sed -i 's#/tmp/landing-component.bundle#landing-component.bundle#' landing-component.bundle.sha256
+          sha256sum --check --strict landing-component.bundle.sha256
+          install -m 0640 -o azylgo-agent -g azylgo-agent landing-component.bundle "${SOURCE}"
+
+          run_agent() {
+            (
+              cd /
+              sudo -u azylgo-agent env HOME=/home/azylgo-agent XDG_RUNTIME_DIR="/run/user/${AGENT_UID}" PATH=/usr/local/bin:/usr/bin:/bin GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_TERMINAL_PROMPT=0 "$@"
+            )
+          }
+
+          rm -rf "${REPO}"
+          install -d -m 0750 -o azylgo-agent -g azylgo-agent "${REPO}"
+          run_agent git -C "${REPO}" init -q
+          run_agent git -C "${REPO}" fetch -q "${SOURCE}" refs/heads/bundle/task
+          run_agent git -C "${REPO}" checkout -q -b worker/landing-component-r1 FETCH_HEAD
+          test "$(run_agent git -C "${REPO}" rev-parse HEAD)" = "${ORIGINAL_SHA}"
+          test -z "$(run_agent git -C "${REPO}" remote)"
+          run_agent git -C "${REPO}" config user.name "AzylGo bounded task checkpoint"
+          run_agent git -C "${REPO}" config user.email "agent-checkpoint@azylgo.invalid"
+          results='[]'
+
+          component_sha="$(run_agent git -C "${REPO}" rev-parse HEAD)"
+          jq -n --arg sha "${component_sha}" '{
+            version:1,
+            id:"landing-component-r1",
+            risk:"ENG-1",
+            baseSha:$sha,
+            goal:"Rewrite only app/components/LandingR1.tsx so the public route is again a complete AzylGo product landing rather than an e-mail-registration funnel. Preserve without behavioral change: device-language resolution, signed-locale persistence, language picker behavior and focus, locale-preserving links, account-deletion notice, admin redirect outside this component, registration/sign-in destinations, and all authentication/onboarding APIs. Use landingR1Messages(locale) for all public landing copy. It is acceptable to keep authR1Messages(locale) only for the initial language-picker copy. Remove getMessages(\"pl\"), legacyLanding and every locale === \"pl\" content branch. Render for every locale: header; hero with one dominant create-account action and secondary sign-in; a fictional non-interactive product example; four benefits; three short steps; in-Poland audience and explicit border limitation; privacy/independence/human-review section; professional/foundation section; final CTA; footer. Do not add any public questionnaire, input, textarea, document upload or registration form. Use semantic headings, aria labels from keys, mapped arrays and no visible hardcoded sentences. Keep the component readable and avoid changing any other file.",
+            allowedPaths:["app/components/LandingR1.tsx"],
+            requiredReads:["docs/working-landing-ux-localization-r1.md","app/content/landing-r1.ts","AI_DESIGN.md","docs/design/content-localization-accessibility.md","docs/design/product-surfaces.md"],
+            checks:["diff-check"],
+            limits:{maxFiles:1,maxDiffLines:1000,maxChangedBytes:160000,maxWallSeconds:900,maxToolCalls:45,maxTurns:24}
+          }' > /tmp/component-task.json
+          install -m 0640 -o azylgo-agent -g azylgo-agent /tmp/component-task.json "${TASK_DIR}/landing-component-r1.json"
+          started="$(date +%s)"
+          set +e
+          run_agent env AZYLGO_AGENT_MEMORY=2g AZYLGO_AGENT_CPUS=1.5 \
+            bash /opt/azylgo-control/ops/agent-worker/run-container.sh "${REPO}" "${TASK_DIR}/landing-component-r1.json" "${PROVIDER}" \
+            > /tmp/component.out 2> /tmp/component.err
+          component_status=$?
+          set -e
+          component_elapsed="$(( $(date +%s) - started ))"
+          if [[ ${component_status} -ne 0 ]]; then
+            jq -n --arg status failure --arg failed_task component --arg output_tail "$(tail -c 18000 /tmp/component.out)" --arg error_tail "$(tail -c 9000 /tmp/component.err)" --argjson exit_code "${component_status}" --argjson elapsed_seconds "${component_elapsed}" '{status:$status,failed_task:$failed_task,exit_code:$exit_code,elapsed_seconds:$elapsed_seconds,output_tail:$output_tail,error_tail:$error_tail,pushed:false,merged:false,deployed:false}'
+            exit "${component_status}"
+          fi
+          test "$(run_agent git -C "${REPO}" status --short | sed '/^$/d' | wc -l)" -eq 1
+          run_agent git -C "${REPO}" status --short | grep -Eq 'app/components/LandingR1\.tsx$'
+          grep -Fq 'landingR1Messages(locale)' "${REPO}/app/components/LandingR1.tsx"
+          ! grep -Fq 'getMessages("pl")' "${REPO}/app/components/LandingR1.tsx"
+          ! grep -Fq 'legacyLanding' "${REPO}/app/components/LandingR1.tsx"
+          ! grep -Fq 'locale === "pl"' "${REPO}/app/components/LandingR1.tsx"
+          run_agent git -C "${REPO}" diff --check "${component_sha}" --
+          run_agent git -C "${REPO}" add app/components/LandingR1.tsx
+          run_agent git -C "${REPO}" commit -q -m 'agent(landing): restore product component'
+          results="$(jq -c --arg task component --argjson elapsed "${component_elapsed}" '. + [{task:$task,elapsed_seconds:$elapsed}]' <<< "${results}")"
+
+          css_sha="$(run_agent git -C "${REPO}" rev-parse HEAD)"
+          jq -n --arg sha "${css_sha}" '{
+            version:1,
+            id:"landing-styles-r1",
+            risk:"ENG-1",
+            baseSha:$sha,
+            goal:"Rewrite only app/components/LandingR1.module.css to support the restored LandingR1 product page. Read the updated component first. Create a calm mobile-first editorial layout aligned with existing AzylGo tokens: clear hierarchy, generous whitespace, one dominant blue action, a dark fictional product-example panel, distinct benefits/how/audience/trust/professionals/final-CTA sections, and no decorative dashboard clutter. Use logical properties so RTL works without duplicated layout. Long translations must wrap without overflow; controls must remain at least 44px; mobile must work from 360px; support reduced motion; preserve visible focus. The language picker and account-deletion notice must remain usable. Do not style global class names and do not change any other file.",
+            allowedPaths:["app/components/LandingR1.module.css"],
+            requiredReads:["app/components/LandingR1.tsx","docs/working-landing-ux-localization-r1.md","AI_DESIGN.md","docs/design/content-localization-accessibility.md"],
+            checks:["diff-check"],
+            limits:{maxFiles:1,maxDiffLines:1400,maxChangedBytes:180000,maxWallSeconds:900,maxToolCalls:45,maxTurns:24}
+          }' > /tmp/css-task.json
+          install -m 0640 -o azylgo-agent -g azylgo-agent /tmp/css-task.json "${TASK_DIR}/landing-styles-r1.json"
+          started="$(date +%s)"
+          set +e
+          run_agent env AZYLGO_AGENT_MEMORY=2g AZYLGO_AGENT_CPUS=1.5 \
+            bash /opt/azylgo-control/ops/agent-worker/run-container.sh "${REPO}" "${TASK_DIR}/landing-styles-r1.json" "${PROVIDER}" \
+            > /tmp/css.out 2> /tmp/css.err
+          css_status=$?
+          set -e
+          css_elapsed="$(( $(date +%s) - started ))"
+          if [[ ${css_status} -ne 0 ]]; then
+            jq -n --arg status failure --arg failed_task styles --arg output_tail "$(tail -c 18000 /tmp/css.out)" --arg error_tail "$(tail -c 9000 /tmp/css.err)" --argjson exit_code "${css_status}" --argjson elapsed_seconds "${css_elapsed}" --argjson completed "${results}" '{status:$status,failed_task:$failed_task,exit_code:$exit_code,elapsed_seconds:$elapsed_seconds,completed:$completed,output_tail:$output_tail,error_tail:$error_tail,pushed:false,merged:false,deployed:false}'
+            exit "${css_status}"
+          fi
+          test "$(run_agent git -C "${REPO}" status --short | sed '/^$/d' | wc -l)" -eq 1
+          run_agent git -C "${REPO}" status --short | grep -Eq 'app/components/LandingR1\.module\.css$'
+          run_agent git -C "${REPO}" diff --check "${css_sha}" --
+          grep -Fq '@media (max-width:' "${REPO}/app/components/LandingR1.module.css"
+          grep -Fq 'focus-visible' "${REPO}/app/components/LandingR1.module.css"
+          run_agent git -C "${REPO}" add app/components/LandingR1.module.css
+          run_agent git -C "${REPO}" commit -q -m 'agent(landing): restore responsive product styles'
+          results="$(jq -c --arg task styles --argjson elapsed "${css_elapsed}" '. + [{task:$task,elapsed_seconds:$elapsed}]' <<< "${results}")"
+
+          final_sha="$(run_agent git -C "${REPO}" rev-parse HEAD)"
+          run_agent git -C "${REPO}" diff --binary "${ORIGINAL_SHA}" "${final_sha}" -- app/components/LandingR1.tsx app/components/LandingR1.module.css > "${STAGING}/candidate.patch"
+          test -s "${STAGING}/candidate.patch"
+          chown azylgo-admin:azylgo-admin "${STAGING}/candidate.patch"
+          chmod 0600 "${STAGING}/candidate.patch"
+          jq -n --arg status success --arg base_sha "${ORIGINAL_SHA}" --arg final_sha "${final_sha}" --argjson tasks "${results}" '{status:$status,task_id:"landing-component-r1",risk:"ENG-1",base_sha:$base_sha,local_checkpoint_sha:$final_sha,changed_paths:["app/components/LandingR1.tsx","app/components/LandingR1.module.css"],task_runs:$tasks,pushed:false,merged:false,deployed:false}'
+          REMOTE
+          ssh_status=$?
+          set -e
+          if [[ ${ssh_status} -ne 0 ]]; then
+            test -s /tmp/result.json || jq -n --arg status failure --argjson exit_code "${ssh_status}" '{status:$status,exit_code:$exit_code,pushed:false,merged:false,deployed:false}' > /tmp/result.json
+            exit "${ssh_status}"
+          fi
+          scp "${options[@]}" "azylgo-admin@${SERVER_IP}:/home/azylgo-admin/landing-component-r1/candidate.patch" /tmp/candidate.patch
+          test -s /tmp/candidate.patch
+          jq -e '.status=="success" and .changed_paths==["app/components/LandingR1.tsx","app/components/LandingR1.module.css"] and (.task_runs|length)==2' /tmp/result.json >/dev/null
+
+      - name: Apply combined patch and push component branch
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "${TARGET_SHA}"
+          git apply --check /tmp/candidate.patch
+          git apply /tmp/candidate.patch
+          test "$(git status --short | sed '/^$/d' | wc -l)" -eq 2
+          git diff --check
+          grep -Fq 'landingR1Messages(locale)' app/components/LandingR1.tsx
+          ! grep -Fq 'locale === "pl"' app/components/LandingR1.tsx
+          git config user.name "AzylGo release automation"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add app/components/LandingR1.tsx app/components/LandingR1.module.css
+          git commit -m "feat(landing): restore complete localized product page"
+          git push origin HEAD:"${TARGET_BRANCH}"
+
+      - name: Publish sanitized result
+        if: always()
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test -s /tmp/result.json || jq -n --arg status missing '{status:$status}' > /tmp/result.json
+          encoded="$(base64 -w0 /tmp/result.json)"
+          current_sha="$(gh api "repos/${GITHUB_REPOSITORY}/contents/${RESULT_PATH}?ref=${OPS_BRANCH}" --jq .sha 2>/dev/null || true)"
+          args=(--method PUT "repos/${GITHUB_REPOSITORY}/contents/${RESULT_PATH}" -f message='ops(agent): record landing component run' -f content="${encoded}" -f branch="${OPS_BRANCH}")
+          [[ -z "${current_sha}" ]] || args+=( -f sha="${current_sha}" )
+          gh api "${args[@]}" >/dev/null
+
+      - name: Remove runner secret material
+        if: always()
+        run: rm -f "${HOME}/.ssh/id_ed25519" /tmp/key.pub /tmp/candidate.patch
