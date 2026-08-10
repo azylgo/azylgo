@@ -11,13 +11,17 @@
   "merged": false,
   "mode": "shadow",
   "openrouter": {
+    "cost_settled_at": "2026-08-10T10:55:43+00:00",
     "is_management_key": false,
     "is_provisioning_key": false,
+    "key_limit_remaining_settled_usd": 9.89834198,
     "key_limit_remaining_usd": 9.9023743,
     "key_limit_usd": 10,
     "limit_reset": null,
     "model": "qwen/qwen3-coder-next",
+    "task_cost_settled_usd": 0.00403232,
     "task_cost_usd": 0.0,
+    "usage_after_settled_usd": 0.10165802,
     "usage_after_usd": 0.0976257,
     "usage_before_usd": 0.0976257
   },
