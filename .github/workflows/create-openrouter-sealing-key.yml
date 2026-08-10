@@ -1,0 +1,75 @@
+name: Create server-side OpenRouter sealing key
+
+on:
+  push:
+    branches:
+      - ops/hetzner-provision-20260810
+    paths:
+      - .github/workflows/create-openrouter-sealing-key.yml
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  seal:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    env:
+      SERVER_IP: 89.167.63.56
+      EXPECTED_SSH_FINGERPRINT: SHA256:wVbFpzHG77g9LGO387vSq0hUV+tk9zssTM2oTGVvCT8
+      PUBLIC_KEY_PATH: .github/hetzner/openrouter-seal-public.pem
+      RESULT_PATH: .github/hetzner/openrouter-seal-key.json
+
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Prepare verified SSH access
+        shell: bash
+        env:
+          SSH_PRIVATE_KEY: ${{ secrets.AZYLGO_AGENT_SSH_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          test -n "${SSH_PRIVATE_KEY:-}"
+          install -d -m 0700 "${HOME}/.ssh"
+          printf '%s\n' "${SSH_PRIVATE_KEY}" > "${HOME}/.ssh/id_ed25519"
+          chmod 0600 "${HOME}/.ssh/id_ed25519"
+          ssh-keygen -y -f "${HOME}/.ssh/id_ed25519" > /tmp/key.pub
+          test "$(ssh-keygen -lf /tmp/key.pub -E sha256 | awk '{print $2}')" = "${EXPECTED_SSH_FINGERPRINT}"
+          ssh-keyscan -T 10 -H "${SERVER_IP}" > "${HOME}/.ssh/known_hosts" 2>/dev/null
+
+      - name: Generate root-only sealing key and export only its public half
+        shell: bash
+        run: |
+          set -euo pipefail
+          ssh_options=(-i "${HOME}/.ssh/id_ed25519" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=10)
+          ssh "${ssh_options[@]}" "azylgo-admin@${SERVER_IP}" 'sudo bash -s' <<'REMOTE' > /tmp/openrouter-seal-public.pem
+          set -euo pipefail
+          install -d -m 0700 -o root -g root /etc/azylgo-gateway/seal
+          if [[ ! -s /etc/azylgo-gateway/seal/private.pem ]]; then
+            openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:3072 -out /etc/azylgo-gateway/seal/private.pem
+            chmod 0600 /etc/azylgo-gateway/seal/private.pem
+          fi
+          openssl pkey -in /etc/azylgo-gateway/seal/private.pem -pubout -out /etc/azylgo-gateway/seal/public.pem
+          chmod 0644 /etc/azylgo-gateway/seal/public.pem
+          cat /etc/azylgo-gateway/seal/public.pem
+          REMOTE
+          openssl pkey -pubin -in /tmp/openrouter-seal-public.pem -text -noout >/dev/null
+          fingerprint="$(openssl pkey -pubin -in /tmp/openrouter-seal-public.pem -outform DER | sha256sum | awk '{print $1}')"
+          mkdir -p "$(dirname "${PUBLIC_KEY_PATH}")"
+          cp /tmp/openrouter-seal-public.pem "${PUBLIC_KEY_PATH}"
+          jq -n --arg status success --arg created_at "$(date -u +%FT%TZ)" --arg fingerprint "${fingerprint}" '{status:$status,created_at:$created_at,algorithm:"RSA-3072-OAEP-SHA256",public_key_sha256:$fingerprint,private_key_location:"server-root-only"}' > "${RESULT_PATH}"
+
+      - name: Record public sealing material
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config user.name "AzylGo release automation"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add "${PUBLIC_KEY_PATH}" "${RESULT_PATH}"
+          git commit -m "ops(agent): record OpenRouter sealing public key"
+          git push origin HEAD:ops/hetzner-provision-20260810
+
+      - name: Remove runner SSH material
+        if: always()
+        run: rm -f "${HOME}/.ssh/id_ed25519" /tmp/key.pub
