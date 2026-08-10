@@ -1,18 +1,29 @@
 {
-  "cores": 8,
-  "disk_gb": 160,
-  "error": "The approved cx43 server was unavailable in nbg1, fsn1 and hel1. POST /servers failed with HTTP 412: {\n \"error\": {\n  \"code\": \"resource_unavailable\",\n  \"message\": \"error during placement\",\n  \"details\": {}\n }\n}\n",
+  "cloud_init": "submitted; package bootstrap may still be finishing",
+  "cores": 2,
+  "created": true,
+  "disk_gb": 40,
   "firewall_id": 11441136,
-  "generated_at": "2026-08-10T00:21:51+00:00",
-  "memory_gb": 16,
+  "generated_at": "2026-08-10T00:27:08+00:00",
+  "location": "hel1",
+  "memory_gb": 4,
+  "monthly_price_gross_eur": "6.7527000000000000",
+  "public_ipv4": "89.167.63.56",
+  "public_ipv6_network": "2a01:4f9:c013:eb30::/64",
   "safety": {
-    "maximum_approved_monthly_gross_eur": "25.00",
-    "requested_server_type": "cx43"
+    "additional_servers_created": 0,
+    "backups_enabled": false,
+    "extra_volumes": false,
+    "maximum_approved_monthly_gross_eur": "8.00"
   },
+  "server_id": 160884262,
   "server_name": "azylgo-agent-01",
-  "server_type": "cx43",
+  "server_status": "running",
+  "server_type": "cx23",
+  "ssh_key_fingerprint_expected": "SHA256:wVbFpzHG77g9LGO387vSq0hUV+tk9zssTM2oTGVvCT8",
   "ssh_key_fingerprint_hetzner": "10:41:af:49:04:4b:66:8c:89:e5:bd:24:e3:48:b8:25",
-  "ssh_key_id": 116819740,
   "ssh_key_name": "azylgo-agent-worker-20260810",
-  "status": "failure"
+  "ssh_port_reachable": true,
+  "status": "success",
+  "swap_gb_planned": 8
 }
