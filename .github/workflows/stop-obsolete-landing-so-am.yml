@@ -1,0 +1,74 @@
+name: Stop obsolete full-file landing locale workers
+
+on:
+  push:
+    branches:
+      - ops/hetzner-provision-20260810
+    paths:
+      - .github/workflows/stop-obsolete-landing-so-am.yml
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  stop:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    env:
+      SERVER_IP: 89.167.63.56
+      EXPECTED_SSH_FINGERPRINT: SHA256:wVbFpzHG77g9LGO387vSq0hUV+tk9zssTM2oTGVvCT8
+      OPS_BRANCH: ops/hetzner-provision-20260810
+      RESULT_PATH: .github/hetzner/obsolete-locale-workers-stop.json
+
+    steps:
+      - name: Prepare verified SSH access
+        shell: bash
+        env:
+          SSH_PRIVATE_KEY: ${{ secrets.AZYLGO_AGENT_SSH_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          install -d -m 0700 "${HOME}/.ssh"
+          printf '%s\n' "${SSH_PRIVATE_KEY}" > "${HOME}/.ssh/id_ed25519"
+          chmod 0600 "${HOME}/.ssh/id_ed25519"
+          ssh-keygen -y -f "${HOME}/.ssh/id_ed25519" > /tmp/key.pub
+          test "$(ssh-keygen -lf /tmp/key.pub -E sha256 | awk '{print $2}')" = "${EXPECTED_SSH_FINGERPRINT}"
+          ssh-keyscan -T 10 -H "${SERVER_IP}" > "${HOME}/.ssh/known_hosts" 2>/dev/null
+
+      - name: Stop only obsolete disposable locale containers
+        shell: bash
+        run: |
+          set -euo pipefail
+          options=(-i "${HOME}/.ssh/id_ed25519" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes)
+          ssh "${options[@]}" "azylgo-admin@${SERVER_IP}" 'sudo bash -s' <<'REMOTE' > /tmp/stop.json
+          set -Eeuo pipefail
+          AGENT_UID="$(id -u azylgo-agent)"
+          run_agent() {
+            sudo -u azylgo-agent env HOME=/home/azylgo-agent XDG_RUNTIME_DIR="/run/user/${AGENT_UID}" PATH=/usr/local/bin:/usr/bin:/bin "$@"
+          }
+          mapfile -t names < <(run_agent podman ps --format '{{.Names}}' | grep -E '^azylgo-agent-landing-locale-(so|am)-' || true)
+          stopped='[]'
+          for name in "${names[@]}"; do
+            [[ "${name}" =~ ^azylgo-agent-landing-locale-(so|am)-[0-9]+-[0-9]+$ ]] || exit 65
+            run_agent podman stop --time 1 "${name}" >/dev/null || true
+            run_agent podman rm --force "${name}" >/dev/null || true
+            stopped="$(jq -c --arg name "${name}" '. + [$name]' <<< "${stopped}")"
+          done
+          jq -n --arg status success --arg stopped_at "$(date -u +%FT%TZ)" --argjson stopped "${stopped}" '{status:$status,stopped_at:$stopped_at,scope:"obsolete-disposable-landing-so-am-only",stopped_containers:$stopped,production_touched:false,github_credentials_touched:false}'
+          REMOTE
+
+      - name: Publish sanitized evidence
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          encoded="$(base64 -w0 /tmp/stop.json)"
+          current_sha="$(gh api "repos/${GITHUB_REPOSITORY}/contents/${RESULT_PATH}?ref=${OPS_BRANCH}" --jq .sha 2>/dev/null || true)"
+          args=(--method PUT "repos/${GITHUB_REPOSITORY}/contents/${RESULT_PATH}" -f message='ops(agent): record obsolete locale worker stop' -f content="${encoded}" -f branch="${OPS_BRANCH}")
+          [[ -z "${current_sha}" ]] || args+=( -f sha="${current_sha}" )
+          gh api "${args[@]}" >/dev/null
+
+      - name: Remove runner material
+        if: always()
+        run: rm -f "${HOME}/.ssh/id_ed25519" /tmp/key.pub
