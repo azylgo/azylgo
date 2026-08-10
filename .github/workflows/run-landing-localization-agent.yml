@@ -1,0 +1,266 @@
+name: Run bounded landing localization task
+
+on:
+  push:
+    branches:
+      - ops/hetzner-provision-20260810
+    paths:
+      - .github/workflows/run-landing-localization-agent.yml
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: bounded-landing-localization-r1
+  cancel-in-progress: false
+
+jobs:
+  localize:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      SERVER_IP: 89.167.63.56
+      EXPECTED_SSH_FINGERPRINT: SHA256:wVbFpzHG77g9LGO387vSq0hUV+tk9zssTM2oTGVvCT8
+      TARGET_BRANCH: fix/landing-ux-localization-r1
+      TARGET_SHA: 188311ee88b8759d0bdac2d6361ed4246f5bb53b
+      ALLOWED_PATH: app/content/landing-r1.ts
+      RESULT_PATH: .github/hetzner/landing-localization-r1.json
+      OPS_BRANCH: ops/hetzner-provision-20260810
+
+    steps:
+      - name: Check out exact feature branch
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ env.TARGET_BRANCH }}
+          fetch-depth: 0
+
+      - name: Build verified task payload
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "${TARGET_SHA}"
+          git update-ref refs/heads/bundle/task "${TARGET_SHA}"
+          git bundle create /tmp/azylgo-landing-localization.bundle refs/heads/bundle/task
+          git bundle verify /tmp/azylgo-landing-localization.bundle
+
+          jq -n \
+            --arg sha "${TARGET_SHA}" \
+            '{
+              version:1,
+              id:"landing-localization-r1",
+              risk:"ENG-1",
+              baseSha:$sha,
+              goal:"Replace every temporary English locale alias in app/content/landing-r1.ts with a complete native-language LandingR1Messages object for Ukrainian, Russian, Belarusian, French, Arabic, Dari (Afghanistan), Persian/Farsi (Iran), Pashto, Urdu, Somali and Amharic. Preserve the reviewed English and Polish meaning, semantic key structure, tuple lengths, AzylGo brand name, step numbers and factual safety boundaries. Use calm plain language suitable for a stressed adult reader. Keep Dari and Iranian Persian distinct. Do not leave English fallback copy in a non-English locale, do not concatenate sentence fragments, do not add legal promises, and do not change any file other than app/content/landing-r1.ts.",
+              allowedPaths:["app/content/landing-r1.ts"],
+              requiredReads:[
+                "docs/working-landing-ux-localization-r1.md",
+                "AI_DESIGN.md",
+                "docs/design/content-localization-accessibility.md",
+                "docs/design/product-surfaces.md"
+              ],
+              checks:["diff-check"],
+              limits:{maxFiles:1,maxDiffLines:2000,maxChangedBytes:500000,maxWallSeconds:1800,maxToolCalls:80,maxTurns:40}
+            }' > /tmp/landing-localization-task.json
+
+          mkdir -p /tmp/landing-localization-payload
+          cp /tmp/azylgo-landing-localization.bundle /tmp/landing-localization-task.json /tmp/landing-localization-payload/
+          (cd /tmp/landing-localization-payload && sha256sum * > payload.sha256)
+
+      - name: Capture bounded OpenRouter usage before task
+        shell: bash
+        env:
+          OPENROUTER_KEY: ${{ secrets.AZYLGO_AGENT_OPENROUTER_KEY }}
+        run: |
+          set -euo pipefail
+          test -n "${OPENROUTER_KEY:-}"
+          echo "::add-mask::${OPENROUTER_KEY}"
+          curl --fail --silent --show-error \
+            --header "Authorization: Bearer ${OPENROUTER_KEY}" \
+            https://openrouter.ai/api/v1/key > /tmp/key-before.json
+          jq -e '.data.limit<=10.000001 and .data.limit_reset==null and .data.is_management_key==false and .data.is_provisioning_key==false' /tmp/key-before.json >/dev/null
+
+      - name: Prepare verified SSH access
+        shell: bash
+        env:
+          SSH_PRIVATE_KEY: ${{ secrets.AZYLGO_AGENT_SSH_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          test -n "${SSH_PRIVATE_KEY:-}"
+          install -d -m 0700 "${HOME}/.ssh"
+          printf '%s\n' "${SSH_PRIVATE_KEY}" > "${HOME}/.ssh/id_ed25519"
+          chmod 0600 "${HOME}/.ssh/id_ed25519"
+          ssh-keygen -y -f "${HOME}/.ssh/id_ed25519" > /tmp/key.pub
+          test "$(ssh-keygen -lf /tmp/key.pub -E sha256 | awk '{print $2}')" = "${EXPECTED_SSH_FINGERPRINT}"
+          ssh-keyscan -T 10 -H "${SERVER_IP}" > "${HOME}/.ssh/known_hosts" 2>/dev/null
+          ssh -i "${HOME}/.ssh/id_ed25519" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=10 "azylgo-admin@${SERVER_IP}" 'sudo true'
+
+      - name: Run isolated localization worker and retrieve patch
+        shell: bash
+        run: |
+          set -euo pipefail
+          options=(-i "${HOME}/.ssh/id_ed25519" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o ServerAliveInterval=15 -o ServerAliveCountMax=40)
+          ssh "${options[@]}" "azylgo-admin@${SERVER_IP}" 'rm -rf /home/azylgo-admin/landing-localization-r1 && install -d -m 0700 /home/azylgo-admin/landing-localization-r1'
+          scp "${options[@]}" /tmp/landing-localization-payload/* "azylgo-admin@${SERVER_IP}:/home/azylgo-admin/landing-localization-r1/"
+
+          ssh "${options[@]}" "azylgo-admin@${SERVER_IP}" "sudo bash -s -- '${TARGET_SHA}'" <<'REMOTE' > /tmp/landing-localization-result.json
+          set -Eeuo pipefail
+          umask 077
+          TARGET_SHA="$1"
+          STAGING=/home/azylgo-admin/landing-localization-r1
+          REPO=/srv/azylgo-agent/repositories/landing-localization-r1
+          TASK=/srv/azylgo-agent/tasks/landing-localization-r1.json
+          PROVIDER=/srv/azylgo-agent/provider/worker.env
+          PATCH="${STAGING}/candidate.patch"
+          AGENT_UID="$(id -u azylgo-agent)"
+
+          cd "${STAGING}"
+          sha256sum --check --strict payload.sha256
+
+          run_agent() {
+            (
+              cd /
+              sudo -u azylgo-agent env \
+                HOME=/home/azylgo-agent \
+                XDG_RUNTIME_DIR="/run/user/${AGENT_UID}" \
+                PATH=/usr/local/bin:/usr/bin:/bin \
+                GIT_CONFIG_NOSYSTEM=1 \
+                GIT_CONFIG_GLOBAL=/dev/null \
+                GIT_TERMINAL_PROMPT=0 \
+                "$@"
+            )
+          }
+
+          rm -rf "${REPO}"
+          install -d -m 0750 -o azylgo-agent -g azylgo-agent "${REPO}"
+          run_agent git -C "${REPO}" init -q
+          run_agent git -C "${REPO}" fetch -q "${STAGING}/azylgo-landing-localization.bundle" refs/heads/bundle/task
+          run_agent git -C "${REPO}" checkout -q -b worker/landing-localization-r1 FETCH_HEAD
+          test "$(run_agent git -C "${REPO}" rev-parse HEAD)" = "${TARGET_SHA}"
+          test -z "$(run_agent git -C "${REPO}" remote)"
+
+          install -m 0640 -o azylgo-agent -g azylgo-agent "${STAGING}/landing-localization-task.json" "${TASK}"
+          started_at="$(date -u +%FT%TZ)"
+          start_epoch="$(date +%s)"
+          set +e
+          run_agent env AZYLGO_AGENT_MEMORY=2g AZYLGO_AGENT_CPUS=1.5 \
+            bash /opt/azylgo-control/ops/agent-worker/run-container.sh "${REPO}" "${TASK}" "${PROVIDER}" \
+            > /tmp/landing-localization-worker-output.log \
+            2> /tmp/landing-localization-worker-error.log
+          worker_status=$?
+          set -e
+          finished_at="$(date -u +%FT%TZ)"
+          elapsed_seconds="$(( $(date +%s) - start_epoch ))"
+
+          if [[ ${worker_status} -ne 0 ]]; then
+            jq -n \
+              --arg status failure \
+              --arg started_at "${started_at}" \
+              --arg finished_at "${finished_at}" \
+              --arg output_tail "$(tail -c 16000 /tmp/landing-localization-worker-output.log)" \
+              --arg error_tail "$(tail -c 8000 /tmp/landing-localization-worker-error.log)" \
+              --argjson exit_code "${worker_status}" \
+              --argjson elapsed_seconds "${elapsed_seconds}" \
+              '{status:$status,started_at:$started_at,finished_at:$finished_at,elapsed_seconds:$elapsed_seconds,exit_code:$exit_code,output_tail:$output_tail,error_tail:$error_tail}'
+            exit "${worker_status}"
+          fi
+
+          test "$(run_agent git -C "${REPO}" status --short | sed '/^$/d' | wc -l)" -eq 1
+          run_agent git -C "${REPO}" status --short | grep -Eq 'app/content/landing-r1\.ts$'
+          ! grep -Eq '^  (uk|ru|be|fr|ar|"fa-AF"|"fa-IR"|ps|ur|so|am): en,$' "${REPO}/app/content/landing-r1.ts"
+          for locale in uk ru be fr ar 'fa-AF' 'fa-IR' ps ur so am; do
+            grep -q "${locale}" "${REPO}/app/content/landing-r1.ts"
+          done
+          run_agent git -C "${REPO}" diff --check "${TARGET_SHA}" --
+          run_agent git -C "${REPO}" diff --binary "${TARGET_SHA}" -- app/content/landing-r1.ts > "${PATCH}"
+          test -s "${PATCH}"
+          chmod 0600 "${PATCH}"
+          chown azylgo-admin:azylgo-admin "${PATCH}"
+
+          changed_lines="$(run_agent git -C "${REPO}" diff --numstat "${TARGET_SHA}" -- app/content/landing-r1.ts | awk '{print $1+$2}')"
+          jq -n \
+            --arg status success \
+            --arg started_at "${started_at}" \
+            --arg finished_at "${finished_at}" \
+            --arg base_sha "${TARGET_SHA}" \
+            --arg path app/content/landing-r1.ts \
+            --arg output_tail "$(tail -c 12000 /tmp/landing-localization-worker-output.log)" \
+            --argjson elapsed_seconds "${elapsed_seconds}" \
+            --argjson changed_lines "${changed_lines}" \
+            '{status:$status,task_id:"landing-localization-r1",risk:"ENG-1",started_at:$started_at,finished_at:$finished_at,elapsed_seconds:$elapsed_seconds,base_sha:$base_sha,changed_paths:[$path],changed_lines:$changed_lines,output_tail:$output_tail,pushed:false,merged:false,deployed:false}'
+          REMOTE
+
+          scp "${options[@]}" "azylgo-admin@${SERVER_IP}:/home/azylgo-admin/landing-localization-r1/candidate.patch" /tmp/candidate.patch
+          test -s /tmp/candidate.patch
+          jq -e '.status=="success" and .risk=="ENG-1" and (.changed_paths==["app/content/landing-r1.ts"]) and .pushed==false and .merged==false and .deployed==false' /tmp/landing-localization-result.json >/dev/null
+
+      - name: Apply reviewed-scope patch to feature branch
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "${TARGET_SHA}"
+          git apply --check /tmp/candidate.patch
+          git apply /tmp/candidate.patch
+          test "$(git status --short | sed '/^$/d' | wc -l)" -eq 1
+          git status --short | grep -Eq 'app/content/landing-r1\.ts$'
+          git diff --check
+          ! grep -Eq '^  (uk|ru|be|fr|ar|"fa-AF"|"fa-IR"|ps|ur|so|am): en,$' app/content/landing-r1.ts
+          git config user.name "AzylGo release automation"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add app/content/landing-r1.ts
+          git commit -m "feat(landing): localize product story in 13 languages"
+          git push origin HEAD:"${TARGET_BRANCH}"
+
+      - name: Attach settled cost evidence
+        if: always()
+        shell: bash
+        env:
+          OPENROUTER_KEY: ${{ secrets.AZYLGO_AGENT_OPENROUTER_KEY }}
+        run: |
+          set -euo pipefail
+          echo "::add-mask::${OPENROUTER_KEY}"
+          sleep 20
+          curl --fail --silent --show-error \
+            --header "Authorization: Bearer ${OPENROUTER_KEY}" \
+            https://openrouter.ai/api/v1/key > /tmp/key-after.json
+          if [[ -f /tmp/landing-localization-result.json ]]; then
+            python3 - <<'PY'
+          import json
+          from pathlib import Path
+          result = json.loads(Path('/tmp/landing-localization-result.json').read_text())
+          before = json.loads(Path('/tmp/key-before.json').read_text())['data']
+          after = json.loads(Path('/tmp/key-after.json').read_text())['data']
+          usage_before = float(before.get('usage') or 0)
+          usage_after = float(after.get('usage') or 0)
+          result['openrouter'] = {
+              'model': 'qwen/qwen3-coder-next',
+              'key_limit_usd': after.get('limit'),
+              'key_limit_remaining_usd': after.get('limit_remaining'),
+              'limit_reset': after.get('limit_reset'),
+              'is_management_key': after.get('is_management_key'),
+              'is_provisioning_key': after.get('is_provisioning_key'),
+              'usage_before_usd': usage_before,
+              'usage_after_usd': usage_after,
+              'task_cost_usd': round(max(0.0, usage_after - usage_before), 8),
+          }
+          Path('/tmp/landing-localization-result.json').write_text(json.dumps(result, indent=2, sort_keys=True) + '\n')
+          PY
+          fi
+
+      - name: Publish sanitized evidence atomically
+        if: always()
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test -f /tmp/landing-localization-result.json || jq -n --arg status missing '{status:$status}' > /tmp/landing-localization-result.json
+          encoded="$(base64 -w0 /tmp/landing-localization-result.json)"
+          current_sha="$(gh api "repos/${GITHUB_REPOSITORY}/contents/${RESULT_PATH}?ref=${OPS_BRANCH}" --jq .sha 2>/dev/null || true)"
+          args=(--method PUT "repos/${GITHUB_REPOSITORY}/contents/${RESULT_PATH}" -f message='ops(agent): record landing localization run' -f content="${encoded}" -f branch="${OPS_BRANCH}")
+          [[ -z "${current_sha}" ]] || args+=( -f sha="${current_sha}" )
+          gh api "${args[@]}" >/dev/null
+
+      - name: Remove runner secret material
+        if: always()
+        run: rm -f "${HOME}/.ssh/id_ed25519" /tmp/key.pub /tmp/key-before.json /tmp/key-after.json /tmp/candidate.patch
