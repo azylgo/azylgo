@@ -1,0 +1,129 @@
+name: Audit UI localization baseline
+
+on:
+  push:
+    branches:
+      - ops/hetzner-provision-20260810
+    paths:
+      - .github/workflows/audit-ui-localization-baseline.yml
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      SOURCE_SHA: 89cf4ec962e8ac7cceeaf9272d98c1c0882feeac
+      OPS_BRANCH: ops/hetzner-provision-20260810
+      RESULT_PATH: .github/hetzner/ui-localization-audit.json
+
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ env.SOURCE_SHA }}
+          fetch-depth: 1
+
+      - name: Scan active interface source
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json
+          import re
+          from collections import Counter
+          from pathlib import Path
+
+          root = Path('.')
+          findings = []
+          jsx_text = re.compile(r">\s*([^<>{}\n]*[A-Za-zÀ-žА-Яа-яЁёء-ي\u0400-\u04ff][^<>{}\n]*)\s*<")
+          literal_attr = re.compile(r"\b(placeholder|title|aria-label|alt)\s*=\s*([\"'])(.*?)\2")
+          modal_literal = re.compile(r"\b(alert|confirm|prompt)\s*\(\s*([\"'])(.*?)\2")
+          locale_branch = re.compile(r"\blocale\s*===\s*([\"'])([^\"']+)\1")
+          latin_or_script = re.compile(r"[A-Za-zÀ-žА-Яа-яЁёء-ي\u0400-\u04ff]")
+
+          def add(path, line_no, kind, text):
+              text = re.sub(r"\s+", " ", text).strip()
+              if not text or len(text) < 2 or not latin_or_script.search(text):
+                  return
+              if text.startswith(('http://', 'https://', '/', '#')):
+                  return
+              findings.append({
+                  'path': path.as_posix(),
+                  'line': line_no,
+                  'kind': kind,
+                  'text': text[:240],
+              })
+
+          source_files = sorted(Path('app').rglob('*.tsx'))
+          for path in source_files:
+              if any(part in {'content', 'api'} for part in path.parts):
+                  continue
+              lines = path.read_text(encoding='utf-8').splitlines()
+              for index, line in enumerate(lines, 1):
+                  stripped = line.strip()
+                  if stripped.startswith('//') or stripped.startswith('*'):
+                      continue
+                  for match in literal_attr.finditer(line):
+                      add(path, index, f'literal-{match.group(1)}', match.group(3))
+                  for match in modal_literal.finditer(line):
+                      add(path, index, f'literal-{match.group(1)}', match.group(3))
+                  for match in locale_branch.finditer(line):
+                      add(path, index, 'locale-specific-render-branch', match.group(0))
+                  for match in jsx_text.finditer(line):
+                      text = match.group(1).strip()
+                      if text and not text.startswith(('=', '=>')):
+                          add(path, index, 'jsx-text', text)
+
+          fallback_findings = []
+          for path in sorted(Path('app/content').glob('*.ts')):
+              text = path.read_text(encoding='utf-8')
+              lines = text.splitlines()
+              for index, line in enumerate(lines, 1):
+                  if re.search(r"\.\.\.\s*en\b", line):
+                      fallback_findings.append({'path': path.as_posix(), 'line': index, 'kind': 'english-spread-fallback', 'text': line.strip()[:240]})
+                  if re.search(r"\b(?:uk|ru|be|fr|ar|ps|ur|so|am|faAf|faIr|['\"]fa-AF['\"]|['\"]fa-IR['\"])\s*:\s*en\s*,?", line):
+                      fallback_findings.append({'path': path.as_posix(), 'line': index, 'kind': 'english-locale-alias', 'text': line.strip()[:240]})
+
+          metadata_findings = []
+          for path in [Path('app/layout.tsx'), Path('app/page.tsx')]:
+              if not path.exists():
+                  continue
+              for index, line in enumerate(path.read_text(encoding='utf-8').splitlines(), 1):
+                  if re.search(r"\b(title|description)\s*:\s*[\"'][^\"']+[\"']", line):
+                      metadata_findings.append({'path': path.as_posix(), 'line': index, 'kind': 'literal-metadata', 'text': line.strip()[:240]})
+
+          all_findings = findings + fallback_findings + metadata_findings
+          counts = Counter(item['kind'] for item in all_findings)
+          paths = Counter(item['path'] for item in all_findings)
+          report = {
+              'status': 'success',
+              'source_sha': '89cf4ec962e8ac7cceeaf9272d98c1c0882feeac',
+              'scope': 'active app TSX outside content/api plus content fallback patterns and root metadata',
+              'total_findings': len(all_findings),
+              'counts_by_kind': dict(sorted(counts.items())),
+              'top_paths': [{'path': path, 'count': count} for path, count in paths.most_common(40)],
+              'findings': all_findings[:1000],
+              'limitations': [
+                  'Heuristic scan: every finding requires human classification.',
+                  'Dynamic strings assembled through variables are not detected.',
+                  'A literal may be a deliberate brand, code, date, route or technical label.',
+              ],
+          }
+          Path('/tmp/ui-localization-audit.json').write_text(json.dumps(report, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
+          PY
+          jq -e '.status=="success" and (.total_findings|type)=="number"' /tmp/ui-localization-audit.json >/dev/null
+
+      - name: Publish audit atomically
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          encoded="$(base64 -w0 /tmp/ui-localization-audit.json)"
+          current_sha="$(gh api "repos/${GITHUB_REPOSITORY}/contents/${RESULT_PATH}?ref=${OPS_BRANCH}" --jq .sha 2>/dev/null || true)"
+          args=(--method PUT "repos/${GITHUB_REPOSITORY}/contents/${RESULT_PATH}" -f message='ops(audit): record UI localization baseline' -f content="${encoded}" -f branch="${OPS_BRANCH}")
+          [[ -z "${current_sha}" ]] || args+=( -f sha="${current_sha}" )
+          gh api "${args[@]}" >/dev/null
