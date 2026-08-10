@@ -1,0 +1,221 @@
+name: Final audit and cleanup for AzylGo agent host
+
+on:
+  push:
+    branches:
+      - ops/hetzner-provision-20260810
+    paths:
+      - .github/workflows/final-audit-and-cleanup.yml
+
+permissions:
+  contents: write
+
+concurrency:
+  group: final-audit-and-cleanup-azylgo-agent-01
+  cancel-in-progress: false
+
+jobs:
+  finalize:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      SERVER_IP: 89.167.63.56
+      EXPECTED_FINGERPRINT: SHA256:wVbFpzHG77g9LGO387vSq0hUV+tk9zssTM2oTGVvCT8
+
+    steps:
+      - name: Check out operations branch
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - name: Perform final fail-closed host audit
+        shell: bash
+        env:
+          SSH_PRIVATE_KEY: ${{ secrets.AZYLGO_AGENT_SSH_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          test -n "${SSH_PRIVATE_KEY}"
+          install -d -m 0700 "${HOME}/.ssh"
+          printf '%s\n' "${SSH_PRIVATE_KEY}" > "${HOME}/.ssh/id_ed25519"
+          chmod 0600 "${HOME}/.ssh/id_ed25519"
+          ssh-keygen -y -f "${HOME}/.ssh/id_ed25519" > /tmp/key.pub
+          actual_fingerprint="$(ssh-keygen -lf /tmp/key.pub -E sha256 | awk '{print $2}')"
+          test "${actual_fingerprint}" = "${EXPECTED_FINGERPRINT}"
+          ssh-keyscan -T 10 -H "${SERVER_IP}" > "${HOME}/.ssh/known_hosts" 2>/dev/null
+          options=(-i "${HOME}/.ssh/id_ed25519" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=10)
+          ssh "${options[@]}" "azylgo-admin@${SERVER_IP}" 'sudo true'
+
+          root_login=false
+          if ssh "${options[@]}" "root@${SERVER_IP}" true >/dev/null 2>&1; then
+            root_login=true
+          fi
+
+          cat > /tmp/final-audit-remote.sh <<'REMOTE'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          AGENT_UID="$(id -u azylgo-agent)"
+          run_agent() {
+            (
+              cd /
+              sudo -u azylgo-agent env \
+                HOME=/home/azylgo-agent \
+                XDG_RUNTIME_DIR="/run/user/${AGENT_UID}" \
+                PATH=/usr/local/bin:/usr/bin:/bin \
+                GIT_CONFIG_NOSYSTEM=1 \
+                GIT_CONFIG_GLOBAL=/dev/null \
+                GIT_TERMINAL_PROMPT=0 \
+                "$@"
+            )
+          }
+
+          report_status="$(jq -r '.status' /var/lib/azylgo-bootstrap/report.json)"
+          foundation_sha="$(jq -r '.foundation_sha' /var/lib/azylgo-bootstrap/report.json)"
+          main_sha="$(jq -r '.main_sha' /var/lib/azylgo-bootstrap/report.json)"
+          focused_tests="$(jq -r '.focused_contract_tests' /var/lib/azylgo-bootstrap/report.json)"
+          container_smoke="$(jq -r '.container_smoke' /var/lib/azylgo-bootstrap/report.json)"
+          provider_installed="$(jq -r '.provider_credential_installed' /var/lib/azylgo-bootstrap/report.json)"
+          production_installed="$(jq -r '.production_credential_installed' /var/lib/azylgo-bootstrap/report.json)"
+          paid_model="$(jq -r '.paid_model_connected' /var/lib/azylgo-bootstrap/report.json)"
+          rootless="$(run_agent podman info --format '{{.Host.Security.Rootless}}')"
+          image_id="$(run_agent podman image inspect --format '{{.Id}}' localhost/azylgo-qwen-worker:0.21.8)"
+          provider_entries="$(find /srv/azylgo-agent/provider -mindepth 1 -maxdepth 1 -printf '%f\n' 2>/dev/null | wc -l)"
+          suspicious_files="$(find /srv/azylgo-agent -xdev -type f \( -name '*.pem' -o -name '*.key' -o -name '.env' -o -name '.dev.vars' \) -print 2>/dev/null | head -n 20)"
+          agent_authorized_keys="$(test -s /home/azylgo-agent/.ssh/authorized_keys && echo present || echo absent)"
+          smoke_remotes="$(run_agent git -C /srv/azylgo-agent/repositories/bootstrap-smoke remote)"
+          sshd_effective="$(sshd -T | awk '/^(permitrootlogin|passwordauthentication|kbdinteractiveauthentication|pubkeyauthentication|allowagentforwarding) /{print}')"
+          swap_bytes="$(swapon --show=SIZE --bytes --noheadings | awk '{sum += $1} END {print sum + 0}')"
+          disk_available="$(df -B1 --output=avail / | tail -n1 | xargs)"
+
+          jq -n \
+            --arg report_status "${report_status}" \
+            --arg foundation_sha "${foundation_sha}" \
+            --arg main_sha "${main_sha}" \
+            --arg node "$(node --version)" \
+            --arg podman "$(podman --version)" \
+            --arg image_id "${image_id}" \
+            --arg focused_tests "${focused_tests}" \
+            --arg container_smoke "${container_smoke}" \
+            --argjson rootless "${rootless}" \
+            --argjson provider_installed "${provider_installed}" \
+            --argjson production_installed "${production_installed}" \
+            --argjson paid_model "${paid_model}" \
+            --argjson provider_entries "${provider_entries}" \
+            --arg suspicious_files "${suspicious_files}" \
+            --arg agent_authorized_keys "${agent_authorized_keys}" \
+            --arg smoke_remotes "${smoke_remotes}" \
+            --arg ufw "$(ufw status | head -n1)" \
+            --arg ssh_service "$(systemctl is-active ssh)" \
+            --arg fail2ban "$(systemctl is-active fail2ban)" \
+            --arg unattended "$(systemctl is-active unattended-upgrades)" \
+            --arg sshd_effective "${sshd_effective}" \
+            --argjson swap_bytes "${swap_bytes}" \
+            --argjson disk_available_bytes "${disk_available}" \
+            '{
+              report_status:$report_status,
+              foundation_sha:$foundation_sha,
+              main_sha:$main_sha,
+              node:$node,
+              podman:$podman,
+              worker_image_id:$image_id,
+              focused_contract_tests:$focused_tests,
+              container_smoke:$container_smoke,
+              rootless_worker:$rootless,
+              provider_credential_installed:$provider_installed,
+              production_credential_installed:$production_installed,
+              paid_model_connected:$paid_model,
+              provider_directory_entries:$provider_entries,
+              suspicious_secret_files:$suspicious_files,
+              worker_ssh_authorized_keys:$agent_authorized_keys,
+              disposable_clone_remotes:$smoke_remotes,
+              ufw:$ufw,
+              ssh_service:$ssh_service,
+              fail2ban:$fail2ban,
+              unattended_upgrades:$unattended,
+              sshd_effective:$sshd_effective,
+              swap_bytes:$swap_bytes,
+              disk_available_bytes:$disk_available_bytes
+            }'
+          REMOTE
+
+          ssh "${options[@]}" "azylgo-admin@${SERVER_IP}" 'sudo bash -s' < /tmp/final-audit-remote.sh > /tmp/final-summary-base.json
+          jq -e . /tmp/final-summary-base.json >/dev/null
+          jq \
+            --arg audited_at "$(date -u +%FT%TZ)" \
+            --arg server_ip "${SERVER_IP}" \
+            --arg server_name "azylgo-agent-01" \
+            --arg server_type "cx23" \
+            --arg location "hel1" \
+            --arg monthly_gross_eur "6.7527000000000000" \
+            --argjson root_login "${root_login}" \
+            '. + {
+              status:"success",
+              audited_at:$audited_at,
+              server:{name:$server_name,ip:$server_ip,type:$server_type,location:$location,monthly_gross_eur:$monthly_gross_eur},
+              root_login_with_management_key:$root_login
+            }' /tmp/final-summary-base.json > .github/hetzner/final-summary.json
+
+          jq -e '
+            .report_status == "success" and
+            .focused_contract_tests == "passed" and
+            .container_smoke == "passed" and
+            .rootless_worker == true and
+            .provider_credential_installed == false and
+            .production_credential_installed == false and
+            .paid_model_connected == false and
+            .provider_directory_entries == 0 and
+            .suspicious_secret_files == "" and
+            .worker_ssh_authorized_keys == "absent" and
+            .disposable_clone_remotes == "" and
+            .ufw == "Status: active" and
+            .ssh_service == "active" and
+            .fail2ban == "active" and
+            .unattended_upgrades == "active" and
+            .root_login_with_management_key == false and
+            (.sshd_effective | contains("permitrootlogin no")) and
+            (.sshd_effective | contains("passwordauthentication no")) and
+            (.sshd_effective | contains("allowagentforwarding no"))
+          ' .github/hetzner/final-summary.json >/dev/null
+          rm -f "${HOME}/.ssh/id_ed25519" /tmp/key.pub /tmp/final-audit-remote.sh /tmp/final-summary-base.json
+
+      - name: Remove temporary workflows and intermediate diagnostics
+        shell: bash
+        run: |
+          set -euo pipefail
+          rm -f \
+            .github/workflows/audit-azylgo-agent-host.yml \
+            .github/workflows/bootstrap-azylgo-agent.yml \
+            .github/workflows/build-agent-image-v2.yml \
+            .github/workflows/check-azylgo-agent-bootstrap.yml \
+            .github/workflows/diagnose-agent-image-build.yml \
+            .github/workflows/disable-root-ssh.yml \
+            .github/workflows/finalize-azylgo-agent-v2.yml \
+            .github/workflows/finish-azylgo-agent-bootstrap.yml \
+            .github/workflows/probe-azylgo-agent-state.yml \
+            .github/workflows/probe-azylgo-agent-v2.yml \
+            .github/workflows/probe-azylgo-agent.yml \
+            .github/workflows/final-audit-and-cleanup.yml
+          rm -f \
+            .github/hetzner/available-types.json \
+            .github/hetzner/bootstrap-final-result.json \
+            .github/hetzner/bootstrap-final-v2.json \
+            .github/hetzner/bootstrap-live-result.json \
+            .github/hetzner/bootstrap-probe-v2.json \
+            .github/hetzner/bootstrap-probe.json \
+            .github/hetzner/bootstrap-state.json \
+            .github/hetzner/catalog-inspection.json \
+            .github/hetzner/host-audit.json \
+            .github/hetzner/image-build-diagnostic.json \
+            .github/hetzner/image-build-v2.json \
+            .github/hetzner/root-ssh-hardening.json \
+            .github/hetzner/server-type-candidates.json
+          git diff --check
+
+      - name: Commit sanitized final state
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config user.name "AzylGo release automation"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -m "ops(agent): retain sanitized host evidence"
+          git push origin HEAD:ops/hetzner-provision-20260810
