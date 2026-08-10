@@ -1,0 +1,7 @@
+{
+  "status": "success",
+  "created_at": "2026-08-10T09:35:59Z",
+  "algorithm": "RSA-3072-OAEP-SHA256",
+  "public_key_sha256": "77f9e7e24abeaaf6463fffd74b96eae771649b85e6e05aeebbbba6adc13005e0",
+  "private_key_location": "server-root-only"
+}
