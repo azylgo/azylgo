@@ -1,8 +1,8 @@
 {
   "status": "failure",
-  "observed_at": "2026-08-10T09:44:51Z",
-  "exit_code": 125,
-  "stdout": "{\n  \"status\": \"failure\",\n  \"started_at\": \"2026-08-10T09:44:50Z\",\n  \"finished_at\": \"2026-08-10T09:44:51Z\",\n  \"base_sha\": \"8d9f00191ea99724c5bccdc81a168d8d92c3037a\",\n  \"exit_code\": 125,\n  \"error\": \"Error: unknown mount option \\\"uid=10001\\\": invalid mount option\\nWorker container failed with status 125.\"\n}",
+  "observed_at": "2026-08-10T09:51:10Z",
+  "exit_code": 2,
+  "stdout": "{\n  \"status\": \"failure\",\n  \"started_at\": \"2026-08-10T09:50:46Z\",\n  \"finished_at\": \"2026-08-10T09:51:10Z\",\n  \"base_sha\": \"8d9f00191ea99724c5bccdc81a168d8d92c3037a\",\n  \"exit_code\": 2,\n  \"error\": \"⚠ Safe mode: --core-tools flag is ignored (settings-sourced core tools are also disabled).\\n⚠ SAFE MODE — all customizations disabled (hooks, extensions, skills, MCP servers, QWEN.md). Restart without --safe-mode to resume normal operation.\\n{\\\"status\\\":\\\"failed\\\",\\\"error\\\":\\\"Agent completed without a patch. Inspect its final DECISION_REQUIRED output.\\\"}\\nWorker container failed with status 2.\"\n}",
   "stderr": "",
   "pushed": false,
   "merged": false,
