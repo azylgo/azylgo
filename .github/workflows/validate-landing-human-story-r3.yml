@@ -1,0 +1,59 @@
+name: Validate landing human story R3
+
+on:
+  push:
+    branches:
+      - ops/hetzner-provision-20260810
+    paths:
+      - .github/workflows/validate-landing-human-story-r3.yml
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  validate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      TARGET_BRANCH: fix/landing-human-story-r3
+      TARGET_SHA: 014a5f171a170d49eb5c99c4b42b23e3220999e6
+
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ env.TARGET_BRANCH }}
+          fetch-depth: 0
+
+      - name: Apply staged rendered-HTML regression
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "${TARGET_SHA}"
+          python3 .github/landing-r3/apply_rendered_test.py
+          test ! -e .github/landing-r3/apply_rendered_test.py
+          git diff --check
+          grep -Fq 'landingR3Messages(locale)' app/components/LandingR1.tsx
+          ! grep -Eq 'messages\.(email|form\.(email|password))|verificationIntro|verificationSentTitle' app/components/LandingR1.tsx
+          ! grep -Eq 'locale\s*===\s*["'"']pl["'"']|getMessages\(["'"']pl["'"']\)|legacyLanding' app/components/LandingR1.tsx
+          grep -Fq 'landingR3IncompleteLocales' app/content/landing-r3.ts
+
+      - name: Install locked dependencies
+        run: npm run install:ci
+
+      - name: Run full build, tests and lint
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm test
+          npm run lint
+
+      - name: Commit validated regression update
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config user.name "AzylGo release automation"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -m "test(landing): preserve R3 human product story"
+          git push origin HEAD:"${TARGET_BRANCH}"
