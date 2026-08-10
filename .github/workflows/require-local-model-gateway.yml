@@ -1,4 +1,4 @@
-name: Require local model gateway for AzylGo worker
+name: Apply local model gateway boundary
 
 on:
   push:
@@ -6,16 +6,17 @@ on:
       - agent/ai-worker-foundation-v2
     paths:
       - .github/workflows/require-local-model-gateway.yml
+      - .github/agent-hardening/require_local_gateway.py
 
 permissions:
   contents: write
 
 concurrency:
-  group: require-local-model-gateway
+  group: apply-local-model-gateway-boundary
   cancel-in-progress: false
 
 jobs:
-  harden:
+  apply:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
 
@@ -25,188 +26,15 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Enforce host-side provider credential boundary
+      - name: Apply reviewed patch and validate
         shell: bash
         run: |
           set -euo pipefail
-          python3 - <<'PY'
-          from pathlib import Path
-
-          policy_path = Path('tools/agent/policy.mjs')
-          policy = policy_path.read_text(encoding='utf-8')
-          old = '''  if (requireProvider && (!providerKey || !baseUrl || !model)) {
-            throw new AgentPolicyError(
-              "AZYLGO_AGENT_API_KEY, AZYLGO_AGENT_BASE_URL and AZYLGO_AGENT_MODEL are required.",
-            );
-          }
-          if (providerKey) target.OPENAI_API_KEY = providerKey;
-          if (baseUrl) target.OPENAI_BASE_URL = baseUrl;
-          if (model) target.OPENAI_MODEL = model;
-'''
-          new = '''  if (requireProvider && (!providerKey || !baseUrl || !model)) {
-            throw new AgentPolicyError(
-              "AZYLGO_AGENT_API_KEY, AZYLGO_AGENT_BASE_URL and AZYLGO_AGENT_MODEL are required.",
-            );
-          }
-          if (providerKey && !/^local-gateway-[A-Za-z0-9._-]{8,96}$/.test(providerKey)) {
-            throw new AgentPolicyError(
-              "The worker may receive only a non-provider local-gateway token.",
-            );
-          }
-          if (baseUrl) {
-            let gatewayUrl;
-            try {
-              gatewayUrl = new URL(baseUrl);
-            } catch {
-              throw new AgentPolicyError("AZYLGO_AGENT_BASE_URL must be a valid local gateway URL.");
-            }
-            if (
-              gatewayUrl.protocol !== "http:"
-              || gatewayUrl.hostname !== "host.containers.internal"
-              || !gatewayUrl.port
-            ) {
-              throw new AgentPolicyError(
-                "The worker model endpoint must be an explicit host.containers.internal local gateway.",
-              );
-            }
-          }
-          if (providerKey) target.OPENAI_API_KEY = providerKey;
-          if (baseUrl) target.OPENAI_BASE_URL = baseUrl;
-          if (model) target.OPENAI_MODEL = model;
-'''
-          if policy.count(old) != 1:
-              raise SystemExit('Provider environment block was not found exactly once')
-          policy_path.write_text(policy.replace(old, new), encoding='utf-8')
-
-          runner_path = Path('tools/agent/run-qwen.mjs')
-          runner = runner_path.read_text(encoding='utf-8')
-          old_runner = '''  const localHttp = url.protocol === "http:"
-            && ["127.0.0.1", "localhost", "host.containers.internal"].includes(url.hostname);
-          if (url.protocol !== "https:" && !localHttp) {
-            throw new AgentPolicyError("The model endpoint must use HTTPS, except for an explicit local gateway.");
-          }
-'''
-          new_runner = '''  const localGateway = url.protocol === "http:"
-            && url.hostname === "host.containers.internal"
-            && Boolean(url.port);
-          if (!localGateway) {
-            throw new AgentPolicyError(
-              "The worker model endpoint must be an explicit host.containers.internal local gateway.",
-            );
-          }
-'''
-          if runner.count(old_runner) != 1:
-              raise SystemExit('Runner provider URL block was not found exactly once')
-          runner_path.write_text(runner.replace(old_runner, new_runner), encoding='utf-8')
-
-          launcher_path = Path('ops/agent-worker/run-container.sh')
-          launcher = launcher_path.read_text(encoding='utf-8')
-          marker = '''for required_key in AZYLGO_AGENT_API_KEY AZYLGO_AGENT_BASE_URL AZYLGO_AGENT_MODEL; do
-            grep -qE "^${required_key}=.+" "${ENV_FILE}" || {
-              echo "Missing ${required_key} in PROVIDER_ENV." >&2
-              exit 78
-            }
-          done
-
-          ALLOW_ENG2='''
-          replacement = '''for required_key in AZYLGO_AGENT_API_KEY AZYLGO_AGENT_BASE_URL AZYLGO_AGENT_MODEL; do
-            grep -qE "^${required_key}=.+" "${ENV_FILE}" || {
-              echo "Missing ${required_key} in PROVIDER_ENV." >&2
-              exit 78
-            }
-          done
-
-          PROVIDER_KEY="$(sed -n 's/^AZYLGO_AGENT_API_KEY=//p' "${ENV_FILE}" | tail -n 1)"
-          PROVIDER_BASE_URL="$(sed -n 's/^AZYLGO_AGENT_BASE_URL=//p' "${ENV_FILE}" | tail -n 1)"
-          [[ "${PROVIDER_KEY}" =~ ^local-gateway-[A-Za-z0-9._-]{8,96}$ ]] || {
-            echo "PROVIDER_ENV may contain only a non-provider local-gateway token." >&2
-            exit 77
-          }
-          [[ "${PROVIDER_BASE_URL}" =~ ^http://host\.containers\.internal:[0-9]{2,5}/ ]] || {
-            echo "PROVIDER_ENV must point to an explicit host.containers.internal local gateway." >&2
-            exit 77
-          }
-
-          ALLOW_ENG2='''
-          if launcher.count(marker) != 1:
-              raise SystemExit('Launcher provider validation marker was not found exactly once')
-          launcher_path.write_text(launcher.replace(marker, replacement), encoding='utf-8')
-
-          policy_test_path = Path('tests/agent-worker-policy.test.mjs')
-          tests = policy_test_path.read_text(encoding='utf-8')
-          tests = tests.replace(
-              'AZYLGO_AGENT_API_KEY: "disposable-local-gateway-token",\n    AZYLGO_AGENT_BASE_URL: "https://gateway.invalid/v1",',
-              'AZYLGO_AGENT_API_KEY: "local-gateway-azylgo-worker",\n    AZYLGO_AGENT_BASE_URL: "http://host.containers.internal:8787/v1",',
-          ).replace(
-              'assert.equal(child.OPENAI_API_KEY, "disposable-local-gateway-token");\n  assert.equal(child.OPENAI_BASE_URL, "https://gateway.invalid/v1");',
-              'assert.equal(child.OPENAI_API_KEY, "local-gateway-azylgo-worker");\n  assert.equal(child.OPENAI_BASE_URL, "http://host.containers.internal:8787/v1");',
-          )
-          insertion = '''
-          test("child provider configuration rejects direct provider credentials and external endpoints", () => {
-            assert.throws(() => buildChildEnvironment({
-              AZYLGO_AGENT_API_KEY: "sk-direct-provider-key",
-              AZYLGO_AGENT_BASE_URL: "https://openrouter.ai/api/v1",
-              AZYLGO_AGENT_MODEL: "coding-model",
-            }), /local-gateway token|local gateway/);
-            assert.throws(() => buildChildEnvironment({
-              AZYLGO_AGENT_API_KEY: "local-gateway-azylgo-worker",
-              AZYLGO_AGENT_BASE_URL: "https://gateway.example/v1",
-              AZYLGO_AGENT_MODEL: "coding-model",
-            }), /host\.containers\.internal local gateway/);
-          });
-
-          '''
-          anchor = 'test("Qwen invocation is pinned, bounded and exposes only filesystem tools", () => {'
-          if tests.count(anchor) != 1:
-              raise SystemExit('Qwen invocation test anchor was not found')
-          tests = tests.replace(anchor, insertion + anchor)
-          policy_test_path.write_text(tests, encoding='utf-8')
-
-          container_test_path = Path('tests/agent-worker-container.test.mjs')
-          container_tests = container_test_path.read_text(encoding='utf-8')
-          anchor = '  assert.match(source, /8#\\$\\{ENV_MODE\\} & 077/);\n'
-          addition = '''  assert.match(source, /local-gateway-/);
-            assert.match(source, /host\\\\\.containers\\\\\.internal/);
-          '''
-          if container_tests.count(anchor) != 1:
-              raise SystemExit('Container launcher test anchor was not found')
-          container_test_path.write_text(container_tests.replace(anchor, anchor + addition), encoding='utf-8')
-
-          engineering_path = Path('docs/engineering/ai-worker-foundation.md')
-          engineering = engineering_path.read_text(encoding='utf-8')
-          engineering = engineering.replace(
-              'Prefer a host-side gateway that holds the real provider credential. The worker receives a\nshort-lived gateway token. A direct key is acceptable only when it belongs to an isolated,\nlow-ceiling prepaid account.',
-              'Live runs must use a host-side gateway that holds the real provider credential. The\nworker receives only a non-provider local token and a `host.containers.internal` endpoint.\nA real provider key must never enter the worker container, even when prepaid or limited.',
-          )
-          engineering_path.write_text(engineering, encoding='utf-8')
-
-          tool_readme_path = Path('tools/agent/README.md')
-          tool_readme = tool_readme_path.read_text(encoding='utf-8')
-          tool_readme = tool_readme.replace(
-              'Prefer a host-side model gateway: the real prepaid provider credential stays outside the\nworker container, while the container receives only a short-lived gateway token. When a\ndirect provider key is temporarily used, it must be a separate low-limit prepaid key,\nnot an account-wide credential.',
-              'A host-side model gateway is mandatory for live runs. The real prepaid provider\ncredential stays outside the worker container. The container receives only a non-provider\n`local-gateway-*` token and a `host.containers.internal` endpoint. Direct provider keys are\nrejected by the runner.',
-          )
-          tool_readme_path.write_text(tool_readme, encoding='utf-8')
-
-          host_readme_path = Path('ops/agent-worker/README.md')
-          host_readme = host_readme_path.read_text(encoding='utf-8')
-          host_readme = host_readme.replace(
-              'AZYLGO_AGENT_API_KEY=short-lived-or-prepaid-limited-token\nAZYLGO_AGENT_BASE_URL=https://model-gateway.example.invalid/v1',
-              'AZYLGO_AGENT_API_KEY=local-gateway-azylgo-worker\nAZYLGO_AGENT_BASE_URL=http://host.containers.internal:8787/v1',
-          ).replace(
-              'The launcher rejects unexpected environment keys. Prefer a local gateway that keeps the\nreal provider credential outside the worker. During the current no-user/no-real-data\nstage, a separate direct provider key is acceptable only when its account is prepaid,\nauto-recharge is disabled and the key has a small independent ceiling.\n\nNever use an unrestricted postpaid key. Never store a card or billing credential on this\nserver.',
-              'The launcher rejects unexpected environment keys, direct provider credentials and\nexternal provider URLs. A root-managed local gateway keeps the real provider credential\noutside the worker account and container. The local token above is not a provider secret.\n\nNever use an unrestricted postpaid key. Never store a card or billing credential on this\nserver.',
-          )
-          host_readme_path.write_text(host_readme, encoding='utf-8')
-
-          Path('.github/workflows/require-local-model-gateway.yml').unlink()
-          PY
+          python3 .github/agent-hardening/require_local_gateway.py
+          rm -f .github/agent-hardening/require_local_gateway.py
+          rmdir .github/agent-hardening 2>/dev/null || true
+          rm -f .github/workflows/require-local-model-gateway.yml
           git diff --check
-
-      - name: Run focused validation
-        shell: bash
-        run: |
-          set -euo pipefail
           node --check tools/agent/policy.mjs
           node --check tools/agent/host-guard.mjs
           node --check tools/agent/run-qwen.mjs
@@ -216,7 +44,7 @@ jobs:
             tests/agent-worker-host-guard.test.mjs \
             tests/agent-worker-container.test.mjs
 
-      - name: Commit gateway boundary
+      - name: Commit reviewed gateway boundary
         shell: bash
         run: |
           set -euo pipefail
