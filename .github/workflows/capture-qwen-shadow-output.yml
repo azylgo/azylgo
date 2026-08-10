@@ -1,0 +1,70 @@
+name: Capture Qwen shadow output
+
+on:
+  push:
+    branches:
+      - ops/hetzner-provision-20260810
+    paths:
+      - .github/workflows/capture-qwen-shadow-output.yml
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  capture:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    env:
+      SERVER_IP: 89.167.63.56
+      EXPECTED_SSH_FINGERPRINT: SHA256:wVbFpzHG77g9LGO387vSq0hUV+tk9zssTM2oTGVvCT8
+      RESULT_PATH: .github/hetzner/qwen-shadow-output.json
+      OPS_BRANCH: ops/hetzner-provision-20260810
+
+    steps:
+      - uses: actions/checkout@v6
+      - name: Prepare verified SSH access
+        shell: bash
+        env:
+          SSH_PRIVATE_KEY: ${{ secrets.AZYLGO_AGENT_SSH_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          install -d -m 0700 "${HOME}/.ssh"
+          printf '%s\n' "${SSH_PRIVATE_KEY}" > "${HOME}/.ssh/id_ed25519"
+          chmod 0600 "${HOME}/.ssh/id_ed25519"
+          ssh-keygen -y -f "${HOME}/.ssh/id_ed25519" > /tmp/key.pub
+          test "$(ssh-keygen -lf /tmp/key.pub -E sha256 | awk '{print $2}')" = "${EXPECTED_SSH_FINGERPRINT}"
+          ssh-keyscan -T 10 -H "${SERVER_IP}" > "${HOME}/.ssh/known_hosts" 2>/dev/null
+
+      - name: Capture stream and repository status
+        shell: bash
+        run: |
+          set -euo pipefail
+          options=(-i "${HOME}/.ssh/id_ed25519" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=10)
+          ssh "${options[@]}" "azylgo-admin@${SERVER_IP}" 'sudo base64 -w0 /tmp/shadow-run-output.json 2>/dev/null || true' | base64 -d > /tmp/shadow-stream.txt || true
+          ssh "${options[@]}" "azylgo-admin@${SERVER_IP}" 'sudo base64 -w0 /tmp/shadow-run-error.log 2>/dev/null || true' | base64 -d > /tmp/shadow-error.txt || true
+          ssh "${options[@]}" "azylgo-admin@${SERVER_IP}" 'sudo -u azylgo-agent git -C /srv/azylgo-agent/repositories/first-shadow-run status --short 2>/dev/null || true' > /tmp/shadow-status.txt
+          jq -n \
+            --arg status diagnostic \
+            --arg observed_at "$(date -u +%FT%TZ)" \
+            --arg stream_tail "$(tail -c 30000 /tmp/shadow-stream.txt)" \
+            --arg error_tail "$(tail -c 10000 /tmp/shadow-error.txt)" \
+            --arg repo_status "$(tail -c 5000 /tmp/shadow-status.txt)" \
+            '{status:$status,observed_at:$observed_at,stream_tail:$stream_tail,error_tail:$error_tail,repo_status:$repo_status}' \
+            > /tmp/qwen-shadow-output.json
+
+      - name: Publish diagnostic atomically
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          encoded="$(base64 -w0 /tmp/qwen-shadow-output.json)"
+          current_sha="$(gh api "repos/${GITHUB_REPOSITORY}/contents/${RESULT_PATH}?ref=${OPS_BRANCH}" --jq .sha 2>/dev/null || true)"
+          args=(--method PUT "repos/${GITHUB_REPOSITORY}/contents/${RESULT_PATH}" -f message='ops(agent): record Qwen shadow output' -f content="${encoded}" -f branch="${OPS_BRANCH}")
+          [[ -z "${current_sha}" ]] || args+=( -f sha="${current_sha}" )
+          gh api "${args[@]}" >/dev/null
+
+      - name: Remove SSH material
+        if: always()
+        run: rm -f "${HOME}/.ssh/id_ed25519" /tmp/key.pub
