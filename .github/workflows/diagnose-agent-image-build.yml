@@ -1,0 +1,92 @@
+name: Diagnose AzylGo worker image build
+
+on:
+  push:
+    branches:
+      - ops/hetzner-provision-20260810
+    paths:
+      - .github/workflows/diagnose-agent-image-build.yml
+
+permissions:
+  contents: write
+
+jobs:
+  diagnose:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      SERVER_IP: 89.167.63.56
+      RESULT_PATH: .github/hetzner/image-build-diagnostic.json
+
+    steps:
+      - name: Run bounded build diagnostic
+        shell: bash
+        env:
+          SSH_PRIVATE_KEY: ${{ secrets.AZYLGO_AGENT_SSH_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          install -d -m 0700 "${HOME}/.ssh"
+          printf '%s\n' "${SSH_PRIVATE_KEY}" > "${HOME}/.ssh/id_ed25519"
+          chmod 0600 "${HOME}/.ssh/id_ed25519"
+          ssh-keyscan -T 10 -H "${SERVER_IP}" > "${HOME}/.ssh/known_hosts" 2>/dev/null
+          cat > /tmp/remote-diagnose.sh <<'REMOTE'
+          #!/usr/bin/env bash
+          set -u
+          AGENT_UID="$(id -u azylgo-agent)"
+          install -d -m 0700 -o azylgo-agent -g azylgo-agent "/run/user/${AGENT_UID}"
+          run_agent() {
+            sudo -u azylgo-agent env \
+              HOME=/home/azylgo-agent \
+              XDG_RUNTIME_DIR="/run/user/${AGENT_UID}" \
+              PATH=/usr/local/bin:/usr/bin:/bin \
+              "$@"
+          }
+          info_log=/tmp/azylgo-podman-info-diagnostic.log
+          build_log=/tmp/azylgo-image-build-diagnostic.log
+          set +e
+          run_agent podman info --debug >"${info_log}" 2>&1
+          info_status=$?
+          timeout --signal=TERM --kill-after=20s 900s \
+            sudo -u azylgo-agent env \
+              HOME=/home/azylgo-agent \
+              XDG_RUNTIME_DIR="/run/user/${AGENT_UID}" \
+              PATH=/usr/local/bin:/usr/bin:/bin \
+              podman build \
+                --file /opt/azylgo-control/ops/agent-worker/Containerfile \
+                --tag localhost/azylgo-qwen-worker:0.21.8 \
+                /opt/azylgo-control >"${build_log}" 2>&1
+          build_status=$?
+          set -e
+          image_state="$(run_agent podman image exists localhost/azylgo-qwen-worker:0.21.8 >/dev/null 2>&1 && echo present || echo absent)"
+          info_tail="$(tail -c 5000 "${info_log}" | sed -E 's/(token|secret|password|authorization)[^[:space:]]*/[redacted]/Ig')"
+          build_tail="$(tail -c 12000 "${build_log}" | sed -E 's/(token|secret|password|authorization)[^[:space:]]*/[redacted]/Ig')"
+          jq -n \
+            --argjson info_status "${info_status}" \
+            --argjson build_status "${build_status}" \
+            --arg image_state "${image_state}" \
+            --arg info_tail "${info_tail}" \
+            --arg build_tail "${build_tail}" \
+            '{info_status:$info_status,build_status:$build_status,image_state:$image_state,info_tail:$info_tail,build_tail:$build_tail}'
+          REMOTE
+          ssh -i "${HOME}/.ssh/id_ed25519" \
+            -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=10 \
+            "azylgo-admin@${SERVER_IP}" 'sudo bash -s' < /tmp/remote-diagnose.sh > /tmp/image-build-diagnostic.json
+          jq -e . /tmp/image-build-diagnostic.json >/dev/null
+          rm -f "${HOME}/.ssh/id_ed25519" /tmp/remote-diagnose.sh
+
+      - name: Publish diagnostic
+        if: always()
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test -s /tmp/image-build-diagnostic.json || echo '{"status":"diagnostic_failed"}' > /tmp/image-build-diagnostic.json
+          tmp="$(mktemp)"
+          jq --arg observed_at "$(date -u +%FT%TZ)" '. + {observed_at:$observed_at}' /tmp/image-build-diagnostic.json > "${tmp}"
+          mv "${tmp}" /tmp/image-build-diagnostic.json
+          encoded="$(base64 -w0 /tmp/image-build-diagnostic.json)"
+          existing="$(gh api "repos/${GITHUB_REPOSITORY}/contents/${RESULT_PATH}?ref=${GITHUB_REF_NAME}" --jq .sha 2>/dev/null || true)"
+          args=(--method PUT "repos/${GITHUB_REPOSITORY}/contents/${RESULT_PATH}" -f message='ops(agent): record image build diagnostic' -f content="${encoded}" -f branch="${GITHUB_REF_NAME}")
+          [[ -z "${existing}" ]] || args+=( -f sha="${existing}" )
+          gh api "${args[@]}" >/dev/null
