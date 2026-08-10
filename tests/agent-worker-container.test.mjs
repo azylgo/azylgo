@@ -13,7 +13,7 @@ test("worker image pins Qwen Code, disables telemetry and drops to an unprivileg
   assert.match(source, /npm install --global --omit=dev "@qwen-code\/qwen-code@\$\{QWEN_CODE_VERSION\}"/);
   assert.match(source, /USER 10001:10001/);
   assert.match(source, /QWEN_USAGE_STATISTICS_ENABLED=false/);
-  assert.match(source, /QWEN_CODE_SAFE_MODE=true/);
+  assert.doesNotMatch(source, /QWEN_CODE_SAFE_MODE/);
   assert.match(source, /QWEN_CODE_UNATTENDED_RETRY=0/);
   assert.match(source, /GIT_OPTIONAL_LOCKS=0/);
   assert.doesNotMatch(source, /COPY\s+\.\s+/);

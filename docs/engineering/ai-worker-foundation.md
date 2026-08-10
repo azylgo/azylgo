@@ -122,7 +122,7 @@ implementation runner cannot.
 Qwen Code runs in single-shot headless mode inside an outer disposable rootless container.
 It is pinned to a reviewed version and launched with:
 
-- safe mode;
+- bare startup with no implicit project customizations;
 - streaming structured output;
 - finite wall-time, turn and top-level tool-call budgets;
 - a filesystem-only core-tool allowlist;
