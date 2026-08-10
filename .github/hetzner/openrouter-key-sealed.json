@@ -1,0 +1,10 @@
+{
+  "status": "success",
+  "sealed_at": "2026-08-10T09:36:40Z",
+  "algorithm": "RSA-3072-OAEP-SHA256",
+  "ciphertext_sha256": "2c86748c58d62ac6c9c126faa28e8a8033fc1aa196ad1b077718a5a0888057ed",
+  "public_key_sha256": "77f9e7e24abeaaf6463fffd74b96eae771649b85e6e05aeebbbba6adc13005e0",
+  "limit_usd": 10,
+  "limit_remaining_usd": 10,
+  "plaintext_committed": false
+}
