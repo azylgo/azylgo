@@ -1,3 +1,16 @@
 {
-  "status": "missing"
+  "status": "success",
+  "base_sha": "188311ee88b8759d0bdac2d6361ed4246f5bb53b",
+  "checkpoint_sha": "ace709f76bd584c116a07d208b220c748633d374",
+  "recovered_locales": [
+    "uk",
+    "ru"
+  ],
+  "ignored_uncommitted_locale": "be",
+  "changed_paths": [
+    "app/content/landing-r1.ts"
+  ],
+  "pushed": true,
+  "merged": false,
+  "deployed": false
 }
