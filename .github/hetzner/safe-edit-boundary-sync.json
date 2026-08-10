@@ -1,0 +1,21 @@
+{
+  "status": "success",
+  "verified_at": "2026-08-10T10:49:14Z",
+  "merged_sha": "89cf4ec962e8ac7cceeaf9272d98c1c0882feeac",
+  "podman": "podman version 4.9.3",
+  "contract_tests": "passed",
+  "dry_run": "passed",
+  "safe_mode": true,
+  "approval_mode": "auto-edit",
+  "exact_init_tool_verification": true,
+  "allowed_tools": [
+    "edit",
+    "glob",
+    "grep_search",
+    "list_directory",
+    "read_file"
+  ],
+  "write_file_available": false,
+  "worker_direct_provider_key_access": "blocked",
+  "gateway_service": "active"
+}
