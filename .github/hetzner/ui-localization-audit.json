@@ -1,0 +1,1229 @@
+{
+  "status": "success",
+  "source_sha": "89cf4ec962e8ac7cceeaf9272d98c1c0882feeac",
+  "scope": "active app TSX outside content/api plus content fallback patterns and root metadata",
+  "total_findings": 174,
+  "counts_by_kind": {
+    "english-spread-fallback": 7,
+    "jsx-text": 95,
+    "literal-alt": 25,
+    "literal-aria-label": 28,
+    "literal-metadata": 2,
+    "literal-placeholder": 2,
+    "literal-title": 13,
+    "locale-specific-render-branch": 2
+  },
+  "top_paths": [
+    {
+      "path": "app/konto/V127LegalWorkspace.tsx",
+      "count": 39
+    },
+    {
+      "path": "app/konto/V118ReviewQueue.tsx",
+      "count": 14
+    },
+    {
+      "path": "app/konto/pisma/[draftId]/page.tsx",
+      "count": 11
+    },
+    {
+      "path": "app/konto/sytuacja/page.tsx",
+      "count": 8
+    },
+    {
+      "path": "app/navigator/page.tsx",
+      "count": 8
+    },
+    {
+      "path": "app/konto/rekonstrukcja/page.tsx",
+      "count": 7
+    },
+    {
+      "path": "app/konto/review/page.tsx",
+      "count": 7
+    },
+    {
+      "path": "app/content/auth-r1.ts",
+      "count": 7
+    },
+    {
+      "path": "app/components/LandingR1.tsx",
+      "count": 6
+    },
+    {
+      "path": "app/konto/page.tsx",
+      "count": 6
+    },
+    {
+      "path": "app/components/AuthExperience.tsx",
+      "count": 5
+    },
+    {
+      "path": "app/konto/V118Timeline.tsx",
+      "count": 4
+    },
+    {
+      "path": "app/konto/mapa-prawna/page.tsx",
+      "count": 4
+    },
+    {
+      "path": "app/admin/page.tsx",
+      "count": 3
+    },
+    {
+      "path": "app/konto/przejmij/page.tsx",
+      "count": 3
+    },
+    {
+      "path": "app/pomoc/page.tsx",
+      "count": 3
+    },
+    {
+      "path": "app/sprawa/negatywna-decyzja/page.tsx",
+      "count": 3
+    },
+    {
+      "path": "app/admin/layout.tsx",
+      "count": 2
+    },
+    {
+      "path": "app/konto/IntakeDocumentsR1.tsx",
+      "count": 2
+    },
+    {
+      "path": "app/konto/OrganizationWorkspace.tsx",
+      "count": 2
+    },
+    {
+      "path": "app/konto/ProfileHandoverManager.tsx",
+      "count": 2
+    },
+    {
+      "path": "app/konto/dostep/page.tsx",
+      "count": 2
+    },
+    {
+      "path": "app/konto/sprawa/[caseId]/page.tsx",
+      "count": 2
+    },
+    {
+      "path": "app/sprawa/detencja/page.tsx",
+      "count": 2
+    },
+    {
+      "path": "app/sprawa/kompleksowa/page.tsx",
+      "count": 2
+    },
+    {
+      "path": "app/sprawa/pieniadze/page.tsx",
+      "count": 2
+    },
+    {
+      "path": "app/sprawa/pismo-ogolne/page.tsx",
+      "count": 2
+    },
+    {
+      "path": "app/layout.tsx",
+      "count": 2
+    },
+    {
+      "path": "app/components/AuthForm.tsx",
+      "count": 1
+    },
+    {
+      "path": "app/components/LegalAssuranceNotice.tsx",
+      "count": 1
+    },
+    {
+      "path": "app/konto/AccountDashboard.tsx",
+      "count": 1
+    },
+    {
+      "path": "app/konto/IntakeR1.tsx",
+      "count": 1
+    },
+    {
+      "path": "app/konto/ProfileContext.tsx",
+      "count": 1
+    },
+    {
+      "path": "app/konto/ProfileIntake.tsx",
+      "count": 1
+    },
+    {
+      "path": "app/konto/TztcPhotoCapture.tsx",
+      "count": 1
+    },
+    {
+      "path": "app/konto/V118DocumentBundles.tsx",
+      "count": 1
+    },
+    {
+      "path": "app/konto/V118DocumentSubjects.tsx",
+      "count": 1
+    },
+    {
+      "path": "app/konto/V118SupplementalInterview.tsx",
+      "count": 1
+    },
+    {
+      "path": "app/konto/dostep/AccessManager.tsx",
+      "count": 1
+    },
+    {
+      "path": "app/konto/pisma/PrintButton.tsx",
+      "count": 1
+    }
+  ],
+  "findings": [
+    {
+      "path": "app/admin/layout.tsx",
+      "line": 44,
+      "kind": "literal-aria-label",
+      "text": "AzylGo — panel administracyjny"
+    },
+    {
+      "path": "app/admin/layout.tsx",
+      "line": 45,
+      "kind": "literal-alt",
+      "text": "AzylGo"
+    },
+    {
+      "path": "app/admin/page.tsx",
+      "line": 48,
+      "kind": "literal-aria-label",
+      "text": "Podsumowanie kolejki"
+    },
+    {
+      "path": "app/admin/page.tsx",
+      "line": 61,
+      "kind": "literal-aria-label",
+      "text": "Pliki wymagające ręcznej obsługi"
+    },
+    {
+      "path": "app/admin/page.tsx",
+      "line": 66,
+      "kind": "jsx-text",
+      "text": "Wymaga decyzji człowieka"
+    },
+    {
+      "path": "app/components/AuthExperience.tsx",
+      "line": 83,
+      "kind": "literal-aria-label",
+      "text": "AzylGo"
+    },
+    {
+      "path": "app/components/AuthExperience.tsx",
+      "line": 83,
+      "kind": "literal-alt",
+      "text": "AzylGo"
+    },
+    {
+      "path": "app/components/AuthExperience.tsx",
+      "line": 87,
+      "kind": "jsx-text",
+      "text": "AZYLGO"
+    },
+    {
+      "path": "app/components/AuthExperience.tsx",
+      "line": 113,
+      "kind": "literal-aria-label",
+      "text": "AzylGo"
+    },
+    {
+      "path": "app/components/AuthExperience.tsx",
+      "line": 113,
+      "kind": "literal-alt",
+      "text": "AzylGo"
+    },
+    {
+      "path": "app/components/AuthForm.tsx",
+      "line": 402,
+      "kind": "jsx-text",
+      "text": "&gt;"
+    },
+    {
+      "path": "app/components/LandingR1.tsx",
+      "line": 111,
+      "kind": "literal-alt",
+      "text": "AzylGo"
+    },
+    {
+      "path": "app/components/LandingR1.tsx",
+      "line": 115,
+      "kind": "jsx-text",
+      "text": "AZYLGO"
+    },
+    {
+      "path": "app/components/LandingR1.tsx",
+      "line": 172,
+      "kind": "literal-aria-label",
+      "text": "AzylGo"
+    },
+    {
+      "path": "app/components/LandingR1.tsx",
+      "line": 173,
+      "kind": "literal-alt",
+      "text": "AzylGo"
+    },
+    {
+      "path": "app/components/LandingR1.tsx",
+      "line": 220,
+      "kind": "locale-specific-render-branch",
+      "text": "locale === \"pl\""
+    },
+    {
+      "path": "app/components/LandingR1.tsx",
+      "line": 310,
+      "kind": "literal-alt",
+      "text": "AzylGo"
+    },
+    {
+      "path": "app/components/LegalAssuranceNotice.tsx",
+      "line": 10,
+      "kind": "literal-aria-label",
+      "text": "Kontrola prawna i źródła"
+    },
+    {
+      "path": "app/konto/AccountDashboard.tsx",
+      "line": 361,
+      "kind": "literal-placeholder",
+      "text": "AG-R-XXXXX-XXXXX-XXXXX-XXXXX-XXXXX"
+    },
+    {
+      "path": "app/konto/IntakeDocumentsR1.tsx",
+      "line": 898,
+      "kind": "jsx-text",
+      "text": "DOC"
+    },
+    {
+      "path": "app/konto/IntakeDocumentsR1.tsx",
+      "line": 942,
+      "kind": "jsx-text",
+      "text": "DOC"
+    },
+    {
+      "path": "app/konto/IntakeR1.tsx",
+      "line": 738,
+      "kind": "locale-specific-render-branch",
+      "text": "locale === \"pl\""
+    },
+    {
+      "path": "app/konto/OrganizationWorkspace.tsx",
+      "line": 22,
+      "kind": "jsx-text",
+      "text": "Promise"
+    },
+    {
+      "path": "app/konto/OrganizationWorkspace.tsx",
+      "line": 142,
+      "kind": "literal-placeholder",
+      "text": "AG-R-XXXXX-XXXXX-XXXXX-XXXXX-XXXXX"
+    },
+    {
+      "path": "app/konto/ProfileContext.tsx",
+      "line": 131,
+      "kind": "jsx-text",
+      "text": "Promise"
+    },
+    {
+      "path": "app/konto/ProfileHandoverManager.tsx",
+      "line": 28,
+      "kind": "jsx-text",
+      "text": "(payload: Record"
+    },
+    {
+      "path": "app/konto/ProfileHandoverManager.tsx",
+      "line": 28,
+      "kind": "jsx-text",
+      "text": "): Promise"
+    },
+    {
+      "path": "app/konto/ProfileIntake.tsx",
+      "line": 53,
+      "kind": "jsx-text",
+      "text": "Promise"
+    },
+    {
+      "path": "app/konto/TztcPhotoCapture.tsx",
+      "line": 141,
+      "kind": "jsx-text",
+      "text": "[field, input[field]])) as Record"
+    },
+    {
+      "path": "app/konto/V118DocumentBundles.tsx",
+      "line": 24,
+      "kind": "jsx-text",
+      "text": "void | Promise"
+    },
+    {
+      "path": "app/konto/V118DocumentSubjects.tsx",
+      "line": 26,
+      "kind": "jsx-text",
+      "text": "void | Promise"
+    },
+    {
+      "path": "app/konto/V118ReviewQueue.tsx",
+      "line": 27,
+      "kind": "literal-aria-label",
+      "text": "Projekt pisma do sprawdzenia"
+    },
+    {
+      "path": "app/konto/V118ReviewQueue.tsx",
+      "line": 28,
+      "kind": "jsx-text",
+      "text": "Stan doręczenia"
+    },
+    {
+      "path": "app/konto/V118ReviewQueue.tsx",
+      "line": 28,
+      "kind": "jsx-text",
+      "text": "Nie wysłano"
+    },
+    {
+      "path": "app/konto/V118ReviewQueue.tsx",
+      "line": 30,
+      "kind": "jsx-text",
+      "text": "Rodzaj"
+    },
+    {
+      "path": "app/konto/V118ReviewQueue.tsx",
+      "line": 30,
+      "kind": "jsx-text",
+      "text": "Zmiana adresu do korespondencji"
+    },
+    {
+      "path": "app/konto/V118ReviewQueue.tsx",
+      "line": 31,
+      "kind": "jsx-text",
+      "text": "Organ"
+    },
+    {
+      "path": "app/konto/V118ReviewQueue.tsx",
+      "line": 32,
+      "kind": "jsx-text",
+      "text": "Sygnatura"
+    },
+    {
+      "path": "app/konto/V118ReviewQueue.tsx",
+      "line": 33,
+      "kind": "jsx-text",
+      "text": "Nowy adres"
+    },
+    {
+      "path": "app/konto/V118ReviewQueue.tsx",
+      "line": 36,
+      "kind": "jsx-text",
+      "text": "Źródła:"
+    },
+    {
+      "path": "app/konto/V118ReviewQueue.tsx",
+      "line": 37,
+      "kind": "jsx-text",
+      "text": "KPA art. 41"
+    },
+    {
+      "path": "app/konto/V118ReviewQueue.tsx",
+      "line": 38,
+      "kind": "jsx-text",
+      "text": "UdSC — doręczenia"
+    },
+    {
+      "path": "app/konto/V118ReviewQueue.tsx",
+      "line": 41,
+      "kind": "jsx-text",
+      "text": "Pełny projekt pisma"
+    },
+    {
+      "path": "app/konto/V118ReviewQueue.tsx",
+      "line": 49,
+      "kind": "jsx-text",
+      "text": "Materiał do sprawdzenia"
+    },
+    {
+      "path": "app/konto/V118ReviewQueue.tsx",
+      "line": 89,
+      "kind": "jsx-text",
+      "text": "← Wróć do panelu"
+    },
+    {
+      "path": "app/konto/V118SupplementalInterview.tsx",
+      "line": 124,
+      "kind": "jsx-text",
+      "text": "← Wróć do gabinetu"
+    },
+    {
+      "path": "app/konto/V118Timeline.tsx",
+      "line": 75,
+      "kind": "jsx-text",
+      "text": "HISTORIA SYTUACJI"
+    },
+    {
+      "path": "app/konto/V118Timeline.tsx",
+      "line": 76,
+      "kind": "jsx-text",
+      "text": "Jedna oś czasu, kilka postępowań."
+    },
+    {
+      "path": "app/konto/V118Timeline.tsx",
+      "line": 77,
+      "kind": "jsx-text",
+      "text": "Data dokumentu, data doręczenia i data działania to różne zdarzenia. Pokazujemy tylko to, co ma widoczne źródło."
+    },
+    {
+      "path": "app/konto/V118Timeline.tsx",
+      "line": 79,
+      "kind": "jsx-text",
+      "text": "Oś czasu powstanie po dodaniu dokumentów albo uzupełnieniu dat, które znasz."
+    },
+    {
+      "path": "app/konto/V127LegalWorkspace.tsx",
+      "line": 110,
+      "kind": "jsx-text",
+      "text": "Plan działania · v1.27"
+    },
+    {
+      "path": "app/konto/V127LegalWorkspace.tsx",
+      "line": 111,
+      "kind": "jsx-text",
+      "text": "Jedna następna rzecz"
+    },
+    {
+      "path": "app/konto/V127LegalWorkspace.tsx",
+      "line": 112,
+      "kind": "jsx-text",
+      "text": "AzylGo porządkuje kroki. Nie rozstrzyga sprawy i nie zastępuje prawnika."
+    },
+    {
+      "path": "app/konto/V127LegalWorkspace.tsx",
+      "line": 123,
+      "kind": "jsx-text",
+      "text": "Cały plan krok po kroku"
+    },
+    {
+      "path": "app/konto/V127LegalWorkspace.tsx",
+      "line": 137,
+      "kind": "jsx-text",
+      "text": "Polskie pismo"
+    },
+    {
+      "path": "app/konto/V127LegalWorkspace.tsx",
+      "line": 138,
+      "kind": "jsx-text",
+      "text": "Zmiana adresu do korespondencji"
+    },
+    {
+      "path": "app/konto/V127LegalWorkspace.tsx",
+      "line": 139,
+      "kind": "jsx-text",
+      "text": "W toku postępowania trzeba zawiadomić organ o każdej zmianie adresu. Jeżeli tego nie zrobisz, doręczenie na poprzedni adres może mieć skutek prawny."
+    },
+    {
+      "path": "app/konto/V127LegalWorkspace.tsx",
+      "line": 145,
+      "kind": "jsx-text",
+      "text": "Podstawa i aktualność"
+    },
+    {
+      "path": "app/konto/V127LegalWorkspace.tsx",
+      "line": 146,
+      "kind": "jsx-text",
+      "text": "Art. 41 § 1–2 KPA. Sprawdzono 8 sierpnia 2026 r. Organ i adres odbiorcy potwierdź w ostatnim piśmie."
+    },
+    {
+      "path": "app/konto/V127LegalWorkspace.tsx",
+      "line": 148,
+      "kind": "jsx-text",
+      "text": "Tekst KPA"
+    },
+    {
+      "path": "app/konto/V127LegalWorkspace.tsx",
+      "line": 149,
+      "kind": "jsx-text",
+      "text": "Doręczenia — UdSC"
+    },
+    {
+      "path": "app/konto/V127LegalWorkspace.tsx",
+      "line": 154,
+      "kind": "jsx-text",
+      "text": "Przygotuj projekt"
+    },
+    {
+      "path": "app/konto/V127LegalWorkspace.tsx",
+      "line": 157,
+      "kind": "literal-aria-label",
+      "text": "Etapy przygotowania pisma"
+    },
+    {
+      "path": "app/konto/V127LegalWorkspace.tsx",
+      "line": 163,
+      "kind": "jsx-text",
+      "text": "Krok 1 z 4"
+    },
+    {
+      "path": "app/konto/V127LegalWorkspace.tsx",
+      "line": 164,
+      "kind": "jsx-text",
+      "text": "Do którego organu kierujesz pismo?"
+    },
+    {
+      "path": "app/konto/V127LegalWorkspace.tsx",
+      "line": 165,
+      "kind": "jsx-text",
+      "text": "Przepisz nazwę i adres z ostatniego pisma. AzylGo nie wybiera organu automatycznie."
+    },
+    {
+      "path": "app/konto/V127LegalWorkspace.tsx",
+      "line": 166,
+      "kind": "jsx-text",
+      "text": "Nazwa organu"
+    },
+    {
+      "path": "app/konto/V127LegalWorkspace.tsx",
+      "line": 167,
+      "kind": "jsx-text",
+      "text": "Adres organu"
+    },
+    {
+      "path": "app/konto/V127LegalWorkspace.tsx",
+      "line": 173,
+      "kind": "jsx-text",
+      "text": "Krok 2 z 4"
+    },
+    {
+      "path": "app/konto/V127LegalWorkspace.tsx",
+      "line": 174,
+      "kind": "jsx-text",
+      "text": "Jaki adres zmieniasz?"
+    },
+    {
+      "path": "app/konto/V127LegalWorkspace.tsx",
+      "line": 175,
+      "kind": "jsx-text",
+      "text": "Imię i nazwisko"
+    },
+    {
+      "path": "app/konto/V127LegalWorkspace.tsx",
+      "line": 176,
+      "kind": "jsx-text",
+      "text": "Poprzedni adres"
+    },
+    {
+      "path": "app/konto/V127LegalWorkspace.tsx",
+      "line": 177,
+      "kind": "jsx-text",
+      "text": "Nowy adres do korespondencji"
+    },
+    {
+      "path": "app/konto/V127LegalWorkspace.tsx",
+      "line": 183,
+      "kind": "jsx-text",
+      "text": "Krok 3 z 4"
+    },
+    {
+      "path": "app/konto/V127LegalWorkspace.tsx",
+      "line": 184,
+      "kind": "jsx-text",
+      "text": "Jak oznaczyć sprawę i pismo?"
+    },
+    {
+      "path": "app/konto/V127LegalWorkspace.tsx",
+      "line": 185,
+      "kind": "jsx-text",
+      "text": "Sygnatura lub numer sprawy — jeśli znasz"
+    },
+    {
+      "path": "app/konto/V127LegalWorkspace.tsx",
+      "line": 186,
+      "kind": "jsx-text",
+      "text": "Miejscowość sporządzenia"
+    },
+    {
+      "path": "app/konto/V127LegalWorkspace.tsx",
+      "line": 187,
+      "kind": "jsx-text",
+      "text": "Data pisma"
+    },
+    {
+      "path": "app/konto/V127LegalWorkspace.tsx",
+      "line": 188,
+      "kind": "jsx-text",
+      "text": "Dodatkowa informacja — opcjonalnie"
+    },
+    {
+      "path": "app/konto/V127LegalWorkspace.tsx",
+      "line": 194,
+      "kind": "jsx-text",
+      "text": "Krok 4 z 4"
+    },
+    {
+      "path": "app/konto/V127LegalWorkspace.tsx",
+      "line": 194,
+      "kind": "jsx-text",
+      "text": "Sprawdź projekt"
+    },
+    {
+      "path": "app/konto/V127LegalWorkspace.tsx",
+      "line": 195,
+      "kind": "jsx-text",
+      "text": "PROJEKT · NIE WYSŁANO"
+    },
+    {
+      "path": "app/konto/V127LegalWorkspace.tsx",
+      "line": 197,
+      "kind": "jsx-text",
+      "text": "Uwaga reviewera:"
+    },
+    {
+      "path": "app/konto/V127LegalWorkspace.tsx",
+      "line": 205,
+      "kind": "jsx-text",
+      "text": "Wstecz"
+    },
+    {
+      "path": "app/konto/V127LegalWorkspace.tsx",
+      "line": 206,
+      "kind": "jsx-text",
+      "text": "Dalej"
+    },
+    {
+      "path": "app/konto/V127LegalWorkspace.tsx",
+      "line": 207,
+      "kind": "jsx-text",
+      "text": "Popraw dane"
+    },
+    {
+      "path": "app/konto/V127LegalWorkspace.tsx",
+      "line": 209,
+      "kind": "jsx-text",
+      "text": "Otwórz do druku"
+    },
+    {
+      "path": "app/konto/V127LegalWorkspace.tsx",
+      "line": 215,
+      "kind": "jsx-text",
+      "text": "Ważne:"
+    },
+    {
+      "path": "app/konto/V127LegalWorkspace.tsx",
+      "line": 215,
+      "kind": "jsx-text",
+      "text": "zapisanie, sprawdzenie, otwarcie ani wydrukowanie projektu nie wysyła go do urzędu."
+    },
+    {
+      "path": "app/konto/dostep/AccessManager.tsx",
+      "line": 34,
+      "kind": "jsx-text",
+      "text": "(action: string, payload: ActionPayload): Promise"
+    },
+    {
+      "path": "app/konto/dostep/page.tsx",
+      "line": 13,
+      "kind": "literal-aria-label",
+      "text": "AzylGo"
+    },
+    {
+      "path": "app/konto/dostep/page.tsx",
+      "line": 14,
+      "kind": "literal-alt",
+      "text": "AzylGo"
+    },
+    {
+      "path": "app/konto/mapa-prawna/page.tsx",
+      "line": 26,
+      "kind": "literal-aria-label",
+      "text": "AzylGo"
+    },
+    {
+      "path": "app/konto/mapa-prawna/page.tsx",
+      "line": 27,
+      "kind": "literal-alt",
+      "text": "AzylGo"
+    },
+    {
+      "path": "app/konto/mapa-prawna/page.tsx",
+      "line": 30,
+      "kind": "jsx-text",
+      "text": "Wróć do sprawy"
+    },
+    {
+      "path": "app/konto/mapa-prawna/page.tsx",
+      "line": 32,
+      "kind": "jsx-text",
+      "text": "PL"
+    },
+    {
+      "path": "app/konto/page.tsx",
+      "line": 42,
+      "kind": "literal-aria-label",
+      "text": "AzylGo"
+    },
+    {
+      "path": "app/konto/page.tsx",
+      "line": 42,
+      "kind": "literal-alt",
+      "text": "AzylGo"
+    },
+    {
+      "path": "app/konto/page.tsx",
+      "line": 45,
+      "kind": "jsx-text",
+      "text": "Uzupełnij sytuację"
+    },
+    {
+      "path": "app/konto/page.tsx",
+      "line": 48,
+      "kind": "jsx-text",
+      "text": "Kontrola spraw"
+    },
+    {
+      "path": "app/konto/page.tsx",
+      "line": 58,
+      "kind": "literal-aria-label",
+      "text": "AzylGo"
+    },
+    {
+      "path": "app/konto/page.tsx",
+      "line": 59,
+      "kind": "literal-alt",
+      "text": "AzylGo"
+    },
+    {
+      "path": "app/konto/pisma/PrintButton.tsx",
+      "line": 4,
+      "kind": "jsx-text",
+      "text": "Drukuj lub zapisz PDF"
+    },
+    {
+      "path": "app/konto/pisma/[draftId]/page.tsx",
+      "line": 34,
+      "kind": "literal-aria-label",
+      "text": "AzylGo"
+    },
+    {
+      "path": "app/konto/pisma/[draftId]/page.tsx",
+      "line": 34,
+      "kind": "literal-alt",
+      "text": "AzylGo"
+    },
+    {
+      "path": "app/konto/pisma/[draftId]/page.tsx",
+      "line": 39,
+      "kind": "jsx-text",
+      "text": "Sprawdzone przez uprawnionego reviewera"
+    },
+    {
+      "path": "app/konto/pisma/[draftId]/page.tsx",
+      "line": 40,
+      "kind": "jsx-text",
+      "text": "Pismo gotowe do końcowego sprawdzenia i podpisu"
+    },
+    {
+      "path": "app/konto/pisma/[draftId]/page.tsx",
+      "line": 41,
+      "kind": "jsx-text",
+      "text": "Otwarcie, wydrukowanie ani zapisanie PDF nie wysyła pisma do urzędu. Porównaj dane, podpisz pismo i zachowaj potwierdzenie złożenia."
+    },
+    {
+      "path": "app/konto/pisma/[draftId]/page.tsx",
+      "line": 42,
+      "kind": "jsx-text",
+      "text": "Uwaga reviewera:"
+    },
+    {
+      "path": "app/konto/pisma/[draftId]/page.tsx",
+      "line": 46,
+      "kind": "jsx-text",
+      "text": "← Wróć do sprawy"
+    },
+    {
+      "path": "app/konto/pisma/[draftId]/page.tsx",
+      "line": 50,
+      "kind": "literal-aria-label",
+      "text": "Treść pisma"
+    },
+    {
+      "path": "app/konto/pisma/[draftId]/page.tsx",
+      "line": 55,
+      "kind": "jsx-text",
+      "text": "Źródła sprawdzone 8 sierpnia 2026 r.:"
+    },
+    {
+      "path": "app/konto/pisma/[draftId]/page.tsx",
+      "line": 56,
+      "kind": "jsx-text",
+      "text": "KPA art. 41"
+    },
+    {
+      "path": "app/konto/pisma/[draftId]/page.tsx",
+      "line": 57,
+      "kind": "jsx-text",
+      "text": "UdSC — doręczenia"
+    },
+    {
+      "path": "app/konto/przejmij/ProfileHandoverClaim.tsx",
+      "line": 38,
+      "kind": "jsx-text",
+      "text": "(action: \"preview\" | \"claim\", token: string): Promise"
+    },
+    {
+      "path": "app/konto/przejmij/page.tsx",
+      "line": 14,
+      "kind": "literal-aria-label",
+      "text": "AzylGo"
+    },
+    {
+      "path": "app/konto/przejmij/page.tsx",
+      "line": 15,
+      "kind": "literal-alt",
+      "text": "AzylGo"
+    },
+    {
+      "path": "app/konto/przejmij/page.tsx",
+      "line": 20,
+      "kind": "jsx-text",
+      "text": "PL"
+    },
+    {
+      "path": "app/konto/rekonstrukcja/page.tsx",
+      "line": 16,
+      "kind": "literal-aria-label",
+      "text": "AzylGo"
+    },
+    {
+      "path": "app/konto/rekonstrukcja/page.tsx",
+      "line": 16,
+      "kind": "literal-alt",
+      "text": "AzylGo"
+    },
+    {
+      "path": "app/konto/rekonstrukcja/page.tsx",
+      "line": 17,
+      "kind": "jsx-text",
+      "text": "PL"
+    },
+    {
+      "path": "app/konto/rekonstrukcja/page.tsx",
+      "line": 43,
+      "kind": "literal-title",
+      "text": "Zaloguj się, aby kontynuować."
+    },
+    {
+      "path": "app/konto/rekonstrukcja/page.tsx",
+      "line": 46,
+      "kind": "literal-title",
+      "text": "Ta część nie jest jeszcze włączona."
+    },
+    {
+      "path": "app/konto/rekonstrukcja/page.tsx",
+      "line": 61,
+      "kind": "literal-title",
+      "text": "Nie udało się otworzyć pytań."
+    },
+    {
+      "path": "app/konto/rekonstrukcja/page.tsx",
+      "line": 69,
+      "kind": "literal-title",
+      "text": "Te pytania nie dotyczą obecnej sytuacji."
+    },
+    {
+      "path": "app/konto/review/page.tsx",
+      "line": 15,
+      "kind": "literal-aria-label",
+      "text": "AzylGo"
+    },
+    {
+      "path": "app/konto/review/page.tsx",
+      "line": 15,
+      "kind": "literal-alt",
+      "text": "AzylGo"
+    },
+    {
+      "path": "app/konto/review/page.tsx",
+      "line": 16,
+      "kind": "jsx-text",
+      "text": "PL"
+    },
+    {
+      "path": "app/konto/review/page.tsx",
+      "line": 42,
+      "kind": "literal-title",
+      "text": "Zaloguj się, aby otworzyć kolejkę sprawdzenia."
+    },
+    {
+      "path": "app/konto/review/page.tsx",
+      "line": 44,
+      "kind": "literal-title",
+      "text": "Review UI is disabled."
+    },
+    {
+      "path": "app/konto/review/page.tsx",
+      "line": 46,
+      "kind": "literal-title",
+      "text": "Ta część nie jest jeszcze włączona."
+    },
+    {
+      "path": "app/konto/review/page.tsx",
+      "line": 60,
+      "kind": "literal-title",
+      "text": "Nie można otworzyć kolejki."
+    },
+    {
+      "path": "app/konto/sprawa/[caseId]/CaseInterview.tsx",
+      "line": 215,
+      "kind": "jsx-text",
+      "text": "index"
+    },
+    {
+      "path": "app/konto/sprawa/[caseId]/page.tsx",
+      "line": 16,
+      "kind": "literal-aria-label",
+      "text": "AzylGo"
+    },
+    {
+      "path": "app/konto/sprawa/[caseId]/page.tsx",
+      "line": 16,
+      "kind": "literal-alt",
+      "text": "AzylGo"
+    },
+    {
+      "path": "app/konto/sytuacja/page.tsx",
+      "line": 16,
+      "kind": "literal-aria-label",
+      "text": "AzylGo"
+    },
+    {
+      "path": "app/konto/sytuacja/page.tsx",
+      "line": 16,
+      "kind": "literal-alt",
+      "text": "AzylGo"
+    },
+    {
+      "path": "app/konto/sytuacja/page.tsx",
+      "line": 17,
+      "kind": "jsx-text",
+      "text": "PL"
+    },
+    {
+      "path": "app/konto/sytuacja/page.tsx",
+      "line": 43,
+      "kind": "literal-title",
+      "text": "Zaloguj się, aby poprawić swoją sytuację."
+    },
+    {
+      "path": "app/konto/sytuacja/page.tsx",
+      "line": 46,
+      "kind": "literal-title",
+      "text": "Ta część nie jest jeszcze włączona."
+    },
+    {
+      "path": "app/konto/sytuacja/page.tsx",
+      "line": 59,
+      "kind": "literal-title",
+      "text": "Nie udało się otworzyć odpowiedzi."
+    },
+    {
+      "path": "app/konto/sytuacja/page.tsx",
+      "line": 66,
+      "kind": "literal-title",
+      "text": "Ten formularz dotyczy osoby prowadzącej własną sprawę."
+    },
+    {
+      "path": "app/konto/sytuacja/page.tsx",
+      "line": 79,
+      "kind": "literal-title",
+      "text": "Nie udało się otworzyć odpowiedzi."
+    },
+    {
+      "path": "app/navigator/page.tsx",
+      "line": 100,
+      "kind": "literal-aria-label",
+      "text": "AzylGo"
+    },
+    {
+      "path": "app/navigator/page.tsx",
+      "line": 100,
+      "kind": "literal-alt",
+      "text": "AzylGo"
+    },
+    {
+      "path": "app/navigator/page.tsx",
+      "line": 104,
+      "kind": "jsx-text",
+      "text": "AzylGo Navigator"
+    },
+    {
+      "path": "app/navigator/page.tsx",
+      "line": 105,
+      "kind": "jsx-text",
+      "text": "Wybierz język · اختر اللغة"
+    },
+    {
+      "path": "app/navigator/page.tsx",
+      "line": 106,
+      "kind": "jsx-text",
+      "text": "Wybierz język krótkiego rozpoznania sytuacji. لا نستخدم الأعلام لاختيار اللغة."
+    },
+    {
+      "path": "app/navigator/page.tsx",
+      "line": 116,
+      "kind": "jsx-text",
+      "text": "Nazwy języków są pokazane bez flag. Wybór nie jest zapisywany na urządzeniu."
+    },
+    {
+      "path": "app/navigator/page.tsx",
+      "line": 275,
+      "kind": "literal-aria-label",
+      "text": "AzylGo"
+    },
+    {
+      "path": "app/navigator/page.tsx",
+      "line": 275,
+      "kind": "literal-alt",
+      "text": "AzylGo"
+    },
+    {
+      "path": "app/pomoc/page.tsx",
+      "line": 12,
+      "kind": "literal-aria-label",
+      "text": "AzylGo"
+    },
+    {
+      "path": "app/pomoc/page.tsx",
+      "line": 13,
+      "kind": "literal-alt",
+      "text": "AzylGo"
+    },
+    {
+      "path": "app/pomoc/page.tsx",
+      "line": 62,
+      "kind": "literal-alt",
+      "text": "AzylGo"
+    },
+    {
+      "path": "app/sprawa/detencja/page.tsx",
+      "line": 78,
+      "kind": "literal-aria-label",
+      "text": "AzylGo"
+    },
+    {
+      "path": "app/sprawa/detencja/page.tsx",
+      "line": 78,
+      "kind": "literal-alt",
+      "text": "AzylGo"
+    },
+    {
+      "path": "app/sprawa/kompleksowa/page.tsx",
+      "line": 150,
+      "kind": "literal-aria-label",
+      "text": "AzylGo"
+    },
+    {
+      "path": "app/sprawa/kompleksowa/page.tsx",
+      "line": 151,
+      "kind": "literal-alt",
+      "text": "AzylGo"
+    },
+    {
+      "path": "app/sprawa/negatywna-decyzja/page.tsx",
+      "line": 170,
+      "kind": "jsx-text",
+      "text": "(field: K, items: Array"
+    },
+    {
+      "path": "app/sprawa/negatywna-decyzja/page.tsx",
+      "line": 201,
+      "kind": "literal-aria-label",
+      "text": "AzylGo"
+    },
+    {
+      "path": "app/sprawa/negatywna-decyzja/page.tsx",
+      "line": 201,
+      "kind": "literal-alt",
+      "text": "AzylGo"
+    },
+    {
+      "path": "app/sprawa/pieniadze/page.tsx",
+      "line": 168,
+      "kind": "literal-aria-label",
+      "text": "AzylGo"
+    },
+    {
+      "path": "app/sprawa/pieniadze/page.tsx",
+      "line": 168,
+      "kind": "literal-alt",
+      "text": "AzylGo"
+    },
+    {
+      "path": "app/sprawa/pismo-ogolne/page.tsx",
+      "line": 97,
+      "kind": "literal-aria-label",
+      "text": "AzylGo"
+    },
+    {
+      "path": "app/sprawa/pismo-ogolne/page.tsx",
+      "line": 97,
+      "kind": "literal-alt",
+      "text": "AzylGo"
+    },
+    {
+      "path": "app/content/auth-r1.ts",
+      "line": 119,
+      "kind": "english-spread-fallback",
+      "text": "...en,"
+    },
+    {
+      "path": "app/content/auth-r1.ts",
+      "line": 120,
+      "kind": "english-spread-fallback",
+      "text": "language: { ...en.language, label: value.language, title: value.choose, choose: value.choose, continue: value.continue },"
+    },
+    {
+      "path": "app/content/auth-r1.ts",
+      "line": 122,
+      "kind": "english-spread-fallback",
+      "text": "...en.intro,"
+    },
+    {
+      "path": "app/content/auth-r1.ts",
+      "line": 123,
+      "kind": "english-spread-fallback",
+      "text": "\"sign-in\": { ...en.intro[\"sign-in\"], title: value.signInTitle },"
+    },
+    {
+      "path": "app/content/auth-r1.ts",
+      "line": 124,
+      "kind": "english-spread-fallback",
+      "text": "\"sign-up\": { ...en.intro[\"sign-up\"], title: value.signUpTitle },"
+    },
+    {
+      "path": "app/content/auth-r1.ts",
+      "line": 127,
+      "kind": "english-spread-fallback",
+      "text": "...en.form,"
+    },
+    {
+      "path": "app/content/auth-r1.ts",
+      "line": 143,
+      "kind": "english-spread-fallback",
+      "text": "...en.email,"
+    },
+    {
+      "path": "app/layout.tsx",
+      "line": 12,
+      "kind": "literal-metadata",
+      "text": "title: \"AzylGo\","
+    },
+    {
+      "path": "app/layout.tsx",
+      "line": 13,
+      "kind": "literal-metadata",
+      "text": "description: \"Create a secure AzylGo account and prepare your documents.\","
+    }
+  ],
+  "limitations": [
+    "Heuristic scan: every finding requires human classification.",
+    "Dynamic strings assembled through variables are not detected.",
+    "A literal may be a deliberate brand, code, date, route or technical label."
+  ]
+}
