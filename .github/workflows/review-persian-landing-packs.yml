@@ -1,0 +1,54 @@
+name: Review Persian landing packs
+
+on:
+  push:
+    branches:
+      - ops/hetzner-provision-20260810
+    paths:
+      - .github/workflows/review-persian-landing-packs.yml
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  review:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: fix/landing-ux-localization-r1
+          fetch-depth: 0
+      - name: Apply trusted copy review
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = fcfd2cd3069ea30e49fd73fa29ea992d77d421c3
+          python3 .github/landing-copy/review_persian_packs.py
+          test ! -e .github/landing-copy/review_persian_packs.py
+          grep -Fq 'const faAf: LandingR1Messages = {' app/content/landing-r1.ts
+          grep -Fq 'const faIr: LandingR1Messages = {' app/content/landing-r1.ts
+          grep -Fq '  "fa-AF": faAf,' app/content/landing-r1.ts
+          grep -Fq '  "fa-IR": faIr,' app/content/landing-r1.ts
+          ! grep -Fq '  "fa-IR": en,' app/content/landing-r1.ts
+          ! grep -Fq 'محض دیدگاه' app/content/landing-r1.ts
+          ! grep -Fq 'للمحامين والممثلين والمجلات والمنظمات' app/content/landing-r1.ts
+          git diff --check
+      - name: Install locked dependencies
+        run: npm run install:ci
+      - name: Run full build, tests and lint
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm test
+          npm run lint
+      - name: Commit reviewed packs
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config user.name "AzylGo release automation"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -m "fix(i18n): review Arabic and Persian landing copy"
+          git push origin HEAD:fix/landing-ux-localization-r1
