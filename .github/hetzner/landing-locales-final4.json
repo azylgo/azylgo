@@ -1,0 +1,18 @@
+{
+  "status": "partial",
+  "task_id": "landing-locales-final4-smallfile",
+  "risk": "ENG-1",
+  "base_sha": "ddfb43864794aafc371c6d6b1ca470c1029814f1",
+  "checkpoint_sha": "ddfb43864794aafc371c6d6b1ca470c1029814f1",
+  "completed_locales": [],
+  "failed_locale": "ps",
+  "failed_reason": "worker-exit-75",
+  "output_tail": "",
+  "error_tail": "Another write worker is active. Initial rollout permits one writer at a time.",
+  "changed_paths": [
+    "app/content/landing-r1.ts"
+  ],
+  "pushed": false,
+  "merged": false,
+  "deployed": false
+}
