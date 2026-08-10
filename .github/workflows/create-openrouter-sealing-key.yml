@@ -23,6 +23,8 @@ jobs:
 
     steps:
       - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
 
       - name: Prepare verified SSH access
         shell: bash
@@ -66,8 +68,10 @@ jobs:
           set -euo pipefail
           git config user.name "AzylGo release automation"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add "${PUBLIC_KEY_PATH}" "${RESULT_PATH}"
+          git add -f "${PUBLIC_KEY_PATH}"
+          git add "${RESULT_PATH}"
           git commit -m "ops(agent): record OpenRouter sealing public key"
+          git pull --rebase origin ops/hetzner-provision-20260810
           git push origin HEAD:ops/hetzner-provision-20260810
 
       - name: Remove runner SSH material
