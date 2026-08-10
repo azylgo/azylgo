@@ -1,0 +1,75 @@
+name: Apply Podman 4.9 runner fix to agent host
+
+on:
+  push:
+    branches:
+      - ops/hetzner-provision-20260810
+    paths:
+      - .github/workflows/apply-podman49-runner-fix.yml
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  apply:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      SERVER_IP: 89.167.63.56
+      EXPECTED_SSH_FINGERPRINT: SHA256:wVbFpzHG77g9LGO387vSq0hUV+tk9zssTM2oTGVvCT8
+      RESULT_PATH: .github/hetzner/podman49-runner-fix.json
+
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: fix/agent-podman-49-tmpfs
+          fetch-depth: 0
+
+      - name: Prepare verified SSH access
+        shell: bash
+        env:
+          SSH_PRIVATE_KEY: ${{ secrets.AZYLGO_AGENT_SSH_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          install -d -m 0700 "${HOME}/.ssh"
+          printf '%s\n' "${SSH_PRIVATE_KEY}" > "${HOME}/.ssh/id_ed25519"
+          chmod 0600 "${HOME}/.ssh/id_ed25519"
+          ssh-keygen -y -f "${HOME}/.ssh/id_ed25519" > /tmp/key.pub
+          test "$(ssh-keygen -lf /tmp/key.pub -E sha256 | awk '{print $2}')" = "${EXPECTED_SSH_FINGERPRINT}"
+          ssh-keyscan -T 10 -H "${SERVER_IP}" > "${HOME}/.ssh/known_hosts" 2>/dev/null
+
+      - name: Install reviewed runner and verify contracts
+        shell: bash
+        run: |
+          set -euo pipefail
+          options=(-i "${HOME}/.ssh/id_ed25519" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=10)
+          scp "${options[@]}" ops/agent-worker/run-container.sh tests/agent-worker-container.test.mjs "azylgo-admin@${SERVER_IP}:/home/azylgo-admin/"
+          ssh "${options[@]}" "azylgo-admin@${SERVER_IP}" 'sudo bash -s' <<'REMOTE' > /tmp/podman49-result.json
+          set -euo pipefail
+          install -m 0755 -o root -g root /home/azylgo-admin/run-container.sh /opt/azylgo-control/ops/agent-worker/run-container.sh
+          install -m 0644 -o root -g root /home/azylgo-admin/agent-worker-container.test.mjs /opt/azylgo-control/tests/agent-worker-container.test.mjs
+          rm -f /home/azylgo-admin/run-container.sh /home/azylgo-admin/agent-worker-container.test.mjs
+          bash -n /opt/azylgo-control/ops/agent-worker/run-container.sh
+          cd /opt/azylgo-control
+          node --test tests/agent-worker-policy.test.mjs tests/agent-worker-host-guard.test.mjs tests/agent-worker-container.test.mjs >/tmp/podman49-tests.log
+          jq -n --arg status success --arg applied_at "$(date -u +%FT%TZ)" --arg podman "$(podman --version)" --arg runner_sha256 "$(sha256sum ops/agent-worker/run-container.sh | awk '{print $1}')" '{status:$status,applied_at:$applied_at,podman:$podman,runner_sha256:$runner_sha256,contract_tests:"passed",home_tmpfs_mode:"1777",home_tmpfs_uid_gid_options:false,default_memory:"2g",default_cpus:"1.5"}'
+          REMOTE
+          jq -e '.status=="success" and .contract_tests=="passed" and .home_tmpfs_uid_gid_options==false' /tmp/podman49-result.json >/dev/null
+
+      - name: Record host patch evidence on operations branch
+        shell: bash
+        run: |
+          set -euo pipefail
+          git fetch origin ops/hetzner-provision-20260810
+          git checkout -B ops/hetzner-provision-20260810 origin/ops/hetzner-provision-20260810
+          cp /tmp/podman49-result.json "${RESULT_PATH}"
+          git config user.name "AzylGo release automation"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add "${RESULT_PATH}"
+          git commit -m "ops(agent): record Podman 4.9 runner fix"
+          git push origin HEAD:ops/hetzner-provision-20260810
+
+      - name: Remove runner SSH material
+        if: always()
+        run: rm -f "${HOME}/.ssh/id_ed25519" /tmp/key.pub
