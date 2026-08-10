@@ -35,3 +35,5 @@ jobs:
           git commit -m "ops(agent): refresh activation workflow runs"
           git pull --rebase origin ops/hetzner-provision-20260810
           git push origin HEAD:ops/hetzner-provision-20260810
+
+# Refreshed after the first successful model execution reached the worker boundary.
