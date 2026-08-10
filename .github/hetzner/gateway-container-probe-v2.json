@@ -1,0 +1,12 @@
+{
+  "observed_at": "2026-08-10T08:33:37Z",
+  "automatic": {
+    "code": 1,
+    "result": "{\"ok\":false,\"error\":\"fetch failed\",\"cause\":\"connect ECONNREFUSED 89.167.63.56:8787\"}"
+  },
+  "with_host_gateway": {
+    "code": 1,
+    "result": "{\"ok\":false,\"error\":\"fetch failed\",\"cause\":\"connect ECONNREFUSED 89.167.63.56:8787\"}"
+  },
+  "host_gateway_resolution": "89.167.63.56"
+}
