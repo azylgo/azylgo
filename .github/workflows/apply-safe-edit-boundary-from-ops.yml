@@ -30,7 +30,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          python3 .github/agent-hardening/apply_safe_edit_boundary.py
+          python3 .github/agent-hardening/apply_safe_edit_boundary_v2.py
           git diff --check
 
       - name: Run focused contract validation
@@ -56,4 +56,4 @@ jobs:
           git commit -m "fix(agent): enforce verified Qwen edit-only surface"
           git push origin HEAD:fix/agent-qwen-safe-edit-boundary
 
-# Triggered after the operations workflow existed on the branch.
+# Uses the robust marker-based patch after live safe-edit verification.
