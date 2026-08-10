@@ -11,7 +11,7 @@ import {
 } from "../../lib/azylgo-locale";
 import { authR1Messages } from "../content/auth-r1";
 import { accountChromeR1Messages } from "../content/account-chrome-r1";
-import { landingR1Messages, type LandingR1Messages } from "../content/landing-r1";
+import { landingR1Messages } from "../content/landing-r1";
 import { landingR1Href } from "./landing-r1-links";
 import styles from "./LandingR1.module.css";
 
@@ -199,7 +199,7 @@ export default function LandingR1({
             <p className={styles.eyebrow}>{landing.hero.eyebrow}</p>
             <h1 id="landing-hero-title">{landing.hero.title}</h1>
             <p className={styles.lead}>{landing.hero.lead}</p>
-            <p className={styles.lead} style={{ maxWidth: "650px" }}>{landing.hero.context}</p>
+            <p className={styles.lead}>{landing.hero.context}</p>
 
             <div className={styles.heroActions}>
               <Link className={styles.primaryButton} href={links.signUp}>{landing.hero.primary}</Link>
@@ -217,7 +217,7 @@ export default function LandingR1({
             </div>
 
             <div className={styles.productExampleSection}>
-              <span className={styles.productExampleIcon} aria-hidden="true">✅</span>
+              <span className={styles.productExampleIcon} aria-hidden="true">01</span>
               <div>
                 <span className={styles.productExampleLabel}>{landing.productExample.actionLabel}</span>
                 <strong className={styles.productExampleTitle}>{landing.productExample.actionTitle}</strong>
@@ -226,7 +226,7 @@ export default function LandingR1({
             </div>
 
             <div className={styles.productExampleSection}>
-              <span className={styles.productExampleIcon} aria-hidden="true">📅</span>
+              <span className={styles.productExampleIcon} aria-hidden="true">02</span>
               <div>
                 <span className={styles.productExampleLabel}>{landing.productExample.dateLabel}</span>
                 <strong className={styles.productExampleTitle}>{landing.productExample.dateTitle}</strong>
@@ -235,7 +235,7 @@ export default function LandingR1({
             </div>
 
             <div className={styles.productExampleSection}>
-              <span className={styles.productExampleIcon} aria-hidden="true">🤝</span>
+              <span className={styles.productExampleIcon} aria-hidden="true">03</span>
               <div>
                 <span className={styles.productExampleLabel}>{landing.productExample.collaboratorLabel}</span>
                 <strong className={styles.productExampleTitle}>{landing.productExample.collaboratorTitle}</strong>
