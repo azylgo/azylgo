@@ -1,0 +1,93 @@
+name: Probe AzylGo agent host v2
+
+on:
+  push:
+    branches:
+      - ops/hetzner-provision-20260810
+    paths:
+      - .github/workflows/probe-azylgo-agent-v2.yml
+
+permissions:
+  contents: write
+
+jobs:
+  probe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      SERVER_IP: 89.167.63.56
+      RESULT_PATH: .github/hetzner/bootstrap-probe-v2.json
+      EXPECTED_FINGERPRINT: SHA256:wVbFpzHG77g9LGO387vSq0hUV+tk9zssTM2oTGVvCT8
+
+    steps:
+      - name: Test SSH
+        shell: bash
+        env:
+          SSH_PRIVATE_KEY: ${{ secrets.AZYLGO_AGENT_SSH_PRIVATE_KEY }}
+        run: |
+          set -u
+          status=failed
+          user=""
+          error=""
+          fingerprint=""
+          install -d -m 0700 "${HOME}/.ssh"
+          printf '%s\n' "${SSH_PRIVATE_KEY:-}" > "${HOME}/.ssh/id_ed25519"
+          chmod 0600 "${HOME}/.ssh/id_ed25519"
+
+          if [[ -z "${SSH_PRIVATE_KEY:-}" ]]; then
+            error="missing GitHub secret"
+          elif ! ssh-keygen -y -f "${HOME}/.ssh/id_ed25519" > /tmp/key.pub 2>/dev/null; then
+            error="invalid private key"
+          else
+            fingerprint="$(ssh-keygen -lf /tmp/key.pub -E sha256 | awk '{print $2}')"
+            if [[ "${fingerprint}" != "${EXPECTED_FINGERPRINT}" ]]; then
+              error="fingerprint mismatch"
+            else
+              for attempt in $(seq 1 10); do
+                ssh-keyscan -T 5 -H "${SERVER_IP}" > "${HOME}/.ssh/known_hosts" 2>/dev/null && break
+                sleep 3
+              done
+              if [[ ! -s "${HOME}/.ssh/known_hosts" ]]; then
+                error="SSH port did not return a host key"
+              else
+                options=(-i "${HOME}/.ssh/id_ed25519" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=8)
+                if ssh "${options[@]}" "azylgo-admin@${SERVER_IP}" 'printf reachable' >/dev/null 2>/tmp/ssh-error; then
+                  status=reachable
+                  user=azylgo-admin
+                elif ssh "${options[@]}" "root@${SERVER_IP}" 'printf reachable' >/dev/null 2>/tmp/ssh-error; then
+                  status=reachable
+                  user=root
+                else
+                  error="$(tail -c 300 /tmp/ssh-error 2>/dev/null || true)"
+                fi
+              fi
+            fi
+          fi
+
+          jq -n \
+            --arg status "${status}" \
+            --arg observed_at "$(date -u +%FT%TZ)" \
+            --arg user "${user}" \
+            --arg fingerprint "${fingerprint}" \
+            --arg error "${error}" \
+            '{status:$status,observed_at:$observed_at,user:$user,fingerprint:$fingerprint,error:$error}' \
+            > /tmp/probe-v2.json
+          rm -f "${HOME}/.ssh/id_ed25519" /tmp/key.pub
+
+      - name: Publish result
+        if: always()
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test -s /tmp/probe-v2.json || echo '{"status":"probe_script_failed"}' > /tmp/probe-v2.json
+          encoded="$(base64 -w0 /tmp/probe-v2.json)"
+          existing="$(gh api "repos/${GITHUB_REPOSITORY}/contents/${RESULT_PATH}?ref=${GITHUB_REF_NAME}" --jq .sha 2>/dev/null || true)"
+          if [[ -n "${existing}" ]]; then
+            gh api --method PUT "repos/${GITHUB_REPOSITORY}/contents/${RESULT_PATH}" \
+              -f message='ops(agent): record SSH probe v2' -f content="${encoded}" -f branch="${GITHUB_REF_NAME}" -f sha="${existing}" >/dev/null
+          else
+            gh api --method PUT "repos/${GITHUB_REPOSITORY}/contents/${RESULT_PATH}" \
+              -f message='ops(agent): record SSH probe v2' -f content="${encoded}" -f branch="${GITHUB_REF_NAME}" >/dev/null
+          fi
