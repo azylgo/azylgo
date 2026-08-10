@@ -1,0 +1,34 @@
+name: Inspect agent activation workflow runs
+
+on:
+  push:
+    branches:
+      - ops/hetzner-provision-20260810
+    paths:
+      - .github/workflows/inspect-agent-activation-runs.yml
+  workflow_dispatch:
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  inspect:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6
+      - name: Capture recent activation runs
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api "repos/${GITHUB_REPOSITORY}/actions/runs?branch=ops%2Fhetzner-provision-20260810&per_page=30" \
+            --jq '{observed_at:(now|todateiso8601),runs:[.workflow_runs[] | select(.name | test("OpenRouter|sealing|activation|agent key";"i")) | {id,name,path,event,status,conclusion,head_sha,created_at,updated_at}]}' \
+            > .github/hetzner/activation-runs.json
+          git config user.name "AzylGo release automation"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add .github/hetzner/activation-runs.json
+          git commit -m "ops(agent): record activation workflow runs"
+          git push origin HEAD:ops/hetzner-provision-20260810
