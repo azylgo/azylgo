@@ -1,0 +1,70 @@
+name: Settle first bounded Qwen shadow cost
+
+on:
+  push:
+    branches:
+      - ops/hetzner-provision-20260810
+    paths:
+      - .github/workflows/settle-first-shadow-cost.yml
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  settle:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    env:
+      RESULT_PATH: .github/hetzner/first-shadow-run.json
+      OPS_BRANCH: ops/hetzner-provision-20260810
+
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Wait for provider usage accounting and calculate settled cost
+        shell: bash
+        env:
+          OPENROUTER_KEY: ${{ secrets.AZYLGO_AGENT_OPENROUTER_KEY }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test -n "${OPENROUTER_KEY:-}"
+          echo "::add-mask::${OPENROUTER_KEY}"
+          gh api "repos/${GITHUB_REPOSITORY}/contents/${RESULT_PATH}?ref=${OPS_BRANCH}" --jq .content \
+            | tr -d '\n' | base64 -d > /tmp/first-shadow-run.json
+          jq -e '.status=="success" and .openrouter.usage_before_usd>=0' /tmp/first-shadow-run.json >/dev/null
+          sleep 20
+          curl --fail --silent --show-error \
+            --header "Authorization: Bearer ${OPENROUTER_KEY}" \
+            https://openrouter.ai/api/v1/key > /tmp/key-settled.json
+          python3 - <<'PY'
+          import json
+          from datetime import datetime, timezone
+          from pathlib import Path
+
+          result = json.loads(Path('/tmp/first-shadow-run.json').read_text())
+          current = json.loads(Path('/tmp/key-settled.json').read_text())['data']
+          before = float(result['openrouter']['usage_before_usd'])
+          after = float(current.get('usage') or 0)
+          result['openrouter']['usage_after_settled_usd'] = after
+          result['openrouter']['task_cost_settled_usd'] = round(max(0.0, after - before), 8)
+          result['openrouter']['key_limit_remaining_settled_usd'] = current.get('limit_remaining')
+          result['openrouter']['cost_settled_at'] = datetime.now(timezone.utc).replace(microsecond=0).isoformat()
+          Path('/tmp/first-shadow-run-settled.json').write_text(json.dumps(result, indent=2, sort_keys=True) + '\n')
+          PY
+          jq -e '.status=="success" and .openrouter.task_cost_settled_usd>=0 and .openrouter.key_limit_usd<=10.000001 and .openrouter.limit_reset==null' /tmp/first-shadow-run-settled.json >/dev/null
+
+      - name: Publish settled evidence atomically
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          encoded="$(base64 -w0 /tmp/first-shadow-run-settled.json)"
+          current_sha="$(gh api "repos/${GITHUB_REPOSITORY}/contents/${RESULT_PATH}?ref=${OPS_BRANCH}" --jq .sha)"
+          gh api --method PUT "repos/${GITHUB_REPOSITORY}/contents/${RESULT_PATH}" \
+            -f message='ops(agent): settle first bounded Qwen shadow cost' \
+            -f content="${encoded}" \
+            -f branch="${OPS_BRANCH}" \
+            -f sha="${current_sha}" >/dev/null
