@@ -5,7 +5,7 @@ on:
     branches:
       - ops/hetzner-provision-20260810
     paths:
-      - .github/workflows/inspect-agent-runs-atomic.yml
+      - .github/workflows/**
   workflow_dispatch:
 
 permissions:
@@ -33,5 +33,3 @@ jobs:
           args=(--method PUT "repos/${GITHUB_REPOSITORY}/contents/${RESULT_PATH}" -f message='ops(agent): record current workflow state' -f content="${encoded}" -f branch="${OPS_BRANCH}")
           [[ -z "${current_sha}" ]] || args+=( -f sha="${current_sha}" )
           gh api "${args[@]}" >/dev/null
-
-# Refreshed after the scaffolded remaining-locale run.
