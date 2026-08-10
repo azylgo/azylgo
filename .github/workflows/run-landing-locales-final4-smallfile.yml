@@ -1,0 +1,327 @@
+name: Localize final four landing packs through small files
+
+on:
+  push:
+    branches:
+      - ops/hetzner-provision-20260810
+    paths:
+      - .github/workflows/run-landing-locales-final4-smallfile.yml
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: landing-locales-final4-smallfile
+  cancel-in-progress: false
+
+jobs:
+  localize:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 65
+    env:
+      SERVER_IP: 89.167.63.56
+      EXPECTED_SSH_FINGERPRINT: SHA256:wVbFpzHG77g9LGO387vSq0hUV+tk9zssTM2oTGVvCT8
+      TARGET_BRANCH: fix/landing-locales-final4
+      TARGET_SHA: ddfb43864794aafc371c6d6b1ca470c1029814f1
+      OPS_BRANCH: ops/hetzner-provision-20260810
+      RESULT_PATH: .github/hetzner/landing-locales-final4.json
+
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ env.TARGET_BRANCH }}
+          fetch-depth: 0
+
+      - name: Build exact source bundle
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "${TARGET_SHA}"
+          git update-ref refs/heads/bundle/task "${TARGET_SHA}"
+          git bundle create /tmp/landing-final4.bundle refs/heads/bundle/task
+          git bundle verify /tmp/landing-final4.bundle
+          sha256sum /tmp/landing-final4.bundle > /tmp/landing-final4.bundle.sha256
+
+      - name: Prepare verified SSH access
+        shell: bash
+        env:
+          SSH_PRIVATE_KEY: ${{ secrets.AZYLGO_AGENT_SSH_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          test -n "${SSH_PRIVATE_KEY:-}"
+          install -d -m 0700 "${HOME}/.ssh"
+          printf '%s\n' "${SSH_PRIVATE_KEY}" > "${HOME}/.ssh/id_ed25519"
+          chmod 0600 "${HOME}/.ssh/id_ed25519"
+          ssh-keygen -y -f "${HOME}/.ssh/id_ed25519" > /tmp/key.pub
+          test "$(ssh-keygen -lf /tmp/key.pub -E sha256 | awk '{print $2}')" = "${EXPECTED_SSH_FINGERPRINT}"
+          ssh-keyscan -T 10 -H "${SERVER_IP}" > "${HOME}/.ssh/known_hosts" 2>/dev/null
+
+      - name: Run four small-file translation checkpoints
+        shell: bash
+        run: |
+          set -euo pipefail
+          options=(-i "${HOME}/.ssh/id_ed25519" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o ServerAliveInterval=15 -o ServerAliveCountMax=60)
+          ssh "${options[@]}" "azylgo-admin@${SERVER_IP}" 'rm -rf /home/azylgo-admin/landing-final4 && install -d -m 0700 /home/azylgo-admin/landing-final4'
+          scp "${options[@]}" /tmp/landing-final4.bundle /tmp/landing-final4.bundle.sha256 "azylgo-admin@${SERVER_IP}:/home/azylgo-admin/landing-final4/"
+
+          set +e
+          ssh "${options[@]}" "azylgo-admin@${SERVER_IP}" "sudo bash -s -- '${TARGET_SHA}'" <<'REMOTE' > /tmp/result.json
+          set -Eeuo pipefail
+          ORIGINAL_SHA="$1"
+          STAGING=/home/azylgo-admin/landing-final4
+          SOURCE=/srv/azylgo-agent/source/landing-final4.bundle
+          REPO=/srv/azylgo-agent/repositories/landing-final4
+          TASK_DIR=/srv/azylgo-agent/tasks
+          PROVIDER=/srv/azylgo-agent/provider/worker.env
+          AGENT_UID="$(id -u azylgo-agent)"
+          MARKER='// The feature branch deliberately starts with explicit temporary English aliases.'
+          WORK_PATH=app/content/landing-locale-work.ts
+
+          cd "${STAGING}"
+          sed -i 's#/tmp/landing-final4.bundle#landing-final4.bundle#' landing-final4.bundle.sha256
+          sha256sum --check --strict landing-final4.bundle.sha256 >/dev/null
+          install -m 0640 -o azylgo-agent -g azylgo-agent landing-final4.bundle "${SOURCE}"
+
+          run_agent() {
+            (
+              cd /
+              sudo -u azylgo-agent env HOME=/home/azylgo-agent XDG_RUNTIME_DIR="/run/user/${AGENT_UID}" PATH=/usr/local/bin:/usr/bin:/bin GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_TERMINAL_PROMPT=0 "$@"
+            )
+          }
+
+          rm -rf "${REPO}"
+          install -d -m 0750 -o azylgo-agent -g azylgo-agent "${REPO}"
+          run_agent git -C "${REPO}" init -q
+          run_agent git -C "${REPO}" fetch -q "${SOURCE}" refs/heads/bundle/task
+          run_agent git -C "${REPO}" checkout -q -b worker/landing-final4 FETCH_HEAD
+          test "$(run_agent git -C "${REPO}" rev-parse HEAD)" = "${ORIGINAL_SHA}"
+          test -z "$(run_agent git -C "${REPO}" remote)"
+          run_agent git -C "${REPO}" config user.name "AzylGo bounded task checkpoint"
+          run_agent git -C "${REPO}" config user.email "agent-checkpoint@azylgo.invalid"
+
+          locales=(ps ur so am)
+          languages=(Pashto Urdu Somali Amharic)
+          scripts=(arabic arabic latin ethiopic)
+          completed='[]'
+          failed_locale=''
+          failed_reason=''
+          failed_output=''
+          failed_error=''
+          last_good_sha="${ORIGINAL_SHA}"
+
+          for index in "${!locales[@]}"; do
+            locale="${locales[$index]}"
+            language="${languages[$index]}"
+            script="${scripts[$index]}"
+            landing_file="${REPO}/app/content/landing-r1.ts"
+            work_file="${REPO}/${WORK_PATH}"
+            alias_line="  ${locale}: en,"
+            mapping_line="  ${locale}: ${locale},"
+
+            if ! grep -Fq "${alias_line}" "${landing_file}"; then
+              continue
+            fi
+
+            LANDING_FILE="${landing_file}" WORK_FILE="${work_file}" python3 - <<'PY'
+          import re
+          import os
+          from pathlib import Path
+
+          source = Path(os.environ['LANDING_FILE']).read_text(encoding='utf-8')
+          start = source.index('const en: LandingR1Messages = {')
+          end = source.index('\n\nconst pl: LandingR1Messages = {', start)
+          block = source[start:end].replace(
+              'const en: LandingR1Messages = {',
+              'const localeDraft: LandingR1Messages = {',
+              1,
+          )
+          work = (
+              '// Translate string values only. Preserve keys, arrays, step numbers and AzylGo.\n'
+              + block
+              + '\n'
+          )
+          Path(os.environ['WORK_FILE']).write_text(work, encoding='utf-8')
+          strings = re.findall(r'"(?:\\.|[^"\\])*"', work)
+          Path('/tmp/original-strings.json').write_text(__import__('json').dumps(strings, ensure_ascii=False), encoding='utf-8')
+          skeleton = re.sub(r'"(?:\\.|[^"\\])*"', '""', work)
+          Path('/tmp/work-skeleton.txt').write_text(skeleton, encoding='utf-8')
+          Path('/tmp/brand-count.txt').write_text(str(work.count('AzylGo')), encoding='utf-8')
+          PY
+            chown azylgo-agent:azylgo-agent "${work_file}"
+            run_agent git -C "${REPO}" add "${WORK_PATH}"
+            run_agent git -C "${REPO}" commit -q -m "host(landing): prepare ${locale} translation file"
+            scaffold_sha="$(run_agent git -C "${REPO}" rev-parse HEAD)"
+
+            task_id="landing-locale-small-${locale}"
+            task_file="${TASK_DIR}/${task_id}.json"
+            jq -n --arg id "${task_id}" --arg sha "${scaffold_sha}" --arg language "${language}" '{
+              version:1,
+              id:$id,
+              risk:"ENG-1",
+              baseSha:$sha,
+              goal:("Translate every English user-facing string value in app/content/landing-locale-work.ts into natural plain " + $language + ". This file contains only one landing locale object. Read only this file. Preserve all TypeScript keys, braces, arrays, tuple lengths, the step-number strings 01/02/03/04, every occurrence of the AzylGo brand, and the factual meaning. The service is for people already in Poland; it does not help with entry or at the border; it is independent from authorities; it does not promise a case outcome; high-risk matters require human legal review. Do not edit any other file. Use only read_file and edit."),
+              allowedPaths:["app/content/landing-locale-work.ts"],
+              requiredReads:[],
+              checks:["diff-check"],
+              limits:{maxFiles:1,maxDiffLines:500,maxChangedBytes:120000,maxWallSeconds:1200,maxToolCalls:55,maxTurns:36}
+            }' > /tmp/task.json
+            install -m 0640 -o azylgo-agent -g azylgo-agent /tmp/task.json "${task_file}"
+
+            started="$(date +%s)"
+            set +e
+            run_agent env AZYLGO_AGENT_MEMORY=2g AZYLGO_AGENT_CPUS=1.5 bash /opt/azylgo-control/ops/agent-worker/run-container.sh "${REPO}" "${task_file}" "${PROVIDER}" > "/tmp/${task_id}.out" 2> "/tmp/${task_id}.err"
+            worker_status=$?
+            set -e
+            elapsed="$(( $(date +%s) - started ))"
+
+            if [[ ${worker_status} -ne 0 ]]; then
+              failed_locale="${locale}"
+              failed_reason="worker-exit-${worker_status}"
+              failed_output="$(tail -c 16000 "/tmp/${task_id}.out")"
+              failed_error="$(tail -c 8000 "/tmp/${task_id}.err")"
+              run_agent git -C "${REPO}" reset --hard -q "${last_good_sha}"
+              break
+            fi
+
+            validation_status=0
+            LOCALE="${locale}" SCRIPT="${script}" WORK_FILE="${work_file}" LANDING_FILE="${landing_file}" ALIAS_LINE="${alias_line}" MAPPING_LINE="${mapping_line}" MARKER_TEXT="${MARKER}" python3 - <<'PY' || validation_status=$?
+          import json
+          import os
+          import re
+          from pathlib import Path
+
+          work_path = Path(os.environ['WORK_FILE'])
+          work = work_path.read_text(encoding='utf-8')
+          expected_skeleton = Path('/tmp/work-skeleton.txt').read_text(encoding='utf-8')
+          actual_skeleton = re.sub(r'"(?:\\.|[^"\\])*"', '""', work)
+          if actual_skeleton != expected_skeleton:
+              raise SystemExit('TypeScript structure changed')
+          if work.count('AzylGo') != int(Path('/tmp/brand-count.txt').read_text()):
+              raise SystemExit('AzylGo brand count changed')
+          for value in ['"01"', '"02"', '"03"', '"04"']:
+              if work.count(value) != 1:
+                  raise SystemExit(f'step number changed: {value}')
+
+          original = set(json.loads(Path('/tmp/original-strings.json').read_text(encoding='utf-8')))
+          translated = set(re.findall(r'"(?:\\.|[^"\\])*"', work))
+          allowed = {'"01"', '"02"', '"03"', '"04"'}
+          unchanged = sorted((original & translated) - allowed)
+          if unchanged:
+              raise SystemExit('English values remain unchanged: ' + ', '.join(unchanged[:8]))
+
+          script = os.environ['SCRIPT']
+          if script == 'arabic':
+              count = sum('\u0600' <= ch <= '\u06ff' or '\u0750' <= ch <= '\u077f' for ch in work)
+              if count < 250:
+                  raise SystemExit('insufficient Arabic-script content')
+          elif script == 'ethiopic':
+              count = sum('\u1200' <= ch <= '\u137f' for ch in work)
+              if count < 250:
+                  raise SystemExit('insufficient Ethiopic-script content')
+          elif script == 'latin':
+              count = sum(ch.isalpha() and ord(ch) < 0x0250 for ch in work)
+              if count < 500:
+                  raise SystemExit('insufficient Latin-script content')
+
+          locale = os.environ['LOCALE']
+          start = work.index('const localeDraft: LandingR1Messages = {')
+          block = work[start:].strip()
+          if not block.endswith('};'):
+              raise SystemExit('locale draft is incomplete')
+          block = block.replace(
+              'const localeDraft: LandingR1Messages = {',
+              f'const {locale}: LandingR1Messages = {{',
+              1,
+          )
+
+          landing_path = Path(os.environ['LANDING_FILE'])
+          landing = landing_path.read_text(encoding='utf-8')
+          marker = os.environ['MARKER_TEXT']
+          if f'const {locale}: LandingR1Messages = {{' in landing:
+              raise SystemExit('target locale already exists')
+          if landing.count(marker) != 1:
+              raise SystemExit('locale insertion marker is not unique')
+          landing = landing.replace(marker, block + '\n\n' + marker, 1)
+          if landing.count(os.environ['ALIAS_LINE']) != 1:
+              raise SystemExit('registry alias is not unique')
+          landing = landing.replace(os.environ['ALIAS_LINE'], os.environ['MAPPING_LINE'], 1)
+          landing_path.write_text(landing, encoding='utf-8')
+          work_path.unlink()
+          PY
+
+            if [[ ${validation_status} -ne 0 ]]; then
+              failed_locale="${locale}"
+              failed_reason="trusted-validation-failed"
+              failed_output="$(tail -c 16000 "/tmp/${task_id}.out")"
+              failed_error="$(tail -c 8000 "/tmp/${task_id}.err")"
+              run_agent git -C "${REPO}" reset --hard -q "${last_good_sha}"
+              break
+            fi
+
+            chown azylgo-agent:azylgo-agent "${landing_file}"
+            test ! -e "${work_file}"
+            run_agent git -C "${REPO}" add -A
+            run_agent git -C "${REPO}" diff --cached --check
+            run_agent git -C "${REPO}" commit -q -m "agent(landing): integrate ${locale} locale"
+            last_good_sha="$(run_agent git -C "${REPO}" rev-parse HEAD)"
+            test -z "$(run_agent git -C "${REPO}" status --porcelain=v1 --untracked-files=all)"
+            completed="$(jq -c --arg locale "${locale}" --argjson elapsed "${elapsed}" '. + [{locale:$locale,elapsed_seconds:$elapsed}]' <<< "${completed}")"
+          done
+
+          run_agent git -C "${REPO}" diff --binary "${ORIGINAL_SHA}" "${last_good_sha}" -- app/content/landing-r1.ts > "${STAGING}/candidate.patch"
+          chown azylgo-admin:azylgo-admin "${STAGING}/candidate.patch"
+          chmod 0600 "${STAGING}/candidate.patch"
+          status=success
+          [[ -z "${failed_locale}" ]] || status=partial
+          jq -n --arg status "${status}" --arg base_sha "${ORIGINAL_SHA}" --arg checkpoint_sha "${last_good_sha}" --arg failed_locale "${failed_locale}" --arg failed_reason "${failed_reason}" --arg output_tail "${failed_output}" --arg error_tail "${failed_error}" --argjson completed "${completed}" '{status:$status,task_id:"landing-locales-final4-smallfile",risk:"ENG-1",base_sha:$base_sha,checkpoint_sha:$checkpoint_sha,completed_locales:$completed,failed_locale:($failed_locale|select(length>0)),failed_reason:($failed_reason|select(length>0)),output_tail:$output_tail,error_tail:$error_tail,changed_paths:["app/content/landing-r1.ts"],pushed:false,merged:false,deployed:false}'
+          REMOTE
+          ssh_status=$?
+          set -e
+          if [[ ${ssh_status} -ne 0 ]]; then
+            test -s /tmp/result.json || jq -n --arg status failure --argjson exit_code "${ssh_status}" '{status:$status,exit_code:$exit_code,pushed:false,merged:false,deployed:false}' > /tmp/result.json
+            exit "${ssh_status}"
+          fi
+          scp "${options[@]}" "azylgo-admin@${SERVER_IP}:/home/azylgo-admin/landing-final4/candidate.patch" /tmp/candidate.patch
+          jq -e '.status=="success" or .status=="partial"' /tmp/result.json >/dev/null
+
+      - name: Apply completed packs to locale branch
+        shell: bash
+        run: |
+          set -euo pipefail
+          completed="$(jq '.completed_locales|length' /tmp/result.json)"
+          if [[ "${completed}" -gt 0 ]]; then
+            test -s /tmp/candidate.patch
+            git apply --check /tmp/candidate.patch
+            git apply /tmp/candidate.patch
+            git diff --check
+            git config user.name "AzylGo release automation"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add app/content/landing-r1.ts
+            git commit -m "feat(landing): add final localized product packs"
+            git push origin HEAD:"${TARGET_BRANCH}"
+            jq '.pushed=true' /tmp/result.json > /tmp/result.final.json
+            mv /tmp/result.final.json /tmp/result.json
+          fi
+
+      - name: Publish sanitized result
+        if: always()
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test -s /tmp/result.json || jq -n --arg status missing '{status:$status}' > /tmp/result.json
+          encoded="$(base64 -w0 /tmp/result.json)"
+          current_sha="$(gh api "repos/${GITHUB_REPOSITORY}/contents/${RESULT_PATH}?ref=${OPS_BRANCH}" --jq .sha 2>/dev/null || true)"
+          args=(--method PUT "repos/${GITHUB_REPOSITORY}/contents/${RESULT_PATH}" -f message='ops(agent): record final four small-file locales' -f content="${encoded}" -f branch="${OPS_BRANCH}")
+          [[ -z "${current_sha}" ]] || args+=( -f sha="${current_sha}" )
+          gh api "${args[@]}" >/dev/null
+
+      - name: Require all four packs
+        shell: bash
+        run: jq -e '.status=="success" and (.completed_locales|length)==4' /tmp/result.json >/dev/null
+
+      - name: Remove runner material
+        if: always()
+        run: rm -f "${HOME}/.ssh/id_ed25519" /tmp/key.pub /tmp/candidate.patch
