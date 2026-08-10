@@ -1,10 +1,21 @@
 {
-  "status": "failure",
-  "observed_at": "2026-08-10T09:51:10Z",
+  "deployed": false,
   "exit_code": 2,
-  "stdout": "{\n  \"status\": \"failure\",\n  \"started_at\": \"2026-08-10T09:50:46Z\",\n  \"finished_at\": \"2026-08-10T09:51:10Z\",\n  \"base_sha\": \"8d9f00191ea99724c5bccdc81a168d8d92c3037a\",\n  \"exit_code\": 2,\n  \"error\": \"⚠ Safe mode: --core-tools flag is ignored (settings-sourced core tools are also disabled).\\n⚠ SAFE MODE — all customizations disabled (hooks, extensions, skills, MCP servers, QWEN.md). Restart without --safe-mode to resume normal operation.\\n{\\\"status\\\":\\\"failed\\\",\\\"error\\\":\\\"Agent completed without a patch. Inspect its final DECISION_REQUIRED output.\\\"}\\nWorker container failed with status 2.\"\n}",
-  "stderr": "",
-  "pushed": false,
   "merged": false,
-  "deployed": false
+  "observed_at": "2026-08-10T10:08:27Z",
+  "openrouter": {
+    "is_management_key": false,
+    "is_provisioning_key": false,
+    "key_limit_remaining_usd": 9.94036818,
+    "key_limit_usd": 10,
+    "limit_reset": null,
+    "model": "qwen/qwen3-coder-next",
+    "task_cost_usd": 0.0,
+    "usage_after_usd": 0.05963182,
+    "usage_before_usd": 0.05963182
+  },
+  "pushed": false,
+  "status": "failure",
+  "stderr": "",
+  "stdout": "{\n  \"status\": \"failure\",\n  \"started_at\": \"2026-08-10T10:08:10Z\",\n  \"finished_at\": \"2026-08-10T10:08:27Z\",\n  \"base_sha\": \"cf0d80201219cace7770fcaff5b02544756edd1c\",\n  \"exit_code\": 2,\n  \"error\": \"{\\\"status\\\":\\\"failed\\\",\\\"error\\\":\\\"Agent completed without a patch. Inspect its final DECISION_REQUIRED output.\\\"}\\nWorker container failed with status 2.\"\n}"
 }
