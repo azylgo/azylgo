@@ -25,6 +25,16 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = fcfd2cd3069ea30e49fd73fa29ea992d77d421c3
+          python3 - <<'PY'
+          from pathlib import Path
+          path = Path('.github/landing-copy/review_persian_packs.py')
+          source = path.read_text(encoding='utf-8')
+          old = 'هذا ليس موقعًا حكوميًا أو حراس الحدود أو مكتب الأجانب.'
+          new = 'AzylGo أداة مستقلة. وليس موقعًا حكوميًا أو حراس الحدود أو مكتب الأجانب.'
+          if source.count(old) != 1:
+              raise SystemExit(f'Expected one Arabic source anchor, found {source.count(old)}')
+          path.write_text(source.replace(old, new), encoding='utf-8')
+          PY
           python3 .github/landing-copy/review_persian_packs.py
           test ! -e .github/landing-copy/review_persian_packs.py
           grep -Fq 'const faAf: LandingR1Messages = {' app/content/landing-r1.ts
