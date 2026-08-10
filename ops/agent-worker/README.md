@@ -121,10 +121,13 @@ filesystems, one writable worktree, one read-only task and no container-engine s
 The runner independently validates the branch, exact base SHA, write scope and diff after
 the model exits.
 
-The bootstrap network defaults to rootless slirp so a direct prepaid model endpoint can be
-tested while AzylGo has no real user data. Before the first real client or production-data
-access, replace this with a named network and egress policy that can reach only the local
-model gateway. The worker still must not receive real user documents, database exports or
+The bootstrap network uses rootless slirp with host-loopback access enabled. The launcher
+pins `host.containers.internal` to `10.0.2.2`, the slirp host-loopback address, because the
+default hostname can otherwise resolve to the server's public IPv4 address. The gateway
+itself listens only on `127.0.0.1:8787`; no model-gateway port is exposed by the host
+firewall. Before real user data exists, replace the bootstrap network with a named network
+and an explicit egress policy that can reach only the local gateway and approved package
+mirrors. The worker still must not receive real user documents, database exports or
 production logs.
 
 ## Review and cleanup

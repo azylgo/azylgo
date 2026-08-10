@@ -29,6 +29,7 @@ test("host launcher applies trusted preflight, finite resources and independent 
     "--memory=\"${MEMORY}\"",
     "--cpus=\"${CPUS}\"",
     "--ipc=private",
+    "--add-host=host.containers.internal:10.0.2.2",
     "--pull=never",
     "--log-driver=none",
     "--tmpfs /home/agent",

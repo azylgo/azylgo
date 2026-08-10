@@ -189,6 +189,7 @@ timeout --foreground --signal=TERM --kill-after=20s "${WATCHDOG_SECONDS}s" \
     --ulimit nofile=4096:4096 \
     --ipc=private \
     --network="${NETWORK}" \
+    --add-host=host.containers.internal:10.0.2.2 \
     --log-driver=none \
     --stop-timeout=10 \
     --tmpfs /tmp:rw,noexec,nosuid,nodev,size=512m,mode=1777 \
