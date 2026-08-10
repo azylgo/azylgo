@@ -150,8 +150,8 @@ test("child process receives only a minimal environment and a bounded provider c
     PATH: "/usr/bin",
     HOME: "/home/agent",
     LANG: "C.UTF-8",
-    AZYLGO_AGENT_API_KEY: "disposable-local-gateway-token",
-    AZYLGO_AGENT_BASE_URL: "https://gateway.invalid/v1",
+    AZYLGO_AGENT_API_KEY: "local-gateway-azylgo-worker",
+    AZYLGO_AGENT_BASE_URL: "http://host.containers.internal:8787/v1",
     AZYLGO_AGENT_MODEL: "coding-model",
     GITHUB_TOKEN: "must-not-pass",
     GH_TOKEN: "must-not-pass",
@@ -161,8 +161,8 @@ test("child process receives only a minimal environment and a bounded provider c
     NODE_OPTIONS: "--require malicious.js",
   });
 
-  assert.equal(child.OPENAI_API_KEY, "disposable-local-gateway-token");
-  assert.equal(child.OPENAI_BASE_URL, "https://gateway.invalid/v1");
+  assert.equal(child.OPENAI_API_KEY, "local-gateway-azylgo-worker");
+  assert.equal(child.OPENAI_BASE_URL, "http://host.containers.internal:8787/v1");
   assert.equal(child.OPENAI_MODEL, "coding-model");
   assert.equal(child.QWEN_USAGE_STATISTICS_ENABLED, "false");
   assert.equal(child.QWEN_CODE_UNATTENDED_RETRY, "0");
@@ -178,6 +178,19 @@ test("child process receives only a minimal environment and a bounded provider c
   ]) {
     assert.equal(forbidden in child, false);
   }
+});
+
+test("child provider configuration rejects direct credentials and external endpoints", () => {
+  assert.throws(() => buildChildEnvironment({
+    AZYLGO_AGENT_API_KEY: "sk-direct-provider-key",
+    AZYLGO_AGENT_BASE_URL: "https://openrouter.ai/api/v1",
+    AZYLGO_AGENT_MODEL: "coding-model",
+  }), /local-gateway token|local gateway/);
+  assert.throws(() => buildChildEnvironment({
+    AZYLGO_AGENT_API_KEY: "local-gateway-azylgo-worker",
+    AZYLGO_AGENT_BASE_URL: "https://gateway.example/v1",
+    AZYLGO_AGENT_MODEL: "coding-model",
+  }), /host\.containers\.internal local gateway/);
 });
 
 test("Qwen invocation is pinned, bounded and exposes only filesystem tools", () => {

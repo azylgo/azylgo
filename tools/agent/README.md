@@ -58,10 +58,10 @@ AZYLGO_AGENT_BASE_URL=<OpenAI-compatible HTTPS endpoint or local gateway>
 AZYLGO_AGENT_MODEL=<explicit model id>
 ```
 
-Prefer a host-side model gateway: the real prepaid provider credential stays outside the
-worker container, while the container receives only a short-lived gateway token. When a
-direct provider key is temporarily used, it must be a separate low-limit prepaid key,
-not an account-wide credential.
+A host-side model gateway is mandatory for live runs. The real prepaid provider
+credential stays outside the worker container. The container receives only a non-provider
+`local-gateway-*` token and a `host.containers.internal` endpoint. Direct provider keys are
+rejected by the runner.
 
 Then execute:
 

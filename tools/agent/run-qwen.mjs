@@ -110,10 +110,13 @@ function ensureProviderUrl(value) {
   } catch {
     throw new AgentPolicyError("AZYLGO_AGENT_BASE_URL must be a valid URL.");
   }
-  const localHttp = url.protocol === "http:"
-    && ["127.0.0.1", "localhost", "host.containers.internal"].includes(url.hostname);
-  if (url.protocol !== "https:" && !localHttp) {
-    throw new AgentPolicyError("The model endpoint must use HTTPS, except for an explicit local gateway.");
+  const localGateway = url.protocol === "http:"
+    && url.hostname === "host.containers.internal"
+    && Boolean(url.port);
+  if (!localGateway) {
+    throw new AgentPolicyError(
+      "The worker model endpoint must be an explicit host.containers.internal local gateway.",
+    );
   }
 }
 

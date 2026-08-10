@@ -17,6 +17,7 @@ The host currently contains:
 - a local Git bundle for disposable no-remote worker clones;
 - the pinned Qwen Code worker image;
 - no model-provider credential;
+- no direct-provider-key path in the worker runner;
 - no GitHub repository credential;
 - no Cloudflare or production credential;
 - no application secret or real user data.

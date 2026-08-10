@@ -115,6 +115,17 @@ for required_key in AZYLGO_AGENT_API_KEY AZYLGO_AGENT_BASE_URL AZYLGO_AGENT_MODE
   }
 done
 
+PROVIDER_KEY="$(sed -n 's/^AZYLGO_AGENT_API_KEY=//p' "${ENV_FILE}" | tail -n 1)"
+PROVIDER_BASE_URL="$(sed -n 's/^AZYLGO_AGENT_BASE_URL=//p' "${ENV_FILE}" | tail -n 1)"
+[[ "${PROVIDER_KEY}" =~ ^local-gateway-[A-Za-z0-9._-]{8,96}$ ]] || {
+  echo "PROVIDER_ENV may contain only a non-provider local-gateway token." >&2
+  exit 77
+}
+[[ "${PROVIDER_BASE_URL}" =~ ^http://host\.containers\.internal:[0-9]{2,5}/ ]] || {
+  echo "PROVIDER_ENV must point to an explicit host.containers.internal local gateway." >&2
+  exit 77
+}
+
 ALLOW_ENG2="$(sed -n 's/^AZYLGO_AGENT_ALLOW_ENG2=//p' "${ENV_FILE}" | tail -n 1)"
 [[ -z "${ALLOW_ENG2}" || "${ALLOW_ENG2}" == "0" || "${ALLOW_ENG2}" == "1" ]] || {
   echo "AZYLGO_AGENT_ALLOW_ENG2 must be 0 or 1." >&2

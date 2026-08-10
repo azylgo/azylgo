@@ -434,6 +434,28 @@ export function buildChildEnvironment(source, { requireProvider = true } = {}) {
       "AZYLGO_AGENT_API_KEY, AZYLGO_AGENT_BASE_URL and AZYLGO_AGENT_MODEL are required.",
     );
   }
+  if (providerKey && !/^local-gateway-[A-Za-z0-9._-]{8,96}$/.test(providerKey)) {
+    throw new AgentPolicyError(
+      "The worker may receive only a non-provider local-gateway token.",
+    );
+  }
+  if (baseUrl) {
+    let gatewayUrl;
+    try {
+      gatewayUrl = new URL(baseUrl);
+    } catch {
+      throw new AgentPolicyError("AZYLGO_AGENT_BASE_URL must be a valid local gateway URL.");
+    }
+    if (
+      gatewayUrl.protocol !== "http:"
+      || gatewayUrl.hostname !== "host.containers.internal"
+      || !gatewayUrl.port
+    ) {
+      throw new AgentPolicyError(
+        "The worker model endpoint must be an explicit host.containers.internal local gateway.",
+      );
+    }
+  }
   if (providerKey) target.OPENAI_API_KEY = providerKey;
   if (baseUrl) target.OPENAI_BASE_URL = baseUrl;
   if (model) target.OPENAI_MODEL = model;

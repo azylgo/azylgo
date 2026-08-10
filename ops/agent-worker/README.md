@@ -85,8 +85,8 @@ checks. Keep the task outside the worktree.
 Create a host-only file such as `/srv/azylgo-agent/provider/worker.env`:
 
 ```text
-AZYLGO_AGENT_API_KEY=short-lived-or-prepaid-limited-token
-AZYLGO_AGENT_BASE_URL=https://model-gateway.example.invalid/v1
+AZYLGO_AGENT_API_KEY=local-gateway-azylgo-worker
+AZYLGO_AGENT_BASE_URL=http://host.containers.internal:8787/v1
 AZYLGO_AGENT_MODEL=explicit-coding-model-id
 AZYLGO_QWEN_VERSION=0.21.8
 ```
@@ -97,10 +97,9 @@ Then:
 chmod 600 /srv/azylgo-agent/provider/worker.env
 ```
 
-The launcher rejects unexpected environment keys. Prefer a local gateway that keeps the
-real provider credential outside the worker. During the current no-user/no-real-data
-stage, a separate direct provider key is acceptable only when its account is prepaid,
-auto-recharge is disabled and the key has a small independent ceiling.
+The launcher rejects unexpected environment keys, direct provider credentials and
+external provider URLs. A root-managed local gateway keeps the real provider credential
+outside the worker account and container. The local token above is not a provider secret.
 
 Never use an unrestricted postpaid key. Never store a card or billing credential on this
 server.

@@ -38,6 +38,8 @@ test("host launcher applies trusted preflight, finite resources and independent 
     assert.ok(source.includes(required), `missing launcher boundary: ${required}`);
   }
   assert.match(source, /8#\$\{ENV_MODE\} & 077/);
+  assert.match(source, /local-gateway-/);
+  assert.match(source, /host\.containers\.internal/);
   assert.match(source, /flock -n 9/);
   assert.match(source, /timeout --foreground --signal=TERM --kill-after=20s/);
   assert.match(source, /host-guard\.mjs[\s\S]*--mode preflight/);

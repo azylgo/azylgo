@@ -137,9 +137,9 @@ home, Docker socket, SSH agent, GitHub token, Cloudflare token, application secr
 production resources, user files or production logs. Outbound traffic is restricted to
 the selected model gateway.
 
-Prefer a host-side gateway that holds the real provider credential. The worker receives a
-short-lived gateway token. A direct key is acceptable only when it belongs to an isolated,
-low-ceiling prepaid account.
+Live runs must use a host-side gateway that holds the real provider credential. The
+worker receives only a non-provider local token and a `host.containers.internal` endpoint.
+A real provider key must never enter the worker container, even when prepaid or limited.
 
 ## Financial boundary
 
