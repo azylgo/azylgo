@@ -1,0 +1,20 @@
+{
+  "status": "success",
+  "cancelled_at": "2026-08-10T17:25:04Z",
+  "run_id": 31412906066,
+  "before": {
+    "conclusion": null,
+    "head_sha": "2062500912e9736d79f4e48accfe97f5ea358763",
+    "name": "Localize Somali and Amharic landing packs",
+    "path": ".github/workflows/run-landing-locales-so-am.yml",
+    "status": "in_progress"
+  },
+  "after": {
+    "conclusion": null,
+    "head_sha": "2062500912e9736d79f4e48accfe97f5ea358763",
+    "name": "Localize Somali and Amharic landing packs",
+    "path": ".github/workflows/run-landing-locales-so-am.yml",
+    "status": "in_progress"
+  },
+  "scope": "obsolete-full-file-locale-workflow-only"
+}
