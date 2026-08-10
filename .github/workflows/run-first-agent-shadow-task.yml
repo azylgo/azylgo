@@ -11,6 +11,10 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: first-bounded-qwen-shadow
+  cancel-in-progress: false
+
 jobs:
   shadow:
     runs-on: ubuntu-24.04
@@ -19,11 +23,25 @@ jobs:
       SERVER_IP: 89.167.63.56
       EXPECTED_SSH_FINGERPRINT: SHA256:wVbFpzHG77g9LGO387vSq0hUV+tk9zssTM2oTGVvCT8
       RESULT_PATH: .github/hetzner/first-shadow-run.json
+      OPS_BRANCH: ops/hetzner-provision-20260810
 
     steps:
       - uses: actions/checkout@v6
         with:
           fetch-depth: 0
+
+      - name: Capture bounded OpenRouter usage before the task
+        shell: bash
+        env:
+          OPENROUTER_KEY: ${{ secrets.AZYLGO_AGENT_OPENROUTER_KEY }}
+        run: |
+          set -euo pipefail
+          test -n "${OPENROUTER_KEY:-}"
+          echo "::add-mask::${OPENROUTER_KEY}"
+          curl --fail --silent --show-error \
+            --header "Authorization: Bearer ${OPENROUTER_KEY}" \
+            https://openrouter.ai/api/v1/key > /tmp/key-before.json
+          jq -e '.data.limit<=10.000001 and .data.limit_reset==null and .data.is_management_key==false and .data.is_provisioning_key==false' /tmp/key-before.json >/dev/null
 
       - name: Prepare verified SSH access
         shell: bash
@@ -39,7 +57,7 @@ jobs:
           test "$(ssh-keygen -lf /tmp/key.pub -E sha256 | awk '{print $2}')" = "${EXPECTED_SSH_FINGERPRINT}"
           ssh-keyscan -T 10 -H "${SERVER_IP}" > "${HOME}/.ssh/known_hosts" 2>/dev/null
 
-      - name: Execute disposable shadow task and retain sanitized result
+      - name: Execute one disposable shadow task
         shell: bash
         run: |
           set -euo pipefail
@@ -64,24 +82,75 @@ jobs:
               > /tmp/first-shadow-run.json
           fi
 
-      - name: Record sanitized shadow evidence
+      - name: Attach measured cost and hard-limit evidence
+        if: always()
         shell: bash
+        env:
+          OPENROUTER_KEY: ${{ secrets.AZYLGO_AGENT_OPENROUTER_KEY }}
         run: |
           set -euo pipefail
-          cp /tmp/first-shadow-run.json "${RESULT_PATH}"
-          git config user.name "AzylGo release automation"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add "${RESULT_PATH}"
-          git commit -m "ops(agent): record first bounded Qwen shadow run"
-          git pull --rebase origin ops/hetzner-provision-20260810
-          git push origin HEAD:ops/hetzner-provision-20260810
+          echo "::add-mask::${OPENROUTER_KEY}"
+          sleep 5
+          curl --fail --silent --show-error \
+            --header "Authorization: Bearer ${OPENROUTER_KEY}" \
+            https://openrouter.ai/api/v1/key > /tmp/key-after.json
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+
+          result = json.loads(Path('/tmp/first-shadow-run.json').read_text())
+          before = json.loads(Path('/tmp/key-before.json').read_text())['data']
+          after = json.loads(Path('/tmp/key-after.json').read_text())['data']
+          usage_before = float(before.get('usage') or 0)
+          usage_after = float(after.get('usage') or 0)
+          result['openrouter'] = {
+              'model': 'qwen/qwen3-coder-next',
+              'key_limit_usd': after.get('limit'),
+              'key_limit_remaining_usd': after.get('limit_remaining'),
+              'limit_reset': after.get('limit_reset'),
+              'is_management_key': after.get('is_management_key'),
+              'is_provisioning_key': after.get('is_provisioning_key'),
+              'usage_before_usd': usage_before,
+              'usage_after_usd': usage_after,
+              'task_cost_usd': round(max(0.0, usage_after - usage_before), 8),
+          }
+          Path('/tmp/first-shadow-run.json').write_text(json.dumps(result, indent=2, sort_keys=True) + '\n')
+          PY
+
+      - name: Publish sanitized result atomically
+        if: always()
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          encoded="$(base64 -w0 /tmp/first-shadow-run.json)"
+          current_sha="$(gh api "repos/${GITHUB_REPOSITORY}/contents/${RESULT_PATH}?ref=${OPS_BRANCH}" --jq .sha 2>/dev/null || true)"
+          args=(
+            --method PUT
+            "repos/${GITHUB_REPOSITORY}/contents/${RESULT_PATH}"
+            -f message='ops(agent): record measured bounded Qwen shadow run'
+            -f content="${encoded}"
+            -f branch="${OPS_BRANCH}"
+          )
+          [[ -z "${current_sha}" ]] || args+=( -f sha="${current_sha}" )
+          gh api "${args[@]}" >/dev/null
 
       - name: Require successful bounded execution
         shell: bash
-        run: jq -e '.status=="success" and .mode=="shadow" and .risk=="ENG-0" and .pushed==false and .merged==false and .deployed==false and (.changed_paths|length)==1' /tmp/first-shadow-run.json >/dev/null
+        run: |
+          jq -e '
+            .status=="success"
+            and .mode=="shadow"
+            and .risk=="ENG-0"
+            and .pushed==false
+            and .merged==false
+            and .deployed==false
+            and (.changed_paths|length)==1
+            and .openrouter.key_limit_usd<=10.000001
+            and .openrouter.limit_reset==null
+          ' /tmp/first-shadow-run.json >/dev/null
 
-      - name: Remove runner SSH material
+      - name: Remove runner secret material
         if: always()
-        run: rm -f "${HOME}/.ssh/id_ed25519" /tmp/key.pub
-
-# Retried after applying the Podman 4.9 tmpfs compatibility fix to the host.
+        run: rm -f "${HOME}/.ssh/id_ed25519" /tmp/key.pub /tmp/key-before.json /tmp/key-after.json
