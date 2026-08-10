@@ -1,0 +1,37 @@
+name: Retarget guarded landing localization workflow
+
+on:
+  push:
+    branches:
+      - ops/hetzner-provision-20260810
+    paths:
+      - .github/workflows/retarget-landing-localization-workflow.yml
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  retarget:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ops/hetzner-provision-20260810
+          fetch-depth: 0
+      - name: Move exact task base to current localization head
+        shell: bash
+        run: |
+          set -euo pipefail
+          path=.github/workflows/run-landing-localization-scaffolded-v2.yml
+          old=a3e9d746fb5c9e08149abc2a0b3534170014b3b6
+          new=7e828a0f0c5a64f06eb85376bb65362a55163b8b
+          test "$(grep -c "${old}" "${path}")" -eq 1
+          sed -i "s/${old}/${new}/" "${path}"
+          git diff --check
+          git config user.name "AzylGo release automation"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add "${path}"
+          git commit -m "ops(agent): continue landing locales from current head"
+          git push origin HEAD:ops/hetzner-provision-20260810
