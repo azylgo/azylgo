@@ -1,0 +1,50 @@
+name: Inspect first shadow-run failure
+
+on:
+  push:
+    branches:
+      - ops/hetzner-provision-20260810
+    paths:
+      - .github/workflows/inspect-first-shadow-failure.yml
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  inspect:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    env:
+      SERVER_IP: 89.167.63.56
+      EXPECTED_SSH_FINGERPRINT: SHA256:wVbFpzHG77g9LGO387vSq0hUV+tk9zssTM2oTGVvCT8
+      RESULT_PATH: .github/hetzner/first-shadow-diagnostic.json
+
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - name: Read sanitized failure state
+        shell: bash
+        env:
+          SSH_PRIVATE_KEY: ${{ secrets.AZYLGO_AGENT_SSH_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          install -d -m 0700 "${HOME}/.ssh"
+          printf '%s\n' "${SSH_PRIVATE_KEY}" > "${HOME}/.ssh/id_ed25519"
+          chmod 0600 "${HOME}/.ssh/id_ed25519"
+          ssh-keygen -y -f "${HOME}/.ssh/id_ed25519" > /tmp/key.pub
+          test "$(ssh-keygen -lf /tmp/key.pub -E sha256 | awk '{print $2}')" = "${EXPECTED_SSH_FINGERPRINT}"
+          ssh-keyscan -T 10 -H "${SERVER_IP}" > "${HOME}/.ssh/known_hosts" 2>/dev/null
+          ssh -i "${HOME}/.ssh/id_ed25519" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes "azylgo-admin@${SERVER_IP}" 'sudo jq -n --arg observed_at "$(date -u +%FT%TZ)" --arg error "$(tail -c 5000 /tmp/shadow-run-error.log 2>/dev/null || true)" --arg output "$(tail -c 3000 /tmp/shadow-run-output.json 2>/dev/null || true)" --arg podman "$(sudo -u azylgo-agent env HOME=/home/azylgo-agent XDG_RUNTIME_DIR=/run/user/$(id -u azylgo-agent) podman ps -a --format "{{.ID}} {{.Status}} {{.Names}}" 2>/dev/null | head -c 1500)" --arg repo_status "$(sudo -u azylgo-agent git -C /srv/azylgo-agent/repositories/first-shadow-run status --short 2>/dev/null | head -c 1500 || true)" "{status:\"diagnostic\",observed_at:\$observed_at,error:\$error,output:\$output,podman:\$podman,repo_status:\$repo_status}"' > "${RESULT_PATH}"
+          rm -f "${HOME}/.ssh/id_ed25519" /tmp/key.pub
+      - name: Record diagnostic
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config user.name "AzylGo release automation"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add "${RESULT_PATH}"
+          git commit -m "ops(agent): record first shadow diagnostic"
+          git pull --rebase origin ops/hetzner-provision-20260810
+          git push origin HEAD:ops/hetzner-provision-20260810
