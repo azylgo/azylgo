@@ -1,0 +1,15 @@
+{
+  "cloud_init": "status: done ",
+  "node": "v22.13.0",
+  "npm": "10.9.2",
+  "podman": "podman version 4.9.3",
+  "report": "absent",
+  "control": "present",
+  "image": "absent",
+  "swap_bytes": "8589930496",
+  "apt_processes": "",
+  "build_processes": "",
+  "disk_bytes": "39956590592 10533888000 27767074816",
+  "memory_bytes": "4005441536 486363136 3519078400",
+  "observed_at": "2026-08-10T07:23:51Z"
+}
