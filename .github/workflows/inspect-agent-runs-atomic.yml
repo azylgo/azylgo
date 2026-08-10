@@ -34,4 +34,4 @@ jobs:
           [[ -z "${current_sha}" ]] || args+=( -f sha="${current_sha}" )
           gh api "${args[@]}" >/dev/null
 
-# Status refresh.
+# Refreshed after the scaffolded remaining-locale run.
