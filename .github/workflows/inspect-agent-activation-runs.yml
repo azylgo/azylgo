@@ -36,4 +36,4 @@ jobs:
           git pull --rebase origin ops/hetzner-provision-20260810
           git push origin HEAD:ops/hetzner-provision-20260810
 
-# Refreshed while testing Qwen auto-edit permissions.
+# Refreshed to inspect the safe Qwen edit-boundary application workflow.
