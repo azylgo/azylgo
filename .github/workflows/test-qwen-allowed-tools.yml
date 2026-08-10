@@ -66,6 +66,7 @@ jobs:
           local_token="$(cat /etc/azylgo-gateway/worker.token)"
           started="$(date -u +%FT%TZ)"
           start_epoch="$(date +%s)"
+          deny_tools='write_file,notebook_edit,zoom_image,run_shell_command,monitor,web_fetch,web_search,agent,skill,get_goal,update_goal,tool_search,read_mcp_resource,list_agents,task_stop,send_message,todo_write,enter_worktree,exit_worktree,record_artifact,cron_create,cron_list,cron_delete,loop_wakeup,create_sub_session,computer_use__bring_to_front,computer_use__check_for_update,computer_use__check_permissions,computer_use__click,computer_use__double_click,computer_use__drag,computer_use__end_session,computer_use__get_accessibility_tree,computer_use__get_agent_cursor_state,computer_use__get_config,computer_use__get_cursor_position,computer_use__get_recording_state,computer_use__get_screen_size,computer_use__get_window_state,computer_use__hotkey,computer_use__kill_app,computer_use__launch_app,computer_use__list_apps,computer_use__list_windows,computer_use__move_cursor,computer_use__page,computer_use__press_key,computer_use__replay_trajectory,computer_use__right_click,computer_use__scroll,computer_use__set_agent_cursor_enabled,computer_use__set_agent_cursor_motion,computer_use__set_agent_cursor_style,computer_use__set_config,computer_use__set_value,computer_use__start_recording,computer_use__start_session,computer_use__stop_recording,computer_use__type_text,computer_use__zoom'
           set +e
           run_agent podman run \
             --rm --pull=never --read-only \
@@ -94,7 +95,7 @@ jobs:
             --max-wall-time 180s \
             --max-tool-calls 12 \
             --max-subagent-depth 1 \
-            --exclude-tools write_file,notebook_edit,run_shell_command,monitor,web_fetch,web_search,agent,skill,get_goal,update_goal,tool_search,read_mcp_resource,list_agents,task_stop,send_message,todo_write,enter_worktree,exit_worktree,record_artifact,cron_create,cron_list,cron_delete,loop_wakeup,create_sub_session \
+            --exclude-tools "${deny_tools}" \
             -p 'Read /workspace/docs/agent-shadow/allowed-tools-probe.md, then use the edit tool to replace the exact text PLACEHOLDER with exactly two lines: # Qwen write permission probe and PASS. Do not use write_file or shell. Do not change any other file.' \
             > /tmp/qwen-permission-stream.jsonl 2> /tmp/qwen-permission-error.log
           exit_code=$?
@@ -106,7 +107,7 @@ jobs:
           if [[ "${exists}" == true ]] && [[ "$(cat "${REPO}/docs/agent-shadow/allowed-tools-probe.md")" == $'# Qwen write permission probe\nPASS' ]]; then correct=true; fi
           init="$(head -n 1 /tmp/qwen-permission-stream.jsonl | head -c 10000)"
           safe_tools=false
-          if jq -e '.tools | sort == ["edit","read_file"]' <<< "${init}" >/dev/null 2>&1; then safe_tools=true; fi
+          if jq -e '.tools | sort == ["edit","glob","grep_search","list_directory","read_file"]' <<< "${init}" >/dev/null 2>&1; then safe_tools=true; fi
           jq -n \
             --arg status "$([[ "${exit_code}" -eq 0 && "${correct}" == true && "${safe_tools}" == true ]] && echo success || echo failure)" \
             --arg observed_at "$(date -u +%FT%TZ)" \
