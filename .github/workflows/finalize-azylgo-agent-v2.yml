@@ -1,0 +1,199 @@
+name: Finalize AzylGo agent host v2
+
+on:
+  push:
+    branches:
+      - ops/hetzner-provision-20260810
+    paths:
+      - .github/workflows/finalize-azylgo-agent-v2.yml
+
+permissions:
+  contents: write
+
+jobs:
+  finalize:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      SERVER_IP: 89.167.63.56
+      RESULT_PATH: .github/hetzner/bootstrap-final-v2.json
+
+    steps:
+      - name: Run final validation
+        id: finalize
+        continue-on-error: true
+        shell: bash
+        env:
+          SSH_PRIVATE_KEY: ${{ secrets.AZYLGO_AGENT_SSH_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          install -d -m 0700 "${HOME}/.ssh"
+          printf '%s\n' "${SSH_PRIVATE_KEY}" > "${HOME}/.ssh/id_ed25519"
+          chmod 0600 "${HOME}/.ssh/id_ed25519"
+          ssh-keyscan -T 10 -H "${SERVER_IP}" > "${HOME}/.ssh/known_hosts" 2>/dev/null
+          cat > /tmp/finalize-v2.sh <<'REMOTE'
+          #!/usr/bin/env bash
+          set -Eeuo pipefail
+          umask 027
+          REPORT_DIR=/var/lib/azylgo-bootstrap
+          REPORT_FILE="${REPORT_DIR}/report.json"
+          FAILURE_FILE="${REPORT_DIR}/failure-v2.json"
+          LOG_FILE=/var/log/azylgo-agent-finalize-v2.log
+          install -d -m 0755 "${REPORT_DIR}"
+          rm -f "${REPORT_FILE}" "${FAILURE_FILE}"
+          : > "${LOG_FILE}"
+          chmod 0640 "${LOG_FILE}"
+          exec > >(tee -a "${LOG_FILE}") 2>&1
+
+          on_error() {
+            code=$?
+            tail_log="$(tail -c 12000 "${LOG_FILE}" | sed -E 's/(token|secret|password|authorization)[^[:space:]]*/[redacted]/Ig')"
+            jq -n \
+              --arg status failure \
+              --arg observed_at "$(date -u +%FT%TZ)" \
+              --argjson exit_code "${code}" \
+              --arg line "${BASH_LINENO[0]:-0}" \
+              --arg command "${BASH_COMMAND:-unknown}" \
+              --arg log_tail "${tail_log}" \
+              '{status:$status,observed_at:$observed_at,exit_code:$exit_code,line:$line,command:$command,log_tail:$log_tail}' \
+              > "${FAILURE_FILE}"
+            chmod 0644 "${FAILURE_FILE}"
+            exit "${code}"
+          }
+          trap on_error ERR
+
+          AGENT_UID="$(id -u azylgo-agent)"
+          AGENT_GID="$(id -g azylgo-agent)"
+          install -d -m 0700 -o "${AGENT_UID}" -g "${AGENT_GID}" "/run/user/${AGENT_UID}"
+          run_agent() {
+            (
+              cd /
+              sudo -u azylgo-agent env \
+                HOME=/home/azylgo-agent \
+                XDG_RUNTIME_DIR="/run/user/${AGENT_UID}" \
+                PATH=/usr/local/bin:/usr/bin:/bin \
+                GIT_CONFIG_NOSYSTEM=1 \
+                GIT_CONFIG_GLOBAL=/dev/null \
+                GIT_TERMINAL_PROMPT=0 \
+                "$@"
+            )
+          }
+
+          test -s /opt/azylgo-control/tools/agent/run-qwen.mjs
+          test -s /srv/azylgo-agent/source/azylgo.bundle
+          node --version | grep -Fx 'v22.13.0'
+          run_agent podman image exists localhost/azylgo-qwen-worker:0.21.8
+
+          FOUNDATION_SHA="$(git bundle list-heads /srv/azylgo-agent/source/azylgo.bundle | awk '$2=="refs/heads/bundle/foundation"{print $1}')"
+          MAIN_SHA="$(git bundle list-heads /srv/azylgo-agent/source/azylgo.bundle | awk '$2=="refs/heads/bundle/main"{print $1}')"
+          test "${#FOUNDATION_SHA}" -eq 40
+          test "${#MAIN_SHA}" -eq 40
+
+          SMOKE_REPO=/srv/azylgo-agent/repositories/bootstrap-smoke
+          SMOKE_TASK=/srv/azylgo-agent/tasks/bootstrap-smoke.json
+          rm -rf "${SMOKE_REPO}"
+          install -d -m 0750 -o azylgo-agent -g azylgo-agent "${SMOKE_REPO}"
+          run_agent git -C "${SMOKE_REPO}" init
+          run_agent git -C "${SMOKE_REPO}" fetch /srv/azylgo-agent/source/azylgo.bundle refs/heads/bundle/foundation
+          run_agent git -C "${SMOKE_REPO}" checkout -b worker/bootstrap-smoke FETCH_HEAD
+          test "$(run_agent git -C "${SMOKE_REPO}" rev-parse HEAD)" = "${FOUNDATION_SHA}"
+          test -z "$(run_agent git -C "${SMOKE_REPO}" remote)"
+
+          jq --arg sha "${FOUNDATION_SHA}" --arg id bootstrap-smoke \
+            '.baseSha = $sha | .id = $id' \
+            "${SMOKE_REPO}/tools/agent/task.example.json" > "${SMOKE_TASK}"
+          chown azylgo-agent:azylgo-agent "${SMOKE_TASK}"
+          chmod 0640 "${SMOKE_TASK}"
+
+          (
+            cd /opt/azylgo-control
+            node --check tools/agent/policy.mjs
+            node --check tools/agent/host-guard.mjs
+            node --check tools/agent/run-qwen.mjs
+            bash -n ops/agent-worker/run-container.sh
+            node --test \
+              tests/agent-worker-policy.test.mjs \
+              tests/agent-worker-host-guard.test.mjs \
+              tests/agent-worker-container.test.mjs
+          )
+
+          run_agent bash -c "cd '${SMOKE_REPO}' && node /opt/azylgo-control/tools/agent/run-qwen.mjs --task '${SMOKE_TASK}'"
+          run_agent podman run \
+            --rm \
+            --pull=never \
+            --read-only \
+            --userns=keep-id:uid=10001,gid=10001 \
+            --cap-drop=all \
+            --security-opt=no-new-privileges \
+            --volume /opt/azylgo-control:/workspace:ro \
+            --workdir /workspace \
+            localhost/azylgo-qwen-worker:0.21.8 \
+            --help
+
+          IMAGE_ID="$(run_agent podman image inspect --format '{{.Id}}' localhost/azylgo-qwen-worker:0.21.8)"
+          PODMAN_VERSION="$(run_agent podman --version)"
+          SWAP_BYTES="$(swapon --show=SIZE --bytes --noheadings | awk '{sum += $1} END {print sum + 0}')"
+          DISK_AVAILABLE="$(df -B1 --output=avail / | tail -n1 | xargs)"
+
+          jq -n \
+            --arg status success \
+            --arg completed_at "$(date -u +%FT%TZ)" \
+            --arg foundation_sha "${FOUNDATION_SHA}" \
+            --arg main_sha "${MAIN_SHA}" \
+            --arg node "$(node --version)" \
+            --arg podman "${PODMAN_VERSION}" \
+            --arg image_id "${IMAGE_ID}" \
+            --argjson swap_bytes "${SWAP_BYTES}" \
+            --argjson disk_available_bytes "${DISK_AVAILABLE}" \
+            '{status:$status,completed_at:$completed_at,foundation_sha:$foundation_sha,main_sha:$main_sha,node:$node,podman:$podman,image_id:$image_id,swap_bytes:$swap_bytes,disk_available_bytes:$disk_available_bytes,rootless_worker:true,focused_contract_tests:"passed",container_smoke:"passed",provider_credential_installed:false,production_credential_installed:false,paid_model_connected:false}' \
+            > "${REPORT_FILE}"
+          chmod 0644 "${REPORT_FILE}"
+
+          cat > /etc/ssh/sshd_config.d/99-azylgo-hardening.conf <<'SSHCFG'
+          PasswordAuthentication no
+          KbdInteractiveAuthentication no
+          ChallengeResponseAuthentication no
+          PermitEmptyPasswords no
+          PubkeyAuthentication yes
+          PermitRootLogin no
+          X11Forwarding no
+          AllowAgentForwarding no
+          SSHCFG
+          sshd -t
+          systemctl reload ssh
+          trap - ERR
+          REMOTE
+
+          set +e
+          ssh -i "${HOME}/.ssh/id_ed25519" \
+            -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o ServerAliveInterval=15 -o ServerAliveCountMax=20 \
+            "azylgo-admin@${SERVER_IP}" 'sudo bash -s' < /tmp/finalize-v2.sh
+          code=$?
+          set -e
+          printf 'exit_code=%s\n' "${code}" >> "${GITHUB_OUTPUT}"
+          ssh -i "${HOME}/.ssh/id_ed25519" \
+            -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=10 \
+            "azylgo-admin@${SERVER_IP}" \
+            'if sudo test -s /var/lib/azylgo-bootstrap/report.json; then sudo cat /var/lib/azylgo-bootstrap/report.json; elif sudo test -s /var/lib/azylgo-bootstrap/failure-v2.json; then sudo cat /var/lib/azylgo-bootstrap/failure-v2.json; else echo "{\"status\":\"missing_remote_report\"}"; fi' \
+            > /tmp/bootstrap-final-v2.json
+          jq -e . /tmp/bootstrap-final-v2.json >/dev/null
+          rm -f "${HOME}/.ssh/id_ed25519" /tmp/finalize-v2.sh
+
+      - name: Publish final report
+        if: always()
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test -s /tmp/bootstrap-final-v2.json || echo '{"status":"finalize_workflow_failed"}' > /tmp/bootstrap-final-v2.json
+          encoded="$(base64 -w0 /tmp/bootstrap-final-v2.json)"
+          existing="$(gh api "repos/${GITHUB_REPOSITORY}/contents/${RESULT_PATH}?ref=${GITHUB_REF_NAME}" --jq .sha 2>/dev/null || true)"
+          args=(--method PUT "repos/${GITHUB_REPOSITORY}/contents/${RESULT_PATH}" -f message='ops(agent): record final host validation' -f content="${encoded}" -f branch="${GITHUB_REF_NAME}")
+          [[ -z "${existing}" ]] || args+=( -f sha="${existing}" )
+          gh api "${args[@]}" >/dev/null
+
+      - name: Fail on validation error
+        if: steps.finalize.outputs.exit_code != '0'
+        shell: bash
+        run: exit 1
