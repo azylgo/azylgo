@@ -122,12 +122,15 @@ implementation runner cannot.
 Qwen Code runs in single-shot headless mode inside an outer disposable rootless container.
 It is pinned to a reviewed version and launched with:
 
-- bare startup with no implicit project customizations;
-- streaming structured output;
-- finite wall-time, turn and top-level tool-call budgets;
-- a filesystem-only core-tool allowlist;
-- explicit exclusion of shell, monitor, web and agent tools;
-- automatic tool approval only inside the already-isolated outer container.
+- safe mode, which disables hooks, extensions, skills, MCP and project memory;
+- auto-edit approval rather than YOLO;
+- an explicit deny list that leaves only read, search, list and edit tools;
+- a runtime check of the emitted initialization tool surface before any edit is accepted;
+- streaming structured output and finite wall-time, turn and tool-call budgets.
+
+`write_file` is deliberately unavailable in the initial rollout. Tasks may edit only
+files that already exist in the disposable clone; new-file support requires a separate
+reviewed host-side placeholder contract.
 
 Do not use daemon, persistent goal, resume, agent-team or computer-use modes in the first
 version. They complicate provenance and can bypass per-run budgets.

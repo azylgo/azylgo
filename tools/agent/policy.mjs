@@ -3,6 +3,8 @@ const TASK_ID_PATTERN = /^[a-z0-9][a-z0-9._-]{2,79}$/;
 
 export const TASK_VERSION = 1;
 export const QWEN_CODE_VERSION = "0.21.8";
+export const QWEN_ALLOWED_TOOLS = Object.freeze(["edit", "glob", "grep_search", "list_directory", "read_file"]);
+export const QWEN_DENIED_TOOLS = Object.freeze(["write_file", "notebook_edit", "zoom_image", "run_shell_command", "monitor", "web_fetch", "web_search", "agent", "skill", "get_goal", "update_goal", "tool_search", "read_mcp_resource", "list_agents", "task_stop", "task_create", "task_update", "task_list", "team_create", "team_delete", "team_plan_approval", "send_message", "todo_write", "save_memory", "enter_plan_mode", "exit_plan_mode", "enter_worktree", "exit_worktree", "workflow", "artifact", "record_artifact", "structured_output", "image_gen", "display_image", "lsp", "ask_user_question", "cron_create", "cron_list", "cron_delete", "loop_wakeup", "create_sub_session", "computer_use__bring_to_front", "computer_use__check_for_update", "computer_use__check_permissions", "computer_use__click", "computer_use__double_click", "computer_use__drag", "computer_use__end_session", "computer_use__get_accessibility_tree", "computer_use__get_agent_cursor_state", "computer_use__get_config", "computer_use__get_cursor_position", "computer_use__get_recording_state", "computer_use__get_screen_size", "computer_use__get_window_state", "computer_use__hotkey", "computer_use__kill_app", "computer_use__launch_app", "computer_use__list_apps", "computer_use__list_windows", "computer_use__move_cursor", "computer_use__page", "computer_use__press_key", "computer_use__replay_trajectory", "computer_use__right_click", "computer_use__scroll", "computer_use__set_agent_cursor_enabled", "computer_use__set_agent_cursor_motion", "computer_use__set_agent_cursor_style", "computer_use__set_config", "computer_use__set_value", "computer_use__start_recording", "computer_use__start_session", "computer_use__stop_recording", "computer_use__type_text", "computer_use__zoom"]);
 export const EXTERNAL_WRITE_RISKS = Object.freeze(["ENG-0", "ENG-1", "ENG-2"]);
 export const MAX_CONTRACT_FILE_BYTES = 160_000;
 export const MAX_CONTRACT_TOTAL_BYTES = 500_000;
@@ -399,8 +401,9 @@ export function assertChangedByteLimit(task, changedBytes) {
 
 export function buildQwenArgs(task) {
   return [
-    "--bare",
-    "--yolo",
+    "--safe-mode",
+    "--approval-mode",
+    "auto-edit",
     "--chat-recording=false",
     "--output-format",
     "stream-json",
@@ -412,10 +415,8 @@ export function buildQwenArgs(task) {
     String(task.limits.maxToolCalls),
     "--max-subagent-depth",
     "1",
-    "--core-tools",
-    "read_file,write_file,edit,grep_search,glob,list_directory",
     "--exclude-tools",
-    "run_shell_command,monitor,web_fetch,web_search,agent,skill",
+    QWEN_DENIED_TOOLS.join(","),
   ];
 }
 

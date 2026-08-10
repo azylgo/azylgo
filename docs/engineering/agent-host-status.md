@@ -7,10 +7,11 @@ foundation smoke checks. It runs the reviewed Qwen Code worker image under rootl
 Podman, with key-only non-root administration, password and root SSH disabled, an active
 host firewall, fail2ban, unattended security updates and an 8 GB swap file.
 
-The Qwen process starts in bare single-shot mode with chat recording disabled. Its
-explicit core-tool allowlist contains only repository file reading, searching and editing
-tools; shell, monitor, web, skill and subagent tools are explicitly unavailable. Qwen safe
-mode is not enabled because version 0.21.8 ignores `--core-tools` while safe mode is active.
+The Qwen process runs in safe single-shot mode with auto-edit approval and chat recording
+disabled. The runtime verifies the initialization event before accepting work. The only
+permitted model tools are `read_file`, `list_directory`, `grep_search`, `glob` and `edit`.
+`write_file`, shell, web, computer-use, persistence, worktree, skill and subagent tools are
+denied. Initial tasks may edit only files already present in the disposable clone.
 
 The worker accepts only a non-provider `local-gateway-*` token and a
 `host.containers.internal` endpoint. The real OpenRouter credential is readable only by

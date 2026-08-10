@@ -8,6 +8,7 @@ import {
   AgentPolicyError,
   MAX_CONTRACT_FILE_BYTES,
   MAX_CONTRACT_TOTAL_BYTES,
+  QWEN_ALLOWED_TOOLS,
   QWEN_CODE_VERSION,
   assertChangedByteLimit,
   assertChangedPaths,
@@ -183,6 +184,7 @@ Hard rules:
 - Do not use git push, merge, rebase, reset, clean, tag or remote-changing commands.
 - Do not use gh, wrangler, Cloudflare APIs, deployment commands, package publishing or migrations.
 - Do not call other agents, create subagents or invoke another coding-agent process.
+- The write_file tool is unavailable. Edit only files that already exist in the disposable clone.
 - Keep the change to the smallest complete implementation of the stated goal.
 - Preserve existing localization, accessibility, privacy and safe-failure behavior.
 - At the end, summarize changed files, checks run, remaining uncertainty and any DECISION_REQUIRED item.
@@ -226,20 +228,90 @@ function assertPinnedQwenVersion(binary, repoRoot, expectedVersion) {
   }
 }
 
+export function assertQwenInitTools(event) {
+  if (!event || event.type !== "system" || event.subtype !== "init") {
+    throw new AgentPolicyError("Qwen did not emit the required initialization event.");
+  }
+  if (!Array.isArray(event.tools) || event.tools.some((tool) => typeof tool !== "string")) {
+    throw new AgentPolicyError("Qwen initialization contains an invalid tool list.");
+  }
+  const expected = [...QWEN_ALLOWED_TOOLS].sort();
+  const actual = [...new Set(event.tools)].sort();
+  if (actual.length !== expected.length || actual.some((tool, index) => tool !== expected[index])) {
+    throw new AgentPolicyError(
+      `Qwen exposed an unexpected tool surface. Expected ${expected.join(", ")}; received ${actual.join(", ")}.`,
+    );
+  }
+  if (event.permission_mode !== "auto-edit") {
+    throw new AgentPolicyError(
+      `Qwen permission mode must be auto-edit; received ${event.permission_mode ?? "unknown"}.`,
+    );
+  }
+  return Object.freeze({ tools: Object.freeze(actual), permissionMode: event.permission_mode });
+}
+
 function runQwen(binary, args, { cwd, env, prompt }) {
   return new Promise((resolve, reject) => {
+    let settled = false;
+    let initVerified = false;
+    let boundaryError;
+    let stdoutBuffer = "";
+
+    const fail = (error) => {
+      if (settled) return;
+      settled = true;
+      reject(error instanceof AgentPolicyError ? error : new AgentPolicyError(String(error)));
+    };
+
     const child = spawn(binary, args, {
       cwd,
       env,
-      stdio: ["pipe", "inherit", "inherit"],
+      stdio: ["pipe", "pipe", "inherit"],
     });
-    child.once("error", (error) => reject(new AgentPolicyError(`Qwen Code failed to start: ${error.message}`)));
+    child.stdout.setEncoding("utf8");
+    child.stdout.on("data", (chunk) => {
+      process.stdout.write(chunk);
+      stdoutBuffer += chunk;
+      let newlineIndex;
+      while ((newlineIndex = stdoutBuffer.indexOf("\n")) >= 0) {
+        const line = stdoutBuffer.slice(0, newlineIndex).trim();
+        stdoutBuffer = stdoutBuffer.slice(newlineIndex + 1);
+        if (!line || initVerified || boundaryError) continue;
+        let event;
+        try {
+          event = JSON.parse(line);
+        } catch {
+          boundaryError = new AgentPolicyError(
+            "Qwen emitted non-JSON output before the initialization boundary was verified.",
+          );
+          child.kill("SIGTERM");
+          continue;
+        }
+        if (event.type === "system" && event.subtype === "init") {
+          try {
+            assertQwenInitTools(event);
+            initVerified = true;
+          } catch (error) {
+            boundaryError = error;
+            child.kill("SIGTERM");
+          }
+        }
+      }
+    });
+    child.once("error", (error) => fail(new AgentPolicyError(`Qwen Code failed to start: ${error.message}`)));
     child.once("close", (code, signal) => {
-      if (code === 0) resolve();
-      else reject(new AgentPolicyError(`Qwen Code stopped with code ${code ?? "none"} and signal ${signal ?? "none"}.`));
+      if (settled) return;
+      if (boundaryError) return fail(boundaryError);
+      if (!initVerified) return fail(new AgentPolicyError("Qwen exited without a verified initialization tool surface."));
+      if (code === 0) {
+        settled = true;
+        resolve();
+      } else {
+        fail(new AgentPolicyError(`Qwen Code stopped with code ${code ?? "none"} and signal ${signal ?? "none"}.`));
+      }
     });
     child.stdin.on("error", (error) => {
-      if (error.code !== "EPIPE") reject(new AgentPolicyError(`Cannot provide the task prompt: ${error.message}`));
+      if (error.code !== "EPIPE") fail(new AgentPolicyError(`Cannot provide the task prompt: ${error.message}`));
     });
     child.stdin.end(prompt);
   });

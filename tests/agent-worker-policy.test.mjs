@@ -2,7 +2,9 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   AgentPolicyError,
+  QWEN_ALLOWED_TOOLS,
   QWEN_CODE_VERSION,
+  QWEN_DENIED_TOOLS,
   assertChangedByteLimit,
   assertChangedPaths,
   assertDiffLineLimit,
@@ -14,7 +16,7 @@ import {
   selectorsOverlap,
   validateTask,
 } from "../tools/agent/policy.mjs";
-import { buildPrompt } from "../tools/agent/run-qwen.mjs";
+import { assertQwenInitTools, buildPrompt } from "../tools/agent/run-qwen.mjs";
 
 const BASE_SHA = "0123456789abcdef0123456789abcdef01234567";
 
@@ -194,33 +196,57 @@ test("child provider configuration rejects direct credentials and external endpo
   }), /host\.containers\.internal local gateway/);
 });
 
-test("Qwen invocation is pinned, bounded and exposes only filesystem tools", () => {
+test("Qwen invocation is pinned, bounded and exposes only the verified edit surface", () => {
   const validated = validateTask(task());
   const args = buildQwenArgs(validated);
   assert.equal(QWEN_CODE_VERSION, "0.21.8");
   for (const required of [
-    "--bare",
-    "--yolo",
+    "--safe-mode",
+    "--approval-mode",
+    "auto-edit",
     "--chat-recording=false",
     "--max-wall-time",
     "--max-tool-calls",
     "--max-subagent-depth",
-    "--core-tools",
     "--exclude-tools",
   ]) {
     assert.ok(args.includes(required), `missing Qwen boundary: ${required}`);
   }
-  assert.deepEqual(args.slice(args.indexOf("--core-tools"), args.indexOf("--core-tools") + 2), [
-    "--core-tools",
-    "read_file,write_file,edit,grep_search,glob,list_directory",
-  ]);
-  assert.deepEqual(args.slice(args.indexOf("--exclude-tools"), args.indexOf("--exclude-tools") + 2), [
-    "--exclude-tools",
-    "run_shell_command,monitor,web_fetch,web_search,agent,skill",
-  ]);
-  for (const forbidden of ["--safe-mode", "serve", "--continue", "--resume"]) {
+  assert.deepEqual(QWEN_ALLOWED_TOOLS, ["edit", "glob", "grep_search", "list_directory", "read_file"]);
+  for (const denied of ["write_file", "run_shell_command", "agent", "computer_use__click"]) {
+    assert.ok(QWEN_DENIED_TOOLS.includes(denied), `missing denied tool: ${denied}`);
+  }
+  assert.equal(args[args.indexOf("--exclude-tools") + 1], QWEN_DENIED_TOOLS.join(","));
+  for (const forbidden of ["--bare", "--yolo", "--core-tools", "serve", "--continue", "--resume"]) {
     assert.equal(args.includes(forbidden), false);
   }
+});
+
+test("Qwen initialization fails closed on any unexpected tool or permission mode", () => {
+  assert.deepEqual(
+    assertQwenInitTools({
+      type: "system",
+      subtype: "init",
+      tools: ["read_file", "grep_search", "glob", "edit", "list_directory"],
+      permission_mode: "auto-edit",
+    }),
+    {
+      tools: ["edit", "glob", "grep_search", "list_directory", "read_file"],
+      permissionMode: "auto-edit",
+    },
+  );
+  assert.throws(() => assertQwenInitTools({
+    type: "system",
+    subtype: "init",
+    tools: ["read_file", "edit", "run_shell_command"],
+    permission_mode: "auto-edit",
+  }), /unexpected tool surface/);
+  assert.throws(() => assertQwenInitTools({
+    type: "system",
+    subtype: "init",
+    tools: ["read_file", "grep_search", "glob", "edit", "list_directory"],
+    permission_mode: "yolo",
+  }), /permission mode must be auto-edit/);
 });
 
 test("worker prompt preserves decision authority and release boundaries", () => {
@@ -232,5 +258,6 @@ test("worker prompt preserves decision authority and release boundaries", () => 
   assert.match(prompt, /Do not use git push, merge/);
   assert.match(prompt, /Do not use gh, wrangler, Cloudflare APIs/);
   assert.match(prompt, /Do not call other agents, create subagents/);
+  assert.match(prompt, /write_file tool is unavailable/);
   assert.match(prompt, /BEGIN TRUSTED CONTRACT: AGENTS\.md/);
 });
