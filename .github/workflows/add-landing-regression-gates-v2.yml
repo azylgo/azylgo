@@ -45,3 +45,5 @@ jobs:
           git add -A
           git commit -m "test(landing): preserve product page and auth handoff"
           git push origin HEAD:fix/landing-component-r1
+
+# One-shot trigger after staging the test transformation script.
