@@ -13,7 +13,7 @@ test("worker image pins Qwen Code, disables telemetry and drops to an unprivileg
   assert.match(source, /npm install --global --omit=dev "@qwen-code\/qwen-code@\$\{QWEN_CODE_VERSION\}"/);
   assert.match(source, /USER 10001:10001/);
   assert.match(source, /QWEN_USAGE_STATISTICS_ENABLED=false/);
-  assert.match(source, /QWEN_CODE_SAFE_MODE=true/);
+  assert.doesNotMatch(source, /QWEN_CODE_SAFE_MODE/);
   assert.match(source, /QWEN_CODE_UNATTENDED_RETRY=0/);
   assert.match(source, /GIT_OPTIONAL_LOCKS=0/);
   assert.doesNotMatch(source, /COPY\s+\.\s+/);
@@ -32,12 +32,15 @@ test("host launcher applies trusted preflight, finite resources and independent 
     "--add-host=host.containers.internal:10.0.2.2",
     "--pull=never",
     "--log-driver=none",
-    "--tmpfs /home/agent",
+    "--tmpfs /home/agent:rw,nosuid,nodev,size=256m,mode=1777",
     "--env-file \"${ENV_FILE}\"",
     "--volume \"${WORKTREE}/.git:/workspace/.git:ro\"",
   ]) {
     assert.ok(source.includes(required), `missing launcher boundary: ${required}`);
   }
+  assert.match(source, /MEMORY="\$\{AZYLGO_AGENT_MEMORY:-2g\}"/);
+  assert.match(source, /CPUS="\$\{AZYLGO_AGENT_CPUS:-1\.5\}"/);
+  assert.doesNotMatch(source, /--tmpfs \/home\/agent[^\n]*(?:uid|gid)=/);
   assert.match(source, /8#\$\{ENV_MODE\} & 077/);
   assert.match(source, /local-gateway-/);
   assert.match(source, /host\.containers\.internal/);

@@ -399,7 +399,6 @@ export function assertChangedByteLimit(task, changedBytes) {
 
 export function buildQwenArgs(task) {
   return [
-    "--safe-mode",
     "--bare",
     "--yolo",
     "--chat-recording=false",
@@ -464,7 +463,6 @@ export function buildChildEnvironment(source, { requireProvider = true } = {}) {
   target.NO_COLOR = "1";
   target.GIT_OPTIONAL_LOCKS = "0";
   target.GIT_TERMINAL_PROMPT = "0";
-  target.QWEN_CODE_SAFE_MODE = "true";
   target.QWEN_CODE_UNATTENDED_RETRY = "0";
   target.QWEN_USAGE_STATISTICS_ENABLED = "false";
   target.QWEN_CODE_SUPPRESS_YOLO_WARNING = "1";

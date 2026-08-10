@@ -165,6 +165,7 @@ test("child process receives only a minimal environment and a bounded provider c
   assert.equal(child.OPENAI_BASE_URL, "http://host.containers.internal:8787/v1");
   assert.equal(child.OPENAI_MODEL, "coding-model");
   assert.equal(child.QWEN_USAGE_STATISTICS_ENABLED, "false");
+  assert.equal("QWEN_CODE_SAFE_MODE" in child, false);
   assert.equal(child.QWEN_CODE_UNATTENDED_RETRY, "0");
   assert.equal(child.GIT_OPTIONAL_LOCKS, "0");
   assert.equal(child.GIT_TERMINAL_PROMPT, "0");
@@ -198,7 +199,6 @@ test("Qwen invocation is pinned, bounded and exposes only filesystem tools", () 
   const args = buildQwenArgs(validated);
   assert.equal(QWEN_CODE_VERSION, "0.21.8");
   for (const required of [
-    "--safe-mode",
     "--bare",
     "--yolo",
     "--chat-recording=false",
@@ -218,7 +218,7 @@ test("Qwen invocation is pinned, bounded and exposes only filesystem tools", () 
     "--exclude-tools",
     "run_shell_command,monitor,web_fetch,web_search,agent,skill",
   ]);
-  for (const forbidden of ["serve", "--continue", "--resume"]) {
+  for (const forbidden of ["--safe-mode", "serve", "--continue", "--resume"]) {
     assert.equal(args.includes(forbidden), false);
   }
 });
