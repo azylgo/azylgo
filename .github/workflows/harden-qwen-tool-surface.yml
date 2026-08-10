@@ -1,0 +1,171 @@
+name: Harden Qwen worker tool surface
+
+on:
+  push:
+    branches:
+      - agent/ai-worker-foundation-v2
+    paths:
+      - .github/workflows/harden-qwen-tool-surface.yml
+
+permissions:
+  contents: write
+
+concurrency:
+  group: harden-qwen-tool-surface
+  cancel-in-progress: false
+
+jobs:
+  harden:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+
+    steps:
+      - name: Check out exact branch
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - name: Replace denylist-only invocation with filesystem allowlist
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+
+          policy_path = Path('tools/agent/policy.mjs')
+          policy = policy_path.read_text(encoding='utf-8')
+          old = '''export function buildQwenArgs(task) {
+            return [
+              "--safe-mode",
+              "--yolo",
+              "--output-format",
+              "stream-json",
+              "--max-session-turns",
+              String(task.limits.maxTurns),
+              "--max-wall-time",
+              `${task.limits.maxWallSeconds}s`,
+              "--max-tool-calls",
+              String(task.limits.maxToolCalls),
+              "--exclude-tools",
+              "agent,shell",
+            ];
+          }'''
+          new = '''export function buildQwenArgs(task) {
+            return [
+              "--safe-mode",
+              "--bare",
+              "--yolo",
+              "--chat-recording=false",
+              "--output-format",
+              "stream-json",
+              "--max-session-turns",
+              String(task.limits.maxTurns),
+              "--max-wall-time",
+              `${task.limits.maxWallSeconds}s`,
+              "--max-tool-calls",
+              String(task.limits.maxToolCalls),
+              "--max-subagent-depth",
+              "1",
+              "--core-tools",
+              "read_file,write_file,edit,grep_search,glob,list_directory",
+              "--exclude-tools",
+              "run_shell_command,monitor,web_fetch,web_search,agent,skill",
+            ];
+          }'''
+          if policy.count(old) != 1:
+              raise SystemExit('Expected buildQwenArgs block was not found exactly once')
+          policy_path.write_text(policy.replace(old, new), encoding='utf-8')
+
+          test_path = Path('tests/agent-worker-policy.test.mjs')
+          tests = test_path.read_text(encoding='utf-8')
+          old_test = '''test("Qwen invocation is pinned, bounded, non-daemon and cannot spawn subagents or shell", () => {
+            const validated = validateTask(task());
+            const args = buildQwenArgs(validated);
+            assert.equal(QWEN_CODE_VERSION, "0.21.8");
+            assert.ok(args.includes("--safe-mode"));
+            assert.ok(args.includes("--yolo"));
+            assert.ok(args.includes("--max-wall-time"));
+            assert.ok(args.includes("--max-tool-calls"));
+            assert.deepEqual(args.slice(args.indexOf("--exclude-tools"), args.indexOf("--exclude-tools") + 2), [
+              "--exclude-tools",
+              "agent,shell",
+            ]);
+            for (const forbidden of ["serve", "--continue", "--resume"]) {
+              assert.equal(args.includes(forbidden), false);
+            }
+          });'''
+          new_test = '''test("Qwen invocation is pinned, bounded and exposes only filesystem tools", () => {
+            const validated = validateTask(task());
+            const args = buildQwenArgs(validated);
+            assert.equal(QWEN_CODE_VERSION, "0.21.8");
+            for (const required of [
+              "--safe-mode",
+              "--bare",
+              "--yolo",
+              "--chat-recording=false",
+              "--max-wall-time",
+              "--max-tool-calls",
+              "--max-subagent-depth",
+              "--core-tools",
+              "--exclude-tools",
+            ]) {
+              assert.ok(args.includes(required), `missing Qwen boundary: ${required}`);
+            }
+            assert.deepEqual(args.slice(args.indexOf("--core-tools"), args.indexOf("--core-tools") + 2), [
+              "--core-tools",
+              "read_file,write_file,edit,grep_search,glob,list_directory",
+            ]);
+            assert.deepEqual(args.slice(args.indexOf("--exclude-tools"), args.indexOf("--exclude-tools") + 2), [
+              "--exclude-tools",
+              "run_shell_command,monitor,web_fetch,web_search,agent,skill",
+            ]);
+            for (const forbidden of ["serve", "--continue", "--resume"]) {
+              assert.equal(args.includes(forbidden), false);
+            }
+          });'''
+          if tests.count(old_test) != 1:
+              raise SystemExit('Expected Qwen invocation test was not found exactly once')
+          test_path.write_text(tests.replace(old_test, new_test), encoding='utf-8')
+
+          engineering_path = Path('docs/engineering/ai-worker-foundation.md')
+          engineering = engineering_path.read_text(encoding='utf-8')
+          engineering = engineering.replace(
+              '- subagent exclusion;\n- automatic tool approval only inside the already-isolated outer container.',
+              '- a filesystem-only core-tool allowlist;\n- explicit exclusion of shell, monitor, web and agent tools;\n- automatic tool approval only inside the already-isolated outer container.',
+          )
+          engineering_path.write_text(engineering, encoding='utf-8')
+
+          readme_path = Path('tools/agent/README.md')
+          readme = readme_path.read_text(encoding='utf-8')
+          readme = readme.replace(
+              'The runner already supplies safe mode,\nstructured streaming output, finite turn/tool/time budgets and `--exclude-tools agent`.',
+              'The runner already supplies safe mode, bare startup, structured streaming output,\nfinite turn/tool/time budgets and a filesystem-only `--core-tools` allowlist. Shell,\nmonitor, web-fetch, web-search, skill and agent tools are explicitly excluded.',
+          )
+          readme_path.write_text(readme, encoding='utf-8')
+
+          Path('.github/workflows/harden-qwen-tool-surface.yml').unlink()
+          PY
+          git diff --check
+
+      - name: Run focused validation
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --check tools/agent/policy.mjs
+          node --check tools/agent/host-guard.mjs
+          node --check tools/agent/run-qwen.mjs
+          bash -n ops/agent-worker/run-container.sh
+          node --test \
+            tests/agent-worker-policy.test.mjs \
+            tests/agent-worker-host-guard.test.mjs \
+            tests/agent-worker-container.test.mjs
+
+      - name: Commit hardening
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config user.name "AzylGo release automation"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -m "fix(agent): restrict Qwen to filesystem tools"
+          git push origin HEAD:agent/ai-worker-foundation-v2
