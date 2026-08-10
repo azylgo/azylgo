@@ -23,39 +23,7 @@ ipc_matches = [index for index, line in enumerate(test_lines) if line.strip() ==
 if len(ipc_matches) != 1:
     raise SystemExit(f"expected one IPC test line, found {len(ipc_matches)}")
 test_lines.insert(ipc_matches[0] + 1, '    "--add-host=host.containers.internal:10.0.2.2",')
-constant_matches = [index for index, line in enumerate(test_lines) if line.startswith("const exampleTaskUrl =")]
-if len(constant_matches) != 1:
-    raise SystemExit("example task constant not found exactly once")
-insert_at = constant_matches[0] + 1
-test_lines[insert_at:insert_at] = [
-    "const deployWorkflowUrl = new URL(",
-    '  "../.github/workflows/deploy-cloudflare-production.yml",',
-    "  import.meta.url,",
-    ");",
-]
-tests = "\n".join(test_lines) + "\n"
-test_block = dedent(
-    '''
-    test("agent-only changes do not invoke the production deployment workflow", async () => {
-      const source = await readFile(deployWorkflowUrl, "utf8");
-      for (const ignored of [
-        ".github/workflows/deploy-cloudflare-production.yml",
-        "docs/engineering/agent-host-status.md",
-        "docs/engineering/ai-worker-foundation.md",
-        "ops/agent-worker/**",
-        "tools/agent/**",
-        "tests/agent-worker-*.test.mjs",
-      ]) {
-        assert.ok(source.includes(`- "${ignored}"`), `missing production paths-ignore: ${ignored}`);
-      }
-    });
-
-    '''
-)
-anchor = 'test("example task is a valid low-risk dry-run contract with mandatory project reads", async () => {'
-if tests.count(anchor) != 1:
-    raise SystemExit("example task test anchor not found exactly once")
-test_path.write_text(tests.replace(anchor, test_block + anchor), encoding="utf-8")
+test_path.write_text("\n".join(test_lines) + "\n", encoding="utf-8")
 
 
 readme_path = Path("ops/agent-worker/README.md")
@@ -86,24 +54,4 @@ if readme.count(old_readme) != 1:
 readme_path.write_text(readme.replace(old_readme, new_readme), encoding="utf-8")
 
 
-deploy_path = Path(".github/workflows/deploy-cloudflare-production.yml")
-deploy_lines = deploy_path.read_text(encoding="utf-8").splitlines()
-main_matches = [
-    index
-    for index, line in enumerate(deploy_lines)
-    if line == "      - main"
-    and index >= 2
-    and deploy_lines[index - 2 : index] == ["  push:", "    branches:"]
-]
-if len(main_matches) != 1:
-    raise SystemExit(f"production main trigger not found exactly once: {len(main_matches)}")
-deploy_lines[main_matches[0] + 1 : main_matches[0] + 1] = [
-    "    paths-ignore:",
-    '      - ".github/workflows/deploy-cloudflare-production.yml"',
-    '      - "docs/engineering/agent-host-status.md"',
-    '      - "docs/engineering/ai-worker-foundation.md"',
-    '      - "ops/agent-worker/**"',
-    '      - "tools/agent/**"',
-    '      - "tests/agent-worker-*.test.mjs"',
-]
-deploy_path.write_text("\n".join(deploy_lines) + "\n", encoding="utf-8")
+Path(".github/agent-hardening/gateway-patch-run.json").unlink(missing_ok=True)
