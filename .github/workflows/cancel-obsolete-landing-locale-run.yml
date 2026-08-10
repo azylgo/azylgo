@@ -1,0 +1,49 @@
+name: Cancel obsolete full-file landing locale run
+
+on:
+  push:
+    branches:
+      - ops/hetzner-provision-20260810
+    paths:
+      - .github/workflows/cancel-obsolete-landing-locale-run.yml
+  workflow_dispatch:
+
+permissions:
+  actions: write
+  contents: write
+
+jobs:
+  cancel:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      OBSOLETE_RUN_ID: "31412906066"
+      OPS_BRANCH: ops/hetzner-provision-20260810
+      RESULT_PATH: .github/hetzner/obsolete-locale-run-cancel.json
+
+    steps:
+      - name: Cancel exact obsolete run
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          before="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${OBSOLETE_RUN_ID}" --jq '{status,conclusion,name,path,head_sha}')"
+          test "$(jq -r .path <<< "${before}")" = .github/workflows/run-landing-locales-so-am.yml
+          test "$(jq -r .status <<< "${before}")" = in_progress
+          gh api --method POST "repos/${GITHUB_REPOSITORY}/actions/runs/${OBSOLETE_RUN_ID}/cancel" >/dev/null
+          sleep 3
+          after="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${OBSOLETE_RUN_ID}" --jq '{status,conclusion,name,path,head_sha}')"
+          jq -n --arg status success --arg cancelled_at "$(date -u +%FT%TZ)" --argjson before "${before}" --argjson after "${after}" '{status:$status,cancelled_at:$cancelled_at,run_id:31412906066,before:$before,after:$after,scope:"obsolete-full-file-locale-workflow-only"}' > /tmp/cancel.json
+
+      - name: Publish cancellation evidence
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          encoded="$(base64 -w0 /tmp/cancel.json)"
+          current_sha="$(gh api "repos/${GITHUB_REPOSITORY}/contents/${RESULT_PATH}?ref=${OPS_BRANCH}" --jq .sha 2>/dev/null || true)"
+          args=(--method PUT "repos/${GITHUB_REPOSITORY}/contents/${RESULT_PATH}" -f message='ops(agent): record obsolete locale run cancellation' -f content="${encoded}" -f branch="${OPS_BRANCH}")
+          [[ -z "${current_sha}" ]] || args+=( -f sha="${current_sha}" )
+          gh api "${args[@]}" >/dev/null
