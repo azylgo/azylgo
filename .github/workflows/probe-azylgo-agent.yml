@@ -36,6 +36,26 @@ jobs:
           error=""
           details='{}'
 
+          cat > /tmp/probe-remote.sh <<'REMOTE'
+          #!/usr/bin/env bash
+          set -u
+          cloud_init="$(cloud-init status 2>/dev/null | tr '\n' ' ' | head -c 300 || true)"
+          node_version="$(node --version 2>/dev/null || true)"
+          podman_version="$(podman --version 2>/dev/null || true)"
+          report_state="$(test -s /var/lib/azylgo-bootstrap/report.json && echo present || echo absent)"
+          apt_processes="$(pgrep -af 'apt|dpkg' 2>/dev/null | head -c 500 || true)"
+          build_processes="$(pgrep -af 'podman build|npm install|bootstrap-host' 2>/dev/null | head -c 500 || true)"
+          jq -n \
+            --arg cloud_init "${cloud_init}" \
+            --arg node "${node_version}" \
+            --arg podman "${podman_version}" \
+            --arg report "${report_state}" \
+            --arg apt "${apt_processes}" \
+            --arg build "${build_processes}" \
+            '{cloud_init:$cloud_init,node:$node,podman:$podman,report:$report,apt_processes:$apt,build_processes:$build}'
+          REMOTE
+          chmod 0700 /tmp/probe-remote.sh
+
           if [[ -z "${SSH_PRIVATE_KEY:-}" ]]; then
             error="AZYLGO_AGENT_SSH_PRIVATE_KEY is missing"
           elif ! ssh-keygen -y -f "${HOME}/.ssh/id_ed25519" > /tmp/key.pub 2>/tmp/key-error; then
@@ -58,11 +78,10 @@ jobs:
                 -o StrictHostKeyChecking=yes
                 -o ConnectTimeout=8
               )
-              remote_command='sudo bash -lc '\''jq -n --arg cloud_init "$(cloud-init status 2>/dev/null | tr "\n" " " | head -c 300)" --arg node "$(node --version 2>/dev/null || true)" --arg podman "$(podman --version 2>/dev/null || true)" --arg report "$(test -s /var/lib/azylgo-bootstrap/report.json && echo present || echo absent)" --arg apt "$(pgrep -af "apt|dpkg" 2>/dev/null | head -c 500 || true)" --arg build "$(pgrep -af "podman build|npm install|bootstrap-host" 2>/dev/null | head -c 500 || true)" '\''{cloud_init:$cloud_init,node:$node,podman:$podman,report:$report,apt_processes:$apt,build_processes:$build}'\'' '\'''
-              if details="$(ssh "${ssh_options[@]}" "azylgo-admin@${SERVER_IP}" "${remote_command}" 2>/tmp/ssh-error)"; then
+              if details="$(ssh "${ssh_options[@]}" "azylgo-admin@${SERVER_IP}" 'sudo bash -s' < /tmp/probe-remote.sh 2>/tmp/ssh-error)"; then
                 status="reachable"
                 access_user="azylgo-admin"
-              elif details="$(ssh "${ssh_options[@]}" "root@${SERVER_IP}" "${remote_command}" 2>/tmp/ssh-error)"; then
+              elif details="$(ssh "${ssh_options[@]}" "root@${SERVER_IP}" 'bash -s' < /tmp/probe-remote.sh 2>/tmp/ssh-error)"; then
                 status="reachable"
                 access_user="root"
               else
@@ -72,15 +91,20 @@ jobs:
             fi
           fi
 
+          if ! printf '%s' "${details}" | jq -e . >/dev/null 2>&1; then
+            details='{}'
+            [[ -n "${error}" ]] || error="Remote probe did not return valid JSON"
+            status="failed"
+          fi
           jq -n \
             --arg status "${status}" \
             --arg observed_at "$(date --utc +%Y-%m-%dT%H:%M:%SZ)" \
             --arg access_user "${access_user}" \
             --arg error "${error}" \
-            --argjson details "${details:-{}}" \
+            --argjson details "${details}" \
             '{status:$status,observed_at:$observed_at,access_user:$access_user,error:$error,details:$details}' \
             > /tmp/bootstrap-probe.json
-          rm -f "${HOME}/.ssh/id_ed25519" /tmp/key.pub
+          rm -f "${HOME}/.ssh/id_ed25519" /tmp/key.pub /tmp/probe-remote.sh
 
       - name: Publish sanitized probe
         if: always()
