@@ -1,0 +1,17 @@
+{
+  "report_status": "success",
+  "node": "v22.13.0",
+  "podman": "podman version 4.9.3",
+  "podman_rootless": true,
+  "image_present": true,
+  "ufw": "Status: active",
+  "ssh_service": "active",
+  "fail2ban": "active",
+  "unattended_upgrades": "active",
+  "sshd_effective": "permitrootlogin without-password\npubkeyauthentication yes\npasswordauthentication no\nkbdinteractiveauthentication no",
+  "provider_entries": 0,
+  "suspicious_files": "",
+  "disk_available_bytes": 26797285376,
+  "observed_at": "2026-08-10T07:34:00Z",
+  "root_login_with_bootstrap_key": true
+}
