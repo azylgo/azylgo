@@ -1,0 +1,75 @@
+name: Seal bounded OpenRouter key for agent host
+
+on:
+  push:
+    branches:
+      - ops/hetzner-provision-20260810
+    paths:
+      - .github/workflows/seal-openrouter-agent-key.yml
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  seal:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    env:
+      SEALED_PATH: .github/hetzner/openrouter-key.sealed
+      RESULT_PATH: .github/hetzner/openrouter-key-sealed.json
+
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - name: Validate and seal the bounded key
+        shell: bash
+        env:
+          OPENROUTER_KEY: ${{ secrets.AZYLGO_AGENT_OPENROUTER_KEY }}
+        run: |
+          set -euo pipefail
+          test -n "${OPENROUTER_KEY:-}"
+          echo "::add-mask::${OPENROUTER_KEY}"
+          openssl pkey -pubin -in .github/hetzner/openrouter-seal-public.pem -text -noout >/dev/null
+          curl --fail --silent --show-error \
+            --header "Authorization: Bearer ${OPENROUTER_KEY}" \
+            https://openrouter.ai/api/v1/key > /tmp/key.json
+          jq -e '.data.is_management_key==false and .data.is_provisioning_key==false and .data.limit<=10.000001 and .data.limit_reset==null' /tmp/key.json >/dev/null
+          printf '%s' "${OPENROUTER_KEY}" | openssl pkeyutl -encrypt \
+            -pubin \
+            -inkey .github/hetzner/openrouter-seal-public.pem \
+            -pkeyopt rsa_padding_mode:oaep \
+            -pkeyopt rsa_oaep_md:sha256 \
+            -out /tmp/openrouter-key.sealed
+          test "$(stat -c '%s' /tmp/openrouter-key.sealed)" -eq 384
+          cp /tmp/openrouter-key.sealed "${SEALED_PATH}"
+          ciphertext_sha="$(sha256sum "${SEALED_PATH}" | awk '{print $1}')"
+          public_sha="$(openssl pkey -pubin -in .github/hetzner/openrouter-seal-public.pem -outform DER | sha256sum | awk '{print $1}')"
+          jq -n \
+            --arg status success \
+            --arg sealed_at "$(date -u +%FT%TZ)" \
+            --arg ciphertext_sha256 "${ciphertext_sha}" \
+            --arg public_key_sha256 "${public_sha}" \
+            --argjson limit_usd "$(jq '.data.limit' /tmp/key.json)" \
+            --argjson limit_remaining_usd "$(jq '.data.limit_remaining' /tmp/key.json)" \
+            '{status:$status,sealed_at:$sealed_at,algorithm:"RSA-3072-OAEP-SHA256",ciphertext_sha256:$ciphertext_sha256,public_key_sha256:$public_key_sha256,limit_usd:$limit_usd,limit_remaining_usd:$limit_remaining_usd,plaintext_committed:false}' \
+            > "${RESULT_PATH}"
+
+      - name: Record only ciphertext and sanitized metadata
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config user.name "AzylGo release automation"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -f "${SEALED_PATH}"
+          git add "${RESULT_PATH}"
+          git commit -m "ops(agent): record sealed OpenRouter credential"
+          git pull --rebase origin ops/hetzner-provision-20260810
+          git push origin HEAD:ops/hetzner-provision-20260810
+
+      - name: Remove plaintext from runner memory and disk
+        if: always()
+        shell: bash
+        run: rm -f /tmp/key.json /tmp/openrouter-key.sealed
