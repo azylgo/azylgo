@@ -1,0 +1,96 @@
+name: Audit fail-closed AzylGo model gateway
+
+on:
+  push:
+    branches:
+      - ops/hetzner-provision-20260810
+    paths:
+      - .github/workflows/audit-agent-model-gateway.yml
+
+permissions:
+  contents: write
+
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      SERVER_IP: 89.167.63.56
+
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - name: Audit host and container gateway boundaries
+        shell: bash
+        env:
+          SSH_PRIVATE_KEY: ${{ secrets.AZYLGO_AGENT_SSH_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          install -d -m 0700 "${HOME}/.ssh"
+          printf '%s\n' "${SSH_PRIVATE_KEY}" > "${HOME}/.ssh/id_ed25519"
+          chmod 0600 "${HOME}/.ssh/id_ed25519"
+          ssh-keyscan -T 10 -H "${SERVER_IP}" > "${HOME}/.ssh/known_hosts" 2>/dev/null
+          cat > /tmp/audit-gateway.sh <<'REMOTE'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          token="$(cat /etc/azylgo-gateway/worker.token)"
+          test "${token}" != ""
+          test ! -e /etc/azylgo-gateway/openrouter.key
+          systemctl is-active --quiet azylgo-model-gateway.service
+          ss -ltn | grep -Eq '127\.0\.0\.1:8787'
+          ! ss -ltn | grep -Eq '0\.0\.0\.0:8787|\[::\]:8787'
+
+          health_status="$(curl --silent --output /tmp/health.json --write-out '%{http_code}' http://127.0.0.1:8787/healthz)"
+          unauth_status="$(curl --silent --output /tmp/unauth.json --write-out '%{http_code}' http://127.0.0.1:8787/v1/models)"
+          models_status="$(curl --silent --output /tmp/models.json --write-out '%{http_code}' --header "Authorization: Bearer ${token}" http://127.0.0.1:8787/v1/models)"
+          chat_status="$(curl --silent --output /tmp/chat.json --write-out '%{http_code}' --request POST --header "Authorization: Bearer ${token}" --header 'Content-Type: application/json' --data '{"model":"qwen/qwen3-coder-next","messages":[{"role":"user","content":"gateway audit"}]}' http://127.0.0.1:8787/v1/chat/completions)"
+          test "${health_status}" = 200
+          test "${unauth_status}" = 401
+          test "${models_status}" = 200
+          test "${chat_status}" = 503
+          jq -e '.status=="ok" and .providerConfigured==false' /tmp/health.json >/dev/null
+          jq -e '.error.code=="unauthorized"' /tmp/unauth.json >/dev/null
+          jq -e '.data[0].id=="qwen/qwen3-coder-next"' /tmp/models.json >/dev/null
+          jq -e '.error.code=="provider_not_configured"' /tmp/chat.json >/dev/null
+
+          test "$(stat -c '%a' /srv/azylgo-agent/provider/worker.env)" = 600
+          test "$(stat -c '%U' /srv/azylgo-agent/provider/worker.env)" = azylgo-agent
+          grep -q '^AZYLGO_AGENT_API_KEY=local-gateway-' /srv/azylgo-agent/provider/worker.env
+          grep -q '^AZYLGO_AGENT_BASE_URL=http://host\.containers\.internal:8787/v1$' /srv/azylgo-agent/provider/worker.env
+          grep -q '^AZYLGO_AGENT_MODEL=qwen/qwen3-coder-next$' /srv/azylgo-agent/provider/worker.env
+
+          uid="$(id -u azylgo-agent)"
+          install -d -m 0700 -o azylgo-agent -g azylgo-agent "/run/user/${uid}"
+          container_result="$(cd / && sudo -u azylgo-agent env HOME=/home/azylgo-agent XDG_RUNTIME_DIR="/run/user/${uid}" PATH=/usr/local/bin:/usr/bin:/bin podman run --rm --pull=never --read-only --network=slirp4netns:allow_host_loopback=true --add-host=host.containers.internal:10.0.2.2 --cap-drop=all --security-opt=no-new-privileges --env-file /srv/azylgo-agent/provider/worker.env --entrypoint node localhost/azylgo-qwen-worker:0.21.8 --input-type=module -e 'const h={authorization:`Bearer ${process.env.AZYLGO_AGENT_API_KEY}`};const m=await fetch("http://host.containers.internal:8787/v1/models",{headers:h});const mb=await m.json();const c=await fetch("http://host.containers.internal:8787/v1/chat/completions",{method:"POST",headers:{...h,"content-type":"application/json"},body:JSON.stringify({model:process.env.AZYLGO_AGENT_MODEL,messages:[{role:"user",content:"container audit"}]})});const cb=await c.json();console.log(JSON.stringify({modelsStatus:m.status,model:mb.data?.[0]?.id,chatStatus:c.status,chatCode:cb.error?.code}));if(m.status!==200||c.status!==503||cb.error?.code!=="provider_not_configured")process.exit(1);')"
+          printf '%s' "${container_result}" | jq -e '.modelsStatus==200 and .model=="qwen/qwen3-coder-next" and .chatStatus==503 and .chatCode=="provider_not_configured"' >/dev/null
+
+          jq -n \
+            --arg status success \
+            --arg audited_at "$(date -u +%FT%TZ)" \
+            --arg service "$(systemctl is-active azylgo-model-gateway.service)" \
+            --arg container_model "$(printf '%s' "${container_result}" | jq -r .model)" \
+            --argjson health_status "${health_status}" \
+            --argjson unauth_status "${unauth_status}" \
+            --argjson models_status "${models_status}" \
+            --argjson no_provider_chat_status "${chat_status}" \
+            '{status:$status,audited_at:$audited_at,service:$service,listen:"127.0.0.1:8787",container_mapping:"host.containers.internal=10.0.2.2",container_model:$container_model,health_status:$health_status,unauthenticated_status:$unauth_status,authenticated_models_status:$models_status,no_provider_chat_status:$no_provider_chat_status,provider_credential_installed:false,worker_receives_direct_provider_key:false,public_gateway_port_exposed:false}' > /var/lib/azylgo-bootstrap/gateway-report.json
+          chmod 0644 /var/lib/azylgo-bootstrap/gateway-report.json
+          rm -f /var/lib/azylgo-bootstrap/gateway-failure.json
+          REMOTE
+          ssh -i "${HOME}/.ssh/id_ed25519" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes "azylgo-admin@${SERVER_IP}" 'sudo bash -s' < /tmp/audit-gateway.sh
+          ssh -i "${HOME}/.ssh/id_ed25519" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes "azylgo-admin@${SERVER_IP}" 'sudo cat /var/lib/azylgo-bootstrap/gateway-report.json' > /tmp/gateway-audit.json
+          jq -e '.status=="success" and .provider_credential_installed==false and .worker_receives_direct_provider_key==false and .authenticated_models_status==200 and .no_provider_chat_status==503' /tmp/gateway-audit.json >/dev/null
+
+      - name: Save sanitized audit and remove workflow
+        shell: bash
+        run: |
+          set -euo pipefail
+          cp /tmp/gateway-audit.json .github/hetzner/gateway-bootstrap.json
+          rm -f .github/workflows/audit-agent-model-gateway.yml .github/hetzner/slirp.json
+          git config user.name "AzylGo release automation"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -m "ops(agent): retain audited local gateway evidence"
+          git push origin HEAD:ops/hetzner-provision-20260810
