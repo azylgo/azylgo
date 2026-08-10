@@ -83,3 +83,5 @@ jobs:
       - name: Remove runner SSH material
         if: always()
         run: rm -f "${HOME}/.ssh/id_ed25519" /tmp/key.pub
+
+# Retried after applying the Podman 4.9 tmpfs compatibility fix to the host.
