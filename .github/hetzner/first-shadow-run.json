@@ -1,0 +1,10 @@
+{
+  "status": "failure",
+  "observed_at": "2026-08-10T09:44:51Z",
+  "exit_code": 125,
+  "stdout": "{\n  \"status\": \"failure\",\n  \"started_at\": \"2026-08-10T09:44:50Z\",\n  \"finished_at\": \"2026-08-10T09:44:51Z\",\n  \"base_sha\": \"8d9f00191ea99724c5bccdc81a168d8d92c3037a\",\n  \"exit_code\": 125,\n  \"error\": \"Error: unknown mount option \\\"uid=10001\\\": invalid mount option\\nWorker container failed with status 125.\"\n}",
+  "stderr": "",
+  "pushed": false,
+  "merged": false,
+  "deployed": false
+}
