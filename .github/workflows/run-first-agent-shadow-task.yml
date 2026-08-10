@@ -6,6 +6,7 @@ on:
       - ops/hetzner-provision-20260810
     paths:
       - .github/workflows/run-first-agent-shadow-task.yml
+      - .github/agent-activation/run-first-shadow.sh
   workflow_dispatch:
 
 permissions:
@@ -75,8 +76,8 @@ jobs:
             jq -n \
               --arg status failure \
               --arg observed_at "$(date -u +%FT%TZ)" \
-              --arg stdout "$(tail -c 5000 /tmp/shadow-stdout.json)" \
-              --arg stderr "$(tail -c 5000 /tmp/shadow-stderr.log)" \
+              --arg stdout "$(tail -c 7000 /tmp/shadow-stdout.json)" \
+              --arg stderr "$(tail -c 7000 /tmp/shadow-stderr.log)" \
               --argjson exit_code "${exit_code}" \
               '{status:$status,observed_at:$observed_at,exit_code:$exit_code,stdout:$stdout,stderr:$stderr,pushed:false,merged:false,deployed:false}' \
               > /tmp/first-shadow-run.json
@@ -146,7 +147,9 @@ jobs:
             and .pushed==false
             and .merged==false
             and .deployed==false
-            and (.changed_paths|length)==1
+            and .changed_paths==["README.md"]
+            and .worker_report.status=="candidate"
+            and .worker_report.changedPaths==["README.md"]
             and .openrouter.key_limit_usd<=10.000001
             and .openrouter.limit_reset==null
           ' /tmp/first-shadow-run.json >/dev/null
@@ -154,3 +157,5 @@ jobs:
       - name: Remove runner secret material
         if: always()
         run: rm -f "${HOME}/.ssh/id_ed25519" /tmp/key.pub /tmp/key-before.json /tmp/key-after.json
+
+# Launches the first full run through contract, sandbox, Qwen, fixed checks and postflight.
