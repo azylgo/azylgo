@@ -1,0 +1,126 @@
+name: Sync private gateway mapping to AzylGo worker host
+
+on:
+  push:
+    branches:
+      - ops/hetzner-provision-20260810
+    paths:
+      - .github/workflows/sync-gateway-mapping-to-host.yml
+
+permissions:
+  contents: write
+
+jobs:
+  sync:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      SERVER_IP: 89.167.63.56
+      MERGED_SHA: 8d9f00191ea99724c5bccdc81a168d8d92c3037a
+
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - name: Prepare SSH
+        shell: bash
+        env:
+          SSH_PRIVATE_KEY: ${{ secrets.AZYLGO_AGENT_SSH_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          install -d -m 0700 "${HOME}/.ssh"
+          printf '%s\n' "${SSH_PRIVATE_KEY}" > "${HOME}/.ssh/id_ed25519"
+          chmod 0600 "${HOME}/.ssh/id_ed25519"
+          ssh-keyscan -T 10 -H "${SERVER_IP}" > "${HOME}/.ssh/known_hosts" 2>/dev/null
+          ssh -i "${HOME}/.ssh/id_ed25519" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes "azylgo-admin@${SERVER_IP}" 'sudo true'
+
+      - name: Build merged control payload
+        shell: bash
+        run: |
+          set -euo pipefail
+          git fetch --no-tags origin main:refs/remotes/gateway-sync/main
+          test "$(git rev-parse refs/remotes/gateway-sync/main)" = "${MERGED_SHA}"
+          git update-ref refs/heads/bundle/main "${MERGED_SHA}"
+          git update-ref refs/heads/bundle/foundation "${MERGED_SHA}"
+          git bundle create /tmp/azylgo.bundle refs/heads/bundle/main refs/heads/bundle/foundation
+          git archive --format=tar "${MERGED_SHA}" \
+            AGENTS.md AI_DESIGN.md docs/codex-release-workflow.md \
+            docs/engineering/agent-host-status.md docs/engineering/ai-worker-foundation.md \
+            ops/agent-worker tools/agent \
+            tests/agent-worker-policy.test.mjs tests/agent-worker-host-guard.test.mjs tests/agent-worker-container.test.mjs \
+            | gzip -9 > /tmp/azylgo-control.tar.gz
+          (cd /tmp && sha256sum azylgo.bundle azylgo-control.tar.gz > payload.sha256)
+
+      - name: Transfer and validate merged control
+        shell: bash
+        run: |
+          set -euo pipefail
+          options=(-i "${HOME}/.ssh/id_ed25519" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o ServerAliveInterval=15 -o ServerAliveCountMax=20)
+          ssh "${options[@]}" "azylgo-admin@${SERVER_IP}" 'rm -rf /home/azylgo-admin/gateway-sync && install -d -m 0700 /home/azylgo-admin/gateway-sync'
+          scp "${options[@]}" /tmp/azylgo.bundle /tmp/azylgo-control.tar.gz /tmp/payload.sha256 "azylgo-admin@${SERVER_IP}:/home/azylgo-admin/gateway-sync/"
+          cat > /tmp/sync.sh <<'REMOTE'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          merged_sha="$1"
+          staging=/home/azylgo-admin/gateway-sync
+          cd "${staging}"
+          sha256sum --check --strict payload.sha256
+          rm -rf /opt/azylgo-control.new
+          install -d -m 0755 /opt/azylgo-control.new
+          tar -xzf azylgo-control.tar.gz -C /opt/azylgo-control.new
+          chown -R root:root /opt/azylgo-control.new
+          find /opt/azylgo-control.new -type d -exec chmod 0755 {} +
+          find /opt/azylgo-control.new -type f -exec chmod 0644 {} +
+          chmod 0755 /opt/azylgo-control.new/ops/agent-worker/run-container.sh
+          grep -q -- '--add-host=host.containers.internal:10.0.2.2' /opt/azylgo-control.new/ops/agent-worker/run-container.sh
+          (
+            cd /opt/azylgo-control.new
+            node --check tools/agent/policy.mjs
+            node --check tools/agent/host-guard.mjs
+            node --check tools/agent/run-qwen.mjs
+            bash -n ops/agent-worker/run-container.sh
+            node --test tests/agent-worker-policy.test.mjs tests/agent-worker-host-guard.test.mjs tests/agent-worker-container.test.mjs
+          )
+          rm -rf /opt/azylgo-control.previous
+          mv /opt/azylgo-control /opt/azylgo-control.previous
+          mv /opt/azylgo-control.new /opt/azylgo-control
+          install -m 0640 -o azylgo-agent -g azylgo-agent azylgo.bundle /srv/azylgo-agent/source/azylgo.bundle
+
+          uid="$(id -u azylgo-agent)"
+          run_agent() {
+            (cd / && sudo -u azylgo-agent env HOME=/home/azylgo-agent XDG_RUNTIME_DIR="/run/user/${uid}" PATH=/usr/local/bin:/usr/bin:/bin GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_TERMINAL_PROMPT=0 "$@")
+          }
+          repo=/srv/azylgo-agent/repositories/gateway-sync-smoke
+          task=/srv/azylgo-agent/tasks/gateway-sync-smoke.json
+          rm -rf "${repo}"
+          install -d -m 0750 -o azylgo-agent -g azylgo-agent "${repo}"
+          run_agent git -C "${repo}" init
+          run_agent git -C "${repo}" fetch /srv/azylgo-agent/source/azylgo.bundle refs/heads/bundle/main
+          run_agent git -C "${repo}" checkout -b worker/gateway-sync-smoke FETCH_HEAD
+          test "$(run_agent git -C "${repo}" rev-parse HEAD)" = "${merged_sha}"
+          test -z "$(run_agent git -C "${repo}" remote)"
+          jq --arg sha "${merged_sha}" --arg id gateway-sync-smoke '.baseSha=$sha | .id=$id' "${repo}/tools/agent/task.example.json" > "${task}"
+          chown azylgo-agent:azylgo-agent "${task}"
+          chmod 0640 "${task}"
+          run_agent bash -c "cd '${repo}' && node /opt/azylgo-control/tools/agent/run-qwen.mjs --task '${task}'"
+
+          jq -n --arg status success --arg synced_at "$(date -u +%FT%TZ)" --arg merged_sha "${merged_sha}" '{status:$status,synced_at:$synced_at,merged_sha:$merged_sha,focused_contract_tests:"passed",dry_run:"passed",gateway_host_mapping:"host.containers.internal=10.0.2.2",provider_credential_installed:false,paid_model_connected:false}' > /var/lib/azylgo-bootstrap/gateway-sync-report.json
+          chmod 0644 /var/lib/azylgo-bootstrap/gateway-sync-report.json
+          rm -rf "${staging}"
+          REMOTE
+          ssh "${options[@]}" "azylgo-admin@${SERVER_IP}" "sudo bash -s -- '${MERGED_SHA}'" < /tmp/sync.sh
+          ssh "${options[@]}" "azylgo-admin@${SERVER_IP}" 'sudo cat /var/lib/azylgo-bootstrap/gateway-sync-report.json' > /tmp/gateway-sync.json
+          jq -e '.status=="success" and .merged_sha=="'"${MERGED_SHA}"'" and .focused_contract_tests=="passed" and .dry_run=="passed"' /tmp/gateway-sync.json >/dev/null
+
+      - name: Save evidence and remove workflow
+        shell: bash
+        run: |
+          set -euo pipefail
+          cp /tmp/gateway-sync.json .github/hetzner/server-sync.json
+          rm -f .github/workflows/sync-gateway-mapping-to-host.yml
+          git config user.name "AzylGo release automation"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -m "ops(agent): record private gateway mapping sync"
+          git push origin HEAD:ops/hetzner-provision-20260810
