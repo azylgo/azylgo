@@ -58,3 +58,20 @@ test("landing handoff is wired to signed locale storage and document direction",
   assert.match(page, /forcePicker \|\| language\.pickerRequired/);
   assert.match(layout, /<html lang=\{locale\.htmlLang\} dir=\{locale\.direction\}/);
 });
+
+test("landing product content is keyed and is not rendered through a Polish-only branch", () => {
+  const source = fs.readFileSync(new URL("../app/components/LandingR1.tsx", import.meta.url), "utf8");
+  const page = fs.readFileSync(new URL("../app/page.tsx", import.meta.url), "utf8");
+
+  assert.match(source, /landingR1Messages\(locale\)/);
+  assert.doesNotMatch(source, /locale\s*===\s*["']pl["']/);
+  assert.doesNotMatch(source, /getMessages\(["']pl["']\)/);
+  assert.doesNotMatch(source, /legacyLanding/);
+  assert.doesNotMatch(source, /type=["']email["']|name=["']email["']|type=["']file["']|<textarea\b/);
+  for (const section of ["benefits", "how", "audience", "trust", "professionals", "finalCta"]) {
+    assert.match(source, new RegExp(`landing\\.${section}`));
+  }
+  assert.match(page, /export async function generateMetadata/);
+  assert.match(page, /landingR1Messages\(language\.locale\)/);
+  assert.match(page, /redirect\(user \? "\/admin" : "\/logowanie\?returnTo=\/admin&lang=pl"\)/);
+});

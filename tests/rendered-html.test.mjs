@@ -201,9 +201,9 @@ test("centralizes official sources and requires human review for high-risk modul
   }
 });
 
-test("renders V2 landing metadata", async () => {
+test("renders the complete localized product landing without a public case form", async () => {
   const workerUrl = new URL("../dist/server/index.js", import.meta.url);
-  workerUrl.searchParams.set("test", `${process.pid}-${Date.now()}`);
+  workerUrl.searchParams.set("landing-product-test", `${process.pid}-${Date.now()}`);
   const { default: worker } = await import(workerUrl.href);
 
   const response = await worker.fetch(
@@ -222,25 +222,24 @@ test("renders V2 landing metadata", async () => {
   );
 
   assert.equal(response.status, 200);
-  assert.match(
-    response.headers.get("content-type") ?? "",
-    /^text\/html\b/i,
-  );
-  assert.match(
-    response.headers.get("content-security-policy") ?? "",
-    /frame-ancestors 'none'/,
-  );
+  assert.match(response.headers.get("content-type") ?? "", /^text\/html\b/i);
+  assert.match(response.headers.get("content-security-policy") ?? "", /frame-ancestors 'none'/);
   assert.equal(response.headers.get("x-content-type-options"), "nosniff");
   assert.equal(response.headers.get("x-frame-options"), "DENY");
   assert.equal(response.headers.get("cross-origin-opener-policy"), "same-origin");
+
   const html = await response.text();
   assert.match(html, developmentPreviewMeta);
   assert.match(html, /<meta[^>]+name=["']azylgo-release["'][^>]+content=["']v1\.17\.5["']/i);
   assert.match(html, /href=["']#main-content["'][^>]*>Skip to main content</i);
   assert.match(html, /id=["']main-content["'][^>]+tabindex=["']-1["']/i);
-  assert.match(html, /Utwórz konto AzylGo/i);
-  assert.match(html, /Potwierdź adres, aby otworzyć konto/i);
-  assert.doesNotMatch(html, /<form\b|<input\b|<textarea\b/i);
+  assert.match(html, /<title>AzylGo — Twoja sprawa w jednym miejscu<\/title>/i);
+  assert.match(html, /Rozumiesz swoją sprawę\. Wiesz, co zrobić dalej\./i);
+  assert.match(html, /AzylGo nie pomaga wjechać do Polski ani przekroczyć granicy\./i);
+  assert.match(html, /DLA PRAWNIKÓW, PEŁNOMOCNIKÓW, FUNDACJI I ORGANIZACJI/i);
+  assert.match(html, /href=["'][^"']*\/rejestracja\?lang=pl/i);
+  assert.match(html, /href=["'][^"']*\/logowanie\?lang=pl/i);
+  assert.doesNotMatch(html, /<form\b|type=["']email["']|name=["']email["']|<textarea\b|type=["']file["']/i);
   assert.doesNotMatch(html, /href=["'][^"']*\/navigator/i);
 });
 
