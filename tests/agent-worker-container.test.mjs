@@ -32,12 +32,15 @@ test("host launcher applies trusted preflight, finite resources and independent 
     "--add-host=host.containers.internal:10.0.2.2",
     "--pull=never",
     "--log-driver=none",
-    "--tmpfs /home/agent",
+    "--tmpfs /home/agent:rw,nosuid,nodev,size=256m,mode=1777",
     "--env-file \"${ENV_FILE}\"",
     "--volume \"${WORKTREE}/.git:/workspace/.git:ro\"",
   ]) {
     assert.ok(source.includes(required), `missing launcher boundary: ${required}`);
   }
+  assert.match(source, /MEMORY="\$\{AZYLGO_AGENT_MEMORY:-2g\}"/);
+  assert.match(source, /CPUS="\$\{AZYLGO_AGENT_CPUS:-1\.5\}"/);
+  assert.doesNotMatch(source, /--tmpfs \/home\/agent[^\n]*(?:uid|gid)=/);
   assert.match(source, /8#\$\{ENV_MODE\} & 077/);
   assert.match(source, /local-gateway-/);
   assert.match(source, /host\.containers\.internal/);
