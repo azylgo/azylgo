@@ -1,0 +1,83 @@
+name: Inspect AzylGo agent bootstrap state
+
+on:
+  push:
+    branches:
+      - ops/hetzner-provision-20260810
+    paths:
+      - .github/workflows/probe-azylgo-agent-state.yml
+
+permissions:
+  contents: write
+
+jobs:
+  inspect:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      SERVER_IP: 89.167.63.56
+      RESULT_PATH: .github/hetzner/bootstrap-state.json
+
+    steps:
+      - name: Inspect server
+        shell: bash
+        env:
+          SSH_PRIVATE_KEY: ${{ secrets.AZYLGO_AGENT_SSH_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          install -d -m 0700 "${HOME}/.ssh"
+          printf '%s\n' "${SSH_PRIVATE_KEY}" > "${HOME}/.ssh/id_ed25519"
+          chmod 0600 "${HOME}/.ssh/id_ed25519"
+          ssh-keyscan -T 10 -H "${SERVER_IP}" > "${HOME}/.ssh/known_hosts" 2>/dev/null
+          cat > /tmp/remote-state.sh <<'REMOTE'
+          #!/usr/bin/env bash
+          set -u
+          cloud_init="$(cloud-init status 2>/dev/null | tr '\n' ' ' | head -c 300 || true)"
+          node_version="$(node --version 2>/dev/null || true)"
+          npm_version="$(npm --version 2>/dev/null || true)"
+          podman_version="$(podman --version 2>/dev/null || true)"
+          report="$(test -s /var/lib/azylgo-bootstrap/report.json && echo present || echo absent)"
+          control="$(test -s /opt/azylgo-control/tools/agent/run-qwen.mjs && echo present || echo absent)"
+          image="$(sudo -u azylgo-agent podman image exists localhost/azylgo-qwen-worker:0.21.8 >/dev/null 2>&1 && echo present || echo absent)"
+          swap_bytes="$(swapon --show=SIZE --bytes --noheadings 2>/dev/null | awk '{s+=$1} END {print s+0}')"
+          apt_processes="$(pgrep -af 'apt|dpkg' 2>/dev/null | head -c 600 || true)"
+          build_processes="$(pgrep -af 'podman build|npm install|bootstrap-host' 2>/dev/null | head -c 600 || true)"
+          disk="$(df -B1 --output=size,used,avail / | tail -n1 | xargs)"
+          memory="$(free -b | awk '/^Mem:/{print $2" "$3" "$7}')"
+          jq -n \
+            --arg cloud_init "${cloud_init}" \
+            --arg node "${node_version}" \
+            --arg npm "${npm_version}" \
+            --arg podman "${podman_version}" \
+            --arg report "${report}" \
+            --arg control "${control}" \
+            --arg image "${image}" \
+            --arg swap_bytes "${swap_bytes}" \
+            --arg apt_processes "${apt_processes}" \
+            --arg build_processes "${build_processes}" \
+            --arg disk_bytes "${disk}" \
+            --arg memory_bytes "${memory}" \
+            '{cloud_init:$cloud_init,node:$node,npm:$npm,podman:$podman,report:$report,control:$control,image:$image,swap_bytes:$swap_bytes,apt_processes:$apt_processes,build_processes:$build_processes,disk_bytes:$disk_bytes,memory_bytes:$memory_bytes}'
+          REMOTE
+          ssh -i "${HOME}/.ssh/id_ed25519" \
+            -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=10 \
+            "azylgo-admin@${SERVER_IP}" 'sudo bash -s' < /tmp/remote-state.sh > /tmp/bootstrap-state.json
+          jq -e . /tmp/bootstrap-state.json >/dev/null
+          rm -f "${HOME}/.ssh/id_ed25519" /tmp/remote-state.sh
+
+      - name: Publish state
+        if: always()
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test -s /tmp/bootstrap-state.json || echo '{"status":"state_probe_failed"}' > /tmp/bootstrap-state.json
+          tmp="$(mktemp)"
+          jq --arg observed_at "$(date -u +%FT%TZ)" '. + {observed_at:$observed_at}' /tmp/bootstrap-state.json > "${tmp}"
+          mv "${tmp}" /tmp/bootstrap-state.json
+          encoded="$(base64 -w0 /tmp/bootstrap-state.json)"
+          existing="$(gh api "repos/${GITHUB_REPOSITORY}/contents/${RESULT_PATH}?ref=${GITHUB_REF_NAME}" --jq .sha 2>/dev/null || true)"
+          args=(--method PUT "repos/${GITHUB_REPOSITORY}/contents/${RESULT_PATH}" -f message='ops(agent): record bootstrap state' -f content="${encoded}" -f branch="${GITHUB_REF_NAME}")
+          [[ -z "${existing}" ]] || args+=( -f sha="${existing}" )
+          gh api "${args[@]}" >/dev/null
