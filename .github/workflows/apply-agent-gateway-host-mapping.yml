@@ -1,0 +1,160 @@
+name: Apply AzylGo agent gateway host mapping
+
+on:
+  push:
+    branches:
+      - fix/agent-gateway-host-mapping
+    paths:
+      - .github/workflows/apply-agent-gateway-host-mapping.yml
+
+permissions:
+  contents: write
+
+concurrency:
+  group: apply-agent-gateway-host-mapping
+  cancel-in-progress: false
+
+jobs:
+  apply:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - name: Apply reviewed mapping and deployment-scope patch
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+
+          launcher_path = Path('ops/agent-worker/run-container.sh')
+          launcher = launcher_path.read_text(encoding='utf-8')
+          old = '''    --ipc=private \\
+              --network="${NETWORK}" \\
+              --log-driver=none \\
+          '''
+          new = '''    --ipc=private \\
+              --network="${NETWORK}" \\
+              --add-host=host.containers.internal:10.0.2.2 \\
+              --log-driver=none \\
+          '''
+          if launcher.count(old) != 1:
+              raise SystemExit('launcher network block not found exactly once')
+          launcher_path.write_text(launcher.replace(old, new), encoding='utf-8')
+
+          test_path = Path('tests/agent-worker-container.test.mjs')
+          tests = test_path.read_text(encoding='utf-8')
+          old_required = '''    "--ipc=private",
+              "--pull=never",
+          '''
+          new_required = '''    "--ipc=private",
+              "--add-host=host.containers.internal:10.0.2.2",
+              "--pull=never",
+          '''
+          if tests.count(old_required) != 1:
+              raise SystemExit('launcher test list anchor not found')
+          tests = tests.replace(old_required, new_required)
+          old_constants = '''const exampleTaskUrl = new URL("../tools/agent/task.example.json", import.meta.url);
+          '''
+          new_constants = '''const exampleTaskUrl = new URL("../tools/agent/task.example.json", import.meta.url);
+          const deployWorkflowUrl = new URL(
+            "../.github/workflows/deploy-cloudflare-production.yml",
+            import.meta.url,
+          );
+          '''
+          if tests.count(old_constants) != 1:
+              raise SystemExit('test constants anchor not found')
+          tests = tests.replace(old_constants, new_constants)
+          new_test = '''
+          test("agent-only changes do not invoke the production deployment workflow", async () => {
+            const source = await readFile(deployWorkflowUrl, "utf8");
+            for (const ignored of [
+              ".github/workflows/deploy-cloudflare-production.yml",
+              "docs/engineering/agent-host-status.md",
+              "docs/engineering/ai-worker-foundation.md",
+              "ops/agent-worker/**",
+              "tools/agent/**",
+              "tests/agent-worker-*.test.mjs",
+            ]) {
+              assert.ok(source.includes(`- "${ignored}"`), `missing production paths-ignore: ${ignored}`);
+            }
+          });
+          '''
+          anchor = '\ntest("example task is a valid low-risk dry-run contract with mandatory project reads", async () => {'
+          if tests.count(anchor) != 1:
+              raise SystemExit('example task test anchor not found')
+          tests = tests.replace(anchor, new_test + anchor)
+          test_path.write_text(tests, encoding='utf-8')
+
+          readme_path = Path('ops/agent-worker/README.md')
+          readme = readme_path.read_text(encoding='utf-8')
+          old_readme = '''The bootstrap network defaults to rootless slirp so a direct prepaid model endpoint can be
+          tested while AzylGo has no real user data. Before the first real client or production-data
+          access, replace this with a named network and egress policy that can reach only the local
+          model gateway. The worker still must not receive real user documents, database exports or
+          production logs.'''
+          new_readme = '''The bootstrap network uses rootless slirp with host-loopback access enabled. The launcher
+          pins `host.containers.internal` to `10.0.2.2`, the slirp host-loopback address, because the
+          default hostname can otherwise resolve to the server's public IPv4 address. The gateway
+          itself listens only on `127.0.0.1:8787`; no model-gateway port is exposed by the host
+          firewall. Before real user data exists, replace the bootstrap network with a named network
+          and an explicit egress policy that can reach only the local gateway and approved package
+          mirrors. The worker still must not receive real user documents, database exports or
+          production logs.'''
+          if readme.count(old_readme) != 1:
+              raise SystemExit('host network documentation anchor not found')
+          readme_path.write_text(readme.replace(old_readme, new_readme), encoding='utf-8')
+
+          deploy_path = Path('.github/workflows/deploy-cloudflare-production.yml')
+          deploy = deploy_path.read_text(encoding='utf-8')
+          old_trigger = '''  push:
+              branches:
+                - main
+            workflow_dispatch:
+          '''
+          new_trigger = '''  push:
+              branches:
+                - main
+              paths-ignore:
+                - ".github/workflows/deploy-cloudflare-production.yml"
+                - "docs/engineering/agent-host-status.md"
+                - "docs/engineering/ai-worker-foundation.md"
+                - "ops/agent-worker/**"
+                - "tools/agent/**"
+                - "tests/agent-worker-*.test.mjs"
+            workflow_dispatch:
+          '''
+          if deploy.count(old_trigger) != 1:
+              raise SystemExit('production workflow trigger anchor not found')
+          deploy_path.write_text(deploy.replace(old_trigger, new_trigger), encoding='utf-8')
+
+          Path('.github/workflows/apply-agent-gateway-host-mapping.yml').unlink()
+          PY
+          git diff --check
+
+      - name: Run focused validation
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --check tools/agent/policy.mjs
+          node --check tools/agent/host-guard.mjs
+          node --check tools/agent/run-qwen.mjs
+          bash -n ops/agent-worker/run-container.sh
+          node --test \
+            tests/agent-worker-policy.test.mjs \
+            tests/agent-worker-host-guard.test.mjs \
+            tests/agent-worker-container.test.mjs
+
+      - name: Commit reviewed patch
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config user.name "AzylGo release automation"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -m "fix(agent): route worker traffic only to local gateway"
+          git push origin HEAD:fix/agent-gateway-host-mapping
