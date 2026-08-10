@@ -27,7 +27,7 @@ jobs:
         run: |
           set -euo pipefail
           gh api "repos/${GITHUB_REPOSITORY}/actions/runs?branch=ops%2Fhetzner-provision-20260810&per_page=50" \
-            --jq '{observed_at:(now|todateiso8601),runs:[.workflow_runs[] | select(.name | test("OpenRouter|sealing|activation|agent key|shadow|sync|Qwen";"i")) | {id,name,path,event,status,conclusion,head_sha,created_at,updated_at}]}' \
+            --jq '{observed_at:(now|todateiso8601),runs:[.workflow_runs[] | select(.name | test("OpenRouter|sealing|activation|agent key|shadow|sync|Qwen|landing|localization";"i")) | {id,name,path,event,status,conclusion,head_sha,created_at,updated_at}]}' \
             > .github/hetzner/activation-runs.json
           git config user.name "AzylGo release automation"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
@@ -36,4 +36,4 @@ jobs:
           git pull --rebase origin ops/hetzner-provision-20260810
           git push origin HEAD:ops/hetzner-provision-20260810
 
-# Refreshed to inspect the merged safe-edit boundary host sync.
+# Refreshed to inspect the bounded landing localization task.
