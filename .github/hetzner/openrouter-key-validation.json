@@ -1,0 +1,12 @@
+{
+  "status": "success",
+  "checked_at": "2026-08-10T09:31:38Z",
+  "model": "qwen/qwen3-coder-next",
+  "limit_usd": 10,
+  "limit_remaining_usd": 10,
+  "limit_reset": null,
+  "usage_usd": 0,
+  "is_management_key": false,
+  "is_provisioning_key": false,
+  "expires_at": "2027-08-10T09:21:00.003Z"
+}
