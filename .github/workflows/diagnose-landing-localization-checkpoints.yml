@@ -1,0 +1,103 @@
+name: Diagnose landing locale checkpoints
+
+on:
+  push:
+    branches:
+      - ops/hetzner-provision-20260810
+    paths:
+      - .github/workflows/diagnose-landing-localization-checkpoints.yml
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  diagnose:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    env:
+      SERVER_IP: 89.167.63.56
+      EXPECTED_SSH_FINGERPRINT: SHA256:wVbFpzHG77g9LGO387vSq0hUV+tk9zssTM2oTGVvCT8
+      OPS_BRANCH: ops/hetzner-provision-20260810
+      RESULT_PATH: .github/hetzner/landing-localization-checkpoint-diagnostic.json
+      ORIGINAL_SHA: 188311ee88b8759d0bdac2d6361ed4246f5bb53b
+
+    steps:
+      - name: Prepare verified SSH access
+        shell: bash
+        env:
+          SSH_PRIVATE_KEY: ${{ secrets.AZYLGO_AGENT_SSH_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          install -d -m 0700 "${HOME}/.ssh"
+          printf '%s\n' "${SSH_PRIVATE_KEY}" > "${HOME}/.ssh/id_ed25519"
+          chmod 0600 "${HOME}/.ssh/id_ed25519"
+          ssh-keygen -y -f "${HOME}/.ssh/id_ed25519" > /tmp/key.pub
+          test "$(ssh-keygen -lf /tmp/key.pub -E sha256 | awk '{print $2}')" = "${EXPECTED_SSH_FINGERPRINT}"
+          ssh-keyscan -T 10 -H "${SERVER_IP}" > "${HOME}/.ssh/known_hosts" 2>/dev/null
+
+      - name: Capture checkpoint state
+        shell: bash
+        run: |
+          set -euo pipefail
+          options=(-i "${HOME}/.ssh/id_ed25519" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes)
+          ssh "${options[@]}" "azylgo-admin@${SERVER_IP}" "sudo bash -s -- '${ORIGINAL_SHA}'" <<'REMOTE' > /tmp/diagnostic.json
+          set -u
+          ORIGINAL_SHA="$1"
+          REPO=/srv/azylgo-agent/repositories/landing-localization-r1
+          AGENT_UID="$(id -u azylgo-agent)"
+          run_agent() {
+            sudo -u azylgo-agent env HOME=/home/azylgo-agent XDG_RUNTIME_DIR="/run/user/${AGENT_UID}" PATH=/usr/local/bin:/usr/bin:/bin GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_TERMINAL_PROMPT=0 "$@"
+          }
+          exists=false
+          [[ -d "${REPO}/.git" ]] && exists=true
+          head=""
+          status=""
+          names=""
+          log=""
+          uk_const=false
+          ru_const=false
+          uk_map=false
+          ru_map=false
+          be_alias=false
+          if [[ "${exists}" == true ]]; then
+            head="$(run_agent git -C "${REPO}" rev-parse HEAD 2>&1 || true)"
+            status="$(run_agent git -C "${REPO}" status --porcelain=v1 --untracked-files=all 2>&1 || true)"
+            names="$(run_agent git -C "${REPO}" diff --name-only "${ORIGINAL_SHA}" HEAD -- 2>&1 || true)"
+            log="$(run_agent git -C "${REPO}" log -5 --pretty=format:'%H %s' 2>&1 || true)"
+            grep -Fq 'const uk: LandingR1Messages = {' "${REPO}/app/content/landing-r1.ts" && uk_const=true
+            grep -Fq 'const ru: LandingR1Messages = {' "${REPO}/app/content/landing-r1.ts" && ru_const=true
+            grep -Fq '  uk: uk,' "${REPO}/app/content/landing-r1.ts" && uk_map=true
+            grep -Fq '  ru: ru,' "${REPO}/app/content/landing-r1.ts" && ru_map=true
+            grep -Fq '  be: en,' "${REPO}/app/content/landing-r1.ts" && be_alias=true
+          fi
+          jq -n \
+            --arg status diagnostic \
+            --arg head "${head}" \
+            --arg worktree_status "${status}" \
+            --arg changed_names "${names}" \
+            --arg log "${log}" \
+            --argjson repository_exists "${exists}" \
+            --argjson uk_constant "${uk_const}" \
+            --argjson ru_constant "${ru_const}" \
+            --argjson uk_mapping "${uk_map}" \
+            --argjson ru_mapping "${ru_map}" \
+            --argjson be_still_alias "${be_alias}" \
+            '{status:$status,repository_exists:$repository_exists,head:$head,worktree_status:$worktree_status,changed_names:$changed_names,recent_commits:$log,uk_constant:$uk_constant,ru_constant:$ru_constant,uk_mapping:$uk_mapping,ru_mapping:$ru_mapping,be_still_alias:$be_still_alias}'
+          REMOTE
+
+      - name: Publish diagnostic atomically
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          encoded="$(base64 -w0 /tmp/diagnostic.json)"
+          current_sha="$(gh api "repos/${GITHUB_REPOSITORY}/contents/${RESULT_PATH}?ref=${OPS_BRANCH}" --jq .sha 2>/dev/null || true)"
+          args=(--method PUT "repos/${GITHUB_REPOSITORY}/contents/${RESULT_PATH}" -f message='ops(agent): record landing checkpoint diagnostic' -f content="${encoded}" -f branch="${OPS_BRANCH}")
+          [[ -z "${current_sha}" ]] || args+=( -f sha="${current_sha}" )
+          gh api "${args[@]}" >/dev/null
+
+      - name: Remove runner material
+        if: always()
+        run: rm -f "${HOME}/.ssh/id_ed25519" /tmp/key.pub
