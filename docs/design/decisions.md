@@ -168,3 +168,20 @@ Consequences:
 - the landing states that AzylGo is for people already in Poland and does not organize entry, transport, border crossing or help at the border;
 - lawyers, representatives, foundations and organizations receive a dedicated product explanation and registration route;
 - a professional role claim does not verify credentials or grant access to a client's data without separate authorization.
+
+
+## D-012 — Account access is not gated by complete onboarding
+
+**Date:** 2026-08-11  
+**Status:** accepted
+
+A verified self-service account opens on the account home even when profile facts or documents are incomplete. Onboarding is a resumable task inside the account, not the account shell.
+
+Consequences:
+
+- missing profile facts and documents are shown as unknown, not as failure;
+- the account home states what AzylGo cannot yet determine and does not guess the legal stage;
+- only information required for the current safe action may block that action;
+- non-critical questions offer a later-return path and preserve confirmed server-side progress;
+- document upload, legal analysis and other capabilities may retain explicit backend prerequisites until separately reviewed, but the interface must explain those boundaries without blocking entry to the account;
+- a draft answer is not treated as a verified fact, review or submission.
