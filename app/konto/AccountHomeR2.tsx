@@ -13,6 +13,8 @@ type AccountHomeR2Props = {
   documentState: IntakeDocumentState;
   onOpenSituation: () => void;
   onOpenDocuments: () => void;
+  onOpenLifeToLaw: () => void;
+  activeWorkflowCount: number;
 };
 
 function activeDocumentCount(state: IntakeDocumentState) {
@@ -30,6 +32,8 @@ export default function AccountHomeR2({
   documentState,
   onOpenSituation,
   onOpenDocuments,
+  onOpenLifeToLaw,
+  activeWorkflowCount,
 }: AccountHomeR2Props) {
   const messages = accountHomeR2Messages(locale);
   const documentMessages = intakeDocumentsR1Messages(locale);
@@ -45,11 +49,7 @@ export default function AccountHomeR2({
     : intakeStarted
       ? messages.inProgress
       : messages.notStarted;
-  const primary = documentCount === 0
-    ? { label: messages.primaryUpload, action: onOpenDocuments }
-    : intakeCompleted
-      ? { label: messages.primaryOpen, action: onOpenDocuments }
-      : { label: messages.primaryContinue, action: onOpenSituation };
+  const primary = { label: messages.eventAction, action: onOpenLifeToLaw };
 
   return (
     <section
@@ -65,12 +65,17 @@ export default function AccountHomeR2({
       </header>
 
       <button className={styles.primaryCard} type="button" onClick={primary.action}>
-        <span className={styles.cardEyebrow}>{documentMessages.eyebrow}</span>
+        <span className={styles.cardEyebrow}>{messages.eventEyebrow}</span>
         <strong>{primary.label}</strong>
+        <span>{activeWorkflowCount > 0 ? messages.activeWorkflows.replace("{count}", String(activeWorkflowCount)) : messages.eventLead}</span>
+        <span className={styles.arrow} aria-hidden="true">→</span>
+      </button>
+
+      <button className={styles.situationCard} type="button" onClick={onOpenDocuments}>
         <span>
-          {documentCount > 0
-            ? documentMessages.fileCount.replace("{count}", String(documentCount))
-            : documentMessages.empty}
+          <span className={styles.cardEyebrow}>{documentMessages.eyebrow}</span>
+          <strong>{documentCount > 0 ? messages.primaryOpen : messages.primaryUpload}</strong>
+          <small>{documentCount > 0 ? documentMessages.fileCount.replace("{count}", String(documentCount)) : documentMessages.empty}</small>
         </span>
         <span className={styles.arrow} aria-hidden="true">→</span>
       </button>

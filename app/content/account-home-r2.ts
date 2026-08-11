@@ -183,6 +183,34 @@ export const accountHomeR2LocaleRegistry = {
   },
 } satisfies Record<AzylGoLocale, AccountHomeR2Messages>;
 
+const eventHomeMessages = {
+  pl: {
+    eventEyebrow: "CO SIĘ ZMIENIŁO?",
+    eventAction: "Powiedz, co się wydarzyło",
+    eventLead: "Napisz, powiedz albo pokaż dokument. Najpierw sprawdzimy, czy dobrze rozumiemy sytuację.",
+    activeWorkflows: "Masz rozpoczęte sprawy: {count}. Wrócisz dokładnie do ostatniego pytania.",
+  },
+  en: {
+    eventEyebrow: "WHAT CHANGED?",
+    eventAction: "Tell us what happened",
+    eventLead: "Type, speak, or show a document. First we will check that we understood the situation.",
+    activeWorkflows: "Started matters: {count}. You will return to the exact question you left.",
+  },
+  ru: {
+    eventEyebrow: "ЧТО ИЗМЕНИЛОСЬ?",
+    eventAction: "Расскажите, что произошло",
+    eventLead: "Напишите, скажите или покажите документ. Сначала мы проверим, правильно ли поняли ситуацию.",
+    activeWorkflows: "Начатых дел: {count}. Вы вернётесь к тому же вопросу.",
+  },
+  uk: {
+    eventEyebrow: "ЩО ЗМІНИЛОСЯ?",
+    eventAction: "Розкажіть, що сталося",
+    eventLead: "Напишіть, скажіть або покажіть документ. Спочатку ми перевіримо, чи правильно зрозуміли ситуацію.",
+    activeWorkflows: "Розпочатих справ: {count}. Ви повернетеся до того самого питання.",
+  },
+};
+
 export function accountHomeR2Messages(locale: AzylGoLocale) {
-  return accountHomeR2LocaleRegistry[locale];
+  const key = locale === "pl" || locale === "ru" || locale === "uk" || locale === "en" ? locale : "en";
+  return { ...accountHomeR2LocaleRegistry[locale], ...eventHomeMessages[key] };
 }
