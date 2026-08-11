@@ -56,6 +56,9 @@ type IntakeR1Props = {
   initialState?: IntakeR1State | null;
   initialLocale?: AzylGoLocale;
   documentsView?: ReactNode;
+  onExit?: (state: IntakeR1State) => void;
+  exitLabel?: string;
+  exitSavingLabel?: string;
 };
 
 type Choice = {
@@ -352,6 +355,9 @@ export default function IntakeR1({
   initialState = null,
   initialLocale,
   documentsView,
+  onExit,
+  exitLabel,
+  exitSavingLabel,
 }: IntakeR1Props) {
   const [locale, setLocale] = useState<AzylGoLocale>(initialLocale ?? "en");
   const [remoteState, setRemoteState] = useState<IntakeR1State | null>(initialState);
@@ -605,6 +611,45 @@ export default function IntakeR1({
       setError(messages.saveFailed);
       window.requestAnimationFrame(() => errorRef.current?.focus());
       return null;
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function saveAndExit() {
+    if (!remoteState || !onExit || busy) return;
+    if (remoteState.status === "documents") {
+      onExit(remoteState);
+      return;
+    }
+
+    setBusy(true);
+    setError("");
+    setSaved("");
+    try {
+      const response = await fetch(INTAKE_ENDPOINT, {
+        method: "PUT",
+        headers: {
+          accept: "application/json",
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({
+          expectedVersion: remoteState.version,
+          currentStep: activeStep,
+          input,
+        }),
+      });
+      const payload = await readPayload(response);
+      if (!response.ok || !isIntakeState(payload)) {
+        await showRequestError(payload);
+        return;
+      }
+      applyRemoteState(payload, false);
+      setIssues([]);
+      onExit(payload);
+    } catch {
+      setError(messages.saveFailed);
+      window.requestAnimationFrame(() => errorRef.current?.focus());
     } finally {
       setBusy(false);
     }
@@ -1284,6 +1329,18 @@ export default function IntakeR1({
         </div>
 
         <div className={styles.actions}>
+          {onExit && (
+            <button
+              className={styles.secondaryButton}
+              type="button"
+              disabled={busy}
+              onClick={() => void saveAndExit()}
+            >
+              {busy
+                ? exitSavingLabel ?? messages.saving
+                : exitLabel ?? messages.back}
+            </button>
+          )}
           {stepIndex > 0 && (
             <button
               className={styles.secondaryButton}
