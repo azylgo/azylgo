@@ -14,7 +14,7 @@ import { isV118Enabled } from "../../lib/v118-feature";
 import AccountDashboard from "./AccountDashboard";
 import AccountLocaleSelect from "./AccountLocaleSelect";
 import IntakeDocumentsR1 from "./IntakeDocumentsR1";
-import IntakeR1 from "./IntakeR1";
+import ProductHomeR1 from "./ProductHomeR1";
 import ProfileHandoverManager from "./ProfileHandoverManager";
 import SelfAccountActions from "./SelfAccountActions";
 import selfChromeStyles from "./SelfAccountActions.module.css";
@@ -114,7 +114,7 @@ export default async function AccountPage() {
     return (
       <main className="account-page">
         <SelfHeader locale={locale} />
-        <IntakeR1
+        <ProductHomeR1
           initialLocale={locale}
           documentsView={<IntakeDocumentsR1 initialLocale={locale} />}
         />
