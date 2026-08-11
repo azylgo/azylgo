@@ -1,0 +1,259 @@
+name: Temporary AI product consultation
+
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/temporary-ai-product-consultation.yml"
+      - "docs/working/azylgo-product-logic-consultation.md"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: temporary-ai-product-consultation-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  consult:
+    name: Independent Claude and Gemini critique
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out consultation brief
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Ask configured review models
+        env:
+          ANTHROPIC_API_KEY_PRIMARY: ${{ secrets.ANTHROPIC_API_KEY }}
+          CLAUDE_API_KEY_FALLBACK: ${{ secrets.CLAUDE_API_KEY }}
+          GOOGLE_API_KEY_PRIMARY: ${{ secrets.GOOGLE_API_KEY }}
+          GEMINI_API_KEY_FALLBACK: ${{ secrets.GEMINI_API_KEY }}
+          GOOGLE_AI_API_KEY_FALLBACK: ${{ secrets.GOOGLE_AI_API_KEY }}
+          OPENROUTER_API_KEY_FALLBACK: ${{ secrets.OPENROUTER_API_KEY }}
+        run: |
+          node <<'NODE'
+          const fs = require("node:fs");
+          const path = require("node:path");
+
+          const brief = fs.readFileSync("docs/working/azylgo-product-logic-consultation.md", "utf8");
+          const outDir = "ai-consultation-results";
+          fs.mkdirSync(outDir, { recursive: true });
+
+          const independentInstruction = [
+            "You are an independent, hostile but constructive product reviewer.",
+            "Do not assume another model's answer and do not give generic encouragement.",
+            "Evaluate the supplied AzylGo concept on its own evidence.",
+            "Separate product reasoning from Polish legal facts requiring validation.",
+            ""
+          ].join("\n");
+          const prompt = independentInstruction + brief;
+          const status = {
+            generatedAt: new Date().toISOString(),
+            claude: { status: "unavailable" },
+            gemini: { status: "unavailable" }
+          };
+
+          function firstSecret(names) {
+            for (const name of names) {
+              const value = process.env[name];
+              if (value && value.trim()) return { name, value: value.trim() };
+            }
+            return null;
+          }
+
+          function safeError(error) {
+            const raw = error && error.message ? error.message : String(error);
+            return raw.replace(/(sk-ant-[A-Za-z0-9_-]+|AIza[A-Za-z0-9_-]+|Bearer\s+[A-Za-z0-9._-]+)/g, "[REDACTED]").slice(0, 2000);
+          }
+
+          async function fetchJson(url, options) {
+            const response = await fetch(url, options);
+            const text = await response.text();
+            let data;
+            try { data = text ? JSON.parse(text) : {}; }
+            catch { data = { raw: text.slice(0, 2000) }; }
+            if (!response.ok) {
+              const detail = data && data.error
+                ? (data.error.message || JSON.stringify(data.error))
+                : JSON.stringify(data);
+              throw new Error("HTTP " + response.status + ": " + String(detail).slice(0, 1600));
+            }
+            return data;
+          }
+
+          function writeResult(name, provider, model, text) {
+            fs.writeFileSync(
+              path.join(outDir, name + ".md"),
+              "# " + name[0].toUpperCase() + name.slice(1) + " independent critique\n\n" +
+              "- Provider: " + provider + "\n" +
+              "- Model: " + model + "\n" +
+              "- Generated: " + new Date().toISOString() + "\n\n" +
+              text.trim() + "\n",
+              "utf8"
+            );
+          }
+
+          async function askClaudeDirect(secret) {
+            const headers = {
+              "x-api-key": secret.value,
+              "anthropic-version": "2023-06-01",
+              "content-type": "application/json"
+            };
+            const listed = await fetchJson("https://api.anthropic.com/v1/models?limit=100", { headers });
+            const ids = (listed.data || []).map((model) => model.id).filter(Boolean);
+            const preferred = [
+              "claude-opus-5",
+              "claude-sonnet-5",
+              "claude-opus-4-6",
+              "claude-sonnet-4-6",
+              "claude-opus-4-5",
+              "claude-sonnet-4-5"
+            ];
+            const model = preferred.find((id) => ids.includes(id)) ||
+              ids.find((id) => /claude-(opus|sonnet)/.test(id)) ||
+              ids[0];
+            if (!model) throw new Error("Anthropic Models API returned no usable model.");
+            const data = await fetchJson("https://api.anthropic.com/v1/messages", {
+              method: "POST",
+              headers,
+              body: JSON.stringify({
+                model,
+                max_tokens: 8000,
+                temperature: 0.2,
+                messages: [{ role: "user", content: prompt }]
+              })
+            });
+            const text = (data.content || []).filter((part) => part.type === "text").map((part) => part.text).join("\n");
+            if (!text.trim()) throw new Error("Anthropic returned no text.");
+            return { provider: "Anthropic", model, text };
+          }
+
+          async function askClaudeOpenRouter(secret) {
+            const headers = {
+              authorization: "Bearer " + secret.value,
+              "content-type": "application/json",
+              "HTTP-Referer": "https://github.com/azylgo/azylgo",
+              "X-Title": "AzylGo temporary product consultation"
+            };
+            const listed = await fetchJson("https://openrouter.ai/api/v1/models", { headers });
+            const ids = (listed.data || []).map((model) => model.id).filter(Boolean);
+            const preferredFragments = [
+              "anthropic/claude-opus-5",
+              "anthropic/claude-sonnet-5",
+              "anthropic/claude-opus-4.6",
+              "anthropic/claude-sonnet-4.6",
+              "anthropic/claude-opus-4",
+              "anthropic/claude-sonnet-4"
+            ];
+            const model = preferredFragments.find((id) => ids.includes(id)) ||
+              ids.find((id) => id.startsWith("anthropic/claude") && /(opus|sonnet)/.test(id));
+            if (!model) throw new Error("OpenRouter returned no usable Claude model.");
+            const data = await fetchJson("https://openrouter.ai/api/v1/chat/completions", {
+              method: "POST",
+              headers,
+              body: JSON.stringify({
+                model,
+                temperature: 0.2,
+                max_tokens: 8000,
+                messages: [{ role: "user", content: prompt }]
+              })
+            });
+            const text = data.choices && data.choices[0] && data.choices[0].message
+              ? data.choices[0].message.content
+              : "";
+            if (!String(text).trim()) throw new Error("OpenRouter Claude returned no text.");
+            return { provider: "OpenRouter", model, text: String(text) };
+          }
+
+          async function askGemini(secret) {
+            const headers = {
+              "x-goog-api-key": secret.value,
+              "content-type": "application/json"
+            };
+            const listed = await fetchJson("https://generativelanguage.googleapis.com/v1beta/models?pageSize=100", { headers });
+            const models = (listed.models || []).filter((model) =>
+              Array.isArray(model.supportedGenerationMethods) &&
+              model.supportedGenerationMethods.includes("generateContent") &&
+              !/(image|audio|tts|live|embedding|aqa)/i.test(model.name || "")
+            );
+            const preferred = [
+              "models/gemini-3.5-pro",
+              "models/gemini-pro-latest",
+              "models/gemini-3-pro",
+              "models/gemini-3.6-flash",
+              "models/gemini-3.5-flash",
+              "models/gemini-flash-latest"
+            ];
+            const selected = preferred.map((name) => models.find((model) => model.name === name)).find(Boolean) ||
+              models.find((model) => /gemini.*pro/i.test(model.name || "")) ||
+              models.find((model) => /gemini.*flash/i.test(model.name || ""));
+            if (!selected) throw new Error("Gemini Models API returned no usable generateContent model.");
+            const data = await fetchJson(
+              "https://generativelanguage.googleapis.com/v1beta/" + selected.name + ":generateContent",
+              {
+                method: "POST",
+                headers,
+                body: JSON.stringify({
+                  contents: [{ role: "user", parts: [{ text: prompt }] }],
+                  generationConfig: { temperature: 0.2, maxOutputTokens: 8000 }
+                })
+              }
+            );
+            const text = (data.candidates || []).flatMap((candidate) =>
+              candidate.content && Array.isArray(candidate.content.parts) ? candidate.content.parts : []
+            ).map((part) => part.text || "").join("\n");
+            if (!text.trim()) throw new Error("Gemini returned no text.");
+            return { provider: "Google Gemini API", model: selected.name.replace(/^models\//, ""), text };
+          }
+
+          async function main() {
+            const anthropic = firstSecret(["ANTHROPIC_API_KEY_PRIMARY", "CLAUDE_API_KEY_FALLBACK"]);
+            const openrouter = firstSecret(["OPENROUTER_API_KEY_FALLBACK"]);
+            try {
+              const result = anthropic
+                ? await askClaudeDirect(anthropic)
+                : openrouter
+                  ? await askClaudeOpenRouter(openrouter)
+                  : null;
+              if (result) {
+                writeResult("claude", result.provider, result.model, result.text);
+                status.claude = { status: "completed", provider: result.provider, model: result.model };
+              } else {
+                fs.writeFileSync(path.join(outDir, "claude.md"), "# Claude independent critique\n\nUnavailable: no configured candidate secret was visible to this workflow.\n");
+              }
+            } catch (error) {
+              status.claude = { status: "failed", error: safeError(error) };
+              fs.writeFileSync(path.join(outDir, "claude.md"), "# Claude independent critique\n\nFailed: " + safeError(error) + "\n");
+            }
+
+            const google = firstSecret(["GOOGLE_API_KEY_PRIMARY", "GEMINI_API_KEY_FALLBACK", "GOOGLE_AI_API_KEY_FALLBACK"]);
+            try {
+              const result = google ? await askGemini(google) : null;
+              if (result) {
+                writeResult("gemini", result.provider, result.model, result.text);
+                status.gemini = { status: "completed", provider: result.provider, model: result.model };
+              } else {
+                fs.writeFileSync(path.join(outDir, "gemini.md"), "# Gemini independent critique\n\nUnavailable: no configured candidate secret was visible to this workflow.\n");
+              }
+            } catch (error) {
+              status.gemini = { status: "failed", error: safeError(error) };
+              fs.writeFileSync(path.join(outDir, "gemini.md"), "# Gemini independent critique\n\nFailed: " + safeError(error) + "\n");
+            }
+
+            fs.writeFileSync(path.join(outDir, "status.json"), JSON.stringify(status, null, 2) + "\n", "utf8");
+          }
+
+          main().catch((error) => {
+            fs.writeFileSync(path.join(outDir, "fatal.txt"), safeError(error) + "\n", "utf8");
+            process.exitCode = 1;
+          });
+          NODE
+
+      - name: Upload consultation results
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: azylgo-ai-product-consultation
+          path: ai-consultation-results/
+          if-no-files-found: error
+          retention-days: 1
