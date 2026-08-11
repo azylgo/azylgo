@@ -199,3 +199,36 @@ Act as a hostile but constructive product reviewer with expertise in service des
 11. State which parts of the concept should be rejected, not merely improved.
 
 Do not give generic encouragement. Do not invent Polish legal rules. Distinguish product reasoning from legal facts that require validation.
+
+
+## Implementation decision now under review
+
+There are currently no portal users and no production user data. Backward compatibility with the existing intake-gated model is not required. Database migrations and schema replacement are allowed if they produce a cleaner architecture.
+
+Current implementation facts:
+
+- `/konto` renders the long `V118Onboarding` instead of the account home until onboarding is completed.
+- A self-service `person_profiles` row is currently created only when an onboarding draft is first saved.
+- Document upload requires that profile ID, so the interface cannot offer uploads before the intake creates the profile.
+- Once onboarding is complete, `/konto` jumps directly into several dense legal/document workspaces.
+- Existing tables already distinguish unknown location/status, onboarding draft/completed status, source/confidence for observations, documents, tasks and proceedings.
+
+Proposed first complete implementation slice:
+
+1. Create an empty personal workspace/profile automatically for an applicant account without requiring legal intake.
+2. Render one stable account home immediately after sign-in.
+3. Treat onboarding as a resumable task inside that home; allow “later” and preserve the exact step.
+4. Allow document upload from the account home even when onboarding is incomplete.
+5. When there are no documents or completed intake answers, state calmly that AzylGo does not yet know the case stage.
+6. Show one primary action chosen from real urgent evidence; otherwise use “add a document” as a useful suggestion, not a blocking demand.
+7. Keep advanced legal maps and case reconstruction behind contextual links until enough facts exist.
+8. Preserve safety triage access, language switching, keyboard use, RTL, 360 px layout, weak-connection states and explicit privacy boundaries.
+
+Please review this as an architecture and migration decision. In particular:
+
+- Should the empty account be represented by a placeholder `person_profiles` row with unknown/empty facts, or by a separate workspace/subject record that later gains a legal profile?
+- Which invariants must replace the current `onboardingCompleted` gate?
+- Which API operations should provision a profile and which must remain read-only?
+- What is the smallest migration and rollback strategy given that no user data exists?
+- Identify privacy, authorization, duplicate-profile, race and idempotency risks.
+- Give a concrete recommended data model and release sequence, not only UX commentary.
