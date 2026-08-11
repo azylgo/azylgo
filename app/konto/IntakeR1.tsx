@@ -7,6 +7,7 @@ import {
   INTAKE_R1_COUNTRY_CODES,
   INTAKE_R1_MAX_CITIZENSHIPS,
   emptyIntakeR1Input,
+  mergeIntakeR1ConflictInput,
   normalizeIntakeR1Input,
   validateIntakeR1,
   type IntakeR1Input,
@@ -365,6 +366,7 @@ export default function IntakeR1({
   const [step, setStep] = useState<IntakeR1Step>(() => initialState?.currentStep ?? "location");
   const [issues, setIssues] = useState<IntakeR1ValidationIssue[]>([]);
   const [busy, setBusy] = useState(false);
+  const [exitBusy, setExitBusy] = useState(false);
   const [loaded, setLoaded] = useState(Boolean(initialState));
   const [error, setError] = useState("");
   const [saved, setSaved] = useState("");
@@ -456,7 +458,9 @@ export default function IntakeR1({
 
   async function showRequestError(payload: unknown) {
     const code = errorCode(payload);
-    const recoverable = code === "VERSION_CONFLICT" || code === "INTAKE_INCOMPLETE";
+    const recoverable = code === "VERSION_CONFLICT"
+      || code === "INTAKE_INCOMPLETE"
+      || code === "INTAKE_ALREADY_SUBMITTED";
     let newest = stateFromError(payload);
     if (!newest && recoverable) {
       try {
@@ -480,7 +484,7 @@ export default function IntakeR1({
     }
     setError(localizedApiError(messages, code));
     window.requestAnimationFrame(() => errorRef.current?.focus());
-    return Boolean(newest && recoverable);
+    return newest && recoverable ? newest : null;
   }
 
   function updateInput(patch: Partial<IntakeR1Input>) {
@@ -617,13 +621,15 @@ export default function IntakeR1({
   }
 
   async function saveAndExit() {
-    if (!remoteState || !onExit || busy) return;
+    if (!remoteState || !onExit || busy || exitBusy) return;
     if (remoteState.status === "documents") {
       onExit(remoteState);
       return;
     }
 
-    setBusy(true);
+    const baselineInput = remoteState.input;
+    const localInput = input;
+    setExitBusy(true);
     setError("");
     setSaved("");
     try {
@@ -636,12 +642,23 @@ export default function IntakeR1({
         body: JSON.stringify({
           expectedVersion: remoteState.version,
           currentStep: activeStep,
-          input,
+          input: localInput,
         }),
       });
       const payload = await readPayload(response);
       if (!response.ok || !isIntakeState(payload)) {
-        await showRequestError(payload);
+        const code = errorCode(payload);
+        const newest = await showRequestError(payload);
+        if (newest && code === "VERSION_CONFLICT") {
+          setInput(mergeIntakeR1ConflictInput(
+            baselineInput,
+            localInput,
+            newest.input,
+          ));
+          setStep(activeStep);
+        } else if (newest && code === "INTAKE_ALREADY_SUBMITTED") {
+          onExit(newest);
+        }
         return;
       }
       applyRemoteState(payload, false);
@@ -651,7 +668,7 @@ export default function IntakeR1({
       setError(messages.saveFailed);
       window.requestAnimationFrame(() => errorRef.current?.focus());
     } finally {
-      setBusy(false);
+      setExitBusy(false);
     }
   }
 
@@ -1333,10 +1350,10 @@ export default function IntakeR1({
             <button
               className={styles.secondaryButton}
               type="button"
-              disabled={busy}
+              disabled={busy || exitBusy}
               onClick={() => void saveAndExit()}
             >
-              {busy
+              {exitBusy
                 ? exitSavingLabel ?? messages.saving
                 : exitLabel ?? messages.back}
             </button>
@@ -1345,7 +1362,7 @@ export default function IntakeR1({
             <button
               className={styles.secondaryButton}
               type="button"
-              disabled={busy}
+              disabled={busy || exitBusy}
               onClick={goBack}
             >
               {messages.back}
@@ -1354,7 +1371,7 @@ export default function IntakeR1({
           <button
             className={styles.primaryButton}
             type="button"
-            disabled={busy}
+            disabled={busy || exitBusy}
             onClick={() => void goNext()}
           >
             {busy
