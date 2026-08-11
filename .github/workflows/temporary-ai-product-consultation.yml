@@ -45,6 +45,7 @@ jobs:
             "Do not assume another model's answer and do not give generic encouragement.",
             "Evaluate the supplied AzylGo concept on its own evidence.",
             "Separate product reasoning from Polish legal facts requiring validation.",
+            "Return a substantive written review with headings and concrete recommendations. Never answer with null or an empty payload.",
             ""
           ].join("\n");
           const atlasScope = [
@@ -58,7 +59,7 @@ jobs:
             "Detention is a safety/privacy condition inside the same product, with immediate medical/safety/removal triage and real human destinations. Release prioritises tonight's housing, medicine, phone, transport, documents and reporting conditions before longer intake.",
             "Review whether this compositional model is complete. Identify missing canonical dashboard states, unsafe transitions, places where the same shell should break, and the minimum visual screen set needed to approve the concept.",
             ""
-          ].join("\\n");
+          ].join("\n");
           const prompt = independentInstruction + brief + atlasScope;
           let availableSecrets = {};
           try {
@@ -185,9 +186,12 @@ jobs:
               body: JSON.stringify({
                 model,
                 temperature: 0.2,
-                max_tokens: 6000,
-                reasoning: { max_tokens: 1600, exclude: true },
-                messages: [{ role: "user", content: prompt }]
+                max_tokens: 12000,
+                reasoning: { effort: "low", exclude: false },
+                messages: [
+                  { role: "system", content: "You are a senior product and software architect. Return a complete written critique, never null." },
+                  { role: "user", content: prompt }
+                ]
               })
             });
             const choice = data.choices && data.choices[0];
@@ -200,7 +204,7 @@ jobs:
               : Array.isArray(rawContent)
                 ? rawContent.map((part) => typeof part === "string" ? part : (part && part.text) || "").join("\\n")
                 : "";
-            if (!text.trim()) {
+            if (!text.trim() || text.trim().toLowerCase() === "null") {
               const reason = choice ? (choice.finish_reason || choice.native_finish_reason || "unknown") : "missing choice";
               throw new Error("OpenRouter Claude returned no final text; finish reason: " + reason);
             }
