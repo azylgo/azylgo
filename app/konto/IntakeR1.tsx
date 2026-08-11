@@ -56,6 +56,8 @@ type IntakeR1Props = {
   initialState?: IntakeR1State | null;
   initialLocale?: AzylGoLocale;
   documentsView?: ReactNode;
+  onStateChange?: (state: IntakeR1State) => void;
+  showDetentionGuard?: boolean;
 };
 
 type Choice = {
@@ -352,6 +354,8 @@ export default function IntakeR1({
   initialState = null,
   initialLocale,
   documentsView,
+  onStateChange,
+  showDetentionGuard = true,
 }: IntakeR1Props) {
   const [locale, setLocale] = useState<AzylGoLocale>(initialLocale ?? "en");
   const [remoteState, setRemoteState] = useState<IntakeR1State | null>(initialState);
@@ -442,6 +446,7 @@ export default function IntakeR1({
 
   function applyRemoteState(nextState: IntakeR1State, moveToServerStep = true) {
     setRemoteState(nextState);
+    onStateChange?.(nextState);
     setInput(nextState.input);
     if (moveToServerStep) setStep(safeStep(nextState.currentStep, stepsFor(nextState.input)));
     if (nextState.input.phone) phonePrefilledRef.current = true;
@@ -731,7 +736,7 @@ export default function IntakeR1({
   if (remoteState?.status === "documents") {
     if (documentsView) {
       return <>
-        {detentionGuardActive && <DetentionSessionGuard locale={locale} />}
+        {showDetentionGuard && detentionGuardActive && <DetentionSessionGuard locale={locale} />}
         {documentsView}
       </>;
     }
@@ -748,7 +753,7 @@ export default function IntakeR1({
       };
     return (
       <>
-      {detentionGuardActive && <DetentionSessionGuard locale={locale} />}
+      {showDetentionGuard && detentionGuardActive && <DetentionSessionGuard locale={locale} />}
       <section
         className={localStyles.documentsHandoff}
         lang={localeMeta.htmlLang}
@@ -794,7 +799,7 @@ export default function IntakeR1({
       dir={localeMeta.direction}
       aria-labelledby="intake-r1-title"
     >
-      {detentionGuardActive && <DetentionSessionGuard locale={locale} />}
+      {showDetentionGuard && detentionGuardActive && <DetentionSessionGuard locale={locale} />}
       <div className={styles.onboardingIntro}>
         <p className={styles.eyebrow}>{messages.eyebrow}</p>
         <h1 id="intake-r1-title">{messages.title}</h1>

@@ -1,0 +1,104 @@
+"use client";
+
+import type { IntakeDocumentState } from "../../db/intake-documents";
+import type { IntakeR1State } from "../../lib/intake-r1";
+import { AZYLGO_LOCALE_META, type AzylGoLocale } from "../../lib/azylgo-locale";
+import { accountHomeR2Messages } from "../content/account-home-r2";
+import { intakeDocumentsR1Messages } from "../content/intake-documents-r1";
+import styles from "./AccountHomeR2.module.css";
+
+type AccountHomeR2Props = {
+  locale: AzylGoLocale;
+  intakeState: IntakeR1State;
+  documentState: IntakeDocumentState;
+  onOpenSituation: () => void;
+  onOpenDocuments: () => void;
+};
+
+function activeDocumentCount(state: IntakeDocumentState) {
+  const draftCount = state.draftPackage?.files.filter((file) => file.status !== "deleted").length ?? 0;
+  const submittedCount = state.submittedPackages.reduce(
+    (total, item) => total + item.files.filter((file) => file.status === "stored").length,
+    0,
+  );
+  return draftCount + submittedCount;
+}
+
+export default function AccountHomeR2({
+  locale,
+  intakeState,
+  documentState,
+  onOpenSituation,
+  onOpenDocuments,
+}: AccountHomeR2Props) {
+  const messages = accountHomeR2Messages(locale);
+  const documentMessages = intakeDocumentsR1Messages(locale);
+  const localeMeta = AZYLGO_LOCALE_META[locale];
+  const documentCount = activeDocumentCount(documentState);
+  const intakeCompleted = intakeState.status === "documents";
+  const intakeStarted = intakeCompleted
+    || intakeState.version > 1
+    || intakeState.currentStep !== "location"
+    || intakeState.input.location !== null;
+  const situationStatus = intakeCompleted
+    ? messages.completed
+    : intakeStarted
+      ? messages.inProgress
+      : messages.notStarted;
+  const primary = documentCount === 0
+    ? { label: messages.primaryUpload, action: onOpenDocuments }
+    : intakeCompleted
+      ? { label: messages.primaryOpen, action: onOpenDocuments }
+      : { label: messages.primaryContinue, action: onOpenSituation };
+
+  return (
+    <section
+      className={styles.shell}
+      lang={localeMeta.htmlLang}
+      dir={localeMeta.direction}
+      aria-labelledby="account-home-r2-title"
+    >
+      <header className={styles.hero}>
+        <p className={styles.eyebrow}>{messages.eyebrow}</p>
+        <h1 id="account-home-r2-title">{messages.title}</h1>
+        <p>{messages.lead}</p>
+      </header>
+
+      <button className={styles.primaryCard} type="button" onClick={primary.action}>
+        <span className={styles.cardEyebrow}>{documentMessages.eyebrow}</span>
+        <strong>{primary.label}</strong>
+        <span>
+          {documentCount > 0
+            ? documentMessages.fileCount.replace("{count}", String(documentCount))
+            : documentMessages.empty}
+        </span>
+        <span className={styles.arrow} aria-hidden="true">→</span>
+      </button>
+
+      <section className={styles.knowledgeCard} aria-labelledby="account-knowledge-title">
+        <p className={styles.cardEyebrow}>{messages.summaryEyebrow}</p>
+        <h2 id="account-knowledge-title">
+          {documentCount > 0 ? messages.knownTitle : messages.unknownTitle}
+        </h2>
+        <p>{documentCount > 0 ? messages.knownLead : messages.unknownLead}</p>
+        <dl>
+          <div>
+            <dt>{messages.stageLabel}</dt>
+            <dd>{messages.unknownStage}</dd>
+          </div>
+        </dl>
+      </section>
+
+      <button className={styles.situationCard} type="button" onClick={onOpenSituation}>
+        <span>
+          <span className={styles.cardEyebrow}>{messages.situationTitle}</span>
+          <strong>{situationStatus}</strong>
+          <small>{messages.later}</small>
+        </span>
+        <span className={styles.arrow} aria-hidden="true">→</span>
+      </button>
+
+      <p className={styles.privacy}>{messages.privacy}</p>
+    </section>
+  );
+}

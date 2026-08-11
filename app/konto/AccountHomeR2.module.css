@@ -1,0 +1,245 @@
+.shell {
+  width: min(100%, 760px);
+  margin: 0 auto;
+  padding: clamp(2.5rem, 8vw, 5.5rem) clamp(1rem, 4vw, 2rem) 4rem;
+  display: grid;
+  gap: 1rem;
+  color: #101a38;
+}
+
+.hero {
+  max-width: 640px;
+  padding: 0 0 .75rem;
+}
+
+.eyebrow,
+.cardEyebrow {
+  margin: 0;
+  color: #2759e8;
+  font-size: .76rem;
+  font-weight: 850;
+  letter-spacing: .13em;
+  text-transform: uppercase;
+}
+
+.hero h1 {
+  margin: .55rem 0 .8rem;
+  max-width: 620px;
+  font-size: clamp(2.55rem, 9vw, 5.4rem);
+  line-height: .96;
+  letter-spacing: -.065em;
+}
+
+.hero > p:last-child {
+  max-width: 570px;
+  margin: 0;
+  color: #56617d;
+  font-size: clamp(1rem, 2.6vw, 1.2rem);
+  line-height: 1.55;
+}
+
+.primaryCard,
+.situationCard {
+  position: relative;
+  width: 100%;
+  border: 0;
+  border-radius: 1.6rem;
+  text-align: start;
+  cursor: pointer;
+  transition: transform 160ms ease, box-shadow 160ms ease;
+}
+
+.primaryCard {
+  min-height: 210px;
+  padding: clamp(1.5rem, 5vw, 2.25rem);
+  display: grid;
+  align-content: end;
+  gap: .6rem;
+  overflow: hidden;
+  color: #fff;
+  background:
+    radial-gradient(circle at 85% 15%, rgba(70, 112, 255, .9), transparent 34%),
+    linear-gradient(145deg, #101a38 10%, #1436b4 100%);
+  box-shadow: 0 20px 55px rgba(20, 54, 180, .24);
+}
+
+.primaryCard::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(120deg, transparent 25%, rgba(255,255,255,.08));
+  pointer-events: none;
+}
+
+.primaryCard .cardEyebrow {
+  color: #b9cbff;
+}
+
+.primaryCard strong {
+  max-width: 78%;
+  font-size: clamp(1.65rem, 5vw, 2.45rem);
+  line-height: 1.05;
+}
+
+.primaryCard > span:not(.arrow):last-of-type {
+  max-width: 78%;
+  color: #dfe6ff;
+  line-height: 1.4;
+}
+
+.arrow {
+  position: absolute;
+  inset-inline-end: 1.6rem;
+  bottom: 1.5rem;
+  display: grid;
+  width: 2.8rem;
+  height: 2.8rem;
+  place-items: center;
+  border-radius: 999px;
+  background: rgba(255,255,255,.14);
+  font-size: 1.35rem;
+}
+
+.knowledgeCard {
+  padding: clamp(1.35rem, 4vw, 1.9rem);
+  border: 1px solid #dfe4ee;
+  border-radius: 1.4rem;
+  background: rgba(255,255,255,.84);
+}
+
+.knowledgeCard h2 {
+  margin: .55rem 0 .55rem;
+  font-size: clamp(1.35rem, 4vw, 1.8rem);
+  letter-spacing: -.025em;
+}
+
+.knowledgeCard > p:not(.cardEyebrow) {
+  margin: 0;
+  color: #626b82;
+  line-height: 1.5;
+}
+
+.knowledgeCard dl {
+  margin: 1.25rem 0 0;
+}
+
+.knowledgeCard dl > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+  padding-top: 1rem;
+  border-top: 1px solid #e6e9f0;
+}
+
+.knowledgeCard dt {
+  color: #70788e;
+}
+
+.knowledgeCard dd {
+  margin: 0;
+  font-weight: 800;
+  text-align: end;
+}
+
+.situationCard {
+  padding: 1.35rem 5rem 1.35rem 1.4rem;
+  border: 1px solid #dfe4ee;
+  color: #101a38;
+  background: #fff;
+}
+
+.situationCard > span:first-child {
+  display: grid;
+  gap: .3rem;
+}
+
+.situationCard strong {
+  font-size: 1.22rem;
+}
+
+.situationCard small {
+  color: #687188;
+  font-size: .92rem;
+}
+
+.situationCard .arrow {
+  top: 50%;
+  bottom: auto;
+  color: #174fe8;
+  background: #edf2ff;
+  transform: translateY(-50%);
+}
+
+.primaryCard:hover,
+.situationCard:hover {
+  transform: translateY(-2px);
+}
+
+.primaryCard:focus-visible,
+.situationCard:focus-visible,
+.subviewBar button:focus-visible {
+  outline: 3px solid #ff8a2a;
+  outline-offset: 3px;
+}
+
+.privacy {
+  margin: .4rem .25rem 0;
+  color: #6d758a;
+  font-size: .88rem;
+  line-height: 1.55;
+}
+
+.subview {
+  width: min(100%, 1040px);
+  margin: 0 auto;
+}
+
+.subviewBar {
+  padding: 1rem clamp(1rem, 4vw, 2rem) 0;
+}
+
+.subviewBar button {
+  display: inline-flex;
+  align-items: center;
+  gap: .55rem;
+  border: 0;
+  color: #184fde;
+  background: transparent;
+  font: inherit;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+[dir="rtl"] .situationCard {
+  padding: 1.35rem 1.4rem 1.35rem 5rem;
+}
+
+[dir="rtl"] .subviewBar button span {
+  transform: rotate(180deg);
+}
+
+@media (max-width: 560px) {
+  .shell {
+    padding-top: 2.2rem;
+  }
+
+  .primaryCard {
+    min-height: 190px;
+  }
+
+  .knowledgeCard dl > div {
+    display: grid;
+    gap: .25rem;
+  }
+
+  .knowledgeCard dd {
+    text-align: start;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .primaryCard,
+  .situationCard {
+    transition: none;
+  }
+}

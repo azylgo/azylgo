@@ -4,6 +4,8 @@ import { resolveAuthPageLocale } from "../components/auth-page-locale";
 import { getMessages } from "../content";
 import { handoverPl } from "../content/handover-pl";
 import { v118NavigationPl } from "../content/v118-navigation-pl";
+import { getIntakeDocumentState } from "../../db/intake-documents";
+import { getIntakeR1State } from "../../db/intake-r1";
 import { getDashboard } from "../../db/portal";
 import { canOpenV118Review } from "../../db/v118-review-policy";
 import { getPortalUser } from "../../lib/portal-auth";
@@ -13,8 +15,7 @@ import { isIntakeR1Enabled, isReviewUiEnabled } from "../../lib/intake-r1-featur
 import { isV118Enabled } from "../../lib/v118-feature";
 import AccountDashboard from "./AccountDashboard";
 import AccountLocaleSelect from "./AccountLocaleSelect";
-import IntakeDocumentsR1 from "./IntakeDocumentsR1";
-import IntakeR1 from "./IntakeR1";
+import AccountWorkspaceR2 from "./AccountWorkspaceR2";
 import ProfileHandoverManager from "./ProfileHandoverManager";
 import SelfAccountActions from "./SelfAccountActions";
 import selfChromeStyles from "./SelfAccountActions.module.css";
@@ -111,12 +112,26 @@ export default async function AccountPage() {
   if (dashboard.account.mode === "self") {
     if (!user.emailVerified || !isIntakeR1Enabled()) return <AccountUnavailable />;
     const { locale } = await resolveAuthPageLocale(undefined, user);
+    let initialWorkspace: {
+      intake: Awaited<ReturnType<typeof getIntakeR1State>>;
+      documents: Awaited<ReturnType<typeof getIntakeDocumentState>>;
+    } | null = null;
+    try {
+      const intake = await getIntakeR1State(user);
+      const documents = await getIntakeDocumentState(user);
+      initialWorkspace = { intake, documents };
+    } catch {
+      console.error(JSON.stringify({ event: "account.workspace_load_failed" }));
+      return <AccountUnavailable retry />;
+    }
+    if (!initialWorkspace) return <AccountUnavailable retry />;
     return (
       <main className="account-page">
         <SelfHeader locale={locale} />
-        <IntakeR1
+        <AccountWorkspaceR2
           initialLocale={locale}
-          documentsView={<IntakeDocumentsR1 initialLocale={locale} />}
+          initialIntakeState={initialWorkspace.intake}
+          initialDocumentState={initialWorkspace.documents}
         />
       </main>
     );
