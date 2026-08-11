@@ -1,0 +1,48 @@
+name: Capture current landing R4 direct deployment state
+
+on:
+  push:
+    branches:
+      - ops/hetzner-provision-20260810
+    paths:
+      - .github/workflows/capture-landing-r4-direct-current.yml
+  workflow_dispatch:
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  capture:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      OPS_BRANCH: ops/hetzner-provision-20260810
+      RESULT_PATH: .github/hetzner/landing-r4-direct-current.json
+      TARGET_WORKFLOW: Deploy landing R4 with preserved bindings
+
+    steps:
+      - name: Capture latest exact run
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          found="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs?branch=ops%2Flanding-r4-direct-deploy-20260811&per_page=30" \
+            --jq --arg name "${TARGET_WORKFLOW}" '[.workflow_runs[] | select(.name==$name)] | sort_by(.created_at) | reverse | .[0] // empty')"
+          test -n "${found}"
+          jq -n --arg observed_at "$(date -u +%FT%TZ)" --argjson run "${found}" \
+            '{observed_at:$observed_at,run:{id:$run.id,name:$run.name,path:$run.path,event:$run.event,status:$run.status,conclusion:$run.conclusion,head_sha:$run.head_sha,created_at:$run.created_at,updated_at:$run.updated_at,html_url:$run.html_url}}' \
+            > /tmp/current.json
+
+      - name: Publish current state
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          encoded="$(base64 -w0 /tmp/current.json)"
+          current_sha="$(gh api "repos/${GITHUB_REPOSITORY}/contents/${RESULT_PATH}?ref=${OPS_BRANCH}" --jq .sha 2>/dev/null || true)"
+          args=(--method PUT "repos/${GITHUB_REPOSITORY}/contents/${RESULT_PATH}" -f message='ops(landing): record current direct deployment state' -f content="${encoded}" -f branch="${OPS_BRANCH}")
+          [[ -z "${current_sha}" ]] || args+=( -f sha="${current_sha}" )
+          gh api "${args[@]}" >/dev/null
