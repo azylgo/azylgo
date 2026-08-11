@@ -112,23 +112,29 @@ export default async function AccountPage() {
   if (dashboard.account.mode === "self") {
     if (!user.emailVerified || !isIntakeR1Enabled()) return <AccountUnavailable />;
     const { locale } = await resolveAuthPageLocale(undefined, user);
+    let initialWorkspace: {
+      intake: Awaited<ReturnType<typeof getIntakeR1State>>;
+      documents: Awaited<ReturnType<typeof getIntakeDocumentState>>;
+    } | null = null;
     try {
-      const initialIntakeState = await getIntakeR1State(user);
-      const initialDocumentState = await getIntakeDocumentState(user);
-      return (
-        <main className="account-page">
-          <SelfHeader locale={locale} />
-          <AccountWorkspaceR2
-            initialLocale={locale}
-            initialIntakeState={initialIntakeState}
-            initialDocumentState={initialDocumentState}
-          />
-        </main>
-      );
+      const intake = await getIntakeR1State(user);
+      const documents = await getIntakeDocumentState(user);
+      initialWorkspace = { intake, documents };
     } catch {
       console.error(JSON.stringify({ event: "account.workspace_load_failed" }));
       return <AccountUnavailable retry />;
     }
+    if (!initialWorkspace) return <AccountUnavailable retry />;
+    return (
+      <main className="account-page">
+        <SelfHeader locale={locale} />
+        <AccountWorkspaceR2
+          initialLocale={locale}
+          initialIntakeState={initialWorkspace.intake}
+          initialDocumentState={initialWorkspace.documents}
+        />
+      </main>
+    );
   }
 
   const v118Enabled = isV118Enabled();
