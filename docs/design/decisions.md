@@ -172,7 +172,7 @@ Consequences:
 
 ## D-012 — Account access is not gated by complete onboarding
 
-**Date:** 2026-08-11  
+**Date:** 2026-08-11
 **Status:** accepted
 
 A verified self-service account opens on the account home even when profile facts or documents are incomplete. Onboarding is a resumable task inside the account, not the account shell.
