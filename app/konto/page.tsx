@@ -4,6 +4,7 @@ import { resolveAuthPageLocale } from "../components/auth-page-locale";
 import { getMessages } from "../content";
 import { handoverPl } from "../content/handover-pl";
 import { v118NavigationPl } from "../content/v118-navigation-pl";
+import { getIntakeR1State } from "../../db/intake-r1";
 import { getDashboard } from "../../db/portal";
 import { canOpenV118Review } from "../../db/v118-review-policy";
 import { getPortalUser } from "../../lib/portal-auth";
@@ -111,11 +112,27 @@ export default async function AccountPage() {
   if (dashboard.account.mode === "self") {
     if (!user.emailVerified || !isIntakeR1Enabled()) return <AccountUnavailable />;
     const { locale } = await resolveAuthPageLocale(undefined, user);
+    let intakeState;
+    try {
+      intakeState = await getIntakeR1State(user);
+    } catch {
+      console.error(JSON.stringify({ event: "account.intake_home_load_failed" }));
+      return <AccountUnavailable retry />;
+    }
     return (
       <main className="account-page">
         <SelfHeader locale={locale} />
         <ProductHomeR1
           initialLocale={locale}
+          initialHomeState={{
+            schemaVersion: 1,
+            version: intakeState.version,
+            status: intakeState.status,
+            currentStep: intakeState.currentStep,
+            securityMode: intakeState.input.location === "detention"
+              ? "detention"
+              : "standard",
+          }}
           documentsView={<IntakeDocumentsR1 initialLocale={locale} />}
         />
       </main>
