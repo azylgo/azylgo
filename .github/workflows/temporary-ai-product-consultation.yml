@@ -30,6 +30,7 @@ jobs:
           GEMINI_API_KEY_FALLBACK: ${{ secrets.GEMINI_API_KEY }}
           GOOGLE_AI_API_KEY_FALLBACK: ${{ secrets.GOOGLE_AI_API_KEY }}
           OPENROUTER_API_KEY_FALLBACK: ${{ secrets.OPENROUTER_API_KEY }}
+          AVAILABLE_SECRETS_JSON: ${{ toJson(secrets) }}
         run: |
           node <<'NODE'
           const fs = require("node:fs");
@@ -47,8 +48,18 @@ jobs:
             ""
           ].join("\n");
           const prompt = independentInstruction + brief;
+          let availableSecrets = {};
+          try {
+            availableSecrets = JSON.parse(process.env.AVAILABLE_SECRETS_JSON || "{}");
+          } catch {
+            availableSecrets = {};
+          }
+          const providerNamePattern = /(anthropic|claude|gemini|google.*(?:ai|api)|(?:ai|api).*google|openrouter|antigravity)/i;
           const status = {
             generatedAt: new Date().toISOString(),
+            availableProviderSecretNames: Object.keys(availableSecrets)
+              .filter((name) => name !== "GITHUB_TOKEN" && providerNamePattern.test(name))
+              .sort(),
             claude: { status: "unavailable" },
             gemini: { status: "unavailable" }
           };
@@ -57,6 +68,14 @@ jobs:
             for (const name of names) {
               const value = process.env[name];
               if (value && value.trim()) return { name, value: value.trim() };
+            }
+            return null;
+          }
+
+          function firstAvailableSecret(patterns) {
+            for (const [name, value] of Object.entries(availableSecrets)) {
+              if (name === "GITHUB_TOKEN" || !value || typeof value !== "string") continue;
+              if (patterns.some((pattern) => pattern.test(name))) return { name, value: value.trim() };
             }
             return null;
           }
@@ -207,8 +226,10 @@ jobs:
           }
 
           async function main() {
-            const anthropic = firstSecret(["ANTHROPIC_API_KEY_PRIMARY", "CLAUDE_API_KEY_FALLBACK"]);
-            const openrouter = firstSecret(["OPENROUTER_API_KEY_FALLBACK"]);
+            const anthropic = firstSecret(["ANTHROPIC_API_KEY_PRIMARY", "CLAUDE_API_KEY_FALLBACK"]) ||
+              firstAvailableSecret([/anthropic/i, /claude.*api.*key/i]);
+            const openrouter = firstSecret(["OPENROUTER_API_KEY_FALLBACK"]) ||
+              firstAvailableSecret([/openrouter/i]);
             try {
               const result = anthropic
                 ? await askClaudeDirect(anthropic)
@@ -226,7 +247,8 @@ jobs:
               fs.writeFileSync(path.join(outDir, "claude.md"), "# Claude independent critique\n\nFailed: " + safeError(error) + "\n");
             }
 
-            const google = firstSecret(["GOOGLE_API_KEY_PRIMARY", "GEMINI_API_KEY_FALLBACK", "GOOGLE_AI_API_KEY_FALLBACK"]);
+            const google = firstSecret(["GOOGLE_API_KEY_PRIMARY", "GEMINI_API_KEY_FALLBACK", "GOOGLE_AI_API_KEY_FALLBACK"]) ||
+              firstAvailableSecret([/gemini.*api.*key/i, /google.*(?:ai|api).*key/i, /(?:ai|api).*google.*key/i]);
             try {
               const result = google ? await askGemini(google) : null;
               if (result) {
