@@ -1,0 +1,246 @@
+name: Deploy landing R4 with preserved bindings
+
+on:
+  push:
+    branches:
+      - ops/landing-r4-direct-deploy-20260811
+    paths:
+      - .github/workflows/deploy-landing-r4-direct.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  statuses: write
+
+concurrency:
+  group: cloudflare-production
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Build, preserve bindings and deploy landing R4
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    environment:
+      name: production
+      url: https://azylgo.pl
+    env:
+      CI: "true"
+      WORKERS_CI: "1"
+      TARGET_SHA: de7beb53973c74eafc53ac7367d23752ca3ee11e
+      CLOUDFLARE_ACCOUNT_ID: "1838cabc3da8f0c0a3cc1df697d60ec3"
+      CLOUDFLARE_WORKER_NAME: "azylgo"
+
+    steps:
+      - name: Check out exact merged release
+        uses: actions/checkout@v6
+        with:
+          ref: de7beb53973c74eafc53ac7367d23752ca3ee11e
+          fetch-depth: 1
+
+      - name: Use Node.js 22.13
+        uses: actions/setup-node@v6
+        with:
+          node-version: 22.13.0
+
+      - name: Require exact main release and existing production credential
+        shell: bash
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "${TARGET_SHA}"
+          test -n "${CLOUDFLARE_API_TOKEN:-}"
+          echo "::add-mask::${CLOUDFLARE_API_TOKEN}"
+
+      - name: Install locked dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Re-run full release tests and lint
+        shell: bash
+        run: |
+          set -euo pipefail
+          chmod +x scripts/*.sh
+          npm test
+          npm run lint
+
+      - name: Stamp only the exact build SHA into the generated artifact
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --input-type=module <<'NODE'
+          import { readFile, writeFile } from "node:fs/promises";
+          const path = "dist/server/wrangler.json";
+          const config = JSON.parse(await readFile(path, "utf8"));
+          const sha = String(process.env.TARGET_SHA || "").trim().toLowerCase();
+          if (!/^[a-f0-9]{40}$/.test(sha)) throw new Error("TARGET_SHA is invalid.");
+          if (config.name !== "azylgo") throw new Error("Unexpected Worker name in artifact.");
+          config.workers_dev = false;
+          config.preview_urls = false;
+          config.vars = {
+            ...(config.vars || {}),
+            AZYLGO_BUILD_SHA: sha,
+          };
+          await writeFile(path, JSON.stringify(config, null, 2) + "\n", "utf8");
+          console.log(JSON.stringify({ artifact: path, worker: config.name, buildSha: sha }));
+          NODE
+
+      - name: Verify preserved-binding upload payload
+        run: node scripts/deploy-cloudflare-direct.mjs --dry-run
+
+      - name: Capture active Worker version for rollback
+        id: previous
+        shell: bash
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          set -euo pipefail
+          npx --no-install wrangler deployments list \
+            --name "${CLOUDFLARE_WORKER_NAME}" \
+            --config wrangler.jsonc \
+            --json > "${RUNNER_TEMP}/deployments.json"
+          node --input-type=module <<'NODE'
+          import { appendFile, readFile } from "node:fs/promises";
+          const deployments = JSON.parse(await readFile(process.env.RUNNER_TEMP + "/deployments.json", "utf8"));
+          const active = (Array.isArray(deployments) ? [...deployments] : [])
+            .sort((left, right) => String(right?.created_on || "").localeCompare(String(left?.created_on || "")))[0];
+          const versions = active?.versions;
+          if (!Array.isArray(versions) || versions.length !== 1) {
+            throw new Error("Production must have one active Worker version before deployment.");
+          }
+          const versionId = String(versions[0]?.version_id || "").trim();
+          if (!/^[a-f0-9-]{32,64}$/i.test(versionId)) throw new Error("Active Worker version ID is invalid.");
+          await appendFile(process.env.GITHUB_OUTPUT, `version_id=${versionId}\n`, "utf8");
+          console.log(JSON.stringify({ rollbackVersionCaptured: true }));
+          NODE
+
+      - name: Upload exact Worker and static assets while preserving live bindings
+        id: direct_deploy
+        shell: bash
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          GITHUB_SHA: de7beb53973c74eafc53ac7367d23752ca3ee11e
+          AZYLGO_WRANGLER_CONFIG: dist/server/wrangler.json
+        run: node scripts/deploy-cloudflare-direct.mjs
+
+      - name: Verify exact build, branded domains and Polish landing
+        id: verify
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --input-type=module <<'NODE'
+          const expected = process.env.TARGET_SHA;
+          const hosts = ["azylgo.pl", "app.azylgo.pl", "admin.azylgo.pl"];
+          for (const host of hosts) {
+            let verified = false;
+            let lastError = "not checked";
+            for (let attempt = 0; attempt < 18; attempt += 1) {
+              try {
+                const response = await fetch(`https://${host}/healthz?landing-r4=${Date.now()}`, {
+                  headers: { accept: "application/json", "cache-control": "no-cache" },
+                  signal: AbortSignal.timeout(30_000),
+                });
+                const body = await response.json();
+                if (
+                  response.ok
+                  && body?.status === "ok"
+                  && body?.service === "azylgo"
+                  && body?.buildSha === expected
+                  && response.headers.get("x-azylgo-build-sha") === expected
+                ) {
+                  verified = true;
+                  break;
+                }
+                lastError = JSON.stringify({ status: response.status, body });
+              } catch (error) {
+                lastError = error instanceof Error ? error.message : String(error);
+              }
+              await new Promise((resolve) => setTimeout(resolve, 5_000));
+            }
+            if (!verified) throw new Error(`Exact-build health verification failed for ${host}: ${lastError}`);
+          }
+
+          const landingResponse = await fetch(`https://azylgo.pl/?lang=pl&landing-r4=${Date.now()}`, {
+            headers: { accept: "text/html", "cache-control": "no-cache" },
+            signal: AbortSignal.timeout(30_000),
+          });
+          const html = await landingResponse.text();
+          if (!landingResponse.ok) throw new Error(`Landing returned ${landingResponse.status}.`);
+          for (const required of [
+            "Powiedz, co się stało",
+            "Nie dostałem pieniędzy",
+            "DLA PRAWNIKÓW I FUNDACJI",
+            "Mniej chaosu. Jeden następny krok.",
+          ]) {
+            if (!html.includes(required)) throw new Error(`Production landing is missing: ${required}`);
+          }
+          for (const forbidden of [
+            "Potwierdź adres, aby otworzyć konto",
+            "Utwórz konto AzylGo",
+          ]) {
+            if (html.includes(forbidden)) throw new Error(`Old landing copy is still rendered: ${forbidden}`);
+          }
+          console.log(JSON.stringify({ production: "verified", buildSha: expected, hosts }));
+          NODE
+
+      - name: Roll back exact previous Worker after failed verification
+        id: rollback
+        if: ${{ failure() && steps.direct_deploy.outcome == 'success' && steps.previous.outputs.version_id != '' }}
+        shell: bash
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: >-
+          npx --no-install wrangler rollback
+          "${{ steps.previous.outputs.version_id }}"
+          --name "${{ env.CLOUDFLARE_WORKER_NAME }}"
+          --config wrangler.jsonc
+          --message "Automated rollback after failed landing R4 verification"
+          --yes
+
+      - name: Verify rollback health
+        if: ${{ always() && steps.rollback.outcome == 'success' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --input-type=module <<'NODE'
+          for (const host of ["azylgo.pl", "app.azylgo.pl", "admin.azylgo.pl"]) {
+            const response = await fetch(`https://${host}/healthz?rollback=${Date.now()}`, {
+              headers: { accept: "application/json", "cache-control": "no-cache" },
+              signal: AbortSignal.timeout(30_000),
+            });
+            const body = await response.json();
+            if (!response.ok || body?.status !== "ok" || body?.service !== "azylgo") {
+              throw new Error(`Rollback health verification failed for ${host}.`);
+            }
+          }
+          NODE
+
+      - name: Publish exact release deployment status
+        if: always()
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          JOB_STATUS: ${{ job.status }}
+        run: |
+          set -euo pipefail
+          if [[ "${JOB_STATUS}" == success ]]; then
+            state=success
+            description="Landing R4 deployed and verified with preserved live bindings"
+          else
+            state=failure
+            description="Landing R4 direct deployment or verification failed"
+          fi
+          payload="$(jq -cn \
+            --arg state "${state}" \
+            --arg context "azylgo/landing-r4-direct-production" \
+            --arg description "${description}" \
+            --arg target_url "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}" \
+            '{state:$state,context:$context,description:$description,target_url:$target_url}')"
+          curl --silent --show-error --fail-with-body \
+            --request POST \
+            --header "Authorization: Bearer ${GH_TOKEN}" \
+            --header "Accept: application/vnd.github+json" \
+            --header "X-GitHub-Api-Version: 2022-11-28" \
+            --header "Content-Type: application/json" \
+            --data "${payload}" \
+            "${GITHUB_API_URL}/repos/${GITHUB_REPOSITORY}/statuses/${TARGET_SHA}" >/dev/null
