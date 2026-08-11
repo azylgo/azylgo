@@ -1,0 +1,63 @@
+name: Observe landing R4 one-shot gate
+
+on:
+  push:
+    branches:
+      - ops/hetzner-provision-20260810
+    paths:
+      - .github/workflows/observe-landing-r4-one-shot.yml
+  workflow_dispatch:
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  observe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 16
+    env:
+      OPS_BRANCH: ops/hetzner-provision-20260810
+      RESULT_PATH: .github/hetzner/landing-r4-one-shot-run.json
+      TARGET_BRANCH: release/landing-visual-first-r4
+      TARGET_WORKFLOW: Apply landing R4 rendered regression gate
+
+    steps:
+      - name: Wait for the exact one-shot run
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          found=''
+          for _ in {1..60}; do
+            found="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs?branch=release%2Flanding-visual-first-r4&per_page=30" \
+              --jq --arg name "${TARGET_WORKFLOW}" '[.workflow_runs[] | select(.name==$name)] | sort_by(.created_at) | reverse | .[0] // empty')"
+            if [[ -n "${found}" ]]; then
+              status="$(jq -r .status <<< "${found}")"
+              if [[ "${status}" == completed ]]; then
+                break
+              fi
+            fi
+            sleep 10
+          done
+          test -n "${found}"
+          status="$(jq -r .status <<< "${found}")"
+          test "${status}" = completed
+          jq -n \
+            --arg observed_at "$(date -u +%FT%TZ)" \
+            --argjson run "${found}" \
+            '{observed_at:$observed_at,run:{id:$run.id,name:$run.name,path:$run.path,event:$run.event,status:$run.status,conclusion:$run.conclusion,head_sha:$run.head_sha,created_at:$run.created_at,updated_at:$run.updated_at,html_url:$run.html_url}}' \
+            > /tmp/landing-r4-run.json
+
+      - name: Publish result atomically
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          encoded="$(base64 -w0 /tmp/landing-r4-run.json)"
+          current_sha="$(gh api "repos/${GITHUB_REPOSITORY}/contents/${RESULT_PATH}?ref=${OPS_BRANCH}" --jq .sha 2>/dev/null || true)"
+          args=(--method PUT "repos/${GITHUB_REPOSITORY}/contents/${RESULT_PATH}" -f message='ops(landing): record visual landing one-shot gate' -f content="${encoded}" -f branch="${OPS_BRANCH}")
+          [[ -z "${current_sha}" ]] || args+=( -f sha="${current_sha}" )
+          gh api "${args[@]}" >/dev/null
