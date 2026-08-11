@@ -7,6 +7,7 @@ import {
   INTAKE_R1_COUNTRY_CODES,
   INTAKE_R1_MAX_CITIZENSHIPS,
   emptyIntakeR1Input,
+  mergeIntakeR1ConflictInput,
   normalizeIntakeR1Input,
   validateIntakeR1,
   type IntakeR1Input,
@@ -56,6 +57,9 @@ type IntakeR1Props = {
   initialState?: IntakeR1State | null;
   initialLocale?: AzylGoLocale;
   documentsView?: ReactNode;
+  onExit?: (state: IntakeR1State) => void;
+  exitLabel?: string;
+  exitSavingLabel?: string;
 };
 
 type Choice = {
@@ -352,6 +356,9 @@ export default function IntakeR1({
   initialState = null,
   initialLocale,
   documentsView,
+  onExit,
+  exitLabel,
+  exitSavingLabel,
 }: IntakeR1Props) {
   const [locale, setLocale] = useState<AzylGoLocale>(initialLocale ?? "en");
   const [remoteState, setRemoteState] = useState<IntakeR1State | null>(initialState);
@@ -359,6 +366,7 @@ export default function IntakeR1({
   const [step, setStep] = useState<IntakeR1Step>(() => initialState?.currentStep ?? "location");
   const [issues, setIssues] = useState<IntakeR1ValidationIssue[]>([]);
   const [busy, setBusy] = useState(false);
+  const [exitBusy, setExitBusy] = useState(false);
   const [loaded, setLoaded] = useState(Boolean(initialState));
   const [error, setError] = useState("");
   const [saved, setSaved] = useState("");
@@ -450,7 +458,9 @@ export default function IntakeR1({
 
   async function showRequestError(payload: unknown) {
     const code = errorCode(payload);
-    const recoverable = code === "VERSION_CONFLICT" || code === "INTAKE_INCOMPLETE";
+    const recoverable = code === "VERSION_CONFLICT"
+      || code === "INTAKE_INCOMPLETE"
+      || code === "INTAKE_ALREADY_SUBMITTED";
     let newest = stateFromError(payload);
     if (!newest && recoverable) {
       try {
@@ -474,7 +484,7 @@ export default function IntakeR1({
     }
     setError(localizedApiError(messages, code));
     window.requestAnimationFrame(() => errorRef.current?.focus());
-    return Boolean(newest && recoverable);
+    return newest && recoverable ? newest : null;
   }
 
   function updateInput(patch: Partial<IntakeR1Input>) {
@@ -607,6 +617,58 @@ export default function IntakeR1({
       return null;
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function saveAndExit() {
+    if (!remoteState || !onExit || busy || exitBusy) return;
+    if (remoteState.status === "documents") {
+      onExit(remoteState);
+      return;
+    }
+
+    const baselineInput = remoteState.input;
+    const localInput = input;
+    setExitBusy(true);
+    setError("");
+    setSaved("");
+    try {
+      const response = await fetch(INTAKE_ENDPOINT, {
+        method: "PUT",
+        headers: {
+          accept: "application/json",
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({
+          expectedVersion: remoteState.version,
+          currentStep: activeStep,
+          input: localInput,
+        }),
+      });
+      const payload = await readPayload(response);
+      if (!response.ok || !isIntakeState(payload)) {
+        const code = errorCode(payload);
+        const newest = await showRequestError(payload);
+        if (newest && code === "VERSION_CONFLICT") {
+          setInput(mergeIntakeR1ConflictInput(
+            baselineInput,
+            localInput,
+            newest.input,
+          ));
+          setStep(activeStep);
+        } else if (newest && code === "INTAKE_ALREADY_SUBMITTED") {
+          onExit(newest);
+        }
+        return;
+      }
+      applyRemoteState(payload, false);
+      setIssues([]);
+      onExit(payload);
+    } catch {
+      setError(messages.saveFailed);
+      window.requestAnimationFrame(() => errorRef.current?.focus());
+    } finally {
+      setExitBusy(false);
     }
   }
 
@@ -1284,11 +1346,23 @@ export default function IntakeR1({
         </div>
 
         <div className={styles.actions}>
+          {onExit && (
+            <button
+              className={styles.secondaryButton}
+              type="button"
+              disabled={busy || exitBusy}
+              onClick={() => void saveAndExit()}
+            >
+              {exitBusy
+                ? exitSavingLabel ?? messages.saving
+                : exitLabel ?? messages.back}
+            </button>
+          )}
           {stepIndex > 0 && (
             <button
               className={styles.secondaryButton}
               type="button"
-              disabled={busy}
+              disabled={busy || exitBusy}
               onClick={goBack}
             >
               {messages.back}
@@ -1297,7 +1371,7 @@ export default function IntakeR1({
           <button
             className={styles.primaryButton}
             type="button"
-            disabled={busy}
+            disabled={busy || exitBusy}
             onClick={() => void goNext()}
           >
             {busy

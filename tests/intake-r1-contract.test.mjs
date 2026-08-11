@@ -142,7 +142,7 @@ test("problem client prefers top-level codes and recovers safe conflict projecti
     ui,
     /if \(!newest && recoverable\)[\s\S]{0,260}fetch\(INTAKE_ENDPOINT,[\s\S]{0,180}credentials: "same-origin"/,
   );
-  assert.equal(ui.match(/await showRequestError\(/g)?.length, 4);
+  assert.equal(ui.match(/await showRequestError\(/g)?.length, 5);
   assert.match(
     ui,
     /const recovered = await showRequestError\(payload\);\s*if \(!recovered\) applyRemoteState\(previousState, false\)/,
