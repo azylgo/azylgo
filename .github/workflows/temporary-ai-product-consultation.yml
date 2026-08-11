@@ -47,7 +47,19 @@ jobs:
             "Separate product reasoning from Polish legal facts requiring validation.",
             ""
           ].join("\n");
-          const prompt = independentInstruction + brief;
+          const atlasScope = [
+            "",
+            "## Additional Product State Atlas scope",
+            "The final concept must be one coherent cabinet across liberty, detention, immediate post-release, return/deportation risk, appeal, positive protection and unknown procedural stage.",
+            "The workspace is available after minimal account/security setup. Legal intake and document upload are skippable and resumable inside the workspace.",
+            "The cabinet is composed from six axes: life context, procedural context, knowledge level, document state, current-action state and access/responsibility.",
+            "Unknown is a first-class calm state, not an error or completion score. Only the specific capability that truly needs a missing fact may be gated.",
+            "The stable Home shell contains one primary action or waiting state, universal text/voice/photo input, what is known/unknown, resumable work and responsible people.",
+            "Detention is a safety/privacy condition inside the same product, with immediate medical/safety/removal triage and real human destinations. Release prioritises tonight's housing, medicine, phone, transport, documents and reporting conditions before longer intake.",
+            "Review whether this compositional model is complete. Identify missing canonical dashboard states, unsafe transitions, places where the same shell should break, and the minimum visual screen set needed to approve the concept.",
+            ""
+          ].join("\\n");
+          const prompt = independentInstruction + brief + atlasScope;
           let availableSecrets = {};
           try {
             availableSecrets = JSON.parse(process.env.AVAILABLE_SECRETS_JSON || "{}");
@@ -157,12 +169,12 @@ jobs:
             const listed = await fetchJson("https://openrouter.ai/api/v1/models", { headers });
             const ids = (listed.data || []).map((model) => model.id).filter(Boolean);
             const preferredFragments = [
-              "anthropic/claude-opus-5",
-              "anthropic/claude-sonnet-5",
-              "anthropic/claude-opus-4.6",
               "anthropic/claude-sonnet-4.6",
-              "anthropic/claude-opus-4",
-              "anthropic/claude-sonnet-4"
+              "anthropic/claude-sonnet-5",
+              "anthropic/claude-sonnet-4",
+              "anthropic/claude-opus-5",
+              "anthropic/claude-opus-4.6",
+              "anthropic/claude-opus-4"
             ];
             const model = preferredFragments.find((id) => ids.includes(id)) ||
               ids.find((id) => id.startsWith("anthropic/claude") && /(opus|sonnet)/.test(id));
@@ -173,15 +185,26 @@ jobs:
               body: JSON.stringify({
                 model,
                 temperature: 0.2,
-                max_tokens: 8000,
+                max_tokens: 6000,
+                reasoning: { max_tokens: 1600, exclude: true },
                 messages: [{ role: "user", content: prompt }]
               })
             });
-            const text = data.choices && data.choices[0] && data.choices[0].message
-              ? data.choices[0].message.content
-              : "";
-            if (!String(text).trim()) throw new Error("OpenRouter Claude returned no text.");
-            return { provider: "OpenRouter", model, text: String(text) };
+            const choice = data.choices && data.choices[0];
+            if (choice && choice.error) {
+              throw new Error("OpenRouter choice error: " + (choice.error.message || JSON.stringify(choice.error)));
+            }
+            const rawContent = choice && choice.message ? choice.message.content : "";
+            const text = typeof rawContent === "string"
+              ? rawContent
+              : Array.isArray(rawContent)
+                ? rawContent.map((part) => typeof part === "string" ? part : (part && part.text) || "").join("\\n")
+                : "";
+            if (!text.trim()) {
+              const reason = choice ? (choice.finish_reason || choice.native_finish_reason || "unknown") : "missing choice";
+              throw new Error("OpenRouter Claude returned no final text; finish reason: " + reason);
+            }
+            return { provider: "OpenRouter", model, text };
           }
 
           async function askGemini(secret) {
