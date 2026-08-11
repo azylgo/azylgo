@@ -7,6 +7,7 @@ import {
   AZYLGO_LOCALE_VALUES,
   resolveAzylGoLocalePreferences,
 } from "../lib/azylgo-locale.ts";
+import { landingR4LocaleRegistry } from "../app/content/landing-r4.ts";
 import {
   landingR1Href,
   shouldForceLandingLanguagePicker,
@@ -15,6 +16,33 @@ import {
 const expectedLocales = [
   "pl", "en", "uk", "ru", "be", "fr", "ar", "fa-AF", "fa-IR", "ps", "ur", "so", "am",
 ];
+
+function messageShape(value, path = "root", result = []) {
+  if (Array.isArray(value)) {
+    result.push(`${path}[]:${value.length}`);
+    value.forEach((item, index) => messageShape(item, `${path}[${index}]`, result));
+    return result;
+  }
+  if (value && typeof value === "object") {
+    for (const key of Object.keys(value).sort()) messageShape(value[key], `${path}.${key}`, result);
+    return result;
+  }
+  result.push(`${path}:${typeof value}`);
+  return result;
+}
+
+function textLeaves(value, result = []) {
+  if (Array.isArray(value)) {
+    value.forEach((item) => textLeaves(item, result));
+    return result;
+  }
+  if (value && typeof value === "object") {
+    Object.values(value).forEach((item) => textLeaves(item, result));
+    return result;
+  }
+  if (typeof value === "string") result.push(value);
+  return result;
+}
 
 test("landing exposes the agreed 13 language choices without flags", () => {
   assert.deepEqual([...AZYLGO_LOCALE_VALUES], expectedLocales);
@@ -25,6 +53,24 @@ test("landing exposes the agreed 13 language choices without flags", () => {
     assert.ok(entry.englishLabel);
     assert.ok(entry.selectorLabel.includes(entry.label));
     assert.equal(/[\u{1F1E6}-\u{1F1FF}]/u.test(entry.selectorLabel), false);
+  }
+});
+
+test("visual-first landing has complete keyed copy for every supported locale", () => {
+  assert.deepEqual(Object.keys(landingR4LocaleRegistry), expectedLocales);
+  assert.equal(new Set(Object.values(landingR4LocaleRegistry)).size, expectedLocales.length);
+
+  const expectedShape = messageShape(landingR4LocaleRegistry.pl);
+  for (const locale of expectedLocales) {
+    const pack = landingR4LocaleRegistry[locale];
+    assert.deepEqual(messageShape(pack), expectedShape, `Landing key parity failed for ${locale}`);
+    const leaves = textLeaves(pack);
+    assert.ok(leaves.length > 40, `Landing pack ${locale} is unexpectedly small`);
+    assert.deepEqual(leaves.filter((value) => value.trim().length === 0), []);
+    if (locale !== "en") {
+      assert.notEqual(pack.hero.title, landingR4LocaleRegistry.en.hero.title, `${locale} hero fell back to English`);
+      assert.notEqual(pack.problems.items[0], landingR4LocaleRegistry.en.problems.items[0], `${locale} problems fell back to English`);
+    }
   }
 });
 
@@ -57,4 +103,23 @@ test("landing handoff is wired to signed locale storage and document direction",
   assert.match(source, /AZYLGO_LOCALE_VALUES\.map/);
   assert.match(page, /forcePicker \|\| language\.pickerRequired/);
   assert.match(layout, /<html lang=\{locale\.htmlLang\} dir=\{locale\.direction\}/);
+});
+
+test("landing renders one visual information architecture without Polish-only or registration-copy branches", () => {
+  const source = fs.readFileSync(new URL("../app/components/LandingR1.tsx", import.meta.url), "utf8");
+  const page = fs.readFileSync(new URL("../app/page.tsx", import.meta.url), "utf8");
+
+  assert.match(source, /landingR4Messages\(locale\)/);
+  assert.match(source, /landing\.problems\.items\.map/);
+  assert.match(source, /landing\.journey\.items\.map/);
+  assert.match(source, /landing\.workspace\.items\.map/);
+  assert.match(source, /landing\.professionals\.steps\.map/);
+  assert.doesNotMatch(source, /getMessages\(["']pl["']\)/);
+  assert.doesNotMatch(source, /legacyLanding/);
+  assert.doesNotMatch(source, /locale\s*===\s*["']pl["']/);
+  assert.doesNotMatch(source, /verificationIntro|verificationSentTitle|intro\[["']sign-up["']\]/);
+  assert.doesNotMatch(source, /href=\{[^}]*navigator/);
+  assert.match(page, /export async function generateMetadata/);
+  assert.match(page, /landingR4Messages\(language\.locale\)/);
+  assert.match(page, /redirect\(user \? "\/admin" : "\/logowanie\?returnTo=\/admin&lang=pl"\)/);
 });
