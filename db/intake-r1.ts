@@ -907,22 +907,33 @@ export async function submitIntakeR1Draft(
   return synchronizedState(user, db, accountId, keyring);
 }
 
-export async function assertIntakeReady(user: PortalUser) {
-  const { accountId, db } = await context(user);
+export async function assertIntakeWorkspace(user: PortalUser) {
+  const { accountId, db, draftId } = await context(user);
   const row = await db.prepare(
-    "SELECT id, status, location FROM intake_r1_drafts WHERE account_id = ?",
-  ).bind(accountId).first<{
-    id: string;
+    "SELECT status, location FROM intake_r1_drafts WHERE id = ? AND account_id = ?",
+  ).bind(draftId, accountId).first<{
     status: IntakeR1Status;
     location: IntakeR1Input["location"];
   }>();
-  if (!row || row.status !== "documents") {
+  if (!row) {
     throw new IntakeR1StorageError(
-      "INTAKE_NOT_READY",
-      "Complete onboarding before adding documents.",
-      409,
+      "DRAFT_NOT_FOUND",
+      "Intake workspace was not found.",
+      404,
     );
   }
   await synchronizeDetentionSession(user, row.location);
-  return { accountId, intakeId: row.id };
+  return { accountId, intakeId: draftId, status: row.status };
+}
+
+export async function assertIntakeReady(user: PortalUser) {
+  const workspace = await assertIntakeWorkspace(user);
+  if (workspace.status !== "documents") {
+    throw new IntakeR1StorageError(
+      "INTAKE_NOT_READY",
+      "Complete the required questions before sending documents for checking.",
+      409,
+    );
+  }
+  return { accountId: workspace.accountId, intakeId: workspace.intakeId };
 }

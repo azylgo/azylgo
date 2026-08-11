@@ -23,12 +23,13 @@ async function routes() {
   return (await Promise.all(routePaths.map(read))).join("\n");
 }
 
-test("document authority is server-derived from the completed Intake R1 draft", async () => {
+test("document authority is account-scoped before intake completion, while submission stays gated", async () => {
   const [storage, api] = await Promise.all([
     read("../db/intake-documents.ts"),
     routes(),
   ]);
-  assert.match(storage, /assertIntakeReady\(user\)/);
+  assert.match(storage, /assertIntakeWorkspace\(user\)/);
+  assert.match(storage, /submitIntakeDocumentPackage[\s\S]*assertIntakeReady\(user\)/);
   assert.match(storage, /authority\.accountId/);
   assert.match(storage, /authority\.intakeId/);
   assert.doesNotMatch(api, /body\.(?:accountId|intakeId|profileId)/);

@@ -22,7 +22,7 @@ import {
   loadIntakePiiKeyring,
   type IntakePiiKeyring,
 } from "../lib/intake-pii-crypto";
-import { assertIntakeReady } from "./intake-r1";
+import { assertIntakeReady, assertIntakeWorkspace } from "./intake-r1";
 import { portalDb } from "./portal";
 import { ensureIntakeDocumentSchema } from "./intake-documents-bootstrap";
 
@@ -309,7 +309,7 @@ export async function intakeDocumentAuthority(user: PortalUser): Promise<IntakeD
       403,
     );
   }
-  const authority = await assertIntakeReady(user);
+  const authority = await assertIntakeWorkspace(user);
   await ensureIntakeDocumentSchema();
   return authority;
 }
@@ -780,6 +780,7 @@ export async function submitIntakeDocumentPackage(
   user: PortalUser,
   input: { packageId: string; requestId: string; expectedRevision: number },
 ) {
+  await assertIntakeReady(user);
   const authority = await intakeDocumentAuthority(user);
   const existing = await portalDb().prepare(
     `SELECT p.id, p.case_id, p.status, p.revision, p.version, p.submit_request_id

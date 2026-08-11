@@ -221,12 +221,20 @@ function uploadPartWithProgress(input: {
 }
 
 export default function IntakeDocumentsR1({
+  initialState = null,
   initialLocale,
+  onStateChange,
+  submissionEnabled = true,
+  submissionLockedMessage,
 }: {
+  initialState?: IntakeDocumentState | null;
   initialLocale?: AzylGoLocale;
+  onStateChange?: (state: IntakeDocumentState) => void;
+  submissionEnabled?: boolean;
+  submissionLockedMessage?: string;
 }) {
   const [locale, setLocale] = useState<AzylGoLocale>(initialLocale ?? "en");
-  const [documentState, setDocumentState] = useState<IntakeDocumentState | null>(null);
+  const [documentState, setDocumentState] = useState<IntakeDocumentState | null>(initialState);
   const [limits, setLimits] = useState<Limits>({
     maxFileBytes: INTAKE_DOCUMENT_MAX_BYTES,
     partBytes: 8 * 1024 * 1024,
@@ -237,13 +245,13 @@ export default function IntakeDocumentsR1({
     maxPackageBytes: DEFAULT_MAX_PACKAGE_BYTES,
   });
   const [localUploads, setLocalUploads] = useState<LocalUpload[]>([]);
-  const [loaded, setLoaded] = useState(false);
+  const [loaded, setLoaded] = useState(Boolean(initialState));
   const [loadError, setLoadError] = useState("");
   const [actionError, setActionError] = useState("");
   const [creatingPackage, setCreatingPackage] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [removingFileIds, setRemovingFileIds] = useState<Set<string>>(() => new Set());
-  const stateRef = useRef<IntakeDocumentState | null>(null);
+  const stateRef = useRef<IntakeDocumentState | null>(initialState);
   const limitsRef = useRef(limits);
   const localRef = useRef<LocalUpload[]>([]);
   const fileRef = useRef(new Map<string, File>());
@@ -260,6 +268,7 @@ export default function IntakeDocumentsR1({
   function applyState(next: IntakeDocumentState) {
     stateRef.current = next;
     setDocumentState(next);
+    onStateChange?.(next);
   }
 
   function applyLimits(next: Limits) {
@@ -767,7 +776,8 @@ export default function IntakeDocumentsR1({
     file.status !== "stored" && file.status !== "deleted"
   )) ?? false;
   const canSubmit = Boolean(
-    draft
+    submissionEnabled
+    && draft
     && storedFiles.length > 0
     && !incompleteServerFile
     && activeUploads.length === 0
@@ -968,7 +978,7 @@ export default function IntakeDocumentsR1({
           )}
 
           <div className={styles.submitArea}>
-            <p>{messages.submitHint}</p>
+            <p>{submissionEnabled ? messages.submitHint : (submissionLockedMessage ?? messages.errors.INTAKE_NOT_READY)}</p>
             <button
               className={baseStyles.primaryButton}
               type="button"
