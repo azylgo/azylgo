@@ -1,0 +1,30 @@
+name: Export source snapshot
+
+on:
+  pull_request:
+    branches:
+      - main
+    paths:
+      - ".github/workflows/export-source-snapshot.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  export:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out exact pull request head
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 1
+      - name: Create source archive
+        run: git archive --format=tar.gz --output=azylgo-source.tar.gz HEAD
+      - name: Upload source archive
+        uses: actions/upload-artifact@v4
+        with:
+          name: azylgo-source-snapshot
+          path: azylgo-source.tar.gz
+          if-no-files-found: error
+          retention-days: 1
