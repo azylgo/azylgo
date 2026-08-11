@@ -359,6 +359,7 @@ export default function IntakeR1({
   const [step, setStep] = useState<IntakeR1Step>(() => initialState?.currentStep ?? "location");
   const [issues, setIssues] = useState<IntakeR1ValidationIssue[]>([]);
   const [busy, setBusy] = useState(false);
+  const [savingDraft, setSavingDraft] = useState(false);
   const [loaded, setLoaded] = useState(Boolean(initialState));
   const [error, setError] = useState("");
   const [saved, setSaved] = useState("");
@@ -391,6 +392,7 @@ export default function IntakeR1({
   }, [initialLocale]);
 
   useEffect(() => {
+    if (initialState) return;
     let active = true;
 
     async function restore() {
@@ -424,7 +426,7 @@ export default function IntakeR1({
     };
     // Locale changes must not re-fetch or overwrite the in-progress draft.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [initialState]);
 
 
   useEffect(() => {
@@ -503,7 +505,8 @@ export default function IntakeR1({
     setIssues([]);
     setError("");
     setSaved("");
-    setBusy(true);
+    setStep(value === "detention" ? "protection" : "housing");
+    setSavingDraft(true);
     locationSavingRef.current = true;
     try {
       const response = await fetch(INTAKE_ENDPOINT, {
@@ -524,15 +527,15 @@ export default function IntakeR1({
         if (!recovered) applyRemoteState(previousState, false);
         return;
       }
-      applyRemoteState(payload, false);
-      setStep(value === "detention" ? "protection" : "housing");
+      setRemoteState(payload);
     } catch {
       applyRemoteState(previousState, false);
+      setStep("location");
       setError(messages.saveFailed);
       window.requestAnimationFrame(() => errorRef.current?.focus());
     } finally {
       locationSavingRef.current = false;
-      setBusy(false);
+      setSavingDraft(false);
     }
   }
 
@@ -552,9 +555,9 @@ export default function IntakeR1({
     return nextIssues;
   }
 
-  async function saveDraft(nextStep: IntakeR1Step) {
+  async function saveDraft(nextStep: IntakeR1Step, inputSnapshot: IntakeR1Input) {
     if (!remoteState) return null;
-    setBusy(true);
+    setSavingDraft(true);
     setError("");
     setSaved("");
 
@@ -568,7 +571,7 @@ export default function IntakeR1({
         body: JSON.stringify({
           expectedVersion: remoteState.version,
           currentStep: nextStep,
-          input,
+          input: inputSnapshot,
         }),
       });
       const payload = await readPayload(response);
@@ -577,36 +580,14 @@ export default function IntakeR1({
         return null;
       }
 
-      let nextState = payload;
-      if (nextStep === "summary") {
-        const summaryResponse = await fetch(INTAKE_ENDPOINT, {
-          method: "POST",
-          headers: {
-            accept: "application/json",
-            "content-type": "application/json",
-          },
-          body: JSON.stringify({
-            action: "summary",
-            expectedVersion: nextState.version,
-          }),
-        });
-        const summaryPayload = await readPayload(summaryResponse);
-        if (!summaryResponse.ok || !isIntakeState(summaryPayload)) {
-          await showRequestError(summaryPayload);
-          return null;
-        }
-        nextState = summaryPayload;
-      }
-
-      applyRemoteState(nextState, false);
-      setSaved(messages.saved);
-      return nextState;
+      setRemoteState(payload);
+      return payload;
     } catch {
       setError(messages.saveFailed);
       window.requestAnimationFrame(() => errorRef.current?.focus());
       return null;
     } finally {
-      setBusy(false);
+      setSavingDraft(false);
     }
   }
 
@@ -665,16 +646,17 @@ export default function IntakeR1({
     }
 
     const nextStep = steps[stepIndex + 1] ?? "summary";
-    const nextState = await saveDraft(nextStep);
-    if (!nextState) return;
+    const previousStep = activeStep;
     setIssues([]);
-    setStep(safeStep(nextState.currentStep, stepsFor(nextState.input)));
+    setStep(nextStep);
     setSaved("");
+    const nextState = await saveDraft(nextStep, input);
+    if (!nextState) setStep(previousStep);
   }
 
   function goBack() {
     const previous = steps[Math.max(0, stepIndex - 1)];
-    if (!previous || previous === activeStep || busy) return;
+    if (!previous || previous === activeStep || busy || savingDraft) return;
     setIssues([]);
     setError("");
     setSaved("");
@@ -682,7 +664,7 @@ export default function IntakeR1({
   }
 
   function edit(stepToEdit: IntakeR1Step) {
-    if (busy) return;
+    if (busy || savingDraft) return;
     setIssues([]);
     setError("");
     setSaved("");
@@ -1288,7 +1270,7 @@ export default function IntakeR1({
             <button
               className={styles.secondaryButton}
               type="button"
-              disabled={busy}
+              disabled={busy || savingDraft}
               onClick={goBack}
             >
               {messages.back}
@@ -1297,10 +1279,10 @@ export default function IntakeR1({
           <button
             className={styles.primaryButton}
             type="button"
-            disabled={busy}
+            disabled={busy || savingDraft}
             onClick={() => void goNext()}
           >
-            {busy
+            {busy || savingDraft
               ? messages.saving
               : activeStep === "summary" ? messages.summary.confirm : messages.next}
           </button>

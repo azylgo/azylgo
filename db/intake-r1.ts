@@ -21,7 +21,7 @@ import {
   type IntakeR1Step,
   type IntakeR1Status,
 } from "../lib/intake-r1";
-import { getDashboard } from "./portal";
+import { ensureAccount } from "./portal";
 import { synchronizeDetentionSession } from "./detention-session";
 
 type RuntimeEnv = CloudflareEnv & { DB?: D1Database };
@@ -509,15 +509,15 @@ async function verifiedAccountId(user: PortalUser) {
       403,
     );
   }
-  const dashboard = await getDashboard(user);
-  if (dashboard.account.mode !== "self") {
+  const { account } = await ensureAccount(user);
+  if (account.mode !== "self") {
     throw new IntakeR1StorageError(
       "SELF_ACCOUNT_REQUIRED",
       "This intake belongs to a self account.",
       403,
     );
   }
-  return dashboard.account.id;
+  return account.id;
 }
 
 function legacyInput(payload: Record<string, unknown>) {
