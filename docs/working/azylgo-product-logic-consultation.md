@@ -16,6 +16,8 @@ This is not a request to create another catalogue of forms or a generic AI chat.
 - Do not use flags as language identifiers.
 - AzylGo is independent and must not look like a government authority or promise legal outcomes.
 - Initial triage and simple one-off documents can work without registration. A profile is needed for persistence, reminders, multi-step work and professional transfer.
+- Registration may open a persistent account, but a long intake interview or document upload must not block access to the account workspace. The person can answer or upload later and resume without losing work.
+- Ask only for facts required for the person's current safe action. Every non-critical question must allow an honest "I do not know" or "later" path without manufacturing an answer.
 - Show one concrete next action, not a dashboard full of equal alerts.
 - Official forms, free-form submissions and AzylGo instructions must remain distinct.
 - High-risk cases such as negative decisions, imminent or uncertain deadlines, detention/deportation, medical crises and contradictory status require human review or escalation.
@@ -45,6 +47,8 @@ People do not think in form names. They say:
 
 The current address-form start screen already assumes the user knows they need an address notification. It shows four legal consequences before action, uses Polish and a Polish flag, visually highlights an informational card as if it were a choice, and contains an overstated claim about possible loss of residence rights. It is visually polished but still behaves like a form portal.
 
+The current authenticated self-service flow has a second structural problem. Opening the account starts a long intake (location, housing, procedure, return decision, identity, citizenship and phone). Completing that flow replaces the account with a document-package screen. The copy says that documents may be added later, but the person still cannot reach an ordinary workspace without passing through the interview and document stage. Resumability exists technically, yet the intake remains a gate rather than optional progressive case reconstruction.
+
 ## Independent product hypothesis developed before consulting Claude
 
 ### Product promise
@@ -64,6 +68,31 @@ The user sees:
 - Help/profile: personal facts, permissions, language/audio preferences and people with access.
 
 The user does not see a catalogue of thirty forms as the primary navigation.
+
+### Minimum-entry and progressive reconstruction model
+
+The account becomes usable after the minimum security and account facts needed to create it. A full legal profile is not an activation condition.
+
+On first entry the person may choose one immediate path:
+
+- tell AzylGo what they need now;
+- add a letter or document;
+- enter the workspace and do this later.
+
+If the person defers intake or documents, the workspace must not pretend to know the case. It should say in plain language: "We have not seen your letters yet, so we do not know the current stage of your case. You can already use your account. Add documents when you are ready and we will update what we know."
+
+Unknown information is not an error state and not an urgent red alert. It is a visible knowledge boundary with one proportionate next action. The system may restrict only the specific feature that genuinely requires a missing fact. For example, it may refuse to calculate an appeal deadline without the decision and delivery date, while still allowing the person to store a contact, report a move, ask a question or add documents later.
+
+The unfinished setup is a resumable work item inside the workspace, not a modal or redirect that takes the workspace away. It remembers the exact next unanswered question and can be continued from a calm card such as "Continue checking your situation". It must not repeatedly demand the same missing material on every visit.
+
+Every proposed question must pass four tests:
+
+1. Which concrete current user action changes because of this answer?
+2. Why can the question not wait until that action?
+3. Can the fact be reused from an existing answer or extracted from a document for confirmation?
+4. What safe behaviour follows if the person says "I do not know" or "later"?
+
+If the product cannot answer these, the question does not belong in onboarding.
 
 ### Four ways the system discovers a need
 
@@ -166,6 +195,7 @@ Act as a hostile but constructive product reviewer with expertise in service des
 7. Critique the procedure-definition schema for scaling from 5 to 30+ applications/actions.
 8. Walk through the address-change example and identify every place the user could still fail.
 9. Propose the smallest coherent MVP that validates the architecture without becoming another form portal.
-10. State which parts of the concept should be rejected, not merely improved.
+10. Stress-test the minimum-entry model: which facts, if any, must block workspace access; which capabilities may be gated later; and how should an account with no documents express uncertainty without nagging or false reassurance?
+11. State which parts of the concept should be rejected, not merely improved.
 
 Do not give generic encouragement. Do not invent Polish legal rules. Distinguish product reasoning from legal facts that require validation.
