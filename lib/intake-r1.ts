@@ -37,6 +37,20 @@ export type IntakeR1Input = {
   phone: string;
 };
 
+export function mergeIntakeR1ConflictInput(
+  baseline: IntakeR1Input,
+  local: IntakeR1Input,
+  newest: IntakeR1Input,
+) {
+  const merged = { ...newest };
+  for (const key of Object.keys(baseline) as (keyof IntakeR1Input)[]) {
+    if (JSON.stringify(local[key]) !== JSON.stringify(baseline[key])) {
+      Object.assign(merged, { [key]: local[key] });
+    }
+  }
+  return normalizeIntakeR1Input(merged);
+}
+
 export type IntakeR1ValidationIssue = { field: string; code: string; step: IntakeR1Step };
 export type IntakeR1Validation = {
   complete: boolean;
