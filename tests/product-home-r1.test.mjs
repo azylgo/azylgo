@@ -3,6 +3,10 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { AZYLGO_LOCALE_VALUES } from "../lib/azylgo-locale.ts";
 import { productHomeR1Messages } from "../app/content/product-home-r1.ts";
+import {
+  emptyIntakeR1Input,
+  mergeIntakeR1ConflictInput,
+} from "../lib/intake-r1.ts";
 
 const read = (path) => readFile(new URL(path, import.meta.url), "utf8");
 
@@ -14,14 +18,30 @@ test("self accounts open the product home instead of the intake gate", async () 
   assert.doesNotMatch(page, /import IntakeR1 from "\.\/IntakeR1"/);
 });
 
-test("product home is the default view and states uncertainty honestly", async () => {
-  const home = await read("../app/konto/ProductHomeR1.tsx");
-  assert.match(home, /useState<"home" \| "intake">\("home"\)/);
-  assert.match(home, /fetch\(INTAKE_ENDPOINT/);
+test("product home receives only bounded server state and protects detention sessions", async () => {
+  const [page, home] = await Promise.all([
+    read("../app/konto/page.tsx"),
+    read("../app/konto/ProductHomeR1.tsx"),
+  ]);
+  assert.match(page, /initialHomeState=\{\{/);
+  assert.match(home, /type ProductHomeR1State/);
+  assert.match(home, /securityMode: "standard" \| "detention"/);
+  assert.doesNotMatch(home, /fetch\(/);
+  assert.doesNotMatch(home, /useState<IntakeR1State/);
+  assert.match(home, /homeState\.securityMode === "detention"/);
+  assert.match(home, /<DetentionSessionGuard locale=\{initialLocale\}/);
   assert.match(home, /copy\.unknownTitle/);
   assert.match(home, /copy\.unknownLead/);
-  assert.match(home, /snapshot\.status === "documents"/);
-  assert.match(home, /setView\("intake"\)/);
+});
+
+test("submitted intake opens the authoritative documents view directly", async () => {
+  const home = await read("../app/konto/ProductHomeR1.tsx");
+  assert.match(
+    home,
+    /initialHomeState\.status === "documents" \? "intake" : "home"/,
+  );
+  assert.doesNotMatch(home, /flowBack/);
+  assert.doesNotMatch(home, /copy\.addDocuments/);
 });
 
 test("returning from intake saves the current partial draft first", async () => {
@@ -33,9 +53,39 @@ test("returning from intake saves the current partial draft first", async () => 
   assert.match(saveAndExit, /method: "PUT"/);
   assert.match(saveAndExit, /expectedVersion: remoteState\.version/);
   assert.match(saveAndExit, /currentStep: activeStep/);
-  assert.match(saveAndExit, /input,/);
+  assert.match(saveAndExit, /input: localInput/);
   assert.ok(saveAndExit.indexOf("applyRemoteState(payload") < saveAndExit.indexOf("onExit(payload)"));
   assert.match(saveAndExit, /setError\(messages\.saveFailed\)/);
+});
+
+test("a save conflict keeps local edits and incorporates unrelated remote changes", () => {
+  const baseline = {
+    ...emptyIntakeR1Input(),
+    givenNames: "Anna",
+    phone: "+48111111111",
+    citizenships: ["PL"],
+  };
+  const local = {
+    ...baseline,
+    givenNames: "Ania",
+    citizenships: ["PL", "UA"],
+  };
+  const newest = {
+    ...baseline,
+    phone: "+48222222222",
+  };
+
+  const merged = mergeIntakeR1ConflictInput(baseline, local, newest);
+  assert.equal(merged.givenNames, "Ania");
+  assert.deepEqual(merged.citizenships, ["PL", "UA"]);
+  assert.equal(merged.phone, "+48222222222");
+});
+
+test("intake recovers concurrent submission and separates exit progress", async () => {
+  const intake = await read("../app/konto/IntakeR1.tsx");
+  assert.match(intake, /code === "INTAKE_ALREADY_SUBMITTED"/);
+  assert.match(intake, /const \[exitBusy, setExitBusy\]/);
+  assert.match(intake, /\{exitBusy\s*\? exitSavingLabel/);
 });
 
 test("product home copy has complete keys for every supported locale", () => {
