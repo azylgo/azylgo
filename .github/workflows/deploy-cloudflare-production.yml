@@ -42,19 +42,17 @@ jobs:
         with:
           node-version: 22.13.0
 
-      - name: Select the available Cloudflare deployment credential
+      - name: Select an available Cloudflare write credential
         env:
           PRIMARY_TOKEN: ${{ secrets.CLOUDFLARE_DEPLOY_TOKEN }}
-          AUDIT_TOKEN: ${{ secrets.CLOUDFLARE_AUDIT_TOKEN }}
-          ADMIN_TOKEN: ${{ secrets.CLOUDFLARE_ADMIN_API_TOKEN }}
           LEGACY_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          ADMIN_TOKEN: ${{ secrets.CLOUDFLARE_ADMIN_API_TOKEN }}
         shell: bash
         run: |
           set -euo pipefail
           token="${PRIMARY_TOKEN:-}"
-          [[ -n "${token}" ]] || token="${AUDIT_TOKEN:-}"
-          [[ -n "${token}" ]] || token="${ADMIN_TOKEN:-}"
           [[ -n "${token}" ]] || token="${LEGACY_TOKEN:-}"
+          [[ -n "${token}" ]] || token="${ADMIN_TOKEN:-}"
           if [[ -z "${token}" ]]; then
             echo "No configured Cloudflare credential can deploy the approved baseline." >&2
             exit 78
