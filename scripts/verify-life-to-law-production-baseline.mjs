@@ -22,7 +22,6 @@ export const FORBIDDEN_BINDING_KEYS = Object.freeze([
   "durable_objects",
   "hyperdrive",
   "queues",
-  "secrets_store_secrets",
   "services",
   "vectorize",
   "workflows",
@@ -72,6 +71,26 @@ function exactStaticBindings(config) {
   if (config.images?.binding !== "IMAGES") fail("IMAGES binding is required.");
 }
 
+function exactPiiBinding(config, { sourceConfig }) {
+  if (sourceConfig) {
+    if (Object.hasOwn(config, "secrets_store_secrets")) {
+      fail("checked-in source config must not contain a Secrets Store identifier.");
+    }
+    return;
+  }
+  if (!Array.isArray(config.secrets_store_secrets) || config.secrets_store_secrets.length !== 1) {
+    fail("generated config must preserve exactly one existing PII Secrets Store binding.");
+  }
+  const binding = config.secrets_store_secrets[0];
+  if (
+    binding?.binding !== "INTAKE_PII_KEY_CURRENT"
+    || !/^[A-Za-z0-9_-]{1,128}$/.test(String(binding?.store_id || ""))
+    || !/^[^\\s\\u0000-\\u001F\\u007F]{1,128}$/.test(String(binding?.secret_name || ""))
+  ) {
+    fail("generated PII Secrets Store binding is invalid.");
+  }
+}
+
 function exactDataBindings(config, { sourceConfig }) {
   if (sourceConfig) {
     if (Object.hasOwn(config, "d1_databases") || Object.hasOwn(config, "r2_buckets")) {
@@ -110,6 +129,7 @@ export function verifyLifeToLawBaseline(config, { sourceConfig = false } = {}) {
   exactFlags(config);
   noAdvancedBindings(config);
   exactStaticBindings(config);
+  exactPiiBinding(config, { sourceConfig });
   exactDataBindings(config, { sourceConfig });
   return true;
 }

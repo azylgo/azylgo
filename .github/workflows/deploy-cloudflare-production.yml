@@ -84,8 +84,36 @@ jobs:
           const config = JSON.parse(await readFile(configPath, "utf8"));
           const databaseId = String(process.env.CLOUDFLARE_D1_DATABASE_ID || "").trim();
           const buildSha = String(process.env.GITHUB_SHA || "").trim().toLowerCase();
+          const accountId = String(process.env.CLOUDFLARE_ACCOUNT_ID || "").trim();
+          const workerName = String(process.env.CLOUDFLARE_WORKER_NAME || "").trim();
+          const token = String(process.env.CLOUDFLARE_API_TOKEN || "").trim();
           if (!/^[a-f0-9-]{32,64}$/i.test(databaseId)) throw new Error("Production D1 ID is invalid.");
           if (!/^[a-f0-9]{40}$/.test(buildSha)) throw new Error("GITHUB_SHA is invalid.");
+          const settingsResponse = await fetch(
+            `https://api.cloudflare.com/client/v4/accounts/${accountId}/workers/scripts/${workerName}/settings`,
+            {
+              headers: { authorization: `Bearer ${token}`, accept: "application/json" },
+              signal: AbortSignal.timeout(60_000),
+            },
+          );
+          const settings = await settingsResponse.json();
+          if (!settingsResponse.ok || settings.success === false) {
+            throw new Error("Unable to read the existing production PII binding.");
+          }
+          const piiBindings = (Array.isArray(settings?.result?.bindings)
+            ? settings.result.bindings
+            : []).filter((binding) => binding?.name === "INTAKE_PII_KEY_CURRENT");
+          if (piiBindings.length !== 1 || piiBindings[0]?.type !== "secrets_store_secret") {
+            throw new Error("Production must already have exactly one Secrets Store PII binding.");
+          }
+          const piiStoreId = String(piiBindings[0]?.store_id || "").trim();
+          const piiSecretName = String(piiBindings[0]?.secret_name || "").trim();
+          if (
+            !/^[A-Za-z0-9_-]{1,128}$/.test(piiStoreId)
+            || !/^[^\\s\\u0000-\\u001F\\u007F]{1,128}$/.test(piiSecretName)
+          ) {
+            throw new Error("The existing production PII binding reference is invalid.");
+          }
 
           config.workers_dev = false;
           config.preview_urls = false;
@@ -114,7 +142,6 @@ jobs:
             "hyperdrive",
             "queues",
             "secrets",
-            "secrets_store_secrets",
             "services",
             "vectorize",
             "workflows",
@@ -132,6 +159,11 @@ jobs:
             binding: "BUCKET",
             bucket_name: process.env.CLOUDFLARE_R2_BUCKET_NAME,
             jurisdiction: "eu",
+          }];
+          config.secrets_store_secrets = [{
+            binding: "INTAKE_PII_KEY_CURRENT",
+            store_id: piiStoreId,
+            secret_name: piiSecretName,
           }];
           await writeFile(configPath, `${JSON.stringify(config, null, 2)}\n`, "utf8");
           NODE
@@ -155,7 +187,7 @@ jobs:
             throw new Error("Unable to audit production Worker secrets.");
           }
           const names = new Set((Array.isArray(payload.result) ? payload.result : []).map((item) => item?.name));
-          for (const name of ["BETTER_AUTH_SECRET", "INTAKE_PII_KEY_CURRENT"]) {
+          for (const name of ["BETTER_AUTH_SECRET"]) {
             if (names.has(name)) continue;
             const value = randomBytes(32).toString("base64url");
             const create = await fetch(api, {
@@ -241,8 +273,28 @@ jobs:
           SECRETS_JSON="${secrets_json}" node --input-type=module <<'NODE'
           const items = JSON.parse(process.env.SECRETS_JSON || "[]");
           const names = new Set(items.map((item) => item?.name));
-          for (const name of ["BETTER_AUTH_SECRET", "INTAKE_PII_KEY_CURRENT"]) {
+          for (const name of ["BETTER_AUTH_SECRET"]) {
             if (!names.has(name)) throw new Error(`Production is missing required secret ${name}.`);
+          }
+          const accountId = process.env.CLOUDFLARE_ACCOUNT_ID;
+          const workerName = process.env.CLOUDFLARE_WORKER_NAME;
+          const token = process.env.CLOUDFLARE_API_TOKEN;
+          const settingsResponse = await fetch(
+            `https://api.cloudflare.com/client/v4/accounts/${accountId}/workers/scripts/${workerName}/settings`,
+            {
+              headers: { authorization: `Bearer ${token}`, accept: "application/json" },
+              signal: AbortSignal.timeout(60_000),
+            },
+          );
+          const settings = await settingsResponse.json();
+          const piiBindings = (Array.isArray(settings?.result?.bindings)
+            ? settings.result.bindings
+            : []).filter((binding) => (
+              binding?.name === "INTAKE_PII_KEY_CURRENT"
+              && binding?.type === "secrets_store_secret"
+            ));
+          if (!settingsResponse.ok || settings.success === false || piiBindings.length !== 1) {
+            throw new Error("Production PII binding verification failed.");
           }
           NODE
           node scripts/ensure-cloudflare-domains.mjs --verify-only

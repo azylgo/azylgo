@@ -39,6 +39,9 @@ test("automatic production deploy is the fail-closed Life to Law baseline", asyn
   assert.match(workflow, /AZYLGO_ADMIN_UI_ENABLED: "false"/);
   assert.match(workflow, /AZYLGO_DOCUMENT_UPLOAD_MODE: "worker_proxy"/);
   assert.match(workflow, /verify-life-to-law-production-baseline\.mjs/);
+  assert.match(workflow, /config\.secrets_store_secrets = \[\{/);
+  assert.match(workflow, /type !== "secrets_store_secret"/);
+  assert.match(workflow, /for \(const name of \["BETTER_AUTH_SECRET"\]\)/);
   assert.match(workflow, /secrets\.CLOUDFLARE_API_TOKEN/);
   assert.match(workflow, /bindingTypes/);
   assert.match(workflow, /code: Number\(error\?\.code\) \|\| 0/);
