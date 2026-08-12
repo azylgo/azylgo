@@ -10,10 +10,6 @@ function value(answers: LifeToLawAnswers, key: string) {
   return !answer || answer === "__UNKNOWN__" ? "" : answer;
 }
 
-function today() {
-  return new Intl.DateTimeFormat("pl-PL", { year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
-}
-
 function dateParts(raw: string) {
   const [year = "", month = "", day = ""] = raw.split("-");
   return { year, month, day };
@@ -71,7 +67,6 @@ function fillEducation(pages: PDFPage[], font: PDFFont, answers: LifeToLawAnswer
   const page2 = pages[1];
   if (textbook) {
     draw(page1, font, value(answers, "fullName"), 72, 795, 220, 8.5);
-    draw(page1, font, today(), 486, 795, 47, 6.5);
     draw(page1, font, value(answers, "systemNumber"), 72, 739, 220, 8.5);
     draw(page1, font, value(answers, "centre"), 72, 686, 220, 8.5);
     draw(page1, font, value(answers, "childName"), 92, 385, 430, 8.5);
@@ -82,7 +77,6 @@ function fillEducation(pages: PDFPage[], font: PDFFont, answers: LifeToLawAnswer
     if (page2) draw(page2, font, value(answers, "child3SystemNumber"), 210, 782, 175, 8.5);
   } else {
     draw(page1, font, value(answers, "fullName"), 72, 760, 220, 8.5);
-    draw(page1, font, today(), 486, 760, 47, 6.5);
     draw(page1, font, value(answers, "systemNumber"), 72, 704, 220, 8.5);
     draw(page1, font, value(answers, "centre"), 72, 651, 220, 8.5);
     draw(page1, font, value(answers, "childName"), 92, 335, 430, 8.5);
@@ -98,10 +92,6 @@ function fillEducation(pages: PDFPage[], font: PDFFont, answers: LifeToLawAnswer
 
 function fillTztc(pages: PDFPage[], font: PDFFont, answers: LifeToLawAnswers) {
   const [page1, page2, page3] = pages;
-  const filing = dateParts(new Date().toISOString().slice(0, 10));
-  draw(page1, font, filing.year, 351, 730, 38, 8);
-  draw(page1, font, filing.month, 435, 730, 30, 8);
-  draw(page1, font, filing.day, 506, 730, 30, 8);
   const replacement = value(answers, "reason") !== "first";
   mark(page1, font, 82, replacement ? 371 : 420);
 
@@ -113,7 +103,7 @@ function fillTztc(pages: PDFPage[], font: PDFFont, answers: LifeToLawAnswers) {
   draw(page2, font, birth.year, 278, 689, 55, 7.5);
   draw(page2, font, birth.month, 346, 689, 34, 7.5);
   draw(page2, font, birth.day, 397, 689, 34, 7.5);
-  if (birth.year) draw(page2, font, String(Math.max(0, new Date().getFullYear() - Number(birth.year))), 510, 689, 24, 7.5);
+  draw(page2, font, value(answers, "age"), 510, 689, 24, 7.5);
   draw(page2, font, value(answers, "birthCountry").toUpperCase(), 278, 655, 252, 7.5);
   draw(page2, font, value(answers, "birthPlace").toUpperCase(), 278, 627, 252, 7.5);
   draw(page2, font, value(answers, "citizenship").toUpperCase(), 278, 608, 252, 7.5);
@@ -149,7 +139,6 @@ function fillSocial(pages: PDFPage[], font: PDFFont, answers: LifeToLawAnswers) 
     : household === "family"
       ? { dateY: 773, fullNameY: 745, systemY: 721, birthY: 695, streetY: 652, postcodeY: 617, phoneY: 576, deliveryY: 528, justificationY: 251 }
       : { dateY: 760, fullNameY: 732, systemY: 708, birthY: 682, streetY: 641, postcodeY: 606, phoneY: 565, deliveryY: 512, justificationY: 310 };
-  draw(page, font, today(), 438, geometry.dateY, 76, 7.2);
   if (household === "minor") {
     draw(page, font, value(answers, "fullName"), 71, geometry.fullNameY, 190, 7.5);
     draw(page, font, value(answers, "systemNumber"), 116, geometry.systemY, 95, 7.5);
