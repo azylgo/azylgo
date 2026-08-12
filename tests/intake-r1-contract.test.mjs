@@ -27,7 +27,7 @@ test("route and storage reject unverified accounts and guests", async () => {
   assert.match(route, /!user\.emailVerified/);
   assert.match(route, /EMAIL_NOT_VERIFIED/);
   assert.match(storage, /!user\.emailVerified/);
-  assert.match(storage, /dashboard\.account\.mode !== "self"/);
+  assert.match(storage, /account\.mode !== "self"/);
   assert.doesNotMatch(route, /guest/i);
   assert.doesNotMatch(storage, /guest/i);
 });
@@ -162,7 +162,7 @@ test("phone choice is inferred only after completion and Polish prefix is one-sh
 
 test("self account uses the Life to Law gate and keeps Intake as a separate capability", async () => {
   const page = await read("../app/konto/page.tsx");
-  assert.match(page, /dashboard\.account\.mode === "self"/);
+  assert.match(page, /accountContext\.account\.mode === "self"/);
   assert.match(page, /!isLifeToLawEnabled\(\)/);
   assert.match(page, /const intakeEnabled = isIntakeR1Enabled\(\)/);
   assert.match(page, /v118Enabled && isReviewUiEnabled\(\)/);

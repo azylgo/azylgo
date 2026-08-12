@@ -28,7 +28,7 @@ test("document authority is account-scoped before intake completion, while submi
     read("../db/intake-documents.ts"),
     routes(),
   ]);
-  assert.match(storage, /assertIntakeWorkspace\(user\)/);
+  assert.match(storage, /assertIntakeWorkspace\(user, preparedAccount\)/);
   assert.match(storage, /submitIntakeDocumentPackage[\s\S]*assertIntakeReady\(user\)/);
   assert.match(storage, /authority\.accountId/);
   assert.match(storage, /authority\.intakeId/);

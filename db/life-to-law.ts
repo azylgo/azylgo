@@ -14,7 +14,7 @@ import {
   type LifeToLawProcedureId,
 } from "../lib/life-to-law";
 import { getIntakeR1State } from "./intake-r1";
-import { getDashboard, portalDb } from "./portal";
+import { ensureAccount, portalDb, type PortalAccount } from "./portal";
 
 export const LIFE_TO_LAW_STATUSES = [
   "questions",
@@ -201,12 +201,12 @@ async function ensureSchema(db: D1Database) {
   return preparation;
 }
 
-async function selfAccount(user: PortalUser) {
-  const dashboard = await getDashboard(user);
-  if (dashboard.account.mode !== "self") {
+async function selfAccount(user: PortalUser, preparedAccount?: PortalAccount) {
+  const account = preparedAccount ?? (await ensureAccount(user)).account;
+  if (account.mode !== "self") {
     throw new LifeToLawStorageError("SELF_ACCOUNT_REQUIRED", "A self account is required.", 403);
   }
-  return dashboard.account;
+  return account;
 }
 
 async function decodeRow(row: SessionRow): Promise<LifeToLawSession> {
@@ -233,8 +233,11 @@ async function decodeRow(row: SessionRow): Promise<LifeToLawSession> {
   };
 }
 
-export async function getLifeToLawState(user: PortalUser): Promise<LifeToLawState> {
-  const account = await selfAccount(user);
+export async function getLifeToLawState(
+  user: PortalUser,
+  preparedAccount?: PortalAccount,
+): Promise<LifeToLawState> {
+  const account = await selfAccount(user, preparedAccount);
   const db = portalDb();
   await ensureSchema(db);
   const rows = await db.prepare(`SELECT id, version, procedure_id, status, event_text,
@@ -255,7 +258,7 @@ export async function startLifeToLawSession(
   const db = portalDb();
   await ensureSchema(db);
   const id = crypto.randomUUID();
-  const intake = await getIntakeR1State(user);
+  const intake = await getIntakeR1State(user, account);
   const seed = intakeSeed(input.procedureId, intake.input);
   const currentQuestion = firstUnansweredQuestion(input.procedureId, seed.answers);
   const keyring = await loadIntakePiiKeyring();

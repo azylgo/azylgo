@@ -23,7 +23,7 @@ import {
   type IntakePiiKeyring,
 } from "../lib/intake-pii-crypto";
 import { assertIntakeReady, assertIntakeWorkspace } from "./intake-r1";
-import { portalDb } from "./portal";
+import { portalDb, type PortalAccount } from "./portal";
 import { ensureIntakeDocumentSchema } from "./intake-documents-bootstrap";
 
 export type IntakeDocumentAuthority = { accountId: string; intakeId: string };
@@ -301,7 +301,10 @@ function mapFile(row: FileDbRow, originalFilename: string): IntakeDocumentFileRo
   };
 }
 
-export async function intakeDocumentAuthority(user: PortalUser): Promise<IntakeDocumentAuthority> {
+export async function intakeDocumentAuthority(
+  user: PortalUser,
+  preparedAccount?: PortalAccount,
+): Promise<IntakeDocumentAuthority> {
   if (!user.emailVerified) {
     throw new IntakeDocumentError(
       "EMAIL_NOT_VERIFIED",
@@ -309,7 +312,7 @@ export async function intakeDocumentAuthority(user: PortalUser): Promise<IntakeD
       403,
     );
   }
-  const authority = await assertIntakeWorkspace(user);
+  const authority = await assertIntakeWorkspace(user, preparedAccount);
   await ensureIntakeDocumentSchema();
   return authority;
 }
@@ -415,8 +418,11 @@ function reviewDeadline(value: string | null) {
   return { dueAt: new Date(dueAtMs).toISOString(), overdue: Date.now() > dueAtMs };
 }
 
-export async function getIntakeDocumentState(user: PortalUser): Promise<IntakeDocumentState> {
-  const authority = await intakeDocumentAuthority(user);
+export async function getIntakeDocumentState(
+  user: PortalUser,
+  preparedAccount?: PortalAccount,
+): Promise<IntakeDocumentState> {
+  const authority = await intakeDocumentAuthority(user, preparedAccount);
   const documentCase = await readCase(authority);
   if (!documentCase) {
     return {

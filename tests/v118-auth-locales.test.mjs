@@ -103,7 +103,10 @@ test("auth UI has no profile identity or role controls and handles all recovery 
   assert.match(form, /content-type/);
   assert.match(form, /mediaType\.endsWith\("\+json"\)/);
   assert.match(form, /8192/);
-  assert.match(form, /fetch\("\/api\/portal\/intake"/);
+  assert.match(form, /useRouter/);
+  assert.match(form, /router\.replace\(returnTo\)/);
+  assert.doesNotMatch(form, /window\.location\.replace/);
+  assert.doesNotMatch(form, /fetch\("\/api\/portal\/intake"/);
   assert.doesNotMatch(form, /\/api\/portal\/onboarding/);
 
   assert.match(experience, /AZYLGO_LOCALE_VALUES\.map/);

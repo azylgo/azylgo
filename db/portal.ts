@@ -1761,8 +1761,11 @@ export async function removeProfileFromOrganization(user: PortalUser, organizati
   await audit(db, account.id, "organization.profile_removed", access.profile_id, access.id, { organizationId });
 }
 
-export async function getDashboard(user: PortalUser): Promise<PortalDashboard> {
-  const { account, representative } = await ensureAccount(user);
+export async function getDashboard(
+  user: PortalUser,
+  preparedAccount?: Awaited<ReturnType<typeof ensureAccount>>,
+): Promise<PortalDashboard> {
+  const { account, representative } = preparedAccount ?? await ensureAccount(user);
   const db = portalDb();
   const rows = new Map<string, ProfileRow>();
 

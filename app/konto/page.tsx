@@ -7,7 +7,7 @@ import { v118NavigationPl } from "../content/v118-navigation-pl";
 import { getIntakeDocumentState } from "../../db/intake-documents";
 import { getIntakeR1State } from "../../db/intake-r1";
 import { getLifeToLawState } from "../../db/life-to-law";
-import { getDashboard } from "../../db/portal";
+import { ensureAccount, getDashboard } from "../../db/portal";
 import { canOpenV118Review } from "../../db/v118-review-policy";
 import { getPortalUser } from "../../lib/portal-auth";
 import type { AzylGoLocale } from "../../lib/azylgo-locale";
@@ -102,28 +102,32 @@ export default async function AccountPage() {
     );
   }
 
-  let dashboard = null;
+  let accountContext = null;
   try {
-    dashboard = await getDashboard(user);
+    accountContext = await ensureAccount(user);
   } catch {
-    console.error(JSON.stringify({ event: "account.dashboard_load_failed" }));
+    console.error(JSON.stringify({ event: "account.account_load_failed" }));
   }
 
-  if (!dashboard) return <AccountUnavailable />;
+  if (!accountContext) return <AccountUnavailable />;
 
-  if (dashboard.account.mode === "self") {
+  if (accountContext.account.mode === "self") {
     if (!user.emailVerified || !isLifeToLawEnabled()) return <AccountUnavailable />;
-    const { locale } = await resolveAuthPageLocale(undefined, user);
     const intakeEnabled = isIntakeR1Enabled();
+    let locale: AzylGoLocale;
     let initialWorkspace: {
       intake: Awaited<ReturnType<typeof getIntakeR1State>>;
       documents: Awaited<ReturnType<typeof getIntakeDocumentState>>;
       lifeToLaw: Awaited<ReturnType<typeof getLifeToLawState>>;
     } | null = null;
     try {
-      const intake = await getIntakeR1State(user);
-      const documents = await getIntakeDocumentState(user);
-      const lifeToLaw = await getLifeToLawState(user);
+      const [resolvedLocale, intake, documents, lifeToLaw] = await Promise.all([
+        resolveAuthPageLocale(undefined, user).then((result) => result.locale),
+        getIntakeR1State(user, accountContext.account),
+        getIntakeDocumentState(user, accountContext.account),
+        getLifeToLawState(user, accountContext.account),
+      ]);
+      locale = resolvedLocale;
       initialWorkspace = { intake, documents, lifeToLaw };
     } catch {
       console.error(JSON.stringify({ event: "account.workspace_load_failed" }));
@@ -143,6 +147,14 @@ export default async function AccountPage() {
       </main>
     );
   }
+
+  let dashboard = null;
+  try {
+    dashboard = await getDashboard(user, accountContext);
+  } catch {
+    console.error(JSON.stringify({ event: "account.dashboard_load_failed" }));
+  }
+  if (!dashboard) return <AccountUnavailable />;
 
   const v118Enabled = isV118Enabled();
   let showReview = false;

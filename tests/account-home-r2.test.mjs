@@ -26,7 +26,7 @@ test("documents belong to the account workspace before intake completion", async
     read("../app/konto/AccountWorkspaceR2.tsx"),
   ]);
   assert.match(intake, /export async function assertIntakeWorkspace/);
-  assert.match(documents, /assertIntakeWorkspace\(user\)/);
+  assert.match(documents, /assertIntakeWorkspace\(user, preparedAccount\)/);
   assert.match(documents, /submitIntakeDocumentPackage[\s\S]*assertIntakeReady\(user\)/);
   assert.doesNotMatch(workspace + documents, /person_profiles|profileId|profile_id/);
 });
