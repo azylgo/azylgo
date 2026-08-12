@@ -85,7 +85,7 @@ function exactPiiBinding(config, { sourceConfig }) {
   if (
     binding?.binding !== "INTAKE_PII_KEY_CURRENT"
     || !/^[A-Za-z0-9_-]{1,128}$/.test(String(binding?.store_id || ""))
-    || !/^[^\\s\\u0000-\\u001F\\u007F]{1,128}$/.test(String(binding?.secret_name || ""))
+    || !/^[^\s\u0000-\u001F\u007F]{1,128}$/.test(String(binding?.secret_name || ""))
   ) {
     fail("generated PII Secrets Store binding is invalid.");
   }

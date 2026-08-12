@@ -110,7 +110,7 @@ jobs:
           const piiSecretName = String(piiBindings[0]?.secret_name || "").trim();
           if (
             !/^[A-Za-z0-9_-]{1,128}$/.test(piiStoreId)
-            || !/^[^\\s\\u0000-\\u001F\\u007F]{1,128}$/.test(piiSecretName)
+            || !/^[^\s\u0000-\u001F\u007F]{1,128}$/.test(piiSecretName)
           ) {
             throw new Error("The existing production PII binding reference is invalid.");
           }
