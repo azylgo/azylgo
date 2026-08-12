@@ -77,6 +77,17 @@ test("free-form generation uses collected facts and never runs for official form
   assert.equal(buildFreeFormDraft(LIFE_TO_LAW_PROCEDURES["IP-DOC-001"], {}), null);
 });
 
+test("filing proof must be an account-owned stored document", async () => {
+  const [storageSource, interfaceSource] = await Promise.all([
+    readFile(new URL("../db/life-to-law.ts", import.meta.url), "utf8"),
+    readFile(new URL("../app/konto/LifeToLaw.tsx", import.meta.url), "utf8"),
+  ]);
+  assert.match(storageSource, /FROM intake_document_files/);
+  assert.match(storageSource, /account_id = \? AND upload_status = 'stored' AND deleted = 0/);
+  assert.match(interfaceSource, /submissionProof: selectedProofId/);
+  assert.doesNotMatch(interfaceSource, /submissionProof: "saved"/);
+});
+
 test("filing dates and age are left for explicit confirmation", async () => {
   const source = await readFile(new URL("../lib/life-to-law-pdf.ts", import.meta.url), "utf8");
   assert.doesNotMatch(source, /function today\(/);
