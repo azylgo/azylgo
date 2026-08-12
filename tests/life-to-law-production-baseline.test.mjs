@@ -40,6 +40,7 @@ test("generated Wrangler config accepts only the build-local entry point", async
   const generated = {
     ...source,
     main: "index.js",
+    assets: { directory: "../client", binding: "ASSETS" },
     d1_databases: [{
       binding: "DB",
       database_name: "azylgo-portal",
@@ -53,6 +54,13 @@ test("generated Wrangler config accepts only the build-local entry point", async
     }],
   };
   assert.equal(verifyLifeToLawBaseline(generated, { sourceConfig: false }), true);
+  assert.throws(
+    () => verifyLifeToLawBaseline({
+      ...generated,
+      assets: { directory: "./dist/client", binding: "ASSETS" },
+    }, { sourceConfig: false }),
+    /ASSETS must bind \.\.\/client/,
+  );
   assert.throws(
     () => verifyLifeToLawBaseline({ ...generated, main: "../index.js" }, { sourceConfig: false }),
     /entry point is invalid/,
