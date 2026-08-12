@@ -23,14 +23,16 @@ test("every pre-R1 portal API rejects self accounts server-side", async () => {
 });
 
 test("release flags keep review and post-review surfaces disabled", async () => {
-  const [feature, config] = await Promise.all([
+  const [feature, config, intakeConfig] = await Promise.all([
     readFile(new URL("../lib/intake-r1-feature.ts", import.meta.url), "utf8"),
     readFile(new URL("../wrangler.jsonc", import.meta.url), "utf8"),
+    readFile(new URL("../config/wrangler.intake-r1.jsonc", import.meta.url), "utf8"),
   ]);
   assert.match(feature, /AZYLGO_INTAKE_R1_ENABLED/);
   assert.match(feature, /AZYLGO_REVIEW_UI_ENABLED/);
   assert.match(feature, /AZYLGO_POST_REVIEW_UNLOCK_ENABLED/);
-  assert.match(config, /"AZYLGO_INTAKE_R1_ENABLED": "true"/);
+  assert.match(config, /"AZYLGO_INTAKE_R1_ENABLED": "false"/);
+  assert.match(intakeConfig, /"AZYLGO_INTAKE_R1_ENABLED": "true"/);
   assert.match(config, /"AZYLGO_REVIEW_UI_ENABLED": "false"/);
   assert.match(config, /"AZYLGO_POST_REVIEW_UNLOCK_ENABLED": "false"/);
 });

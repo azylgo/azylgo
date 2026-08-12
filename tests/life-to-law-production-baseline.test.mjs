@@ -27,7 +27,7 @@ test("same-origin document proxy streams directly into bound R2 and is capped at
     "utf8",
   );
   assert.match(storage, /INTAKE_DOCUMENT_PROXY_MAX_BYTES/);
-  assert.match(storage, /bucket\.put\(record\.objectKey, body/);
+  assert.match(storage, /bucket\.put\(file\.objectKey, input\.body/);
   assert.doesNotMatch(storage, /arrayBuffer\(\)/);
   assert.match(route, /export async function PUT/);
   assert.match(route, /request\.body/);
