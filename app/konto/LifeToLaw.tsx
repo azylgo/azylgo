@@ -162,7 +162,9 @@ export default function LifeToLaw({
 
   useEffect(() => {
     const stored = window.sessionStorage.getItem("azylgo-life-to-law-active");
-    if (stored && initialState.sessions.some((session) => session.id === stored)) setActiveId(stored);
+    if (!stored || !initialState.sessions.some((session) => session.id === stored)) return;
+    const frame = window.requestAnimationFrame(() => setActiveId(stored));
+    return () => window.cancelAnimationFrame(frame);
   }, [initialState.sessions]);
 
   useEffect(() => {
