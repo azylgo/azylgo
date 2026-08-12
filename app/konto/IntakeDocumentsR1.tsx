@@ -164,17 +164,24 @@ function uploadPartWithProgress(input: {
   return new Promise<string>((resolve, reject) => {
     let target: URL;
     try {
-      target = new URL(input.part.url);
+      target = new URL(input.part.url, window.location.origin);
     } catch {
       reject(new IntakeDocumentClientError("BAD_RESPONSE", 0, false));
       return;
     }
-    if (
-      target.protocol !== "https:"
-      || !/^[a-f0-9]{32}(?:\.eu)?\.r2\.cloudflarestorage\.com$/i.test(target.hostname)
-      || Boolean(target.username)
-      || Boolean(target.password)
-    ) {
+    const sameOriginProxy = (
+      target.origin === window.location.origin
+      && /^\/api\/portal\/intake\/documents\/uploads\/[A-Za-z0-9_-]{8,96}\/parts\/1$/.test(target.pathname)
+      && !target.search
+      && !target.hash
+    );
+    const directR2 = (
+      target.protocol === "https:"
+      && /^[a-f0-9]{32}(?:\.eu)?\.r2\.cloudflarestorage\.com$/i.test(target.hostname)
+      && !target.username
+      && !target.password
+    );
+    if (!sameOriginProxy && !directR2) {
       reject(new IntakeDocumentClientError("BAD_RESPONSE", 0, false));
       return;
     }
@@ -182,7 +189,7 @@ function uploadPartWithProgress(input: {
     const xhr = new XMLHttpRequest();
     input.register(xhr);
     xhr.open("PUT", target.toString(), true);
-    xhr.withCredentials = false;
+    xhr.withCredentials = sameOriginProxy;
     for (const [name, value] of Object.entries(input.part.headers)) {
       xhr.setRequestHeader(name, value);
     }

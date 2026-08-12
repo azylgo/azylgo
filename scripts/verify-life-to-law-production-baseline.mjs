@@ -1,0 +1,147 @@
+#!/usr/bin/env node
+
+import { readFile } from "node:fs/promises";
+import { resolve } from "node:path";
+import { pathToFileURL } from "node:url";
+
+export const EXPECTED_DOMAINS = Object.freeze(["azylgo.pl", "app.azylgo.pl"]);
+export const EXPECTED_FLAGS = Object.freeze({
+  AZYLGO_LIFE_TO_LAW_ENABLED: "true",
+  AZYLGO_INTAKE_R1_ENABLED: "false",
+  AZYLGO_ADMIN_UI_ENABLED: "false",
+  AZYLGO_REVIEW_UI_ENABLED: "false",
+  AZYLGO_POST_REVIEW_UNLOCK_ENABLED: "false",
+  AZYLGO_DOCUMENT_UPLOAD_MODE: "worker_proxy",
+});
+export const FORBIDDEN_BINDING_KEYS = Object.freeze([
+  "ai",
+  "analytics_engine_datasets",
+  "browser",
+  "containers",
+  "dispatch_namespaces",
+  "durable_objects",
+  "hyperdrive",
+  "queues",
+  "secrets_store_secrets",
+  "services",
+  "vectorize",
+  "workflows",
+]);
+
+function fail(message) {
+  throw new Error(`Life → Law production baseline rejected: ${message}`);
+}
+
+function exactRoutes(config) {
+  if (!Array.isArray(config.routes)) fail("routes must be an array.");
+  const domains = config.routes.map((route) => {
+    if (!route || route.custom_domain !== true || typeof route.pattern !== "string") {
+      fail("every route must be an explicit custom domain.");
+    }
+    return route.pattern;
+  });
+  if (JSON.stringify(domains) !== JSON.stringify(EXPECTED_DOMAINS)) {
+    fail(`expected only ${EXPECTED_DOMAINS.join(", ")}; received ${domains.join(", ") || "<none>"}.`);
+  }
+}
+
+function exactFlags(config) {
+  const vars = config.vars;
+  if (!vars || typeof vars !== "object" || Array.isArray(vars)) fail("vars are missing.");
+  for (const [name, value] of Object.entries(EXPECTED_FLAGS)) {
+    if (vars[name] !== value) fail(`${name} must equal ${JSON.stringify(value)}.`);
+  }
+  if (!/^[A-Za-z0-9_-]{1,32}$/.test(String(vars.INTAKE_PII_KEY_ID || ""))) {
+    fail("INTAKE_PII_KEY_ID must be a stable non-secret key identifier.");
+  }
+}
+
+function noAdvancedBindings(config) {
+  for (const key of FORBIDDEN_BINDING_KEYS) {
+    if (Object.hasOwn(config, key)) fail(`${key} is not allowed in the baseline.`);
+  }
+  if (Object.hasOwn(config, "secrets")) {
+    fail("checked-in secret declarations are not allowed in the baseline.");
+  }
+}
+
+function exactStaticBindings(config) {
+  if (config.assets?.binding !== "ASSETS" || config.assets?.directory !== "./dist/client") {
+    fail("ASSETS must bind ./dist/client.");
+  }
+  if (config.images?.binding !== "IMAGES") fail("IMAGES binding is required.");
+}
+
+function exactDataBindings(config, { sourceConfig }) {
+  if (sourceConfig) {
+    if (Object.hasOwn(config, "d1_databases") || Object.hasOwn(config, "r2_buckets")) {
+      fail("checked-in source config must not contain production resource IDs.");
+    }
+    return;
+  }
+  if (!Array.isArray(config.d1_databases) || config.d1_databases.length !== 1) {
+    fail("generated config must contain exactly one D1 binding.");
+  }
+  const database = config.d1_databases[0];
+  if (database.binding !== "DB" || database.database_name !== "azylgo-portal"
+    || !/^[a-f0-9-]{32,64}$/i.test(String(database.database_id || ""))) {
+    fail("generated DB binding is invalid.");
+  }
+  if (!Array.isArray(config.r2_buckets) || config.r2_buckets.length !== 1) {
+    fail("generated config must contain exactly one R2 binding.");
+  }
+  const bucket = config.r2_buckets[0];
+  if (bucket.binding !== "BUCKET" || bucket.bucket_name !== "azylgo-documents") {
+    fail("generated BUCKET binding is invalid.");
+  }
+}
+
+export function verifyLifeToLawBaseline(config, { sourceConfig = false } = {}) {
+  if (!config || typeof config !== "object" || Array.isArray(config)) fail("config must be an object.");
+  if (config.name !== "azylgo") fail("Worker name must be azylgo.");
+  if (config.main !== "./dist/server/index.js") fail("Worker entry point is invalid.");
+  if (config.workers_dev !== false || config.preview_urls !== false) {
+    fail("workers.dev and preview URLs must be disabled.");
+  }
+  exactRoutes(config);
+  exactFlags(config);
+  noAdvancedBindings(config);
+  exactStaticBindings(config);
+  exactDataBindings(config, { sourceConfig });
+  return true;
+}
+
+function parseArgs(argv) {
+  let configPath = "wrangler.jsonc";
+  for (let index = 0; index < argv.length; index += 1) {
+    if (argv[index] === "--config") {
+      configPath = argv[index + 1];
+      index += 1;
+    } else {
+      throw new Error(`Unknown argument: ${argv[index]}`);
+    }
+  }
+  return resolve(configPath);
+}
+
+async function main() {
+  const configPath = parseArgs(process.argv.slice(2));
+  const config = JSON.parse(await readFile(configPath, "utf8"));
+  const sourceConfig = configPath.endsWith("/wrangler.jsonc") && !configPath.includes("/dist/");
+  verifyLifeToLawBaseline(config, { sourceConfig });
+  console.log(JSON.stringify({
+    verified: true,
+    config: configPath,
+    domains: EXPECTED_DOMAINS,
+    lifeToLaw: true,
+    intakeR1: false,
+  }));
+}
+
+const entry = process.argv[1] ? pathToFileURL(resolve(process.argv[1])).href : "";
+if (entry === import.meta.url) {
+  main().catch((error) => {
+    console.error(error instanceof Error ? error.message : String(error));
+    process.exitCode = 1;
+  });
+}

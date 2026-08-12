@@ -189,24 +189,28 @@ const eventHomeMessages = {
     eventAction: "Powiedz, co się wydarzyło",
     eventLead: "Napisz, powiedz albo pokaż dokument. Najpierw sprawdzimy, czy dobrze rozumiemy sytuację.",
     activeWorkflows: "Masz rozpoczęte sprawy: {count}. Wrócisz dokładnie do ostatniego pytania.",
+    documentsStoredOnly: "Pliki zostają w Twoim koncie. Nic nie jest wysyłane automatycznie.",
   },
   en: {
     eventEyebrow: "WHAT CHANGED?",
     eventAction: "Tell us what happened",
     eventLead: "Type, speak, or show a document. First we will check that we understood the situation.",
     activeWorkflows: "Started matters: {count}. You will return to the exact question you left.",
+    documentsStoredOnly: "Files stay in your account. Nothing is sent automatically.",
   },
   ru: {
     eventEyebrow: "ЧТО ИЗМЕНИЛОСЬ?",
     eventAction: "Расскажите, что произошло",
     eventLead: "Напишите, скажите или покажите документ. Сначала мы проверим, правильно ли поняли ситуацию.",
     activeWorkflows: "Начатых дел: {count}. Вы вернётесь к тому же вопросу.",
+    documentsStoredOnly: "Файлы остаются в вашем аккаунте. Ничего не отправляется автоматически.",
   },
   uk: {
     eventEyebrow: "ЩО ЗМІНИЛОСЯ?",
     eventAction: "Розкажіть, що сталося",
     eventLead: "Напишіть, скажіть або покажіть документ. Спочатку ми перевіримо, чи правильно зрозуміли ситуацію.",
     activeWorkflows: "Розпочатих справ: {count}. Ви повернетеся до того самого питання.",
+    documentsStoredOnly: "Файли залишаються у вашому обліковому записі. Нічого не надсилається автоматично.",
   },
 };
 

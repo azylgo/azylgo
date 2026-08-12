@@ -13,6 +13,7 @@ import { getPortalUser } from "../../lib/portal-auth";
 import type { AzylGoLocale } from "../../lib/azylgo-locale";
 import { AZYLGO_RELEASE } from "../../lib/release";
 import { isIntakeR1Enabled, isReviewUiEnabled } from "../../lib/intake-r1-feature";
+import { isLifeToLawEnabled } from "../../lib/life-to-law-feature";
 import { isV118Enabled } from "../../lib/v118-feature";
 import AccountDashboard from "./AccountDashboard";
 import AccountLocaleSelect from "./AccountLocaleSelect";
@@ -111,8 +112,9 @@ export default async function AccountPage() {
   if (!dashboard) return <AccountUnavailable />;
 
   if (dashboard.account.mode === "self") {
-    if (!user.emailVerified || !isIntakeR1Enabled()) return <AccountUnavailable />;
+    if (!user.emailVerified || !isLifeToLawEnabled()) return <AccountUnavailable />;
     const { locale } = await resolveAuthPageLocale(undefined, user);
+    const intakeEnabled = isIntakeR1Enabled();
     let initialWorkspace: {
       intake: Awaited<ReturnType<typeof getIntakeR1State>>;
       documents: Awaited<ReturnType<typeof getIntakeDocumentState>>;
@@ -136,6 +138,7 @@ export default async function AccountPage() {
           initialIntakeState={initialWorkspace.intake}
           initialDocumentState={initialWorkspace.documents}
           initialLifeToLawState={initialWorkspace.lifeToLaw}
+          intakeEnabled={intakeEnabled}
         />
       </main>
     );

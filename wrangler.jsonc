@@ -14,37 +14,17 @@
     {
       "pattern": "app.azylgo.pl",
       "custom_domain": true
-    },
-    {
-      "pattern": "admin.azylgo.pl",
-      "custom_domain": true
     }
   ],
   "vars": {
     "AZYLGO_V118_ENABLED": "true",
-    "AZYLGO_INTAKE_R1_ENABLED": "true",
-    "AZYLGO_ADMIN_UI_ENABLED": "true",
+    "AZYLGO_LIFE_TO_LAW_ENABLED": "true",
+    "AZYLGO_INTAKE_R1_ENABLED": "false",
+    "AZYLGO_ADMIN_UI_ENABLED": "false",
     "AZYLGO_REVIEW_UI_ENABLED": "false",
-    "AZYLGO_POST_REVIEW_UNLOCK_ENABLED": "false"
-  },
-  "services": [
-    {
-      "binding": "INTAKE_PROCESSING_SCHEDULER",
-      "service": "azylgo-intake-processing-reconcile-eu"
-    },
-    {
-      "binding": "INTAKE_PROCESSING_SERVICE",
-      "service": "azylgo-intake-processing-eu"
-    }
-  ],
-  "secrets": {
-    "required": [
-      "AUTH_EMAIL_FROM",
-      "BETTER_AUTH_SECRET",
-      "BREVO_API_KEY",
-      "INTAKE_R2_S3_ACCESS_KEY_ID",
-      "INTAKE_R2_S3_SECRET_ACCESS_KEY"
-    ]
+    "AZYLGO_POST_REVIEW_UNLOCK_ENABLED": "false",
+    "AZYLGO_DOCUMENT_UPLOAD_MODE": "worker_proxy",
+    "INTAKE_PII_KEY_ID": "life_to_law_2026_08"
   },
   "assets": {
     "directory": "./dist/client",

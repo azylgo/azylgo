@@ -15,6 +15,7 @@ type AccountHomeR2Props = {
   onOpenDocuments: () => void;
   onOpenLifeToLaw: () => void;
   activeWorkflowCount: number;
+  intakeEnabled: boolean;
 };
 
 function activeDocumentCount(state: IntakeDocumentState) {
@@ -34,6 +35,7 @@ export default function AccountHomeR2({
   onOpenDocuments,
   onOpenLifeToLaw,
   activeWorkflowCount,
+  intakeEnabled,
 }: AccountHomeR2Props) {
   const messages = accountHomeR2Messages(locale);
   const documentMessages = intakeDocumentsR1Messages(locale);
@@ -94,14 +96,16 @@ export default function AccountHomeR2({
         </dl>
       </section>
 
-      <button className={styles.situationCard} type="button" onClick={onOpenSituation}>
-        <span>
-          <span className={styles.cardEyebrow}>{messages.situationTitle}</span>
-          <strong>{situationStatus}</strong>
-          <small>{messages.later}</small>
-        </span>
-        <span className={styles.arrow} aria-hidden="true">→</span>
-      </button>
+      {intakeEnabled && (
+        <button className={styles.situationCard} type="button" onClick={onOpenSituation}>
+          <span>
+            <span className={styles.cardEyebrow}>{messages.situationTitle}</span>
+            <strong>{situationStatus}</strong>
+            <small>{messages.later}</small>
+          </span>
+          <span className={styles.arrow} aria-hidden="true">→</span>
+        </button>
+      )}
 
       <p className={styles.privacy}>{messages.privacy}</p>
     </section>

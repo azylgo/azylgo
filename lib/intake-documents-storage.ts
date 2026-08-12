@@ -16,6 +16,7 @@ import {
 import { portalBucket } from "../db/portal";
 import type { PortalUser } from "./portal-auth";
 import {
+  INTAKE_DOCUMENT_MAX_BYTES,
   INTAKE_DOCUMENT_PRESIGN_SECONDS,
   IntakeDocumentError,
   intakeDocumentContentTypesMatch,
@@ -32,10 +33,20 @@ import {
   type IntakeDocumentR2SettingSource,
 } from "./intake-documents-r2";
 
-type IntakeUploadRuntimeEnv = IntakeDocumentR2SettingSource;
+type IntakeUploadRuntimeEnv = IntakeDocumentR2SettingSource & { AZYLGO_DOCUMENT_UPLOAD_MODE?: string };
 type IntakeDocumentDirectFile = IntakeDocumentFileRow & {
   transport: "direct_put" | "direct_multipart";
 };
+
+export const INTAKE_DOCUMENT_PROXY_MAX_BYTES = Math.min(INTAKE_DOCUMENT_MAX_BYTES, 10 * 1024 * 1024);
+
+export function intakeDocumentProxyUploadEnabled(runtime: IntakeUploadRuntimeEnv = env as IntakeUploadRuntimeEnv) {
+  return runtime.AZYLGO_DOCUMENT_UPLOAD_MODE?.trim().toLowerCase() === "worker_proxy";
+}
+
+export function intakeDocumentRuntimeMaxBytes() {
+  return intakeDocumentProxyUploadEnabled() ? INTAKE_DOCUMENT_PROXY_MAX_BYTES : INTAKE_DOCUMENT_MAX_BYTES;
+}
 
 export type IntakeDocumentDirectUploadPlan = {
   fileId: string;
@@ -182,7 +193,7 @@ async function recoverDirectPutAcknowledgement(
 }
 
 async function directPlan(
-  config: IntakeDocumentR2Config,
+  config: IntakeDocumentR2Config | null,
   file: IntakeDocumentFileRow,
   uploadedParts: number[],
 ): Promise<IntakeDocumentDirectUploadPlan> {
@@ -207,15 +218,22 @@ async function directPlan(
           "x-amz-meta-upload": file.id,
         }
       : { "content-type": "application/octet-stream" };
-    const signed = await presignIntakeDocumentR2Put({
-      config,
-      objectKey: file.objectKey,
-      headers,
-      query: file.transport === "direct_multipart"
-        ? { partNumber: String(partNumber), uploadId: file.r2UploadId ?? "" }
-        : undefined,
-      now,
-    });
+    const signed = config
+      ? await presignIntakeDocumentR2Put({
+          config,
+          objectKey: file.objectKey,
+          headers,
+          query: file.transport === "direct_multipart"
+            ? { partNumber: String(partNumber), uploadId: file.r2UploadId ?? "" }
+            : undefined,
+          now,
+        })
+      : {
+          method: "PUT" as const,
+          url: `/api/portal/intake/documents/uploads/${encodeURIComponent(file.id)}/parts/${partNumber}`,
+          headers: { "content-type": file.declaredContentType },
+          expiresAt: authorizationExpiresAt,
+        };
     return {
       partNumber,
       method: signed.method,
@@ -245,9 +263,13 @@ export async function createIntakeDocumentDirectUpload(input: {
   clientUploadId: string;
   metadata: IntakeDocumentUploadMetadata;
 }) {
-  const config = directUploadConfig();
+  const proxy = intakeDocumentProxyUploadEnabled();
+  if (proxy && input.metadata.sizeBytes > INTAKE_DOCUMENT_PROXY_MAX_BYTES) {
+    throw new IntakeDocumentError("FILE_TOO_LARGE", "This release accepts files up to 10 MB.", 413);
+  }
+  const config = proxy ? null : directUploadConfig();
   const bucket = intakeDocumentBucket();
-  const transport = preferredIntakeDocumentTransport(input.metadata.sizeBytes, true);
+  const transport = proxy ? "direct_put" : preferredIntakeDocumentTransport(input.metadata.sizeBytes, true);
   let file = await reserveIntakeDocumentUpload(input.user, {
     packageId: input.packageId,
     clientUploadId: input.clientUploadId,
@@ -264,13 +286,74 @@ export async function refreshIntakeDocumentDirectUpload(
   user: PortalUser,
   fileId: string,
 ) {
-  const config = directUploadConfig();
+  const config = intakeDocumentProxyUploadEnabled() ? null : directUploadConfig();
   const bucket = intakeDocumentBucket();
   let file = await getOwnedIntakeDocumentUpload(user, fileId);
   file = await prepareDirectUpload(user, file, bucket);
   await recoverDirectPutAcknowledgement(user, file, bucket);
   const parts = await listIntakeDocumentParts(user, file.id);
   return directPlan(config, file, parts.map((part) => part.partNumber));
+}
+
+export async function putIntakeDocumentProxyPart(input: {
+  user: PortalUser;
+  fileId: string;
+  partNumber: number;
+  body: ReadableStream<Uint8Array> | null;
+  contentLength: number;
+  contentType: string;
+}) {
+  if (!intakeDocumentProxyUploadEnabled()) {
+    throw new IntakeDocumentError("NOT_FOUND", "Upload route is unavailable.", 404);
+  }
+  if (input.partNumber !== 1 || !input.body) {
+    throw new IntakeDocumentError("BAD_REQUEST", "Invalid upload part.", 400);
+  }
+  const file = await getOwnedIntakeDocumentUpload(input.user, input.fileId);
+  assertDirectTransport(file);
+  assertNotExpired(file.uploadExpiresAt);
+  if (file.transport !== "direct_put" || file.deleted || file.uploadStatus !== "uploading") {
+    throw new IntakeDocumentError("CONFLICT", "Upload is not ready.", 409);
+  }
+  if (
+    input.contentLength !== file.sizeBytes
+    || file.sizeBytes > INTAKE_DOCUMENT_PROXY_MAX_BYTES
+    || input.contentType.trim().toLowerCase() !== file.declaredContentType
+  ) {
+    const tooLarge = file.sizeBytes > INTAKE_DOCUMENT_PROXY_MAX_BYTES;
+    throw new IntakeDocumentError(
+      tooLarge ? "FILE_TOO_LARGE" : "BAD_REQUEST",
+      "Upload metadata does not match the reserved file.",
+      tooLarge ? 413 : 400,
+    );
+  }
+  const bucket = intakeDocumentBucket();
+  let object: R2Object | null;
+  try {
+    object = await bucket.put(file.objectKey, input.body, {
+      httpMetadata: { contentType: file.declaredContentType },
+      customMetadata: { upload: file.id },
+    });
+  } catch {
+    await failIntakeDocumentUpload(input.user, file.id, "R2_PROXY_PUT_FAILED");
+    throw new IntakeDocumentError("STORAGE_UNAVAILABLE", "Upload could not be stored.", 503, true);
+  }
+  if (
+    !object
+    || object.size !== file.sizeBytes
+    || object.customMetadata?.upload !== file.id
+    || object.httpMetadata?.contentType !== file.declaredContentType
+  ) {
+    try {
+      await bucket.delete(file.objectKey);
+    } catch {
+      // The database still marks the upload incomplete and deletion can be retried.
+    }
+    await failIntakeDocumentUpload(input.user, file.id, "OBJECT_INTEGRITY_FAILED");
+    throw new IntakeDocumentError("UPLOAD_INCOMPLETE", "Uploaded object failed integrity checks.", 409, true);
+  }
+  await recordIntakeDocumentPart(input.user, file.id, 1, normalizeIntakeDocumentEtag(object.etag), object.size);
+  return { etag: object.httpEtag, sizeBytes: object.size };
 }
 
 export async function confirmIntakeDocumentDirectPart(input: {

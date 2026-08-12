@@ -20,11 +20,13 @@ export default function AccountWorkspaceR2({
   initialIntakeState,
   initialDocumentState,
   initialLifeToLawState,
+  intakeEnabled,
 }: {
   initialLocale: AzylGoLocale;
   initialIntakeState: IntakeR1State;
   initialDocumentState: IntakeDocumentState;
   initialLifeToLawState: LifeToLawState;
+  intakeEnabled: boolean;
 }) {
   const [view, setView] = useState<View>("home");
   const [documentsReturnView, setDocumentsReturnView] = useState<View>("home");
@@ -54,6 +56,7 @@ export default function AccountWorkspaceR2({
           onOpenDocuments={() => { setDocumentsReturnView("home"); setView("documents"); }}
           onOpenLifeToLaw={() => setView("life-to-law")}
           activeWorkflowCount={lifeToLawState.sessions.filter((session) => session.status !== "complete").length}
+          intakeEnabled={intakeEnabled}
         />
       )}
 
@@ -64,7 +67,7 @@ export default function AccountWorkspaceR2({
               <span aria-hidden="true">←</span>{messages.backHome}
             </button>
           </div>
-          {view === "situation" && (
+          {view === "situation" && intakeEnabled && (
             <IntakeR1
               initialState={intakeState}
               initialLocale={initialLocale}
@@ -86,8 +89,8 @@ export default function AccountWorkspaceR2({
               initialState={documentState}
               initialLocale={initialLocale}
               onStateChange={setDocumentState}
-              submissionEnabled={intakeState.status === "documents"}
-              submissionLockedMessage={messages.submissionLocked}
+              submissionEnabled={intakeEnabled && intakeState.status === "documents"}
+              submissionLockedMessage={intakeEnabled ? messages.submissionLocked : messages.documentsStoredOnly}
             />
           )}
         </div>

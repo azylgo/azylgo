@@ -345,7 +345,7 @@ test("regional execution, CMB, bindings and fallback routes fail closed", () => 
 
 test("production workflow audits existing resources and never provisions secrets or fallback URLs", async () => {
   const workflow = await readFile(
-    new URL("../.github/workflows/deploy-cloudflare-production.yml", import.meta.url),
+    new URL("../.github/workflows/deploy-intake-r1-production.yml", import.meta.url),
     "utf8",
   );
   assert.match(workflow, /url: https:\/\/azylgo\.pl/);
@@ -391,7 +391,7 @@ test("preflight checks exact R2 CORS, 24-hour multipart cleanup and CSP endpoint
   assert.doesNotMatch(worker, /connect-src[^\n]*\*/);
 });
 test("checked-in Wrangler config declares branded routes and secret names without values", async () => {
-  const config = JSON.parse(await readFile(new URL("../wrangler.jsonc", import.meta.url), "utf8"));
+  const config = JSON.parse(await readFile(new URL("../config/wrangler.intake-r1.jsonc", import.meta.url), "utf8"));
   validateProductionConfig(config);
   for (const name of REQUIRED_WORKER_SECRETS) {
     assert.ok(config.secrets.required.includes(name));

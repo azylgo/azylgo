@@ -47,11 +47,14 @@ jobs:
       - name: Verify Cloudflare dry run
         run: npm run check:cloudflare
 
+      - name: Verify Life to Law production baseline
+        run: node scripts/verify-life-to-law-production-baseline.mjs --config wrangler.jsonc
+
       - name: Verify direct production upload payload
         run: node scripts/deploy-cloudflare-direct.mjs --dry-run
 
-      - name: Verify fail-closed Intake R1 production configuration
-        run: node scripts/verify-intake-production-gates.mjs --config-only --config wrangler.jsonc
+      - name: Verify fail-closed Intake R1 source configuration
+        run: node scripts/verify-intake-production-gates.mjs --config-only --config config/wrangler.intake-r1.jsonc
 
       - name: Verify production-domain repair scope
         run: node scripts/ensure-cloudflare-domains.mjs --dry-run
