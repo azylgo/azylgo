@@ -19,7 +19,7 @@ test("pull-request CI validates fail-closed config without production credential
     new URL("../.github/workflows/validate-pull-request.yml", import.meta.url),
     "utf8",
   );
-  assert.match(workflow, /verify-intake-production-gates\.mjs --config-only --config wrangler\.jsonc/);
+  assert.match(workflow, /verify-intake-production-gates\.mjs --config-only --config config\/wrangler\.intake-r1\.jsonc/);
   assert.doesNotMatch(workflow, /ensure-cloudflare-workers-dev/);
   assert.doesNotMatch(workflow, /CLOUDFLARE_API_TOKEN|CLOUDFLARE_AUDIT_TOKEN|CLOUDFLARE_DEPLOY_TOKEN/);
 });

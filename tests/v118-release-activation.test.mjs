@@ -5,7 +5,8 @@ import test from "node:test";
 test("the approved v1.18 flow is explicitly enabled in the deploy configuration", async () => {
   const wrangler = JSON.parse(await readFile(new URL("../wrangler.jsonc", import.meta.url), "utf8"));
   assert.equal(wrangler.vars.AZYLGO_V118_ENABLED, "true");
-  assert.equal(wrangler.vars.AZYLGO_INTAKE_R1_ENABLED, "true");
+  assert.equal(wrangler.vars.AZYLGO_LIFE_TO_LAW_ENABLED, "true");
+  assert.equal(wrangler.vars.AZYLGO_INTAKE_R1_ENABLED, "false");
   assert.equal(wrangler.ai, undefined);
   assert.equal(wrangler.assets.binding, "ASSETS");
 });

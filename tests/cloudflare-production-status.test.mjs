@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 
-test("production workflow publishes a branded Intake R1 commit status after every attempt", async () => {
+test("production workflow publishes a Life to Law status and can roll back", async () => {
   const workflow = await readFile(
     new URL("../.github/workflows/deploy-cloudflare-production.yml", import.meta.url),
     "utf8",
@@ -11,33 +11,44 @@ test("production workflow publishes a branded Intake R1 commit status after ever
   assert.match(workflow, /id: migrations/);
   assert.match(workflow, /id: deploy/);
   assert.match(workflow, /id: post_gates/);
-  assert.match(workflow, /id: branded/);
   assert.match(workflow, /id: previous_deployment/);
   assert.match(workflow, /id: rollback/);
   assert.match(workflow, /wrangler rollback/);
   assert.match(workflow, /cancel-in-progress: false/);
   assert.match(workflow, /AZYLGO_EXPECTED_BUILD_SHA/);
-  assert.match(workflow, /AZYLGO_EXPECTED_DEPLOY_SHA/);
   assert.match(workflow, /--tag "\$\{GITHUB_SHA\}"/);
   assert.match(workflow, /if: always\(\)/);
-  assert.match(workflow, /azylgo\/intake-r1-production/);
+  assert.match(workflow, /azylgo\/production-life-to-law/);
   assert.match(workflow, /statuses\/\$\{GITHUB_SHA\}/);
-  assert.match(workflow, /Intake R1 verified on branded EU production routes/);
-  assert.match(workflow, /Intake R1 production gate or deployment failed/);
+  assert.match(workflow, /Life to Law verified on branded production routes/);
+  assert.match(workflow, /Life to Law production gate or deployment failed/);
   assert.doesNotMatch(workflow, /workers\.dev|WORKERS_DEV_/i);
 });
 
-test("additive D1 migrations run before deployment and every production gate is blocking", async () => {
+test("automatic production deploy is the fail-closed Life to Law baseline", async () => {
   const workflow = await readFile(
     new URL("../.github/workflows/deploy-cloudflare-production.yml", import.meta.url),
     "utf8",
   );
-  const preflight = workflow.indexOf("Verify existing EU resources and external data-localization gates");
   const migrations = workflow.indexOf("Apply additive D1 migrations before code deployment");
   const deploy = workflow.indexOf("Deploy Worker with complete production bindings");
-  const postflight = workflow.indexOf("Verify deployed bindings, EU gates and disabled fallback routes");
-  assert.ok(preflight >= 0 && migrations > preflight && deploy > migrations && postflight > deploy);
+  const postflight = workflow.indexOf("Verify required secrets and branded production release");
+  assert.ok(migrations >= 0 && deploy > migrations && postflight > deploy);
+  assert.match(workflow, /AZYLGO_LIFE_TO_LAW_ENABLED: "true"/);
+  assert.match(workflow, /AZYLGO_INTAKE_R1_ENABLED: "false"/);
+  assert.match(workflow, /AZYLGO_ADMIN_UI_ENABLED: "false"/);
+  assert.match(workflow, /AZYLGO_DOCUMENT_UPLOAD_MODE: "worker_proxy"/);
+  assert.match(workflow, /verify-life-to-law-production-baseline\.mjs/);
   assert.doesNotMatch(workflow, /continue-on-error:\s*true/);
-  assert.match(workflow, /secrets\.CLOUDFLARE_AUDIT_TOKEN/);
-  assert.match(workflow, /secrets\.CLOUDFLARE_DEPLOY_TOKEN/);
+});
+
+test("Intake R1 deployment is manual-only and requires an explicit phrase", async () => {
+  const workflow = await readFile(
+    new URL("../.github/workflows/deploy-intake-r1-production.yml", import.meta.url),
+    "utf8",
+  );
+  assert.match(workflow, /workflow_dispatch:/);
+  assert.match(workflow, /confirm_release:/);
+  assert.match(workflow, /ENABLE_INTAKE_R1/);
+  assert.doesNotMatch(workflow, /push:\s*\n\s*branches:/);
 });

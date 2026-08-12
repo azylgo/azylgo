@@ -15,7 +15,8 @@ test("self account opens a stable account workspace instead of an intake gate", 
   assert.doesNotMatch(page, /<IntakeR1/);
   assert.match(workspace, /useState<View>\("home"\)/);
   assert.match(workspace, /view === "documents"/);
-  assert.match(workspace, /submissionEnabled=\{intakeState\.status === "documents"\}/);
+  assert.match(workspace, /submissionEnabled=\{intakeEnabled && intakeState\.status === "documents"\}/);
+  assert.match(workspace, /submissionLockedMessage=\{intakeEnabled \? messages\.submissionLocked : messages\.documentsStoredOnly\}/);
 });
 
 test("documents belong to the account workspace before intake completion", async () => {

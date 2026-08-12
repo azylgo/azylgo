@@ -7,6 +7,7 @@ import {
   INTAKE_DOCUMENT_PART_BYTES,
   INTAKE_DOCUMENT_SINGLE_PUT_MAX_BYTES,
 } from "@/lib/intake-documents";
+import { intakeDocumentRuntimeMaxBytes } from "@/lib/intake-documents-storage";
 import {
   handleIntakeApiError,
   intakeApiSuccess,
@@ -21,7 +22,7 @@ export async function GET() {
     return intakeApiSuccess({
       state: await getIntakeDocumentState(user),
       limits: {
-        maxFileBytes: INTAKE_DOCUMENT_MAX_BYTES,
+        maxFileBytes: Math.min(INTAKE_DOCUMENT_MAX_BYTES, intakeDocumentRuntimeMaxBytes()),
         maxFilesPerPackage: INTAKE_DOCUMENT_MAX_FILES_PER_PACKAGE,
         maxPackageBytes: INTAKE_DOCUMENT_MAX_PACKAGE_BYTES,
         singlePutMaxBytes: INTAKE_DOCUMENT_SINGLE_PUT_MAX_BYTES,

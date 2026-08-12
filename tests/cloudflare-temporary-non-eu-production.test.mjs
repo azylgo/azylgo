@@ -471,7 +471,7 @@ test("temporary workflow is manual-only, exact-targeted and rollback-capable", a
 
 test("strict EU workflow remains separate from the temporary release", async () => {
   const strictWorkflow = await readFile(
-    new URL("../.github/workflows/deploy-cloudflare-production.yml", import.meta.url),
+    new URL("../.github/workflows/deploy-intake-r1-production.yml", import.meta.url),
     "utf8",
   );
   assert.match(strictWorkflow, /verify-intake-production-gates\.mjs/);

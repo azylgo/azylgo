@@ -2,6 +2,7 @@ import { getIntakeDocumentState } from "@/db/intake-documents";
 import { requireIntakeDocumentOpaqueId } from "@/lib/intake-documents";
 import { completeIntakeDocumentDirectUpload } from "@/lib/intake-documents-storage";
 import { reconcileStoredIntakeDocumentProcessing } from "@/lib/intake-processing-service";
+import { isIntakeR1Enabled } from "@/lib/intake-r1-feature";
 import {
   handleIntakeApiError,
   intakeApiSuccess,
@@ -19,7 +20,9 @@ export async function POST(
     const { uploadId: rawUploadId } = await context.params;
     const uploadId = requireIntakeDocumentOpaqueId(rawUploadId, "upload id");
     const file = await completeIntakeDocumentDirectUpload(user, uploadId);
-    await reconcileStoredIntakeDocumentProcessing(user, file.id, request);
+    if (isIntakeR1Enabled()) {
+      await reconcileStoredIntakeDocumentProcessing(user, file.id, request);
+    }
     return intakeApiSuccess({
       file: { id: file.id, status: file.uploadStatus, storedAt: file.storedAt },
       state: await getIntakeDocumentState(user),

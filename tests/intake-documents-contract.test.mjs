@@ -121,7 +121,7 @@ test("waiting cases can create a supplemental V2+ draft", async () => {
   assert.match(storage, /SET status = 'waiting'/);
 });
 
-test("uploads are direct-to-R2 with exact-key SigV4 and authoritative completion checks", async () => {
+test("uploads support fail-closed direct R2 and bounded same-origin proxy modes", async () => {
   const [domain, storage, signer, partRoute, database, stateRoute] = await Promise.all([
     read("../lib/intake-documents.ts"),
     read("../lib/intake-documents-storage.ts"),
@@ -141,7 +141,11 @@ test("uploads are direct-to-R2 with exact-key SigV4 and authoritative completion
   assert.match(storage, /recordIntakeDocumentPart\(user, file\.id, 1, etag, file\.sizeBytes\)/);
   assert.doesNotMatch(storage, /new TransformStream|\.uploadPart\(/);
   assert.match(partRoute, /export async function POST/);
-  assert.doesNotMatch(partRoute, /export async function PUT|request\.body/);
+  assert.match(partRoute, /export async function PUT/);
+  assert.match(partRoute, /request\.body/);
+  assert.match(partRoute, /INTAKE_DOCUMENT_PROXY_MAX_BYTES/);
+  assert.match(storage, /bucket\.put\(file\.objectKey, input\.body/);
+  assert.doesNotMatch(storage, /arrayBuffer\(\)/);
   assert.match(partRoute, /confirmIntakeDocumentDirectPart/);
   assert.match(signer, /X-Amz-Expires/);
   assert.match(signer, /expiresSeconds > 900/);
@@ -249,7 +253,8 @@ test("documents client enforces package limits and exposes waiting withdrawals",
   assert.match(ui, /DEFAULT_MAX_PACKAGE_FILES = 100/);
   assert.match(ui, /DEFAULT_MAX_PACKAGE_BYTES = 2_000_000_000/);
   assert.match(ui, /getResponseHeader\("etag"\)/);
-  assert.match(ui, /withCredentials = false/);
+  assert.match(ui, /withCredentials = sameOriginProxy/);
+  assert.match(ui, /window\.location\.origin/);
   assert.match(ui, /\(\?:\\\.eu\)\?\\\.r2\\\.cloudflarestorage\\\.com/);
   assert.match(ui, /PART_CONCURRENCY = 3/);
   assert.match(ui, /item.reviewOverdue/);

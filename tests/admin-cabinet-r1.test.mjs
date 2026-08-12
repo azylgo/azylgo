@@ -10,7 +10,7 @@ test("admin routes fail closed and repeat authorization in data access", async (
     read("../app/admin/layout.tsx"), read("../app/admin/page.tsx"),
     read("../app/admin/tasks/[jobId]/page.tsx"), read("../db/admin-access.ts"),
     read("../db/admin-processing.ts"), read("../lib/admin-feature.ts"),
-    read("../lib/admin-host.ts"), read("../lib/auth.ts"), read("../wrangler.jsonc"),
+    read("../lib/admin-host.ts"), read("../lib/auth.ts"), read("../config/wrangler.intake-r1.jsonc"),
   ]);
   assert.match(home, /host === "admin\.azylgo\.pl"/);
   assert.match(home, /redirect\(user \? "\/admin" : "\/logowanie\?returnTo=\/admin&lang=pl"\)/);

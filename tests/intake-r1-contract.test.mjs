@@ -160,10 +160,11 @@ test("phone choice is inferred only after completion and Polish prefix is one-sh
   assert.match(ui, /else \{\s*phonePrefilledRef\.current = true;\s*updateInput\(\{ phone: "\+48" \}\);/);
 });
 
-test("self account never falls through to the legacy dashboard when Intake R1 is disabled", async () => {
+test("self account uses the Life to Law gate and keeps Intake as a separate capability", async () => {
   const page = await read("../app/konto/page.tsx");
   assert.match(page, /dashboard\.account\.mode === "self"/);
-  assert.match(page, /!isIntakeR1Enabled\(\)/);
+  assert.match(page, /!isLifeToLawEnabled\(\)/);
+  assert.match(page, /const intakeEnabled = isIntakeR1Enabled\(\)/);
   assert.match(page, /v118Enabled && isReviewUiEnabled\(\)/);
   assert.match(page, /return <AccountUnavailable \/>/);
 });
