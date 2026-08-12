@@ -151,8 +151,12 @@ function validateWorkflowUpdate(
   if (!allowed[existing.status].includes(input.status)) {
     throw new LifeToLawStorageError("INVALID_TRANSITION", "Workflow status transition is not allowed.", 409);
   }
-  if (existing.status === "sent" && input.status === "waiting" && input.answers.submissionProof !== "saved") {
-    throw new LifeToLawStorageError("SUBMISSION_PROOF_REQUIRED", "Confirm saved proof before waiting.", 409);
+  if (
+    existing.status === "sent"
+    && input.status === "waiting"
+    && !/^[a-zA-Z0-9_-]{8,96}$/.test(input.answers.submissionProof ?? "")
+  ) {
+    throw new LifeToLawStorageError("SUBMISSION_PROOF_REQUIRED", "Choose a stored proof file before waiting.", 409);
   }
 }
 
@@ -301,6 +305,15 @@ export async function updateLifeToLawSession(
   if (existingRow.version !== input.expectedVersion) throw new LifeToLawStorageError("VERSION_CONFLICT", "The workflow changed in another tab.", 409);
   const existing = await decodeRow(existingRow);
   validateWorkflowUpdate(existing, input);
+  if (existing.status === "sent" && input.status === "waiting") {
+    const proofFileId = input.answers.submissionProof ?? "";
+    const proof = await db.prepare(`SELECT id FROM intake_document_files
+      WHERE id = ? AND account_id = ? AND upload_status = 'stored' AND deleted = 0`)
+      .bind(proofFileId, account.id).first<{ id: string }>();
+    if (!proof) {
+      throw new LifeToLawStorageError("SUBMISSION_PROOF_REQUIRED", "The selected proof file is not stored in this account.", 409);
+    }
+  }
   const nextSources: Record<string, LifeToLawAnswerSource> = {};
   for (const [field, answer] of Object.entries(input.answers)) {
     if (answer === null || answer === "") continue;
