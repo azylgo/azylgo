@@ -4,6 +4,7 @@ import {
 } from "@/lib/intake-documents";
 import {
   confirmIntakeDocumentDirectPart,
+  INTAKE_DOCUMENT_PROXY_MAX_BYTES,
   putIntakeDocumentProxyPart,
 } from "@/lib/intake-documents-storage";
 import {
@@ -60,6 +61,9 @@ export async function PUT(
     const contentLength = Number(request.headers.get("content-length") ?? "");
     if (!Number.isSafeInteger(partNumber) || !Number.isSafeInteger(contentLength) || contentLength < 1) {
       throw new IntakeDocumentError("BAD_REQUEST", "Upload size or part number is invalid.");
+    }
+    if (contentLength > INTAKE_DOCUMENT_PROXY_MAX_BYTES) {
+      throw new IntakeDocumentError("FILE_TOO_LARGE", "This release accepts files up to 10 MB.", 413);
     }
     const stored = await putIntakeDocumentProxyPart({
       user,
