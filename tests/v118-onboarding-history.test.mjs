@@ -25,7 +25,7 @@ test("V2 self-service accounts stay in the account workspace and legacy situatio
     readFile(new URL("../app/konto/AccountWorkspaceR2.tsx", import.meta.url), "utf8"),
     readFile(new URL("../app/konto/sytuacja/page.tsx", import.meta.url), "utf8"),
   ]);
-  assert.match(account, /dashboard\.account\.mode === "self"/);
+  assert.match(account, /accountContext\.account\.mode === "self"/);
   assert.match(account, /<AccountWorkspaceR2/);
   assert.match(workspace, /<IntakeR1/);
   assert.match(workspace, /<IntakeDocumentsR1/);
