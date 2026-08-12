@@ -21,7 +21,7 @@ import {
   type IntakeR1Step,
   type IntakeR1Status,
 } from "../lib/intake-r1";
-import { getDashboard } from "./portal";
+import { ensureAccount, type PortalAccount } from "./portal";
 import { synchronizeDetentionSession } from "./detention-session";
 
 type RuntimeEnv = CloudflareEnv & { DB?: D1Database };
@@ -501,7 +501,7 @@ function database() {
   return db;
 }
 
-async function verifiedAccountId(user: PortalUser) {
+async function verifiedAccountId(user: PortalUser, preparedAccount?: PortalAccount) {
   if (!user.emailVerified) {
     throw new IntakeR1StorageError(
       "EMAIL_NOT_VERIFIED",
@@ -509,15 +509,15 @@ async function verifiedAccountId(user: PortalUser) {
       403,
     );
   }
-  const dashboard = await getDashboard(user);
-  if (dashboard.account.mode !== "self") {
+  const account = preparedAccount ?? (await ensureAccount(user)).account;
+  if (account.mode !== "self") {
     throw new IntakeR1StorageError(
       "SELF_ACCOUNT_REQUIRED",
       "This intake belongs to a self account.",
       403,
     );
   }
-  return dashboard.account.id;
+  return account.id;
 }
 
 function legacyInput(payload: Record<string, unknown>) {
@@ -708,8 +708,8 @@ async function readState(
   });
 }
 
-async function context(user: PortalUser) {
-  const accountId = await verifiedAccountId(user);
+async function context(user: PortalUser, preparedAccount?: PortalAccount) {
+  const accountId = await verifiedAccountId(user, preparedAccount);
   const db = database();
   const keyring = await intakePiiKeyring();
   await ensureIntakeR1Schema(db);
@@ -729,8 +729,8 @@ async function synchronizedState(
   return state;
 }
 
-export async function getIntakeR1State(user: PortalUser) {
-  const { accountId, db, keyring } = await context(user);
+export async function getIntakeR1State(user: PortalUser, preparedAccount?: PortalAccount) {
+  const { accountId, db, keyring } = await context(user, preparedAccount);
   return synchronizedState(user, db, accountId, keyring);
 }
 
@@ -907,8 +907,8 @@ export async function submitIntakeR1Draft(
   return synchronizedState(user, db, accountId, keyring);
 }
 
-export async function assertIntakeWorkspace(user: PortalUser) {
-  const { accountId, db, draftId } = await context(user);
+export async function assertIntakeWorkspace(user: PortalUser, preparedAccount?: PortalAccount) {
+  const { accountId, db, draftId } = await context(user, preparedAccount);
   const row = await db.prepare(
     "SELECT status, location FROM intake_r1_drafts WHERE id = ? AND account_id = ?",
   ).bind(draftId, accountId).first<{

@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import type { AzylGoLocale } from "../../lib/azylgo-locale";
 import type { AuthR1Messages, AuthR1Mode } from "../content/auth-r1";
@@ -168,6 +169,7 @@ export default function AuthForm({
   resetToken?: string;
   verificationReady?: boolean;
 }) {
+  const router = useRouter();
   const c = messages.form;
   const isSignUp = mode === "sign-up";
   const isSignIn = mode === "sign-in";
@@ -211,20 +213,15 @@ export default function AuthForm({
     void (async () => {
       try {
         void persistAuthenticatedLocale(locale);
-        const response = await fetch("/api/portal/intake", {
-          method: "GET",
-          credentials: "same-origin",
-          cache: "no-store",
-        });
-        if (!response.ok) throw new Error(c.errors.accountConfigure);
-        window.location.replace(returnTo);
+        router.replace(returnTo);
+        router.refresh();
       } catch {
         verificationStarted.current = false;
         setError(c.errors.accountConfigure);
         setBusy(false);
       }
     })();
-  }, [c.errors.accountConfigure, locale, mode, returnTo, verificationAttempt, verificationReady]);
+  }, [c.errors.accountConfigure, locale, mode, returnTo, router, verificationAttempt, verificationReady]);
 
   function validateEmail() {
     const normalized = email.trim().toLowerCase();
@@ -294,7 +291,8 @@ export default function AuthForm({
           callbackURL: returnTo,
         }, "sign-in", c);
         void persistAuthenticatedLocale(locale);
-        window.location.replace(returnTo);
+        router.replace(returnTo);
+        router.refresh();
         return;
       } else if (isForgot) {
         await authRequest("request-password-reset", {

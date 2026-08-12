@@ -395,6 +395,8 @@ export default function IntakeR1({
   }, [initialLocale]);
 
   useEffect(() => {
+    if (initialState) return;
+
     let active = true;
 
     async function restore() {
@@ -504,10 +506,13 @@ export default function IntakeR1({
       tztcExpiresAt: value === "detention" ? "" : input.tztcExpiresAt,
     });
 
+    const nextStep: IntakeR1Step = value === "detention" ? "protection" : "housing";
     setInput(nextInput);
     setIssues([]);
     setError("");
     setSaved("");
+    setStep(nextStep);
+    window.requestAnimationFrame(() => headingRef.current?.focus());
     setBusy(true);
     locationSavingRef.current = true;
     try {
@@ -527,12 +532,13 @@ export default function IntakeR1({
       if (!response.ok || !isIntakeState(payload)) {
         const recovered = await showRequestError(payload);
         if (!recovered) applyRemoteState(previousState, false);
+        setStep("location");
         return;
       }
       applyRemoteState(payload, false);
-      setStep(value === "detention" ? "protection" : "housing");
     } catch {
       applyRemoteState(previousState, false);
+      setStep("location");
       setError(messages.saveFailed);
       window.requestAnimationFrame(() => errorRef.current?.focus());
     } finally {
@@ -670,9 +676,17 @@ export default function IntakeR1({
     }
 
     const nextStep = steps[stepIndex + 1] ?? "summary";
-    const nextState = await saveDraft(nextStep);
-    if (!nextState) return;
+    const previousStep = activeStep;
     setIssues([]);
+    setSaved("");
+    setStep(nextStep);
+    window.requestAnimationFrame(() => headingRef.current?.focus());
+
+    const nextState = await saveDraft(nextStep);
+    if (!nextState) {
+      setStep(previousStep);
+      return;
+    }
     setStep(safeStep(nextState.currentStep, stepsFor(nextState.input)));
     setSaved("");
   }

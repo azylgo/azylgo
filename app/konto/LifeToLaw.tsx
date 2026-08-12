@@ -161,18 +161,9 @@ export default function LifeToLaw({
   }, [documentState]);
 
   useEffect(() => {
-    let cancelled = false;
-    void fetch("/api/portal/life-to-law", { headers: { accept: "application/json" } })
-      .then((result) => result.ok ? result.json() as Promise<LifeToLawState> : null)
-      .then((state) => {
-        if (cancelled || !state) return;
-        setSessions([...state.sessions]);
-        const stored = window.sessionStorage.getItem("azylgo-life-to-law-active");
-        if (stored && state.sessions.some((session) => session.id === stored)) setActiveId(stored);
-      })
-      .catch(() => undefined);
-    return () => { cancelled = true; };
-  }, []);
+    const stored = window.sessionStorage.getItem("azylgo-life-to-law-active");
+    if (stored && initialState.sessions.some((session) => session.id === stored)) setActiveId(stored);
+  }, [initialState.sessions]);
 
   useEffect(() => {
     onStateChange?.({ sessions });
@@ -234,7 +225,15 @@ export default function LifeToLaw({
     } catch { setError(m.saveError); } finally { setBusy(false); }
   }
 
-  async function saveSession(session: LifeToLawSession, update: Partial<Pick<LifeToLawSession, "answers" | "currentQuestion" | "status">>) {
+  async function saveSession(
+    session: LifeToLawSession,
+    update: Partial<Pick<LifeToLawSession, "answers" | "currentQuestion" | "status">>,
+    optimistic = false,
+  ) {
+    const optimisticSession: LifeToLawSession = { ...session, ...update };
+    if (optimistic) {
+      setSessions((current) => current.map((item) => item.id === session.id ? optimisticSession : item));
+    }
     setBusy(true); setError("");
     try {
       const payload = { id: session.id, expectedVersion: session.version, answers: update.answers ?? session.answers, currentQuestion: update.currentQuestion ?? session.currentQuestion, status: update.status ?? session.status };
@@ -244,22 +243,43 @@ export default function LifeToLaw({
       setSessions((current) => current.map((item) => item.id === saved.id ? saved : item));
       setDraftAnswer("");
       return saved;
-    } catch { setError(m.saveError); return null; } finally { setBusy(false); }
+    } catch {
+      if (optimistic) {
+        setSessions((current) => current.map((item) => item.id === session.id ? session : item));
+      }
+      setError(m.saveError);
+      return null;
+    } finally { setBusy(false); }
   }
 
   async function answerCurrent(value = draftAnswer) {
     if (!active || !question || (!value.trim() && question.required)) return;
+    const previousDraft = draftAnswer;
     const answers: LifeToLawAnswers = { ...active.answers, [question.id]: value.trim() || null };
     const nextQuestion = nextUnansweredQuestionIndex(active.procedureId, answers, active.currentQuestion + 1);
-    await saveSession(active, { answers, currentQuestion: nextQuestion < 0 ? active.currentQuestion : nextQuestion, status: nextQuestion < 0 ? "review" : "questions" });
+    setDraftAnswer("");
+    const saved = await saveSession(
+      active,
+      {
+        answers,
+        currentQuestion: nextQuestion < 0 ? active.currentQuestion : nextQuestion,
+        status: nextQuestion < 0 ? "review" : "questions",
+      },
+      true,
+    );
+    if (!saved) setDraftAnswer(previousDraft);
   }
 
   async function goToQuestion(session: LifeToLawSession, index: number) {
     const target = LIFE_TO_LAW_PROCEDURES[session.procedureId].questions[index];
     if (!target) return;
+    const previousDraft = draftAnswer;
     const value = session.answers[target.id];
-    const saved = await saveSession(session, { currentQuestion: index, status: "questions" });
-    if (saved) setDraftAnswer(value === "__UNKNOWN__" || value === null ? "" : value ?? "");
+    const targetDraft = value === "__UNKNOWN__" || value === null ? "" : value ?? "";
+    setDraftAnswer(targetDraft);
+    const saved = await saveSession(session, { currentQuestion: index, status: "questions" }, true);
+    if (saved) setDraftAnswer(targetDraft);
+    else setDraftAnswer(previousDraft);
   }
 
   function openDocuments() {
