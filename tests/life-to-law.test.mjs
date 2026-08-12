@@ -42,6 +42,15 @@ test("ordinary event descriptions route to every verified procedure", () => {
   for (const [input, expected] of examples) assert.equal(classifyLifeEvent(input)[0]?.procedureId, expected, input);
 });
 
+test("parallel life events remain separate confirmation candidates", async () => {
+  const matches = classifyLifeEvent("Przeprowadziłem się i dziecko potrzebuje podręczników szkolnych");
+  assert.deepEqual(matches.map((match) => match.procedureId), ["IP-EDU-002", "IP-PROC-001"]);
+  const interfaceSource = await readFile(new URL("../app/konto/LifeToLaw.tsx", import.meta.url), "utf8");
+  assert.match(interfaceSource, /setCandidates\(matches\.map/);
+  assert.match(interfaceSource, /candidates\.map\(\(procedureId\)/);
+  assert.doesNotMatch(interfaceSource, /matches\[0\]\?\.procedureId/);
+});
+
 test("urgent detention and negative-decision descriptions leave the ten-form workflow", () => {
   assert.equal(detectSafetyRoute("Меня задержали и держат в центре"), "detention");
   assert.equal(detectSafetyRoute("I received a negative decision and need to appeal"), "negative-decision");
