@@ -337,7 +337,8 @@ export function requiredQuestionsComplete(procedure: LifeToLawProcedure, answers
 }
 
 function answerLine(label: string, value: LifeToLawAnswer) {
-  return `${label}: ${value?.trim() || "[DO UZUPEŁNIENIA]"}`;
+  const answer = value?.trim();
+  return `${label}: ${!answer || answer === "__UNKNOWN__" ? "[DO UZUPEŁNIENIA]" : answer}`;
 }
 
 export function buildFreeFormDraft(procedure: LifeToLawProcedure, answers: LifeToLawAnswers) {
