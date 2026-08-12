@@ -146,7 +146,7 @@ jobs:
             "vectorize",
             "workflows",
           ]) delete config[key];
-          config.assets = { directory: "./dist/client", binding: "ASSETS" };
+          config.assets = { directory: "../client", binding: "ASSETS" };
           config.images = { binding: "IMAGES" };
           config.d1_databases = [{
             binding: "DB",

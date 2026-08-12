@@ -64,9 +64,10 @@ function noAdvancedBindings(config) {
   }
 }
 
-function exactStaticBindings(config) {
-  if (config.assets?.binding !== "ASSETS" || config.assets?.directory !== "./dist/client") {
-    fail("ASSETS must bind ./dist/client.");
+function exactStaticBindings(config, { sourceConfig }) {
+  const expectedDirectory = sourceConfig ? "./dist/client" : "../client";
+  if (config.assets?.binding !== "ASSETS" || config.assets?.directory !== expectedDirectory) {
+    fail(`ASSETS must bind ${expectedDirectory}.`);
   }
   if (config.images?.binding !== "IMAGES") fail("IMAGES binding is required.");
 }
@@ -128,7 +129,7 @@ export function verifyLifeToLawBaseline(config, { sourceConfig = false } = {}) {
   exactRoutes(config);
   exactFlags(config);
   noAdvancedBindings(config);
-  exactStaticBindings(config);
+  exactStaticBindings(config, { sourceConfig });
   exactPiiBinding(config, { sourceConfig });
   exactDataBindings(config, { sourceConfig });
   return true;
