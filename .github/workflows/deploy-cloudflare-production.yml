@@ -166,7 +166,26 @@ jobs:
             });
             const created = await create.json();
             if (!create.ok || created.success === false) {
-              throw new Error(`Unable to create required Worker secret ${name}.`);
+              const settingsResponse = await fetch(
+                `https://api.cloudflare.com/client/v4/accounts/${accountId}/workers/scripts/${workerName}/settings`,
+                { headers, signal: AbortSignal.timeout(60_000) },
+              );
+              const settings = await settingsResponse.json();
+              const bindingTypes = (Array.isArray(settings?.result?.bindings)
+                ? settings.result.bindings
+                : [])
+                .filter((binding) => binding?.name === name)
+                .map((binding) => String(binding?.type || "unknown"));
+              const errors = (Array.isArray(created?.errors) ? created.errors : [])
+                .map((error) => ({
+                  code: Number(error?.code) || 0,
+                  message: String(error?.message || "Cloudflare rejected the binding."),
+                }));
+              throw new Error(`Unable to create required Worker secret ${name}: ${JSON.stringify({
+                status: create.status,
+                bindingTypes,
+                errors,
+              })}`);
             }
           }
           console.log(JSON.stringify({ requiredSecretsReady: true }));
