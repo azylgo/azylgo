@@ -168,13 +168,19 @@
   letter-spacing: -.03em;
 }
 
-.confirm > p:not(.eyebrow) {
+.candidate + .candidate {
+  margin-block-start: 1.5rem;
+  padding-block-start: 1.5rem;
+  border-block-start: 1px solid #c8d7f7;
+}
+
+.candidate > p {
   margin: 0;
   color: #586681;
   line-height: 1.55;
 }
 
-.confirm > div {
+.candidate > div {
   display: flex;
   flex-wrap: wrap;
   gap: .7rem;
