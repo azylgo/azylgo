@@ -33,3 +33,22 @@ test("same-origin document proxy streams directly into bound R2 and is capped at
   assert.match(route, /request\.body/);
   assert.match(route, /INTAKE_DOCUMENT_PROXY_MAX_BYTES/);
 });
+
+test("generated Wrangler config accepts only the build-local entry point", async () => {
+  const source = JSON.parse(await readFile(new URL("../wrangler.jsonc", import.meta.url), "utf8"));
+  const generated = {
+    ...source,
+    main: "index.js",
+    d1_databases: [{
+      binding: "DB",
+      database_name: "azylgo-portal",
+      database_id: "8461e55b-993f-4800-b973-d34a3bf7979e",
+    }],
+    r2_buckets: [{ binding: "BUCKET", bucket_name: "azylgo-documents" }],
+  };
+  assert.equal(verifyLifeToLawBaseline(generated, { sourceConfig: false }), true);
+  assert.throws(
+    () => verifyLifeToLawBaseline({ ...generated, main: "../index.js" }, { sourceConfig: false }),
+    /entry point is invalid/,
+  );
+});

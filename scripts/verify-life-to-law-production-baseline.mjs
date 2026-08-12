@@ -99,7 +99,10 @@ function exactDataBindings(config, { sourceConfig }) {
 export function verifyLifeToLawBaseline(config, { sourceConfig = false } = {}) {
   if (!config || typeof config !== "object" || Array.isArray(config)) fail("config must be an object.");
   if (config.name !== "azylgo") fail("Worker name must be azylgo.");
-  if (config.main !== "./dist/server/index.js") fail("Worker entry point is invalid.");
+  const allowedEntrypoints = sourceConfig
+    ? ["./dist/server/index.js"]
+    : ["index.js", "./index.js", "./dist/server/index.js"];
+  if (!allowedEntrypoints.includes(config.main)) fail("Worker entry point is invalid.");
   if (config.workers_dev !== false || config.preview_urls !== false) {
     fail("workers.dev and preview URLs must be disabled.");
   }
