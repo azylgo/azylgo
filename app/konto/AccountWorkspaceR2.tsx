@@ -76,6 +76,7 @@ export default function AccountWorkspaceR2({
             <LifeToLaw
               locale={initialLocale}
               initialState={lifeToLawState}
+              documentState={documentState}
               onOpenDocuments={() => { setDocumentsReturnView("life-to-law"); setView("documents"); }}
               onStateChange={setLifeToLawState}
             />
