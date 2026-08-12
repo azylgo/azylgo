@@ -61,11 +61,25 @@ test("free-form generation uses collected facts and never runs for official form
     witnessName: "Anna Nowak",
     witnessAddress: "ul. Testowa 1, Warszawa",
     witnessFacts: "Może potwierdzić zdarzenie.",
-  }, new Date("2026-08-12T10:00:00Z"));
+  });
   assert.match(draft, /Jan Kowalski/);
   assert.match(draft, /Anna Nowak/);
   assert.match(draft, /Czytelny podpis/);
   assert.equal(buildFreeFormDraft(LIFE_TO_LAW_PROCEDURES["IP-DOC-001"], {}), null);
+});
+
+test("filing dates and age are left for explicit confirmation", async () => {
+  const source = await readFile(new URL("../lib/life-to-law-pdf.ts", import.meta.url), "utf8");
+  assert.doesNotMatch(source, /function today\(/);
+  assert.doesNotMatch(source, /new Date\(\)\.toISOString\(\)\.slice/);
+  assert.doesNotMatch(source, /getFullYear\(\).*birth\.year/);
+
+  const draft = buildFreeFormDraft(LIFE_TO_LAW_PROCEDURES["IP-PROC-001"], {
+    fullName: "Jan Kowalski",
+    currentAddress: "ul. Testowa 1, Warszawa",
+  });
+  assert.match(draft, /\[DATA PODPISANIA\]/);
+  assert.ok(LIFE_TO_LAW_PROCEDURES["IP-DOC-001"].questions.some((question) => question.id === "age"));
 });
 
 test("archived official files match the verified checksums", async () => {
