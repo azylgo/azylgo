@@ -75,6 +75,12 @@ test("free-form generation uses collected facts and never runs for official form
   assert.match(draft, /Anna Nowak/);
   assert.match(draft, /Czytelny podpis/);
   assert.equal(buildFreeFormDraft(LIFE_TO_LAW_PROCEDURES["IP-DOC-001"], {}), null);
+  const incomplete = buildFreeFormDraft(LIFE_TO_LAW_PROCEDURES["IP-PROC-001"], {
+    fullName: "Jan Kowalski",
+    caseNumber: "__UNKNOWN__",
+  });
+  assert.doesNotMatch(incomplete, /__UNKNOWN__/);
+  assert.match(incomplete, /\[DO UZUPEŁNIENIA\]/);
 });
 
 test("filing proof must be an account-owned stored document", async () => {
