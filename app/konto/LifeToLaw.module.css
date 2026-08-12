@@ -187,6 +187,33 @@
   margin-top: 1.25rem;
 }
 
+.proofPicker {
+  display: grid;
+  gap: .7rem;
+  margin-block-start: 1rem;
+}
+
+.proofPicker label {
+  font-weight: 780;
+}
+
+.proofPicker select {
+  min-height: 52px;
+  width: 100%;
+  padding-inline: .85rem;
+  border: 1px solid #cbd6e9;
+  border-radius: .9rem;
+  color: var(--azyl-ink);
+  background: #fff;
+  font: inherit;
+}
+
+.proofPicker select:focus-visible {
+  outline: 3px solid rgba(23, 107, 255, .24);
+  outline-offset: 2px;
+  border-color: var(--route-blue);
+}
+
 .error {
   margin: 1rem 0 0;
   padding: .9rem 1rem;
