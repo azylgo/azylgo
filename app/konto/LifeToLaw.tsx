@@ -135,7 +135,7 @@ export default function LifeToLaw({
   const localeMeta = AZYLGO_LOCALE_META[locale];
   const [sessions, setSessions] = useState([...initialState.sessions]);
   const [eventText, setEventText] = useState("");
-  const [candidate, setCandidate] = useState<LifeToLawProcedureId | null>(null);
+  const [candidates, setCandidates] = useState<LifeToLawProcedureId[]>([]);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [draftAnswer, setDraftAnswer] = useState("");
   const [busy, setBusy] = useState(false);
@@ -144,7 +144,7 @@ export default function LifeToLaw({
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
   const questionHeadingRef = useRef<HTMLHeadingElement | null>(null);
   const active = sessions.find((session) => session.id === activeId) ?? null;
-  const procedure = active ? LIFE_TO_LAW_PROCEDURES[active.procedureId] : candidate ? LIFE_TO_LAW_PROCEDURES[candidate] : null;
+  const procedure = active ? LIFE_TO_LAW_PROCEDURES[active.procedureId] : null;
   const question = active && active.status === "questions" ? procedure?.questions[active.currentQuestion] : null;
   const visibleQuestions = active && procedure ? procedure.questions.filter((item) => isLifeToLawQuestionVisible(item, active.answers)) : [];
   const matches = useMemo(() => classifyLifeEvent(eventText), [eventText]);
@@ -180,7 +180,7 @@ export default function LifeToLaw({
       if (window.confirm(`${warning}\n\n${m.next}`)) window.location.assign(target);
       return;
     }
-    setCandidate(matches[0]?.procedureId ?? null);
+    setCandidates(matches.map((match) => match.procedureId));
     if (!matches.length) setError(m.clarification);
   }
 
@@ -209,16 +209,17 @@ export default function LifeToLaw({
     setVoiceMessage(m.listening);
   }
 
-  async function createSession() {
-    if (!candidate || !eventText.trim()) return;
+  async function createSession(procedureId: LifeToLawProcedureId) {
+    if (!eventText.trim()) return;
     setBusy(true); setError("");
     try {
-      const result = await fetch("/api/portal/life-to-law", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ procedureId: candidate, eventText }) });
+      const result = await fetch("/api/portal/life-to-law", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ procedureId, eventText }) });
       if (!result.ok) throw new Error("save");
       const session = await result.json() as LifeToLawSession;
       setSessions((current) => [session, ...current]);
       window.sessionStorage.setItem("azylgo-life-to-law-active", session.id);
-      setActiveId(session.id); setCandidate(null); setEventText(""); setDraftAnswer("");
+      const remaining = candidates.filter((item) => item !== procedureId);
+      setActiveId(session.id); setCandidates(remaining); if (!remaining.length) setEventText(""); setDraftAnswer("");
     } catch { setError(m.saveError); } finally { setBusy(false); }
   }
 
@@ -334,15 +335,25 @@ export default function LifeToLaw({
       <div className={styles.composer}>
         <div className={styles.modes}><span>{m.textMode}</span><button type="button" onClick={startVoice}>◉ {m.voiceMode}</button><button type="button" onClick={openDocuments}>▧ {m.photoMode}</button></div>
         <p className={styles.inputBoundary}>{m.photoHint}</p>
-        <textarea aria-label={m.explain} value={eventText} onChange={(event) => { setEventText(event.target.value); setCandidate(null); setError(""); }} placeholder={m.placeholder} rows={5} />
+        <textarea aria-label={m.explain} value={eventText} onChange={(event) => { setEventText(event.target.value); setCandidates([]); setError(""); }} placeholder={m.placeholder} rows={5} />
         <div className={styles.composerFooter}><small>{voiceMessage || m.explain}</small><button className={styles.primary} type="button" disabled={!eventText.trim()} onClick={analyzeEvent}>{m.send} →</button></div>
       </div>
-      {candidate && procedure && (
+      {candidates.length > 0 && (
         <section className={styles.confirm} aria-live="polite">
           <p className={styles.eyebrow}>{m.understood}</p>
-          <h2>{lifeToLawText(procedure.understood, locale)}</h2>
-          <p>{lifeToLawText(procedure.consequence, locale)}</p>
-          <div><button className={styles.primary} type="button" disabled={busy} onClick={() => void createSession()}>{busy ? m.loading : m.yes} →</button><button className={styles.secondary} type="button" onClick={() => { setCandidate(null); setError(""); }}>{m.no}</button></div>
+          {candidates.map((procedureId) => {
+            const item = LIFE_TO_LAW_PROCEDURES[procedureId];
+            return (
+              <article className={styles.candidate} key={procedureId}>
+                <h2>{lifeToLawText(item.understood, locale)}</h2>
+                <p>{lifeToLawText(item.consequence, locale)}</p>
+                <div>
+                  <button className={styles.primary} type="button" disabled={busy} onClick={() => void createSession(procedureId)}>{busy ? m.loading : m.yes} →</button>
+                  <button className={styles.secondary} type="button" disabled={busy} onClick={() => { setCandidates((current) => current.filter((id) => id !== procedureId)); setError(""); }}>{m.no}</button>
+                </div>
+              </article>
+            );
+          })}
         </section>
       )}
       {error && <p className={styles.error} role="alert">{error}</p>}
