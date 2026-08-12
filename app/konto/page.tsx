@@ -6,6 +6,7 @@ import { handoverPl } from "../content/handover-pl";
 import { v118NavigationPl } from "../content/v118-navigation-pl";
 import { getIntakeDocumentState } from "../../db/intake-documents";
 import { getIntakeR1State } from "../../db/intake-r1";
+import { getLifeToLawState } from "../../db/life-to-law";
 import { getDashboard } from "../../db/portal";
 import { canOpenV118Review } from "../../db/v118-review-policy";
 import { getPortalUser } from "../../lib/portal-auth";
@@ -115,11 +116,13 @@ export default async function AccountPage() {
     let initialWorkspace: {
       intake: Awaited<ReturnType<typeof getIntakeR1State>>;
       documents: Awaited<ReturnType<typeof getIntakeDocumentState>>;
+      lifeToLaw: Awaited<ReturnType<typeof getLifeToLawState>>;
     } | null = null;
     try {
       const intake = await getIntakeR1State(user);
       const documents = await getIntakeDocumentState(user);
-      initialWorkspace = { intake, documents };
+      const lifeToLaw = await getLifeToLawState(user);
+      initialWorkspace = { intake, documents, lifeToLaw };
     } catch {
       console.error(JSON.stringify({ event: "account.workspace_load_failed" }));
       return <AccountUnavailable retry />;
@@ -132,6 +135,7 @@ export default async function AccountPage() {
           initialLocale={locale}
           initialIntakeState={initialWorkspace.intake}
           initialDocumentState={initialWorkspace.documents}
+          initialLifeToLawState={initialWorkspace.lifeToLaw}
         />
       </main>
     );

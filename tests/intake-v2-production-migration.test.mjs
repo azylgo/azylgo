@@ -4,7 +4,7 @@ import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 
 const MIGRATION_NAME = "0020_intake_r1_v2.sql";
-const LATEST_MIGRATION_NAME = "0021_detention_session_two_minutes.sql";
+const LATEST_MIGRATION_NAME = "0022_life_to_law.sql";
 const drizzleDirectory = new URL("../drizzle/", import.meta.url);
 const read = (path) => readFile(new URL(path, import.meta.url), "utf8");
 
@@ -67,6 +67,8 @@ test("0020 applies after the complete v1.27 chain and is idempotent", async (t) 
     "intake_retention_events",
     "intake_tztc_photo_schema_migrations",
     "intake_tztc_captures",
+    "life_to_law_sessions",
+    "life_to_law_revisions",
   ]) {
     assert.ok(tables.has(name), name);
   }
@@ -88,6 +90,7 @@ test("0020 applies after the complete v1.27 chain and is idempotent", async (t) 
     "intake_account_deletion_lock_due_idx",
     "intake_retention_event_expiry_idx",
     "intake_tztc_capture_purge_idx",
+    "life_to_law_account_idx",
   ]) {
     assert.ok(indexes.has(name), name);
   }
@@ -113,6 +116,12 @@ test("0020 applies after the complete v1.27 chain and is idempotent", async (t) 
   assert.equal(
     db.prepare("SELECT version FROM intake_document_schema_migrations").get().version,
     2,
+  );
+  assert.deepEqual(
+    db.prepare("PRAGMA table_info(life_to_law_sessions)").all()
+      .filter((column) => ["answers_json", "answer_sources_json"].includes(column.name))
+      .map((column) => column.name),
+    ["answers_json", "answer_sources_json"],
   );
 });
 
