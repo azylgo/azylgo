@@ -1,7 +1,8 @@
 # International protection — verified forms registry (Poland)
 
-Status: research source base. Not yet application logic.
-Last verification: 2026-08-11.
+Status: verified source base used by the account-scoped Life → Law workflows.
+Last legal-source verification: 2026-08-11.
+Implementation boundary: 10 procedures in this registry; later items remain in the verification queue.
 
 ## Rules
 
