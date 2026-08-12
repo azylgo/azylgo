@@ -11,7 +11,7 @@ Release the verified Life → Law workflows for the ten UdSC procedures without 
 - Life → Law is enabled independently from Intake R1.
 - Intake R1, admin, review and post-review unlock remain disabled.
 - Account-owned proof documents use a same-origin authenticated upload route that streams at most 10 MB directly to the existing R2 binding.
-- The baseline uses the existing D1 database and R2 bucket plus ordinary Worker secrets for authentication and PII encryption.
+- The baseline uses the existing D1 database and R2 bucket, preserves the existing Secrets Store PII key binding, and keeps the existing Worker authentication secret.
 - The advanced Intake R1 deployment is preserved as a manual-only workflow and still fails closed on its external prerequisites.
 
 ## Verification

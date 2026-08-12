@@ -9,6 +9,7 @@ test("checked-in production config enables Life to Law while disabling Intake R1
   assert.equal(config.vars.AZYLGO_LIFE_TO_LAW_ENABLED, "true");
   assert.equal(config.vars.AZYLGO_INTAKE_R1_ENABLED, "false");
   assert.equal(config.vars.AZYLGO_DOCUMENT_UPLOAD_MODE, "worker_proxy");
+  assert.equal(config.secrets_store_secrets, undefined);
   assert.deepEqual(config.routes.map((route) => route.pattern), ["azylgo.pl", "app.azylgo.pl"]);
 });
 
@@ -45,6 +46,11 @@ test("generated Wrangler config accepts only the build-local entry point", async
       database_id: "8461e55b-993f-4800-b973-d34a3bf7979e",
     }],
     r2_buckets: [{ binding: "BUCKET", bucket_name: "azylgo-documents" }],
+    secrets_store_secrets: [{
+      binding: "INTAKE_PII_KEY_CURRENT",
+      store_id: "0123456789abcdef0123456789abcdef",
+      secret_name: "intake-pii-current",
+    }],
   };
   assert.equal(verifyLifeToLawBaseline(generated, { sourceConfig: false }), true);
   assert.throws(
