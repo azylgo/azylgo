@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { ChangeEvent, useMemo, useState } from "react";
 import { getTravelCopy, travelCopy, travelLocales, type TravelLocale } from "../content/travel-plan";
 import { travelLiveWarning } from "../content/travel-plan-warning";
@@ -63,9 +64,9 @@ export default function TravelPage() {
   return (
     <main className={styles.page} lang={c.htmlLang} dir={c.direction}>
       <header className={styles.header}>
-        <a className={styles.brand} href="/" aria-label="AzylGo">
+        <Link className={styles.brand} href="/" aria-label="AzylGo">
           <img src="/azylgo-logo.svg" alt="AzylGo" />
-        </a>
+        </Link>
         <label className={styles.languageLabel}>
           <span className={styles.srOnly}>Language</span>
           <select value={locale} onChange={(event) => setLocale(event.target.value as TravelLocale)} className={styles.languageSelect}>
