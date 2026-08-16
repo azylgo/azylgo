@@ -2,6 +2,7 @@
 
 import { ChangeEvent, useMemo, useState } from "react";
 import { getTravelCopy, travelCopy, travelLocales, type TravelLocale } from "../content/travel-plan";
+import { travelLiveWarning } from "../content/travel-plan-warning";
 import styles from "./travel.module.css";
 
 type Segment = {
@@ -126,8 +127,8 @@ export default function TravelPage() {
                       <div><span>⏱</span><b>{valueOrFallback(segment.departure, c.notFound)}</b></div>
                       {segment.arrival && <div><span>✓</span><b>{segment.arrival}</b></div>}
                       <div><span>🚆</span><b>{valueOrFallback([segment.carrier, segment.train].filter(Boolean).join(" ") || null, c.notFound)}</b></div>
-                      <div><span>P</span><b>{segment.platform ? `Peron ${segment.platform}` : c.notFound}</b></div>
-                      <div><span>T</span><b>{segment.track ? `Tor ${segment.track}` : c.notFound}</b></div>
+                      <div><span>P</span><b>{segment.platform || c.notFound}</b></div>
+                      <div><span>T</span><b>{segment.track || c.notFound}</b></div>
                     </div>
 
                     {station && (
@@ -162,7 +163,7 @@ export default function TravelPage() {
         </section>
       )}
 
-      <footer className={styles.footer}>AzylGo nie jest przewoźnikiem. Peron i tor mogą się zmienić — przed odjazdem sprawdź tablicę na stacji lub Portal Pasażera.</footer>
+      <footer className={styles.footer}>{travelLiveWarning[locale]}</footer>
     </main>
   );
 }
