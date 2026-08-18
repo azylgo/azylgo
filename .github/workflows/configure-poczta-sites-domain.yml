@@ -1,0 +1,149 @@
+name: Configure AzylGo Poczta custom domain
+
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/configure-poczta-sites-domain.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: configure-azylgo-poczta-domain
+  cancel-in-progress: false
+
+jobs:
+  configure:
+    name: Configure and verify poczta.azylgo.pl
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment:
+      name: production
+      url: https://poczta.azylgo.pl
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_ZONE_SECURITY_API_TOKEN }}
+      CLOUDFLARE_ZONE_NAME: azylgo.pl
+      CNAME_HOST: poczta.azylgo.pl
+      CNAME_TARGET: custom-domains.chatgpt.site
+      OPENAI_TXT_HOST: _openai-site-verification.poczta.azylgo.pl
+      OPENAI_TXT_VALUE: openai-site-verification=EVpE_A4bj57D6kQxTHH1rq1mvl-6Mv8O6LcA_Vr751s
+      CLOUDFLARE_TXT_HOST: _cf-custom-hostname.poczta.azylgo.pl
+      CLOUDFLARE_TXT_VALUE: 42aa037a-ee80-4d24-9faa-2a361e8bb15f
+
+    steps:
+      - name: Configure only the Sites custom-domain records
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --input-type=module <<'NODE'
+          const root = "https://api.cloudflare.com/client/v4";
+          const token = String(process.env.CLOUDFLARE_API_TOKEN || "").trim();
+          const zoneName = String(process.env.CLOUDFLARE_ZONE_NAME || "").trim().toLowerCase();
+          if (!token) throw new Error("CLOUDFLARE_ZONE_SECURITY_API_TOKEN is missing.");
+
+          async function api(path, options = {}) {
+            const method = options.method || "GET";
+            const body = options.body;
+            const response = await fetch(root + path, {
+              method,
+              headers: {
+                accept: "application/json",
+                authorization: "Bearer " + token,
+                ...(body ? { "content-type": "application/json" } : {}),
+              },
+              body: body ? JSON.stringify(body) : undefined,
+              signal: AbortSignal.timeout(60000),
+            });
+            const payload = await response.json();
+            if (!response.ok || payload.success === false) {
+              const details = (payload.errors || [])
+                .map((error) => [error?.code, error?.message].filter(Boolean).join(": "))
+                .filter(Boolean).join("; ");
+              throw new Error("Cloudflare API failed (" + response.status + ")" + (details ? ": " + details : "."));
+            }
+            return payload.result;
+          }
+
+          const zoneQuery = new URLSearchParams({ name: zoneName, status: "active", per_page: "50" });
+          const zones = await api("/zones?" + zoneQuery);
+          const exactZones = zones.filter((zone) => zone?.name === zoneName && zone?.status === "active");
+          if (exactZones.length !== 1) {
+            throw new Error("Expected one active " + zoneName + " zone; found " + exactZones.length + ".");
+          }
+          const zoneId = exactZones[0].id;
+
+          async function records(name) {
+            const query = new URLSearchParams({ name, match: "all", per_page: "100" });
+            const result = await api("/zones/" + zoneId + "/dns_records?" + query);
+            return result.filter((record) => record?.name === name);
+          }
+
+          async function ensureCname(name, content) {
+            const current = await records(name);
+            const conflicts = current.filter((record) => ["A", "AAAA"].includes(String(record?.type || "").toUpperCase()));
+            if (conflicts.length) throw new Error(name + " has an A or AAAA record; refusing to overwrite it.");
+            const cnames = current.filter((record) => String(record?.type || "").toUpperCase() === "CNAME");
+            if (cnames.length > 1) throw new Error(name + " has multiple CNAME records.");
+            const desired = {
+              type: "CNAME",
+              name,
+              content,
+              ttl: 1,
+              proxied: false,
+              comment: "AzylGo Poczta Sites custom domain",
+            };
+            if (!cnames.length) {
+              await api("/zones/" + zoneId + "/dns_records", { method: "POST", body: desired });
+              return "created";
+            }
+            const existing = cnames[0];
+            const sameTarget = String(existing.content || "").replace(/\.$/, "") === content.replace(/\.$/, "");
+            if (sameTarget && existing.proxied === false) return "unchanged";
+            await api("/zones/" + zoneId + "/dns_records/" + existing.id, { method: "PUT", body: desired });
+            return "updated";
+          }
+
+          async function ensureTxt(name, content) {
+            const current = await records(name);
+            const exact = current.some((record) =>
+              String(record?.type || "").toUpperCase() === "TXT" && String(record?.content || "") === content
+            );
+            if (exact) return "unchanged";
+            await api("/zones/" + zoneId + "/dns_records", {
+              method: "POST",
+              body: {
+                type: "TXT",
+                name,
+                content,
+                ttl: 1,
+                comment: "AzylGo Poczta Sites custom-domain validation",
+              },
+            });
+            return "created";
+          }
+
+          const changes = {
+            cname: await ensureCname(process.env.CNAME_HOST, process.env.CNAME_TARGET),
+            openaiValidation: await ensureTxt(process.env.OPENAI_TXT_HOST, process.env.OPENAI_TXT_VALUE),
+            cloudflareValidation: await ensureTxt(process.env.CLOUDFLARE_TXT_HOST, process.env.CLOUDFLARE_TXT_VALUE),
+          };
+
+          const cnameOk = (await records(process.env.CNAME_HOST)).some((record) =>
+            String(record?.type || "").toUpperCase() === "CNAME"
+              && String(record?.content || "").replace(/\.$/, "") === process.env.CNAME_TARGET.replace(/\.$/, "")
+              && record.proxied === false
+          );
+          const openaiOk = (await records(process.env.OPENAI_TXT_HOST)).some((record) =>
+            String(record?.type || "").toUpperCase() === "TXT"
+              && String(record?.content || "") === process.env.OPENAI_TXT_VALUE
+          );
+          const cloudflareOk = (await records(process.env.CLOUDFLARE_TXT_HOST)).some((record) =>
+            String(record?.type || "").toUpperCase() === "TXT"
+              && String(record?.content || "") === process.env.CLOUDFLARE_TXT_VALUE
+          );
+          if (!cnameOk || !openaiOk || !cloudflareOk) {
+            throw new Error("Cloudflare API verification did not find all three required records.");
+          }
+          console.log(JSON.stringify({ zone: zoneName, hostname: process.env.CNAME_HOST, changes, verified: true }));
+          NODE
