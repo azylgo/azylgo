@@ -44,7 +44,7 @@ jobs:
           done
           node --input-type=module <<'NODE'
           import { appendFileSync } from "node:fs";
-          const names = ["ZONE_SECURITY_TOKEN", "DEPLOY_TOKEN", "LEGACY_TOKEN", "ADMIN_TOKEN"];
+          const names = ["ADMIN_TOKEN", "ZONE_SECURITY_TOKEN", "DEPLOY_TOKEN", "LEGACY_TOKEN"];
           const query = new URLSearchParams({ name: "azylgo.pl", status: "active", per_page: "50" });
           for (const name of names) {
             const token = String(process.env[name] || "").trim();
@@ -55,12 +55,20 @@ jobs:
             });
             const payload = await response.json();
             const exact = (payload.result || []).filter((zone) => zone?.name === "azylgo.pl" && zone?.status === "active");
-            if (response.ok && payload.success !== false && exact.length === 1) {
-              if (!/^[A-Za-z0-9._-]+$/.test(token)) throw new Error("Cloudflare token contains unsupported characters.");
-              appendFileSync(process.env.GITHUB_ENV, "CLOUDFLARE_API_TOKEN=" + token + "\n");
-              console.log("Selected a Cloudflare credential with access to azylgo.pl.");
-              process.exit(0);
-            }
+            if (!response.ok || payload.success === false || exact.length !== 1) continue;
+            const dnsResponse = await fetch(
+              "https://api.cloudflare.com/client/v4/zones/" + exact[0].id + "/dns_records?per_page=1",
+              {
+                headers: { accept: "application/json", authorization: "Bearer " + token },
+                signal: AbortSignal.timeout(60000),
+              },
+            );
+            const dnsPayload = await dnsResponse.json();
+            if (!dnsResponse.ok || dnsPayload.success === false) continue;
+            if (!/^[A-Za-z0-9._-]+$/.test(token)) throw new Error("Cloudflare token contains unsupported characters.");
+            appendFileSync(process.env.GITHUB_ENV, "CLOUDFLARE_API_TOKEN=" + token + "\n");
+            console.log("Selected a Cloudflare credential with DNS access to azylgo.pl.");
+            process.exit(0);
           }
           throw new Error("No configured Cloudflare credential can access the active azylgo.pl zone.");
           NODE
