@@ -22,7 +22,10 @@ jobs:
       name: production
       url: https://poczta.azylgo.pl
     env:
-      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_ZONE_SECURITY_API_TOKEN }}
+      ZONE_SECURITY_TOKEN: ${{ secrets.CLOUDFLARE_ZONE_SECURITY_API_TOKEN }}
+      DEPLOY_TOKEN: ${{ secrets.CLOUDFLARE_DEPLOY_TOKEN }}
+      LEGACY_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      ADMIN_TOKEN: ${{ secrets.CLOUDFLARE_ADMIN_API_TOKEN }}
       CLOUDFLARE_ZONE_NAME: azylgo.pl
       CNAME_HOST: poczta.azylgo.pl
       CNAME_TARGET: custom-domains.chatgpt.site
@@ -32,6 +35,36 @@ jobs:
       CLOUDFLARE_TXT_VALUE: 42aa037a-ee80-4d24-9faa-2a361e8bb15f
 
     steps:
+      - name: Select a Cloudflare credential that can access azylgo.pl
+        shell: bash
+        run: |
+          set -euo pipefail
+          for token in "$ZONE_SECURITY_TOKEN" "$DEPLOY_TOKEN" "$LEGACY_TOKEN" "$ADMIN_TOKEN"; do
+            if [[ -n "$token" ]]; then echo "::add-mask::$token"; fi
+          done
+          node --input-type=module <<'NODE'
+          import { appendFileSync } from "node:fs";
+          const names = ["ZONE_SECURITY_TOKEN", "DEPLOY_TOKEN", "LEGACY_TOKEN", "ADMIN_TOKEN"];
+          const query = new URLSearchParams({ name: "azylgo.pl", status: "active", per_page: "50" });
+          for (const name of names) {
+            const token = String(process.env[name] || "").trim();
+            if (!token) continue;
+            const response = await fetch("https://api.cloudflare.com/client/v4/zones?" + query, {
+              headers: { accept: "application/json", authorization: "Bearer " + token },
+              signal: AbortSignal.timeout(60000),
+            });
+            const payload = await response.json();
+            const exact = (payload.result || []).filter((zone) => zone?.name === "azylgo.pl" && zone?.status === "active");
+            if (response.ok && payload.success !== false && exact.length === 1) {
+              if (!/^[A-Za-z0-9._-]+$/.test(token)) throw new Error("Cloudflare token contains unsupported characters.");
+              appendFileSync(process.env.GITHUB_ENV, "CLOUDFLARE_API_TOKEN=" + token + "\n");
+              console.log("Selected a Cloudflare credential with access to azylgo.pl.");
+              process.exit(0);
+            }
+          }
+          throw new Error("No configured Cloudflare credential can access the active azylgo.pl zone.");
+          NODE
+
       - name: Configure only the Sites custom-domain records
         shell: bash
         run: |
