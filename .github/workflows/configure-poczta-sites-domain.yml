@@ -178,7 +178,7 @@ jobs:
             "metadata",
             new Blob([JSON.stringify({
               main_module: "worker.js",
-              compatibility_date: "2026-08-19",
+              compatibility_date: "2026-08-01",
               observability: { enabled: false },
             })], { type: "application/json" }),
             "metadata.json",
