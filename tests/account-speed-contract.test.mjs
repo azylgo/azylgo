@@ -4,25 +4,20 @@ import test from "node:test";
 
 const read = (path) => readFile(new URL(path, import.meta.url), "utf8");
 
-test("self account reuses one account context and loads independent workspace state in parallel", async () => {
-  const [page, portal, intake, documents, lifeToLaw] = await Promise.all([
+test("self account reuses one dashboard context while enforcing onboarding before the cabinet", async () => {
+  const [page, portal, v118] = await Promise.all([
     read("../app/konto/page.tsx"),
     read("../db/portal.ts"),
-    read("../db/intake-r1.ts"),
-    read("../db/intake-documents.ts"),
-    read("../db/life-to-law.ts"),
+    read("../db/v118.ts"),
   ]);
 
-  assert.match(page, /accountContext = await ensureAccount\(user\)/);
-  assert.match(page, /const \[resolvedLocale, intake, documents, lifeToLaw\] = await Promise\.all/);
-  assert.match(page, /getIntakeR1State\(user, accountContext\.account\)/);
-  assert.match(page, /getIntakeDocumentState\(user, accountContext\.account\)/);
-  assert.match(page, /getLifeToLawState\(user, accountContext\.account\)/);
-  assert.match(portal, /preparedAccount \?\? await ensureAccount\(user\)/);
-  assert.doesNotMatch(intake, /getDashboard/);
-  assert.match(intake, /preparedAccount \?\? \(await ensureAccount\(user\)\)\.account/);
-  assert.match(documents, /assertIntakeWorkspace\(user, preparedAccount\)/);
-  assert.doesNotMatch(lifeToLaw, /getDashboard/);
+  assert.match(page, /dashboard = await getDashboard\(user\)/);
+  assert.match(page, /getV118WorkspaceState\(user, dashboard\)/);
+  assert.match(page, /if \(v118State\.onboardingCompleted\)/);
+  assert.match(page, /<V118Onboarding initialState=\{v118State\}/);
+  assert.match(page, /<CabinetShell view=\{view\}/);
+  assert.match(v118, /providedDashboard \?\? await getDashboard\(user\)/);
+  assert.match(portal, /export async function getDashboard/);
 });
 
 test("question screens paint the next step before awaiting the authoritative save", async () => {
