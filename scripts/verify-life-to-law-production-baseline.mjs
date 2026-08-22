@@ -4,7 +4,7 @@ import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
-export const EXPECTED_DOMAINS = Object.freeze(["azylgo.pl", "app.azylgo.pl"]);
+export const EXPECTED_DOMAINS = Object.freeze(["azylgo.pl"]);
 export const EXPECTED_FLAGS = Object.freeze({
   AZYLGO_LIFE_TO_LAW_ENABLED: "true",
   AZYLGO_INTAKE_R1_ENABLED: "false",
