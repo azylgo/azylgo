@@ -455,6 +455,18 @@ function accessibleProfile(dashboard: PortalDashboard, profileId: string) {
   return dashboard.profiles.find((profile) => profile.id === profileId) ?? null;
 }
 
+function assertLegacyV118Account(dashboard: PortalDashboard) {
+  if (dashboard.account.mode === "self") {
+    throw new PortalActionError("This legacy route is unavailable during Intake R1.", 403);
+  }
+}
+
+export async function assertR1LegacyRouteAccess(user: PortalUser) {
+  const dashboard = await getDashboard(user);
+  assertLegacyV118Account(dashboard);
+  return dashboard;
+}
+
 async function audit(db: D1Database, accountId: string, profileId: string | null, action: string, objectId: string | null, metadata: unknown = {}) {
   await db.prepare(
     `INSERT INTO v118_audit_events (id, account_id, profile_id, action, object_id, metadata_json)
