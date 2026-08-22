@@ -97,7 +97,8 @@ jobs:
               body: options.form || (options.json ? JSON.stringify(options.json) : undefined),
               signal: AbortSignal.timeout(60000),
             });
-            const payload = await response.json();
+            const text = await response.text();
+            const payload = text ? JSON.parse(text) : { success: response.ok, result: null, errors: [] };
             if (!response.ok || payload.success === false) {
               const details = (payload.errors || [])
                 .map((error) => [error?.code, error?.message].filter(Boolean).join(": "))
@@ -110,8 +111,11 @@ jobs:
 
           const existingDomains = await api("/accounts/" + accountId + "/workers/domains");
           const existing = (existingDomains || []).find((domain) => domain?.hostname === hostname);
-          if (existing && existing.service !== workerName) {
-            throw new Error(hostname + " is already attached to another Worker service; refusing to replace it.");
+          if (existing && ![workerName, "azylgo"].includes(existing.service)) {
+            throw new Error(hostname + " is attached to an unexpected Worker service; refusing to replace it.");
+          }
+          if (existing && existing.service === "azylgo") {
+            await api("/accounts/" + accountId + "/workers/domains/" + existing.id, { method: "DELETE" });
           }
 
           const workerSource = `
