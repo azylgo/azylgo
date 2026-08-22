@@ -19,11 +19,6 @@ type Option = { value: string; label: string };
 type Question = { id: string; label: string; hint?: string; options: readonly Option[] };
 type SafetyQuestion = { id: GuestSafetyKey; label: string; hint?: string; options: readonly Option[] };
 type NavigatorResult = { level: ResultLevel; title: string; lead: string; findings: string[]; actions: string[]; documents: string[] };
-type NavigatorResultsCopy = {
-  [Key in keyof (typeof navigatorPl)["results"]]: (typeof navigatorPl)["results"][Key] extends readonly string[]
-    ? readonly string[]
-    : string;
-};
 type Screen = "welcome" | "safety" | "safetyResult" | "start" | "questions" | "result";
 
 const issueRoutes: Record<IssueId, string> = {
@@ -37,7 +32,7 @@ function unique(items: string[]) {
   return Array.from(new Set(items));
 }
 
-function buildResult(issue: IssueId, answers: Record<string, string>, r: NavigatorResultsCopy): NavigatorResult {
+function buildResult(issue: IssueId, answers: Record<string, string>, r: (typeof navigatorPl)["results"]): NavigatorResult {
   if (issue === "money") {
     const findings: string[] = [];
     const actions: string[] = [];
@@ -372,4 +367,3 @@ function NavigatorExperience({ locale, onChangeLanguage }: { locale: NavigatorLo
     </section>
   </main>;
 }
-

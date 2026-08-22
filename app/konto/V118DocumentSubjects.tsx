@@ -63,7 +63,7 @@ export default function V118DocumentSubjects({
   function update(documentId: string, patch: Partial<Draft>) {
     setDrafts((current) => ({
       ...current,
-      [documentId]: { ...(current[documentId] ?? { subjectType: "unknown", subjectName: "" }), ...patch },
+      [documentId]: { subjectType: "unknown", subjectName: "", ...current[documentId], ...patch },
     }));
     setSaved("");
     setError("");
@@ -144,4 +144,3 @@ export default function V118DocumentSubjects({
     </section>
   );
 }
-

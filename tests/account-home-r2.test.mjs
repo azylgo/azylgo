@@ -6,19 +6,17 @@ import { accountHomeR2LocaleRegistry } from "../app/content/account-home-r2.ts";
 
 const read = (path) => readFile(new URL(path, import.meta.url), "utf8");
 
-test("self account is gated by mandatory onboarding and opens the unified cabinet only after completion", async () => {
-  const [page, onboarding, cabinet] = await Promise.all([
+test("self account opens a stable account workspace instead of an intake gate", async () => {
+  const [page, workspace] = await Promise.all([
     read("../app/konto/page.tsx"),
-    read("../app/konto/V118Onboarding.tsx"),
-    read("../app/konto/CabinetShell.tsx"),
+    read("../app/konto/AccountWorkspaceR2.tsx"),
   ]);
-  assert.match(page, /if \(v118State\.onboardingCompleted\)/);
-  assert.match(page, /<V118Onboarding initialState=\{v118State\}/);
-  assert.match(page, /<CabinetShell view=\{view\}/);
-  assert.match(page, /onboarding-account-page/);
-  assert.doesNotMatch(page, /<AccountWorkspaceR2/);
-  assert.match(onboarding, /currentStep/);
-  assert.match(cabinet, /CabinetNavigation/);
+  assert.match(page, /<AccountWorkspaceR2/);
+  assert.doesNotMatch(page, /<IntakeR1/);
+  assert.match(workspace, /useState<View>\("home"\)/);
+  assert.match(workspace, /view === "documents"/);
+  assert.match(workspace, /submissionEnabled=\{intakeEnabled && intakeState\.status === "documents"\}/);
+  assert.match(workspace, /submissionLockedMessage=\{intakeEnabled \? messages\.submissionLocked : messages\.documentsStoredOnly\}/);
 });
 
 test("documents belong to the account workspace before intake completion", async () => {

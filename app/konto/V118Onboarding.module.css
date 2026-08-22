@@ -1,144 +1,45 @@
-.minimalFlow {
-  inline-size: 100%;
-  max-inline-size: none;
-  min-block-size: 100svh;
-  margin: 0;
-  padding: 20px 16px 56px;
-  background:
-    radial-gradient(circle at 10% 0%, rgb(33 214 163 / 10%), transparent 28rem),
-    var(--human-paper, #f5f2ea);
-}
-
-.minimalFlow > div {
-  inline-size: min(100%, 720px);
-  margin-inline: auto;
-}
-
-.flowHeader {
+.localeBar {
+  position: relative;
   display: flex;
-  gap: 18px;
+  gap: 12px;
   align-items: center;
   justify-content: space-between;
-  margin-block-end: 34px;
-}
-
-.flowHeader img {
-  display: block;
-  inline-size: 126px;
-  block-size: auto;
-}
-
-.localeBar {
-  display: flex;
-  gap: 10px;
-  align-items: center;
-  margin: 0;
-  color: #405366;
+  margin-block-end: 22px;
+  padding-block-end: 16px;
+  border-block-end: 1px solid #d9e1e7;
 }
 
 .localeBar span {
-  font-size: 0.82rem;
+  font-size: 0.9rem;
   font-weight: 800;
 }
 
 .localeBar select {
+  appearance: none;
   min-block-size: 44px;
   max-inline-size: 190px;
-  padding: 8px 12px;
-  border: 1px solid #b9c6d1;
-  border-radius: 14px;
+  padding-block: 8px;
+  padding-inline: 12px 34px;
+  border: 1px solid #aebdca;
+  border-radius: 12px;
   background: #fff;
   color: #0b1f33;
   font: inherit;
   font-weight: 750;
 }
 
+.localeBar::after {
+  content: "⌄";
+  position: absolute;
+  inset-inline-end: 13px;
+  inset-block-start: 10px;
+  color: #0b1f33;
+  pointer-events: none;
+}
+
 .localeBar select:focus-visible {
   outline: 3px solid rgb(23 107 255 / 28%);
   outline-offset: 2px;
-}
-
-.conversationIntro {
-  text-align: center;
-}
-
-.conversationIntro h1 {
-  max-inline-size: 660px;
-  margin-inline: auto;
-  font-size: clamp(2rem, 7vw, 3.6rem);
-}
-
-.conversationIntro > p {
-  max-inline-size: 620px;
-  margin-inline: auto;
-}
-
-.trustNote {
-  max-inline-size: 620px;
-  margin: 24px auto 0;
-  padding: 14px 18px;
-  border-radius: 18px;
-  background: rgb(255 255 255 / 72%);
-  text-align: start;
-  box-shadow: 0 10px 30px rgb(11 31 51 / 4%);
-}
-
-.conversationProgress {
-  margin-block: 28px 14px;
-}
-
-.conversationCard {
-  min-block-size: 390px;
-  padding: clamp(22px, 5vw, 42px);
-  border: 0;
-  border-radius: 30px;
-  box-shadow: 0 24px 70px rgb(11 31 51 / 10%);
-}
-
-.assistantLabel {
-  display: inline-flex;
-  align-items: center;
-  min-block-size: 32px;
-  margin-block-end: 18px;
-  padding-inline: 12px;
-  border-radius: 999px;
-  background: #eaf1ff;
-  color: #176bff;
-  font-size: 0.82rem;
-  font-weight: 850;
-}
-
-.conversationCard h2 {
-  max-inline-size: 600px;
-  font-size: clamp(1.55rem, 5vw, 2.25rem);
-}
-
-.conversationCard > p {
-  max-inline-size: 600px;
-  margin-block-end: 22px;
-}
-
-.conversationChoices {
-  grid-template-columns: 1fr;
-  gap: 12px;
-}
-
-.conversationChoices label {
-  min-block-size: 64px;
-  border-radius: 18px;
-}
-
-.conversationActions {
-  margin-block-start: 28px;
-}
-
-.conversationActions button {
-  min-block-size: 50px;
-  border-radius: 15px;
-}
-
-.conversationActions button:last-child {
-  min-inline-size: 148px;
 }
 
 .optionalRow {
@@ -154,55 +55,27 @@
   color: #52677b;
 }
 
-@media (max-width: 560px) {
-  .minimalFlow {
-    padding: 14px 12px max(28px, env(safe-area-inset-bottom));
-  }
+.arrow {
+  display: inline-block;
+}
 
-  .flowHeader {
+[dir="rtl"] .arrow {
+  transform: scaleX(-1);
+}
+
+@media (max-width: 520px) {
+  .localeBar {
     align-items: stretch;
     flex-direction: column;
-    margin-block-end: 26px;
   }
 
-  .flowHeader img {
-    inline-size: 112px;
-  }
-
-  .localeBar {
-    justify-content: space-between;
+  .localeBar::after {
+    inset-block-start: auto;
+    inset-block-end: 25px;
   }
 
   .localeBar select {
-    inline-size: min(62vw, 210px);
-  }
-
-  .conversationIntro {
-    text-align: start;
-  }
-
-  .conversationCard {
-    min-block-size: 360px;
-    padding: 22px 16px;
-    border-radius: 24px;
-  }
-
-  .conversationActions {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
-  .conversationActions button:only-child {
-    grid-column: 1 / -1;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .minimalFlow *,
-  .minimalFlow *::before,
-  .minimalFlow *::after {
-    scroll-behavior: auto;
-    transition-duration: 0.01ms !important;
-    animation-duration: 0.01ms !important;
+    inline-size: 100%;
+    max-inline-size: none;
   }
 }

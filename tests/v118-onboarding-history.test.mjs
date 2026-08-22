@@ -19,15 +19,19 @@ test("the public onboarding API uses the history-preserving wrapper", async () =
   assert.doesNotMatch(route, /await saveV118Onboarding\(/);
 });
 
-test("completed self-service profiles can reopen and revise onboarding answers", async () => {
-  const account = await readFile(new URL("../app/konto/page.tsx", import.meta.url), "utf8");
-  const editPage = await readFile(new URL("../app/konto/sytuacja/page.tsx", import.meta.url), "utf8");
-  assert.match(account, /\/konto\/sytuacja/);
-  assert.match(account, /view === "profile".*CabinetProfile/);
-  assert.match(account, /onboarding-account-page/);
-  assert.doesNotMatch(account, /showSituation=\{v118State\.onboardingCompleted\}/);
-  assert.match(editPage, /V118Onboarding/);
-  assert.match(editPage, /dashboard\.account\.mode !== "self"/);
+test("V2 self-service accounts stay in the account workspace and legacy situation redirects", async () => {
+  const [account, workspace, editPage] = await Promise.all([
+    readFile(new URL("../app/konto/page.tsx", import.meta.url), "utf8"),
+    readFile(new URL("../app/konto/AccountWorkspaceR2.tsx", import.meta.url), "utf8"),
+    readFile(new URL("../app/konto/sytuacja/page.tsx", import.meta.url), "utf8"),
+  ]);
+  assert.match(account, /accountContext\.account\.mode === "self"/);
+  assert.match(account, /<AccountWorkspaceR2/);
+  assert.match(workspace, /<IntakeR1/);
+  assert.match(workspace, /<IntakeDocumentsR1/);
+  assert.match(
+    editPage,
+    /dashboard\.account\.mode === "self"\) redirect\("\/konto"\)/,
+  );
   assert.match(editPage, /isV118Enabled/);
 });
-

@@ -58,7 +58,6 @@ export function contentSecurityPolicy(
     `connect-src ${connectSources.join(" ")}`,
     "object-src 'none'",
     "base-uri 'self'",
-  "frame-src https://podroz.azylgo.pl",
     "form-action 'self'",
     "frame-ancestors 'none'",
     "upgrade-insecure-requests",

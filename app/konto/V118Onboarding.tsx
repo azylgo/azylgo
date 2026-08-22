@@ -1,13 +1,19 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { v118OnboardingRuntimeMessages } from "../content/v118-onboarding-runtime-locales";
-import { isValidPastDate, type V118OnboardingInput } from "../../lib/v118-case-reconstruction";
+import {
+  benefitsQuestionApplies,
+  lawyerQuestionApplies,
+  type V118OnboardingInput,
+  type V118UrgentFlag,
+} from "../../lib/v118-case-reconstruction";
 import {
   normalizeV118OnboardingDraft,
   onboardingDraftFromBase,
   type V118OnboardingDraftInput,
-  type V118ProfileIdentifierKind,
+  type V118TriStateWithNa,
 } from "../../lib/v118-onboarding-draft";
 import {
   V118_LOCALE_META,
@@ -20,88 +26,40 @@ import localStyles from "./V118Onboarding.module.css";
 
 const defaultMessages = v118OnboardingRuntimeMessages("pl");
 
-const minimalCopy: Record<V118Locale, {
-  fullNameTitle: string;
-  fullNameLead: string;
-  fullNameLabel: string;
-  procedureTitle: string;
-  inProcedure: string;
-  outsideProcedure: string;
-  unknown: string;
-  identifierTitle: string;
-  identifierValueTitle: string;
-  identifierValueLabel: string;
-  identifierLabels: Record<V118ProfileIdentifierKind, string>;
-}> = {
-  pl: {
-    fullNameTitle: "Jak masz na imię i nazwisko?",
-    fullNameLead: "Wpisz dane tak, jak są zapisane w dokumencie.",
-    fullNameLabel: "Imię i nazwisko",
-    procedureTitle: "Czy jesteś teraz w procedurze ochrony międzynarodowej?",
-    inProcedure: "Tak, jestem w procedurze",
-    outsideProcedure: "Nie, jestem poza procedurą",
-    unknown: "Nie wiem",
-    identifierTitle: "Jaki numer lub dokument masz teraz?",
-    identifierValueTitle: "Wpisz numer dokładnie tak, jak w dokumencie",
-    identifierValueLabel: "Numer identyfikatora",
-    identifierLabels: { TZTC: "Numer TZTC", CASE_NUMBER: "Numer sprawy", DETENTION_INTERNAL: "Numer wewnętrzny w detencji", PASSPORT: "Numer paszportu", OTHER: "Inny numer lub dokument", NONE: "Nie mam jeszcze numeru" },
-  },
-  ru: {
-    fullNameTitle: "Как вас зовут?", fullNameLead: "Введите имя и фамилию как в документе.", fullNameLabel: "Имя и фамилия",
-    procedureTitle: "Вы сейчас в процедуре международной защиты?", inProcedure: "Да, я в процедуре", outsideProcedure: "Нет, я вне процедуры", unknown: "Не знаю",
-    identifierTitle: "Какой номер или документ у вас сейчас есть?", identifierValueTitle: "Введите номер точно как в документе", identifierValueLabel: "Идентификационный номер",
-    identifierLabels: { TZTC: "Номер TZTC", CASE_NUMBER: "Номер дела", DETENTION_INTERNAL: "Внутренний номер в детенции", PASSPORT: "Номер паспорта", OTHER: "Другой номер или документ", NONE: "У меня пока нет номера" },
-  },
-  uk: {
-    fullNameTitle: "Як вас звати?", fullNameLead: "Введіть ім’я та прізвище як у документі.", fullNameLabel: "Ім’я та прізвище",
-    procedureTitle: "Ви зараз у процедурі міжнародного захисту?", inProcedure: "Так, я у процедурі", outsideProcedure: "Ні, я поза процедурою", unknown: "Не знаю",
-    identifierTitle: "Який номер або документ у вас зараз є?", identifierValueTitle: "Введіть номер точно як у документі", identifierValueLabel: "Ідентифікаційний номер",
-    identifierLabels: { TZTC: "Номер TZTC", CASE_NUMBER: "Номер справи", DETENTION_INTERNAL: "Внутрішній номер у детенції", PASSPORT: "Номер паспорта", OTHER: "Інший номер або документ", NONE: "У мене ще немає номера" },
-  },
-  ar: {
-    fullNameTitle: "ما اسمك الكامل؟", fullNameLead: "اكتب الاسم كما هو في وثيقتك.", fullNameLabel: "الاسم الكامل",
-    procedureTitle: "هل أنت الآن في إجراءات الحماية الدولية؟", inProcedure: "نعم، أنا في الإجراء", outsideProcedure: "لا، أنا خارج الإجراء", unknown: "لا أعرف",
-    identifierTitle: "ما الرقم أو الوثيقة التي لديك الآن؟", identifierValueTitle: "أدخل الرقم كما هو في الوثيقة", identifierValueLabel: "رقم التعريف",
-    identifierLabels: { TZTC: "رقم TZTC", CASE_NUMBER: "رقم القضية", DETENTION_INTERNAL: "الرقم الداخلي في الاحتجاز", PASSPORT: "رقم جواز السفر", OTHER: "رقم أو وثيقة أخرى", NONE: "ليس لدي رقم بعد" },
-  },
-  fa: {
-    fullNameTitle: "نام کامل شما چیست؟", fullNameLead: "نام را مانند مدرک خود وارد کنید.", fullNameLabel: "نام کامل",
-    procedureTitle: "آیا اکنون در روند حمایت بین‌المللی هستید؟", inProcedure: "بله، در روند هستم", outsideProcedure: "نه، خارج از روند هستم", unknown: "نمی‌دانم",
-    identifierTitle: "اکنون کدام شماره یا مدرک را دارید؟", identifierValueTitle: "شماره را دقیقاً مانند مدرک وارد کنید", identifierValueLabel: "شماره شناسایی",
-    identifierLabels: { TZTC: "شماره TZTC", CASE_NUMBER: "شماره پرونده", DETENTION_INTERNAL: "شماره داخلی بازداشت", PASSPORT: "شماره گذرنامه", OTHER: "شماره یا مدرک دیگر", NONE: "هنوز شماره ندارم" },
-  },
-  ps: {
-    fullNameTitle: "ستاسې بشپړ نوم څه دی؟", fullNameLead: "نوم لکه په سند کې ولیکئ.", fullNameLabel: "بشپړ نوم",
-    procedureTitle: "ایا اوس د نړیوال خوندیتوب په پروسه کې یاست؟", inProcedure: "هو، په پروسه کې یم", outsideProcedure: "نه، له پروسې بهر یم", unknown: "نه پوهېږم",
-    identifierTitle: "اوس کومه شمېره یا سند لرئ؟", identifierValueTitle: "شمېره لکه په سند کې ولیکئ", identifierValueLabel: "د پېژندنې شمېره",
-    identifierLabels: { TZTC: "د TZTC شمېره", CASE_NUMBER: "د قضیې شمېره", DETENTION_INTERNAL: "د توقیف داخلي شمېره", PASSPORT: "د پاسپورټ شمېره", OTHER: "بله شمېره یا سند", NONE: "تر اوسه شمېره نه لرم" },
-  },
-  ur: {
-    fullNameTitle: "آپ کا پورا نام کیا ہے؟", fullNameLead: "نام ویسے لکھیں جیسے دستاویز میں ہے۔", fullNameLabel: "پورا نام",
-    procedureTitle: "کیا آپ اس وقت بین الاقوامی تحفظ کے عمل میں ہیں؟", inProcedure: "ہاں، میں عمل میں ہوں", outsideProcedure: "نہیں، میں عمل سے باہر ہوں", unknown: "معلوم نہیں",
-    identifierTitle: "آپ کے پاس ابھی کون سا نمبر یا دستاویز ہے؟", identifierValueTitle: "نمبر دستاویز کے مطابق درج کریں", identifierValueLabel: "شناختی نمبر",
-    identifierLabels: { TZTC: "TZTC نمبر", CASE_NUMBER: "کیس نمبر", DETENTION_INTERNAL: "حراست کا داخلی نمبر", PASSPORT: "پاسپورٹ نمبر", OTHER: "دوسرا نمبر یا دستاویز", NONE: "ابھی کوئی نمبر نہیں" },
-  },
-};
-
 type StepKey =
+  | "urgent"
   | "location"
   | "application"
-  | "full_name"
+  | "protection_stage"
+  | "accommodation"
+  | "benefit_application"
+  | "benefit_payment"
+  | "benefit_household"
+  | "benefit_last_payment"
+  | "benefit_address_changed"
+  | "benefit_address_notified"
   | "birth_date"
   | "nationality"
-  | "identifier_kind"
-  | "identifier_value"
+  | "lawyer"
+  | "identity"
   | "summary";
 
 const STEP_ORDER: StepKey[] = [
+  "urgent",
   "location",
   "application",
-  "full_name",
+  "protection_stage",
+  "accommodation",
+  "benefit_application",
+  "benefit_payment",
+  "benefit_household",
+  "benefit_last_payment",
+  "benefit_address_changed",
+  "benefit_address_notified",
   "birth_date",
   "nationality",
-  "identifier_kind",
-  "identifier_value",
+  "lawyer",
+  "identity",
   "summary",
 ];
 
@@ -151,14 +109,12 @@ function baseInput(state: V118WorkspaceState): V118OnboardingInput {
     lawyerDetails: "",
     urgentFlags: [],
     idDocumentStatus: "unknown",
-    currentStep: "location",
+    currentStep: "urgent",
   };
 }
 
 function defaultInput(state: V118WorkspaceState) {
-  const input = onboardingDraftFromBase(baseInput(state));
-  input.profileFullName = state.profileName;
-  return input;
+  return onboardingDraftFromBase(baseInput(state));
 }
 
 function RadioChoices({
@@ -173,7 +129,7 @@ function RadioChoices({
   onChange: (value: string) => void;
 }) {
   return (
-    <div className={styles.choiceGrid + " " + localStyles.conversationChoices}>
+    <div className={styles.choiceGrid}>
       {choices.map((choice) => (
         <label className={`${styles.choiceCard} ${value === choice.value ? styles.selected : ""}`} key={choice.value}>
           <input
@@ -194,18 +150,38 @@ function RadioChoices({
   );
 }
 
+function optionChoices(record: Readonly<Record<string, { readonly title: string; readonly text: string }>>) {
+  return Object.entries(record).map(([value, copy]) => ({ value, ...copy }));
+}
+
 function optionTitle(record: Readonly<Record<string, { readonly title: string }>>, value: string) {
   return record[value]?.title ?? value;
 }
 
 function normalizedStep(value: string): StepKey {
-  return STEP_ORDER.includes(value as StepKey) ? value as StepKey : "location";
+  if (value === "benefit") return "benefit_application";
+  if (value === "benefit_stopped") return "benefit_last_payment";
+  return STEP_ORDER.includes(value as StepKey) ? value as StepKey : "urgent";
 }
 
 function stepsForInput(input: V118OnboardingDraftInput): StepKey[] {
-  return input.identifierKind === "NONE"
-    ? STEP_ORDER.filter((step) => step !== "identifier_value")
-    : STEP_ORDER;
+  const result: StepKey[] = ["urgent", "location", "application"];
+  if (input.applicationStatus === "accepted") result.push("protection_stage");
+  if (input.location !== "detained") result.push("accommodation");
+  if (benefitsQuestionApplies(input)) {
+    result.push("benefit_application");
+    if (input.benefitApplicationStatus === "submitted") {
+      result.push("benefit_payment", "benefit_household");
+    }
+    if (input.benefitPaymentStatus === "stopped") {
+      result.push("benefit_last_payment", "benefit_address_changed");
+      if (input.benefitAddressChanged === "yes") result.push("benefit_address_notified");
+    }
+  }
+  result.push("birth_date", "nationality");
+  if (lawyerQuestionApplies(input)) result.push("lawyer");
+  result.push("identity", "summary");
+  return result;
 }
 
 function availableStep(step: StepKey, steps: StepKey[]) {
@@ -214,16 +190,7 @@ function availableStep(step: StepKey, steps: StepKey[]) {
   for (let index = requestedIndex - 1; index >= 0; index -= 1) {
     if (steps.includes(STEP_ORDER[index])) return STEP_ORDER[index];
   }
-  return steps[0] ?? "location";
-}
-
-function identifierChoices(input: V118OnboardingDraftInput, copy: (typeof minimalCopy)[V118Locale]): Choice[] {
-  const kinds: V118ProfileIdentifierKind[] = input.location === "detained"
-    ? ["DETENTION_INTERNAL", "TZTC", "CASE_NUMBER", "PASSPORT", "OTHER", "NONE"]
-    : input.applicationStatus === "accepted"
-      ? ["TZTC", "CASE_NUMBER", "PASSPORT", "OTHER", "NONE"]
-      : ["PASSPORT", "OTHER", "NONE"];
-  return kinds.map((kind) => ({ value: kind, title: copy.identifierLabels[kind], text: "" }));
+  return steps[0] ?? "urgent";
 }
 
 export default function V118Onboarding({ initialState }: { initialState: V118WorkspaceState }) {
@@ -274,18 +241,21 @@ export default function V118Onboarding({ initialState }: { initialState: V118Wor
   }, []);
 
   function update<K extends keyof V118OnboardingDraftInput>(key: K, value: V118OnboardingDraftInput[K]) {
-    setInput((current) => ({ ...current, [key]: value }));
+    setInput((current) => normalizeV118OnboardingDraft({ ...current, [key]: value }));
     setError("");
     setSaved("");
   }
 
   function validateCurrent() {
-    if (activeStep === "location" && input.location === "unknown") return messages.required;
-    if (activeStep === "full_name" && input.profileFullName.trim().length < 2) return messages.required;
-    if (activeStep === "birth_date" && !isValidPastDate(input.birthDate)) return messages.required;
+    if (activeStep === "birth_date" && !/^\d{4}-\d{2}-\d{2}$/.test(input.birthDate)) return messages.required;
     if (activeStep === "nationality" && input.nationality.trim().length < 2) return messages.required;
-    if (activeStep === "identifier_kind" && !identifierChoices(input, minimalCopy[input.locale]).some((choice) => choice.value === input.identifierKind)) return messages.required;
-    if (activeStep === "identifier_value" && input.identifierValue.trim().length < 2) return messages.required;
+    if (activeStep === "benefit_application" && input.benefitApplicationStatus === "not_applicable") return messages.required;
+    if (activeStep === "benefit_payment" && input.benefitPaymentStatus === "not_applicable") return messages.required;
+    if (activeStep === "benefit_household"
+      && input.householdSize !== null
+      && (input.householdSize < 1 || input.householdSize > 20)) return messages.required;
+    if (activeStep === "benefit_address_changed" && input.benefitAddressChanged === "not_applicable") return messages.required;
+    if (activeStep === "benefit_address_notified" && input.benefitAuthorityNotified === "not_applicable") return messages.required;
     return "";
   }
 
@@ -301,11 +271,7 @@ export default function V118Onboarding({ initialState }: { initialState: V118Wor
       window.requestAnimationFrame(() => errorRef.current?.focus());
       return false;
     }
-    const nextInput = normalizeV118OnboardingDraft({
-      ...sourceInput,
-      currentStep: nextStep,
-      idDocumentStatus: sourceInput.identifierKind === "NONE" ? "none" : "have_current",
-    });
+    const nextInput = normalizeV118OnboardingDraft({ ...sourceInput, currentStep: nextStep });
     const nextMessages = v118OnboardingRuntimeMessages(nextInput.locale);
     setInput(nextInput);
     setBusy(true);
@@ -341,121 +307,239 @@ export default function V118Onboarding({ initialState }: { initialState: V118Wor
   }
 
   async function goNext() {
-    if (busy) return;
     const next = steps[stepIndex + 1] ?? "summary";
     if (await persist(next, activeStep === "summary")) setStep(next);
   }
 
   async function goBack() {
-    if (busy) return;
     const previous = steps[Math.max(0, stepIndex - 1)];
     if (previous === activeStep) return;
     if (await persist(previous, false, false)) setStep(previous);
   }
 
-  const copy = minimalCopy[input.locale];
-  const locationChoices: Choice[] = [
-    { value: "at_liberty", title: messages.steps.location.options.at_liberty.title, text: messages.steps.location.options.at_liberty.text },
-    { value: "detained", title: messages.steps.location.options.detained.title, text: messages.steps.location.options.detained.text },
-  ];
-  const applicationChoices: Choice[] = [
-    { value: "accepted", title: copy.inProcedure, text: "" },
-    { value: "not_applied", title: copy.outsideProcedure, text: "" },
-    { value: "unknown", title: copy.unknown, text: "" },
-  ];
+  function toggleUrgent(flag: V118UrgentFlag) {
+    const current = new Set(input.urgentFlags);
+    if (current.has(flag)) current.delete(flag);
+    else current.add(flag);
+    update("urgentFlags", [...current]);
+  }
+
+  const immediate = input.urgentFlags.some((flag) =>
+    ["immediate_danger", "urgent_medical", "self_harm_risk", "violence_or_threat"].includes(flag));
 
   if (!draftLoaded) {
-    return <section className={styles.onboardingShell + " " + localStyles.minimalFlow} aria-busy="true" aria-live="polite"><div className={styles.questionCard}><p>{messages.loadingDraft}</p></div></section>;
+    return (
+      <section className={styles.onboardingShell} aria-busy="true" aria-live="polite">
+        <div className={styles.questionCard}><p>{messages.loadingDraft}</p></div>
+      </section>
+    );
   }
 
   return (
-    <section className={styles.onboardingShell + " " + localStyles.minimalFlow} aria-labelledby="v118-onboarding-title" dir={localeMeta.direction} lang={localeMeta.htmlLang}>
-      <div className={localStyles.flowHeader}>
-        <img src="/azylgo-logo.svg" alt="AzylGo" />
+    <section
+      className={styles.onboardingShell}
+      aria-labelledby="v118-onboarding-title"
+      dir={localeMeta.direction}
+      lang={localeMeta.htmlLang}
+    >
+      <div className={styles.onboardingIntro}>
         <label className={localStyles.localeBar}>
           <span>{messages.languageLabel}</span>
-          <select value={input.locale} onChange={(event) => void changeLocale(event.target.value as V118Locale)} disabled={busy}>
-            {V118_LOCALE_VALUES.map((locale) => <option key={locale} value={locale}>{V118_LOCALE_META[locale].label}</option>)}
+          <select
+            value={input.locale}
+            onChange={(event) => void changeLocale(event.target.value as V118Locale)}
+            disabled={busy}
+          >
+            {V118_LOCALE_VALUES.map((locale) => (
+              <option key={locale} value={locale}>{V118_LOCALE_META[locale].label}</option>
+            ))}
           </select>
         </label>
-      </div>
-
-      <div className={styles.onboardingIntro + " " + localStyles.conversationIntro}>
         <p className={styles.eyebrow}>{messages.eyebrow}</p>
         <h1 id="v118-onboarding-title">{messages.title}</h1>
         <p>{messages.lead}</p>
-        <div className={styles.trustBox + " " + localStyles.trustNote}><div><strong>{messages.privacyTitle}</strong><p>{messages.privacyText}</p></div></div>
+        <div className={styles.trustBox}>
+          <span aria-hidden="true">✓</span>
+          <div><strong>{messages.privacyTitle}</strong><p>{messages.privacyText}</p></div>
+        </div>
       </div>
 
-      <div className={styles.progress + " " + localStyles.conversationProgress} aria-label={progressText}>
+      <div className={styles.progress} aria-label={progressText}>
         <span>{progressText}</span>
-        <div><i style={{ inlineSize: (((stepIndex + 1) / steps.length) * 100) + "%" }} /></div>
+        <div><i style={{ inlineSize: `${((stepIndex + 1) / steps.length) * 100}%` }} /></div>
       </div>
 
-      <div className={styles.questionCard + " " + localStyles.conversationCard}>
-        <div className={localStyles.assistantLabel}>AzylGo</div>
+      <div className={styles.questionCard}>
+        {activeStep === "urgent" && (
+          <>
+            <h2>{messages.steps.urgent.title}</h2><p>{messages.steps.urgent.lead}</p>
+            <div className={styles.checkGrid}>
+              {Object.entries(messages.steps.urgent.options).map(([flag, label]) => (
+                <label className={`${styles.checkCard} ${input.urgentFlags.includes(flag as V118UrgentFlag) ? styles.selected : ""}`} key={flag}>
+                  <input type="checkbox" checked={input.urgentFlags.includes(flag as V118UrgentFlag)} onChange={() => toggleUrgent(flag as V118UrgentFlag)} />
+                  <span aria-hidden="true">✓</span><strong>{label}</strong>
+                </label>
+              ))}
+            </div>
+            <button className={styles.textButton} type="button" onClick={() => update("urgentFlags", [])}>{messages.steps.urgent.none}</button>
+            {immediate && <div className={styles.urgentBox} role="alert"><strong>!</strong><p>{messages.steps.urgent.emergency}</p></div>}
+          </>
+        )}
 
         {activeStep === "location" && (
-          <><h2>{messages.steps.location.title}</h2><p>{messages.steps.location.lead}</p>
-          <RadioChoices name="v118-location" value={input.location} choices={locationChoices} onChange={(value) => {
-            setInput((current) => ({ ...current, location: value as V118OnboardingInput["location"], identifierKind: "NONE", identifierValue: "" }));
-            setError(""); setSaved("");
-          }} /></>
+          <><h2>{messages.steps.location.title}</h2><p>{messages.steps.location.lead}</p><RadioChoices name="v118-location" value={input.location} choices={optionChoices(messages.steps.location.options)} onChange={(value) => update("location", value as V118OnboardingInput["location"])} /></>
         )}
 
         {activeStep === "application" && (
-          <><h2>{copy.procedureTitle}</h2>
-          <RadioChoices name="v118-application" value={input.applicationStatus} choices={applicationChoices} onChange={(value) => {
-            setInput((current) => ({ ...current, applicationStatus: value as V118OnboardingInput["applicationStatus"], identifierKind: "NONE", identifierValue: "" }));
-            setError(""); setSaved("");
-          }} /></>
+          <><h2>{messages.steps.application.title}</h2><p>{messages.steps.application.lead}</p><RadioChoices name="v118-application" value={input.applicationStatus} choices={optionChoices(messages.steps.application.options)} onChange={(value) => update("applicationStatus", value as V118OnboardingInput["applicationStatus"])} /></>
         )}
 
-        {activeStep === "full_name" && (
-          <><h2>{copy.fullNameTitle}</h2><p>{copy.fullNameLead}</p>
-          <label className={styles.field}><span>{copy.fullNameLabel}</span><input type="text" autoComplete="name" maxLength={160} value={input.profileFullName} onChange={(event) => update("profileFullName", event.target.value)} autoFocus /></label></>
+        {activeStep === "protection_stage" && (
+          <><h2>{messages.steps.protectionStage.title}</h2><p>{messages.steps.protectionStage.lead}</p><RadioChoices name="v118-stage" value={input.protectionStage} choices={optionChoices(messages.steps.protectionStage.options)} onChange={(value) => update("protectionStage", value as V118OnboardingInput["protectionStage"])} /></>
+        )}
+
+        {activeStep === "accommodation" && (
+          <><h2>{messages.steps.accommodation.title}</h2><p>{messages.steps.accommodation.lead}</p><RadioChoices name="v118-accommodation" value={input.accommodation} choices={optionChoices(messages.steps.accommodation.options)} onChange={(value) => update("accommodation", value as V118OnboardingInput["accommodation"])} /></>
+        )}
+
+        {activeStep === "benefit_application" && (
+          <>
+            <h2>{messages.draftBenefit.application.title}</h2><p>{messages.draftBenefit.application.lead}</p>
+            <RadioChoices
+              name="v118-benefit-application"
+              value={input.benefitApplicationStatus}
+              choices={optionChoices(messages.draftBenefit.application.options)}
+              onChange={(value) => update("benefitApplicationStatus", value as V118OnboardingDraftInput["benefitApplicationStatus"])}
+            />
+          </>
+        )}
+
+        {activeStep === "benefit_payment" && (
+          <>
+            <h2>{messages.draftBenefit.payment.title}</h2><p>{messages.draftBenefit.payment.lead}</p>
+            <RadioChoices
+              name="v118-benefit-payment"
+              value={input.benefitPaymentStatus}
+              choices={optionChoices(messages.draftBenefit.payment.options)}
+              onChange={(value) => update("benefitPaymentStatus", value as V118OnboardingDraftInput["benefitPaymentStatus"])}
+            />
+          </>
+        )}
+
+        {activeStep === "benefit_household" && (
+          <>
+            <h2>{messages.draftBenefit.household.title}</h2>
+            <p>{messages.draftBenefit.household.lead}</p>
+            <label className={styles.field}>
+              <span>{messages.draftBenefit.household.label}</span>
+              <input type="number" min={1} max={20} inputMode="numeric" value={input.householdSize ?? ""} onChange={(event) => update("householdSize", event.target.value ? Number(event.target.value) : null)} />
+            </label>
+            <div className={localStyles.optionalRow}>
+              <small>{messages.unknownHint}</small>
+              <button className={styles.textButton} type="button" onClick={() => update("householdSize", null)}>{messages.skip}</button>
+            </div>
+          </>
+        )}
+
+        {activeStep === "benefit_last_payment" && (
+          <>
+            <h2>{messages.draftBenefit.lastPayment.title}</h2><p>{messages.draftBenefit.lastPayment.lead}</p>
+            <label className={styles.field}>
+              <span>{messages.draftBenefit.lastPayment.label}</span>
+              <input type="date" max={new Date().toISOString().slice(0, 10)} value={input.benefitLastPaymentDate} onChange={(event) => update("benefitLastPaymentDate", event.target.value)} />
+            </label>
+            <div className={localStyles.optionalRow}>
+              <small>{messages.unknownHint}</small>
+              <button className={styles.textButton} type="button" onClick={() => update("benefitLastPaymentDate", "")}>{messages.skip}</button>
+            </div>
+          </>
+        )}
+
+        {activeStep === "benefit_address_changed" && (
+          <>
+            <h2>{messages.draftBenefit.addressChanged.title}</h2><p>{messages.draftBenefit.addressChanged.lead}</p>
+            <RadioChoices
+              name="v118-benefit-address"
+              value={input.benefitAddressChanged}
+              choices={optionChoices(messages.draftBenefit.addressChanged.options)}
+              onChange={(value) => update("benefitAddressChanged", value as V118TriStateWithNa)}
+            />
+          </>
+        )}
+
+        {activeStep === "benefit_address_notified" && (
+          <>
+            <h2>{messages.draftBenefit.addressNotified.title}</h2><p>{messages.draftBenefit.addressNotified.lead}</p>
+            <RadioChoices
+              name="v118-benefit-notified"
+              value={input.benefitAuthorityNotified}
+              choices={optionChoices(messages.draftBenefit.addressNotified.options)}
+              onChange={(value) => update("benefitAuthorityNotified", value as V118TriStateWithNa)}
+            />
+          </>
         )}
 
         {activeStep === "birth_date" && (
-          <><h2>{messages.steps.birthDate.title}</h2><p>{messages.steps.birthDate.lead}</p>
-          <label className={styles.field}><span>{messages.steps.birthDate.label}</span><input type="date" min="1900-01-01" max={new Date().toISOString().slice(0, 10)} value={input.birthDate} onChange={(event) => update("birthDate", event.target.value)} autoFocus /></label></>
+          <>
+            <h2>{messages.steps.birthDate.title}</h2><p>{messages.steps.birthDate.lead}</p>
+            <label className={styles.field}><span>{messages.steps.birthDate.label}</span><input type="date" min="1900-01-01" max={new Date().toISOString().slice(0, 10)} value={input.birthDate} onChange={(event) => update("birthDate", event.target.value)} autoFocus /></label>
+          </>
         )}
 
         {activeStep === "nationality" && (
-          <><h2>{messages.steps.nationality.title}</h2><p>{messages.steps.nationality.lead}</p>
-          <label className={styles.field}><span>{messages.steps.nationality.label}</span><input type="text" autoComplete="country-name" maxLength={80} value={input.nationality} placeholder={messages.steps.nationality.placeholder} onChange={(event) => update("nationality", event.target.value)} autoFocus /></label></>
+          <>
+            <h2>{messages.steps.nationality.title}</h2><p>{messages.steps.nationality.lead}</p>
+            <label className={styles.field}><span>{messages.steps.nationality.label}</span><input type="text" maxLength={80} value={input.nationality} placeholder={messages.steps.nationality.placeholder} onChange={(event) => update("nationality", event.target.value)} autoFocus /></label>
+          </>
         )}
 
-        {activeStep === "identifier_kind" && (
-          <><h2>{copy.identifierTitle}</h2>
-          <RadioChoices name="v118-identifier-kind" value={input.identifierKind} choices={identifierChoices(input, copy)} onChange={(value) => {
-            setInput((current) => ({ ...current, identifierKind: value as V118ProfileIdentifierKind, identifierValue: value === "NONE" ? "" : current.identifierValue }));
-            setError(""); setSaved("");
-          }} /></>
+        {activeStep === "lawyer" && (
+          <>
+            <h2>{messages.steps.lawyer.title}</h2><p>{messages.steps.lawyer.lead}</p>
+            <RadioChoices name="v118-lawyer" value={input.lawyerStatus} choices={optionChoices(messages.steps.lawyer.options)} onChange={(value) => update("lawyerStatus", value as V118OnboardingInput["lawyerStatus"])} />
+            <label className={styles.field}><span>{messages.steps.lawyer.detailsLabel}</span><textarea maxLength={1000} rows={5} value={input.lawyerDetails} placeholder={messages.steps.lawyer.detailsPlaceholder} onChange={(event) => update("lawyerDetails", event.target.value)} /></label>
+          </>
         )}
 
-        {activeStep === "identifier_value" && (
-          <><h2>{copy.identifierValueTitle}</h2>
-          <label className={styles.field}><span>{copy.identifierValueLabel}</span><input type="text" autoCapitalize="characters" maxLength={120} value={input.identifierValue} onChange={(event) => update("identifierValue", event.target.value)} autoFocus /></label></>
+        {activeStep === "identity" && (
+          <><h2>{messages.steps.identity.title}</h2><p>{messages.steps.identity.lead}</p><RadioChoices name="v118-identity" value={input.idDocumentStatus} choices={optionChoices(messages.steps.identity.options)} onChange={(value) => update("idDocumentStatus", value as V118OnboardingInput["idDocumentStatus"])} /></>
         )}
 
         {activeStep === "summary" && (
-          <><h2>{messages.steps.summary.title}</h2><p>{messages.steps.summary.lead}</p>
-          <dl className={styles.summaryList}>
-            <div><dt>{copy.fullNameLabel}</dt><dd>{input.profileFullName}</dd></div>
-            <div><dt>{messages.steps.location.title}</dt><dd>{optionTitle(messages.steps.location.options, input.location)}</dd></div>
-            <div><dt>{copy.procedureTitle}</dt><dd>{applicationChoices.find((choice) => choice.value === input.applicationStatus)?.title ?? copy.unknown}</dd></div>
-            <div><dt>{messages.steps.birthDate.label}</dt><dd>{input.birthDate}</dd></div>
-            <div><dt>{messages.steps.nationality.label}</dt><dd>{input.nationality}</dd></div>
-            <div><dt>{copy.identifierTitle}</dt><dd>{copy.identifierLabels[input.identifierKind] + (input.identifierValue ? ": " + input.identifierValue : "")}</dd></div>
-          </dl></>
+          <>
+            <h2>{messages.steps.summary.title}</h2><p>{messages.steps.summary.lead}</p>
+            <dl className={styles.summaryList}>
+              <div><dt>{messages.steps.urgent.title}</dt><dd>{input.urgentFlags.length ? input.urgentFlags.map((flag) => messages.steps.urgent.options[flag]).join("; ") : messages.steps.urgent.none}</dd></div>
+              <div><dt>{messages.steps.location.title}</dt><dd>{optionTitle(messages.steps.location.options, input.location)}</dd></div>
+              <div><dt>{messages.steps.application.title}</dt><dd>{optionTitle(messages.steps.application.options, input.applicationStatus)}</dd></div>
+              {input.applicationStatus === "accepted" && <div><dt>{messages.steps.protectionStage.title}</dt><dd>{optionTitle(messages.steps.protectionStage.options, input.protectionStage)}</dd></div>}
+              {input.location !== "detained" && <div><dt>{messages.steps.accommodation.title}</dt><dd>{optionTitle(messages.steps.accommodation.options, input.accommodation)}</dd></div>}
+              {benefitsQuestionApplies(input) && (
+                <>
+                  <div><dt>{messages.draftBenefit.application.title}</dt><dd>{optionTitle(messages.draftBenefit.application.options, input.benefitApplicationStatus)}</dd></div>
+                  {input.benefitApplicationStatus === "submitted" && <div><dt>{messages.draftBenefit.payment.title}</dt><dd>{optionTitle(messages.draftBenefit.payment.options, input.benefitPaymentStatus)}</dd></div>}
+                  {input.benefitApplicationStatus === "submitted" && <div><dt>{messages.draftBenefit.household.title}</dt><dd>{input.householdSize ?? messages.skip}</dd></div>}
+                  {input.benefitPaymentStatus === "stopped" && <div><dt>{messages.draftBenefit.lastPayment.title}</dt><dd>{input.benefitLastPaymentDate || messages.skip}</dd></div>}
+                  {input.benefitPaymentStatus === "stopped" && <div><dt>{messages.draftBenefit.addressChanged.title}</dt><dd>{optionTitle(messages.draftBenefit.addressChanged.options, input.benefitAddressChanged)}</dd></div>}
+                  {input.benefitAddressChanged === "yes" && <div><dt>{messages.draftBenefit.addressNotified.title}</dt><dd>{optionTitle(messages.draftBenefit.addressNotified.options, input.benefitAuthorityNotified)}</dd></div>}
+                </>
+              )}
+              <div><dt>{messages.steps.identity.title}</dt><dd>{optionTitle(messages.steps.identity.options, input.idDocumentStatus)}</dd></div>
+            </dl>
+          </>
         )}
 
+        <p className={styles.unknownHint}>{messages.unknownHint}</p>
         <div ref={errorRef} tabIndex={-1} className={error ? styles.error : styles.hiddenMessage} role="alert">{error}</div>
         <div className={styles.savedMessage} aria-live="polite">{saved}</div>
-        <div className={styles.actions + " " + localStyles.conversationActions}>
+        <div className={styles.actions}>
           {stepIndex > 0 && <button type="button" className={styles.secondaryButton} onClick={goBack} disabled={busy}>{messages.back}</button>}
-          <button type="button" className={styles.primaryButton} onClick={goNext} disabled={busy}>{busy ? messages.saving : activeStep === "summary" ? messages.steps.summary.confirm : messages.next}</button>
+          {activeStep === "urgent" && immediate && (
+            <Link className={styles.primaryButton} href="/pomoc">{messages.steps.urgent.urgentAction}<span className={localStyles.arrow} aria-hidden="true">→</span></Link>
+          )}
+          <button type="button" className={activeStep === "urgent" && immediate ? styles.secondaryButton : styles.primaryButton} onClick={goNext} disabled={busy}>
+            {busy ? messages.saving : activeStep === "summary" ? messages.steps.summary.confirm : activeStep === "urgent" && immediate ? messages.steps.urgent.continueAction : messages.next}<span className={localStyles.arrow} aria-hidden="true">→</span>
+          </button>
         </div>
       </div>
     </section>
