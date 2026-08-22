@@ -145,22 +145,8 @@
     {
       "idx": 20,
       "version": "6",
-      "when": 1786233600000,
-      "tag": "0020_intake_r1_v2",
-      "breakpoints": true
-    },
-    {
-      "idx": 21,
-      "version": "6",
-      "when": 1786291200000,
-      "tag": "0021_detention_session_two_minutes",
-      "breakpoints": true
-    },
-    {
-      "idx": 22,
-      "version": "6",
-      "when": 1786492800000,
-      "tag": "0022_life_to_law",
+      "when": 1787412600000,
+      "tag": "0020_unified_cabinet_chat",
       "breakpoints": true
     }
   ]

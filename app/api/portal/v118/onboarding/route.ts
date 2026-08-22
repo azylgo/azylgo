@@ -21,6 +21,7 @@ import {
 import {
   V118_BENEFIT_APPLICATION_STATUSES,
   V118_BENEFIT_PAYMENT_STATUSES,
+  V118_PROFILE_IDENTIFIER_KINDS,
   V118_TRI_STATE_WITH_NA,
   normalizeV118OnboardingDraft,
   type V118OnboardingDraftInput,
@@ -106,6 +107,7 @@ function parseInput(value: unknown): V118OnboardingDraftInput {
   const benefitPaymentStatus = text(input.benefitPaymentStatus, 32);
   const benefitAddressChanged = text(input.benefitAddressChanged, 24);
   const benefitAuthorityNotified = text(input.benefitAuthorityNotified, 24);
+  const identifierKind = text(input.identifierKind, 32);
   const urgentFlags = Array.isArray(input.urgentFlags)
     ? [...new Set(input.urgentFlags.map((flag) => text(flag, 48)).filter(isV118UrgentFlag))]
     : [];
@@ -144,10 +146,13 @@ function parseInput(value: unknown): V118OnboardingDraftInput {
     lawyerDetails: text(input.lawyerDetails, 1000),
     urgentFlags,
     idDocumentStatus,
-    currentStep: text(input.currentStep, 64) || "urgent",
+    currentStep: text(input.currentStep, 64) || "location",
   };
   return normalizeV118OnboardingDraft({
     ...base,
+    profileFullName: text(input.profileFullName, 160),
+    identifierKind: oneOf(V118_PROFILE_IDENTIFIER_KINDS, identifierKind) ? identifierKind : "NONE",
+    identifierValue: text(input.identifierValue, 120),
     locale,
     benefitApplicationStatus,
     benefitPaymentStatus,
@@ -196,3 +201,4 @@ export async function POST(request: Request) {
     return jsonError("Nie udało się zapisać odpowiedzi. Wcześniejsze dane pozostały bez zmian.", 503);
   }
 }
+

@@ -438,3 +438,23 @@ export const codeLookupAttempts = sqliteTable("code_lookup_attempts", {
   attemptedAt: text("attempted_at").notNull().default(sql`CURRENT_TIMESTAMP`),
 }, (table) => [index("code_attempt_idx").on(table.accountId, table.attemptedAt)]);
 
+
+export const cabinetConversations = sqliteTable("cabinet_conversations", {
+  id: text("id").primaryKey(),
+  accountId: text("account_id").notNull().references(() => accounts.id),
+  profileId: text("profile_id").references(() => personProfiles.id),
+  locale: text("locale").notNull().default("pl"),
+  createdAt: text("created_at").notNull().default(sql`CURRENT_TIMESTAMP`),
+  updatedAt: text("updated_at").notNull().default(sql`CURRENT_TIMESTAMP`),
+}, (table) => [uniqueIndex("cabinet_conversation_account_unique").on(table.accountId)]);
+
+export const cabinetMessages = sqliteTable("cabinet_messages", {
+  id: text("id").primaryKey(),
+  conversationId: text("conversation_id").notNull().references(() => cabinetConversations.id),
+  role: text("role").notNull(),
+  content: text("content").notNull(),
+  createdAt: text("created_at").notNull().default(sql`CURRENT_TIMESTAMP`),
+}, (table) => [
+  index("cabinet_message_conversation_idx").on(table.conversationId, table.createdAt),
+  check("cabinet_message_role_check", sql`${table.role} IN ('user', 'assistant')`),
+]);

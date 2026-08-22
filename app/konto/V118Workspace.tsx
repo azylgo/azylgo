@@ -42,10 +42,12 @@ export default function V118Workspace({
   initialState,
   dashboard,
   showPrimaryAction = true,
+  section = "all",
 }: {
   initialState: V118WorkspaceState;
   dashboard: PortalDashboard;
   showPrimaryAction?: boolean;
+  section?: "all" | "cases" | "documents";
 }) {
   const [state, setState] = useState(initialState);
   const [busy, setBusy] = useState("");
@@ -152,18 +154,21 @@ export default function V118Workspace({
     }
   }
 
+  const showCases = section === "all" || section === "cases";
+  const showDocuments = section === "all" || section === "documents";
+
   return (
     <div className={styles.workspaceShell}>
-      <header className={styles.workspaceHeading}>
+      {section === "all" && <header className={styles.workspaceHeading}>
         <div>
           <p className={styles.eyebrow}>{c.eyebrow}</p>
           <h1>{c.title}</h1>
           <p>{c.lead}</p>
         </div>
         <button className={styles.secondaryButton} type="button" onClick={refresh}>{c.refresh}</button>
-      </header>
+      </header>}
 
-      {showPrimaryAction && (
+      {section === "all" && showPrimaryAction && (
         <section className={`${styles.primaryAction} ${state.nextAction === "emergency_help" ? styles.primaryUrgent : ""}`}>
           <p>{c.nextAction}</p>
           <h2>{action.title}</h2>
@@ -174,7 +179,7 @@ export default function V118Workspace({
 
       <div ref={errorRef} tabIndex={-1} className={error ? styles.error : styles.hiddenMessage} role="alert">{error}</div>
 
-      <section className={styles.mapSection} id="case-map">
+      {showCases && <section className={styles.mapSection} id="case-map">
         <header>
           <div><p className={styles.eyebrow}>{c.proceedingsTitle}</p><h2>{c.proceedingsTitle}</h2><p>{c.proceedingsLead}</p></div>
           <span className={styles.reviewCount}>{c.pendingReview.replace("{count}", String(state.pendingReviewCount))}</span>
@@ -206,9 +211,9 @@ export default function V118Workspace({
             </div>
           </details>
         )}
-      </section>
+      </section>}
 
-      <section className={styles.documentSection} id="document-inbox">
+      {showDocuments && <section className={styles.documentSection} id="document-inbox">
         <header>
           <div><p className={styles.eyebrow}>{c.documentsTitle}</p><h2>{c.documentsTitle}</h2><p>{c.documentsLead}</p></div>
           {!state.uploadSession && state.profileId && (
@@ -253,17 +258,17 @@ export default function V118Workspace({
             ))}
           </div>
         )}
-      </section>
+      </section>}
 
-      {state.profileId && state.documents.length > 0 && (
+      {showDocuments && state.profileId && state.documents.length > 0 && (
         <V118DocumentSubjects profileId={state.profileId} documents={state.documents} onChanged={refresh} />
       )}
 
-      {state.profileId && state.documents.length > 1 && (
+      {showDocuments && state.profileId && state.documents.length > 1 && (
         <V118DocumentBundles profileId={state.profileId} documents={state.documents} onChanged={refresh} />
       )}
 
-      <section className={styles.existingCases}>
+      {showCases && <section className={styles.existingCases}>
         <header><div><p className={styles.eyebrow}>{c.existingCases}</p><h2>{c.existingCases}</h2></div></header>
         {!profile?.cases.length ? <p className={styles.emptyState}>{c.noExistingCases}</p> : (
           <div>
@@ -274,7 +279,7 @@ export default function V118Workspace({
             ))}
           </div>
         )}
-      </section>
+      </section>}
     </div>
   );
 }

@@ -14,40 +14,18 @@ test("publishes a dependency-aware health check for pilot monitoring", async () 
 
   const ready = await worker.fetch(new Request("https://app.azylgo.pl/healthz"), {
     ASSETS: assets,
-    AZYLGO_BUILD_SHA: "A".repeat(40),
     DB: { prepare() {} },
     BUCKET: { get() {} },
     BETTER_AUTH_SECRET: "azylgo-health-check-test-secret-2026-08-06",
   }, ctx);
   assert.equal(ready.status, 200);
   assert.equal(ready.headers.get("cache-control"), "no-store");
-  assert.equal(ready.headers.get("x-azylgo-release"), "v1.17.5");
-  assert.equal(ready.headers.get("x-azylgo-build-sha"), "a".repeat(40));
-  assert.deepEqual(await ready.json(), {
-    status: "ok",
-    service: "azylgo",
-    release: "v1.17.5",
-    buildSha: "a".repeat(40),
-  });
+  assert.equal(ready.headers.get("x-azylgo-release"), "v1.27");
+  assert.deepEqual(await ready.json(), { status: "ok", service: "azylgo", release: "v1.27" });
 
   const degraded = await worker.fetch(new Request("https://app.azylgo.pl/healthz"), { ASSETS: assets }, ctx);
   assert.equal(degraded.status, 503);
-  assert.equal(degraded.headers.get("x-azylgo-build-sha"), "unknown");
-  assert.deepEqual(await degraded.json(), {
-    status: "degraded",
-    service: "azylgo",
-    release: "v1.17.5",
-    buildSha: "unknown",
-  });
-
-  const intake = await worker.fetch(
-    new Request("https://app.azylgo.pl/api/portal/intake"),
-    { ASSETS: assets },
-    ctx,
-  );
-  assert.equal(intake.status, 401);
-  assert.match(intake.headers.get("content-type") ?? "", /^application\/problem\+json/);
-  assert.equal((await intake.json()).code, "AUTH_REQUIRED");
+  assert.equal((await degraded.json()).status, "degraded");
 });
 
 test("keeps locale packs complete, keyed and ready for RTL", async () => {
@@ -201,13 +179,13 @@ test("centralizes official sources and requires human review for high-risk modul
   }
 });
 
-test("renders the visual-first localized landing without public case collection", async () => {
+test("renders development preview metadata", async () => {
   const workerUrl = new URL("../dist/server/index.js", import.meta.url);
-  workerUrl.searchParams.set("landing-r4-test", `${process.pid}-${Date.now()}`);
+  workerUrl.searchParams.set("test", `${process.pid}-${Date.now()}`);
   const { default: worker } = await import(workerUrl.href);
 
   const response = await worker.fetch(
-    new Request("http://localhost/?lang=pl", {
+    new Request("http://localhost/", {
       headers: { accept: "text/html" },
     }),
     {
@@ -222,26 +200,26 @@ test("renders the visual-first localized landing without public case collection"
   );
 
   assert.equal(response.status, 200);
-  assert.match(response.headers.get("content-type") ?? "", /^text\/html\b/i);
-  assert.match(response.headers.get("content-security-policy") ?? "", /frame-ancestors 'none'/);
+  assert.match(
+    response.headers.get("content-type") ?? "",
+    /^text\/html\b/i,
+  );
+  assert.match(
+    response.headers.get("content-security-policy") ?? "",
+    /frame-ancestors 'none'/,
+  );
   assert.equal(response.headers.get("x-content-type-options"), "nosniff");
   assert.equal(response.headers.get("x-frame-options"), "DENY");
   assert.equal(response.headers.get("cross-origin-opener-policy"), "same-origin");
-
   const html = await response.text();
   assert.match(html, developmentPreviewMeta);
-  assert.match(html, /<meta[^>]+name=["']azylgo-release["'][^>]+content=["']v1\.17\.5["']/i);
-  assert.match(html, /href=["']#main-content["'][^>]*>Skip to main content</i);
+  assert.match(html, /<meta[^>]+name=["']azylgo-release["'][^>]+content=["']v1\.27["']/i);
+  assert.match(html, /href=["']#main-content["'][^>]*>Przejdź do głównej treści</i);
   assert.match(html, /id=["']main-content["'][^>]+tabindex=["']-1["']/i);
-  assert.match(html, /<title>AzylGo — mniej chaosu, jeden następny krok<\/title>/i);
-  assert.match(html, /Powiedz, co się stało/i);
-  assert.match(html, /Nie dostałem pieniędzy/i);
-  assert.match(html, /DLA PRAWNIKÓW I FUNDACJI/i);
-  assert.match(html, /Mniej chaosu\. Jeden następny krok\./i);
-  assert.match(html, /href=["'][^"']*\/rejestracja\?lang=pl/i);
-  assert.match(html, /href=["'][^"']*\/logowanie\?lang=pl/i);
-  assert.doesNotMatch(html, /<form\b|<input\b|<textarea\b|type=["']file["']/i);
-  assert.doesNotMatch(html, /Potwierdź adres, aby otworzyć konto|Utwórz konto AzylGo/i);
+  assert.match(html, /AzylGo jest dla osób, które już są w Polsce/i);
+  assert.match(html, /Nie pomagamy wjechać do Polski ani przekroczyć granicy/i);
+  assert.match(html, /DLA PRAWNIKÓW, FUNDACJI I ORGANIZACJI/i);
+  assert.doesNotMatch(html, /<form\b|<input\b|<textarea\b/i);
   assert.doesNotMatch(html, /href=["'][^"']*\/navigator/i);
 });
 
@@ -258,7 +236,7 @@ test("marks authenticated surfaces as private and enables HSTS on HTTPS", async 
   assert.equal(response.headers.get("strict-transport-security"), "max-age=31536000; includeSubDomains");
 });
 
-test("redirects legacy Navigator traffic to V2 registration", async () => {
+test("protects Navigator behind an account", async () => {
   const workerUrl = new URL("../dist/server/index.js", import.meta.url);
   workerUrl.searchParams.set("navigator-test", `${process.pid}-${Date.now()}`);
   const { default: worker } = await import(workerUrl.href);
@@ -281,7 +259,7 @@ test("redirects legacy Navigator traffic to V2 registration", async () => {
   assert.equal(response.status, 307);
   assert.equal(response.headers.get("cache-control"), "private, no-store, max-age=0");
   assert.equal(response.headers.get("strict-transport-security"), "max-age=31536000; includeSubDomains");
-  assert.equal(response.headers.get("location"), "https://app.azylgo.pl/rejestracja");
+  assert.equal(response.headers.get("location"), "https://app.azylgo.pl/logowanie?returnTo=/navigator");
 });
 
 test("protects the address and payment document generator", async () => {
@@ -377,21 +355,29 @@ test("renders open registration and sign-in pages", async () => {
   const runtimeEnv = { ASSETS: { fetch: async () => new Response("Not found", { status: 404 }) } };
   const ctx = { waitUntil() {}, passThroughOnException() {} };
 
-  const registration = await worker.fetch(new Request("http://localhost/rejestracja?lang=pl"), runtimeEnv, ctx);
+  const registration = await worker.fetch(new Request("http://localhost/rejestracja"), runtimeEnv, ctx);
   assert.equal(registration.status, 200);
   const registrationHtml = await registration.text();
-  assert.match(registrationHtml, /Utwórz konto AzylGo/i);
-  assert.match(registrationHtml, /E-mail/i);
-  assert.match(registrationHtml, /Hasło/i);
-  assert.match(registrationHtml, /Powtórz hasło/i);
+  assert.match(registrationHtml, /UTWÓRZ BEZPIECZNE KONTO/i);
+  assert.match(registrationHtml, /Imię \/ imiona/i);
+  assert.match(registrationHtml, /Nazwisko \/ nazwiska/i);
+  assert.match(registrationHtml, /Prowadzę swoją sprawę/i);
+  assert.match(registrationHtml, /Pomagam innej osobie/i);
+  assert.match(registrationHtml, /Jako prawnik, pełnomocnik albo po prostu osoba pomagająca/i);
 
-  const login = await worker.fetch(new Request("http://localhost/logowanie?lang=pl"), runtimeEnv, ctx);
+  const professionalRegistration = await worker.fetch(new Request("http://localhost/rejestracja?role=lawyer"), runtimeEnv, ctx);
+  const professionalRegistrationHtml = await professionalRegistration.text();
+  assert.match(professionalRegistrationHtml, /W jakiej roli pomagasz/i);
+  assert.match(professionalRegistrationHtml, /Jestem prawnikiem/i);
+  assert.match(professionalRegistrationHtml, /Jestem pełnomocnikiem/i);
+  assert.match(professionalRegistrationHtml, /Po prostu pomagam/i);
+  assert.match(professionalRegistrationHtml, /nie otwiera cudzej sprawy/i);
+
+  const login = await worker.fetch(new Request("http://localhost/logowanie"), runtimeEnv, ctx);
   assert.equal(login.status, 200);
   const loginHtml = await login.text();
-  assert.match(loginHtml, /Zaloguj się do AzylGo/i);
-  assert.match(loginHtml, /E-mail/i);
-  assert.match(loginHtml, /Hasło/i);
-  assert.match(loginHtml, /Nie pamiętasz hasła/i);
+  assert.match(loginHtml, /Wróć do swoich spraw/i);
+  assert.match(loginHtml, /Ważne daty i przypomnienia/i);
 });
 
 test("protects the general Polish letter generator", async () => {
@@ -631,7 +617,7 @@ test("applies the full D1 migration chain, backfills cases and stores module res
   assert.ok(organizationAssignmentIndexes.results.some((index) => index.name === "organization_case_assignment_queue_idx"));
 });
 
-test("creates an encrypted V2 intake and reaches document waiting state", async (t) => {
+test("creates a protected profile, case, and task with D1-backed state", async (t) => {
   const { Miniflare } = await import("miniflare");
   const mf = new Miniflare({
     modules: true,
@@ -640,417 +626,845 @@ test("creates an encrypted V2 intake and reaches document waiting state", async 
     d1Databases: ["DB"],
     r2Buckets: ["BUCKET"],
   });
-  const originalFetch = globalThis.fetch;
-  globalThis.fetch = async (input, init) => {
-    const url = input instanceof Request ? input.url : String(input);
-    if (url === "https://api.brevo.com/v3/smtp/email") {
-      return new Response(null, { status: 202 });
-    }
-    return originalFetch(input, init);
-  };
   t.after(async () => {
     delete globalThis.__AZYLGO_TEST_ENV__;
-    globalThis.fetch = originalFetch;
     await mf.dispose();
   });
-
-  const bindings = await mf.getBindings();
-  const { DB, BUCKET } = bindings;
   globalThis.__AZYLGO_TEST_ENV__ = {
-    ...bindings,
+    ...(await mf.getBindings()),
     BETTER_AUTH_SECRET: "azylgo-test-secret-2026-08-02-please-never-use-in-production-7f4a",
-    BREVO_API_KEY: "test-only-brevo-key",
-    AUTH_EMAIL_FROM: "test-sender@example.org",
-    AZYLGO_INTAKE_R1_ENABLED: "true",
-    INTAKE_PII_KEY_ID: "test-current",
-    INTAKE_PII_KEY_CURRENT: {
-      get: async () => "base64:" + "A".repeat(43),
+    AI: {
+      async toMarkdown(document) {
+        return {
+          id: "conversion-test",
+          name: document.name,
+          mimeType: "application/pdf",
+          format: "markdown",
+          tokens: 40,
+          data: "# DECYZJA\n\nUrząd do Spraw Cudzoziemców\n\nNumer: DPU-TEST\n\nData: 2026-08-01\n\nOdwołanie można wnieść w terminie wskazanym w pouczeniu.",
+        };
+      },
+      async run() {
+        return { response: JSON.stringify({
+          documentType: "negative_decision",
+          documentTitle: "Decyzja w sprawie ochrony międzynarodowej",
+          authority: "Urząd do Spraw Cudzoziemców",
+          caseNumber: "DPU-TEST",
+          documentDate: "2026-08-01",
+          deadlineText: "Odwołanie można wnieść w terminie wskazanym w pouczeniu.",
+          summary: "Dokument zawiera negatywne rozstrzygnięcie wymagające sprawdzenia przez prawnika.",
+          missingPageWarnings: ["W pliku testowym nie widać pouczenia."],
+          importantDates: [{ date: "2026-08-01", label: "Data decyzji", sourceText: "Data: 2026-08-01" }],
+          warnings: ["Nie obliczono terminu odwołania."],
+          requiresHumanReview: true,
+        }) };
+      },
     },
-    INTAKE_R2_ACCOUNT_ID: "a".repeat(32),
-    INTAKE_R2_BUCKET_NAME: "azylgo-intake-test",
-    INTAKE_R2_S3_ACCESS_KEY_ID: "A".repeat(20),
-    INTAKE_R2_S3_SECRET_ACCESS_KEY: "test-secret-access-key-2026",
   };
 
   const workerUrl = new URL("../dist/server/index.js", import.meta.url);
-  workerUrl.searchParams.set("v2-intake-integration-test", process.pid + "-" + Date.now());
+  workerUrl.searchParams.set("case-integration-test", `${process.pid}-${Date.now()}`);
   const { default: worker } = await import(workerUrl.href);
-  const runtimeEnv = {
-    ASSETS: { fetch: async () => new Response("Not found", { status: 404 }) },
-  };
+  const runtimeEnv = { ASSETS: { fetch: async () => new Response("Not found", { status: 404 }) } };
   const ctx = { waitUntil() {}, passThroughOnException() {} };
   const appOrigin = "https://app.azylgo.pl";
 
   function sessionCookie(response) {
     const setCookie = response.headers.get("set-cookie") ?? "";
     const match = setCookie.match(/((?:__Secure-)?azylgo\.session_token=[^;,\s]+)/i);
-    assert.ok(match, "Expected an AzylGo session cookie, received: " + setCookie);
+    assert.ok(match, `Expected an AzylGo session cookie, received: ${setCookie}`);
     return match[1];
   }
 
-  async function authPost(path, body) {
-    return worker.fetch(new Request(appOrigin + "/api/auth/" + path, {
+  async function registerAndSignIn({ name, email, password, role, verifyDuplicate = false }) {
+    const authPost = (path, body) => worker.fetch(new Request(`${appOrigin}/api/auth/${path}`, {
       method: "POST",
       headers: {
-        host: "app.azylgo.pl",
         "content-type": "application/json",
         origin: appOrigin,
         "sec-fetch-site": "same-origin",
-        "cf-connecting-ip": "198.51.100.23",
+        "cf-connecting-ip": email === "koordynator@example.org" ? "198.51.100.10" : "198.51.100.11",
       },
       body: JSON.stringify(body),
     }), runtimeEnv, ctx);
+
+    const signUp = await authPost("sign-up/email", { name, email, password, callbackURL: "/konto" });
+    assert.equal(signUp.status, 200, await signUp.text());
+    const cookie = sessionCookie(signUp);
+
+    if (verifyDuplicate) {
+      const duplicate = await authPost("sign-up/email", {
+        name: `${name} ponownie`,
+        email,
+        password: `${password}-duplicate`,
+        callbackURL: "/konto",
+      });
+      const duplicatePayload = await duplicate.json();
+      assert.equal(duplicate.status, 422, JSON.stringify(duplicatePayload));
+      assert.equal(duplicatePayload.code, "USER_ALREADY_EXISTS_USE_ANOTHER_EMAIL");
+    }
+
+    const onboarding = await worker.fetch(new Request(`${appOrigin}/api/portal/onboarding`, {
+      method: "POST",
+      headers: {
+        host: "app.azylgo.pl",
+        cookie,
+        "content-type": "application/json",
+        origin: appOrigin,
+        "sec-fetch-site": "same-origin",
+      },
+      body: JSON.stringify({ role }),
+    }), runtimeEnv, ctx);
+    if (onboarding.status !== 200) assert.fail(`Onboarding failed: ${onboarding.status} ${await onboarding.text()}`);
+    return { cookie, dashboard: await onboarding.json() };
   }
 
-  const credentials = {
-    name: "Amina Rahimi",
-    email: "amina.v2@example.org",
-    password: "Correct-Horse-AzylGo-V2-2026!",
-  };
-  const signUp = await authPost("sign-up/email", {
-    ...credentials,
-    callbackURL: "/konto",
+  const primary = await registerAndSignIn({
+    name: "Koordynator Testowy",
+    email: "koordynator@example.org",
+    password: "Correct-Horse-AzylGo-2026!",
+    role: "helper",
+    verifyDuplicate: true,
   });
-  const signUpPayload = await signUp.json();
-  assert.equal(signUp.status, 200, JSON.stringify(signUpPayload));
-
-  const duplicate = await authPost("sign-up/email", {
-    name: "Amina Rahimi ponownie",
-    email: credentials.email,
-    password: credentials.password + "-duplicate",
-    callbackURL: "/konto",
-  });
-  const duplicatePayload = await duplicate.json();
-  assert.equal(duplicate.status, 200, JSON.stringify(duplicatePayload));
-  assert.equal(duplicatePayload.token, null);
-  const duplicateCount = await DB.prepare(
-    'SELECT COUNT(*) AS count FROM "user" WHERE email = ?',
-  ).bind(credentials.email).first();
-  assert.equal(Number(duplicateCount?.count), 1);
-  const removableCredentials = {
-    name: "Temporary account",
-    email: "delete-unverified@example.org",
-    password: "Delete-This-Unverified-Account-2026!",
-  };
-  const removableSignUp = await authPost("sign-up/email", {
-    ...removableCredentials,
-    callbackURL: "/konto",
-  });
-  assert.equal(removableSignUp.status, 200, await removableSignUp.text());
-  const deletion = await authPost("delete-unverified-user", {
-    email: removableCredentials.email,
-    password: removableCredentials.password,
-  });
-  const deletionText = await deletion.text();
-  assert.equal(deletion.status, 200, deletionText);
-  const removedCount = await DB.prepare(
-    'SELECT COUNT(*) AS count FROM "user" WHERE email = ?',
-  ).bind(removableCredentials.email).first();
-  assert.equal(Number(removedCount?.count), 0);
-  const removedCredentials = await DB.prepare(
-    'SELECT COUNT(*) AS count FROM "account" WHERE userId IN (SELECT id FROM "user" WHERE email = ?)',
-  ).bind(removableCredentials.email).first();
-  assert.equal(Number(removedCredentials?.count), 0);
-
-  await DB.prepare(
-    'UPDATE "user" SET "emailVerified" = 1 WHERE email = ?',
-  ).bind(credentials.email).run();
-  const signIn = await authPost("sign-in/email", {
-    email: credentials.email,
-    password: credentials.password,
-    rememberMe: true,
-    callbackURL: "/konto",
-  });
-  if (signIn.status !== 200) {
-    assert.fail("Sign-in failed: " + signIn.status + " " + await signIn.text());
-  }
-  const cookie = sessionCookie(signIn);
-  const baseHeaders = { cookie, host: "app.azylgo.pl" };
-
-  const get = (path) => worker.fetch(new Request(appOrigin + path, {
-    headers: baseHeaders,
-  }), runtimeEnv, ctx);
-  const mutate = (path, method, body) => worker.fetch(new Request(appOrigin + path, {
-    method,
-    headers: {
-      ...baseHeaders,
-      "content-type": "application/json",
-      origin: appOrigin,
-      "sec-fetch-site": "same-origin",
-    },
+  assert.equal(primary.dashboard.account.mode, "helper");
+  const baseHeaders = { cookie: primary.cookie, host: "app.azylgo.pl" };
+  const post = (path, body) => worker.fetch(new Request(`${appOrigin}${path}`, {
+    method: "POST",
+    headers: { ...baseHeaders, "content-type": "application/json", origin: appOrigin, "sec-fetch-site": "same-origin" },
     body: JSON.stringify(body),
   }), runtimeEnv, ctx);
-  async function expectJson(response, expectedStatus) {
-    const payload = await response.json();
-    assert.equal(response.status, expectedStatus, JSON.stringify(payload));
-    return payload;
-  }
 
-  const blockedLegacyDashboard = await get("/api/portal");
-  assert.equal(blockedLegacyDashboard.status, 403);
-  const blockedLegacyOnboarding = await mutate(
-    "/api/portal/onboarding",
-    "POST",
-    { role: "applicant" },
-  );
-  assert.equal(blockedLegacyOnboarding.status, 403);
-
-  const initial = await expectJson(await get("/api/portal/intake"), 200);
-  assert.equal(initial.schemaVersion, 1);
-  assert.equal(initial.version, 1);
-  assert.equal(initial.status, "draft");
-  assert.equal(initial.currentStep, "location");
-  assert.equal(initial.validation.complete, false);
-
-  const completeInput = {
-    location: "liberty",
-    housing: "private_accommodation",
-    protectionAccepted: "yes",
-    returnDecision: "unknown",
-    identityMethod: "manual",
-    givenNames: "Amina",
-    familyName: "Rahimi",
-    birthDate: "1990-01-15",
-    tztcNumber: "TZTC-123",
-    tztcIssuedAt: "2025-01-01",
-    tztcExpiresAt: "2026-12-31",
-    citizenships: ["AF"],
-    stateless: false,
-    phone: "+48123123123",
-  };
-  const saved = await expectJson(await mutate("/api/portal/intake", "PUT", {
-    expectedVersion: initial.version,
-    currentStep: "summary",
-    input: completeInput,
-  }), 200);
-  assert.equal(saved.version, 2);
-  assert.equal(saved.currentStep, "summary");
-  assert.equal(saved.validation.complete, true);
-  assert.deepEqual(saved.summary, completeInput);
-
-  const staleResponse = await mutate("/api/portal/intake", "PUT", {
-    expectedVersion: initial.version,
-    currentStep: "summary",
-    input: { ...completeInput, givenNames: "Leaked stale value" },
+  const profileResponse = await post("/api/portal", {
+    action: "create_profile",
+    fullName: "Osoba Testowa",
+    birthDate: "1990-05-12",
+    nationality: "Testowa",
+    identifierKind: "TZTC",
+    identifierValue: "TEST-123",
+    currentLocation: "at_liberty",
+    protectionStatus: "in_procedure",
   });
-  assert.match(staleResponse.headers.get("content-type") ?? "", /^application\/problem\+json/);
-  const stale = await expectJson(staleResponse, 409);
-  assert.equal(stale.code, "VERSION_CONFLICT");
-  assert.equal(stale.retryable, true);
-  assert.deepEqual(stale.state, {
-    schemaVersion: 1,
-    version: 2,
-    status: "draft",
-    currentStep: "summary",
-    updatedAt: saved.updatedAt,
+  assert.equal(profileResponse.status, 200);
+  const withProfile = await profileResponse.json();
+  assert.equal(withProfile.profiles.length, 1);
+  assert.equal(withProfile.workQueue.length, 0);
+  assert.equal(withProfile.profiles[0].currentLocation, "at_liberty");
+  assert.equal(withProfile.profiles[0].protectionStatus, "in_procedure");
+  assert.match(withProfile.representative.accountCode, /^AG-R-(?:[2-9A-HJ-NP-Z]{5}-){4}[2-9A-HJ-NP-Z]{5}$/);
+
+  const profileId = withProfile.profiles[0].id;
+  const secondHelperProfileResponse = await post("/api/portal", {
+    action: "create_profile",
+    fullName: "Druga Osoba Testowa",
+    birthDate: "1988-08-08",
+    nationality: "Testowa",
+    identifierKind: "TZTC",
+    identifierValue: "TEST-456",
+    currentLocation: "detained",
+    protectionStatus: "not_in_procedure",
   });
-  assert.doesNotMatch(
-    JSON.stringify(stale),
-    /Amina|Rahimi|TZTC-123|48123123123|Leaked stale value/,
-  );
+  assert.equal(secondHelperProfileResponse.status, 200);
+  const helperProfiles = await secondHelperProfileResponse.json();
+  assert.equal(helperProfiles.profiles.length, 2);
+  const detainedProfile = helperProfiles.profiles.find((profile) => profile.identifierValue === "TEST-456");
+  assert.equal(detainedProfile.currentLocation, "detained");
+  assert.equal(detainedProfile.protectionStatus, "not_in_procedure");
 
-  const summary = await expectJson(await mutate("/api/portal/intake", "POST", {
-    action: "summary",
-    expectedVersion: saved.version,
-  }), 200);
-  assert.equal(summary.version, 2);
-  assert.deepEqual(summary.summary, completeInput);
+  const contextUpdateResponse = await post("/api/portal", {
+    action: "update_context",
+    profileId,
+    currentLocation: "detained",
+    protectionStatus: "in_procedure",
+  });
+  assert.equal(contextUpdateResponse.status, 200);
+  const contextUpdatedDashboard = await contextUpdateResponse.json();
+  const contextUpdatedProfile = contextUpdatedDashboard.profiles.find((profile) => profile.id === profileId);
+  assert.equal(contextUpdatedProfile.currentLocation, "detained");
+  assert.equal(contextUpdatedProfile.protectionStatus, "in_procedure");
+  const profileContextHistory = await globalThis.__AZYLGO_TEST_ENV__.DB.prepare(
+    "SELECT current_location, protection_status, source FROM profile_context_history WHERE profile_id = ? ORDER BY created_at, rowid",
+  ).bind(profileId).all();
+  assert.deepEqual(profileContextHistory.results, [
+    { current_location: "at_liberty", protection_status: "in_procedure", source: "onboarding" },
+    { current_location: "detained", protection_status: "in_procedure", source: "manual" },
+  ]);
 
-  const submitted = await expectJson(await mutate("/api/portal/intake", "POST", {
-    action: "submit",
-    expectedVersion: summary.version,
-  }), 200);
-  assert.equal(submitted.version, 3);
-  assert.equal(submitted.status, "documents");
-  assert.equal(submitted.currentStep, "documents");
-  assert.ok(submitted.submittedAt);
+  const firstIntakeResponse = await post("/api/portal", {
+    action: "submit_intake",
+    profileId: detainedProfile.id,
+    problemKeys: ["asylum_application_not_accepted", "detention_conditions", "payments_missing", "phone_or_internet", "travel_ticket"],
+    knownDeadline: "2026-08-03",
+    notes: "Osoba zgłasza kilka powiązanych problemów po rozmowie w detencji.",
+  });
+  assert.equal(firstIntakeResponse.status, 200);
+  const firstIntakeDashboard = await firstIntakeResponse.json();
+  const triagedProfile = firstIntakeDashboard.profiles.find((profile) => profile.id === detainedProfile.id);
+  assert.equal(triagedProfile.cases.length, 5);
+  assert.equal(triagedProfile.latestIntake.items.length, 5);
+  assert.equal(triagedProfile.latestIntake.items.every((item) => item.reusedExisting === false), true);
+  assert.equal(triagedProfile.cases.find((portalCase) => portalCase.title.includes("Nie przyjęto wniosku"))?.priority, "critical");
+  assert.equal(triagedProfile.cases.find((portalCase) => portalCase.title.startsWith("Potrzebny telefon"))?.priority, "normal");
+  const generatedTasks = await globalThis.__AZYLGO_TEST_ENV__.DB.prepare(
+    `SELECT COUNT(*) AS count FROM case_tasks t
+     JOIN portal_cases c ON c.id = t.case_id WHERE c.profile_id = ?`,
+  ).bind(detainedProfile.id).first();
+  assert.equal(Number(generatedTasks.count), 15);
 
-  const repeatedSubmit = await expectJson(await mutate("/api/portal/intake", "POST", {
-    action: "submit",
-    expectedVersion: 2,
-  }), 200);
-  assert.equal(repeatedSubmit.version, 3);
-  assert.equal(repeatedSubmit.status, "documents");
+  const repeatedIntakeResponse = await post("/api/portal", {
+    action: "submit_intake",
+    profileId: detainedProfile.id,
+    problemKeys: ["asylum_application_not_accepted", "detention_conditions", "payments_missing", "phone_or_internet", "travel_ticket"],
+    knownDeadline: "2026-08-03",
+    notes: "Ponowne zgłoszenie nie może tworzyć duplikatów.",
+  });
+  assert.equal(repeatedIntakeResponse.status, 200);
+  const repeatedIntakeDashboard = await repeatedIntakeResponse.json();
+  const retriagedProfile = repeatedIntakeDashboard.profiles.find((profile) => profile.id === detainedProfile.id);
+  assert.equal(retriagedProfile.cases.length, 5);
+  assert.equal(retriagedProfile.latestIntake.items.every((item) => item.reusedExisting === true), true);
 
-  const documentsInitial = await expectJson(
-    await get("/api/portal/intake/documents"),
-    200,
-  );
-  assert.equal(documentsInitial.ok, true);
-  assert.equal(documentsInitial.data.state.phase, "collecting");
-  assert.equal(documentsInitial.data.state.revision, 0);
-  assert.equal(documentsInitial.data.state.draftPackage, null);
+  const invalidIntakeResponse = await post("/api/portal", {
+    action: "submit_intake",
+    profileId: detainedProfile.id,
+    problemKeys: ["payments_missing", "invented_problem"],
+    knownDeadline: "",
+    notes: "Nieznany klucz nie może zostać po cichu pominięty.",
+  });
+  assert.equal(invalidIntakeResponse.status, 400);
 
-  const packageCreated = await expectJson(await mutate(
-    "/api/portal/intake/documents/packages",
-    "POST",
-    { requestId: crypto.randomUUID() },
-  ), 201);
-  const draftPackage = packageCreated.data.state.draftPackage;
-  assert.ok(draftPackage);
-  assert.equal(draftPackage.version, 1);
-  assert.equal(draftPackage.kind, "initial");
-  assert.deepEqual(draftPackage.files, []);
-
-  const pdfBytes = new TextEncoder().encode(
-    "%PDF-1.7\nAzylGo V2 integration\n%%EOF",
-  );
-  const uploadCreated = await expectJson(await mutate(
-    "/api/portal/intake/documents/uploads",
-    "POST",
-    {
-      packageId: draftPackage.id,
-      clientUploadId: crypto.randomUUID(),
-      originalFilename: "decyzja.pdf",
-      contentType: "application/pdf",
-      sizeBytes: pdfBytes.byteLength,
+  const normalSupportCase = triagedProfile.cases.find((portalCase) => portalCase.title.startsWith("Potrzebny telefon"));
+  assert.ok(normalSupportCase);
+  const urgentInterviewResponse = await post("/api/portal/case", {
+    action: "save_interview",
+    caseId: normalSupportCase.id,
+    sectionKey: "immediate",
+    answers: {
+      danger_now: "yes",
+      safe_contact: "yes",
+      preferred_language: "paszto",
+      contact_details: "Kontakt przez zaufaną osobę.",
     },
-  ), 201);
-  const upload = uploadCreated.data.upload;
-  assert.equal(upload.transport, "direct_put");
-  assert.equal(upload.status, "uploading");
-  assert.equal(upload.partCount, 1);
-  assert.equal(upload.parts.length, 1);
-  assert.equal(upload.parts[0].method, "PUT");
-  assert.equal(
-    new URL(upload.parts[0].url).hostname,
-    "a".repeat(32) + ".eu.r2.cloudflarestorage.com",
-  );
-  assert.deepEqual(upload.parts[0].headers, {
-    "content-type": "application/pdf",
-    "if-none-match": "*",
-    "x-amz-meta-upload": upload.fileId,
+    advance: true,
+    complete: false,
   });
+  assert.equal(urgentInterviewResponse.status, 200);
+  const urgentInterviewCase = await urgentInterviewResponse.json();
+  assert.equal(urgentInterviewCase.priority, "critical");
+  assert.equal(urgentInterviewCase.interview.templateKey, "general");
+  assert.deepEqual(urgentInterviewCase.interview.urgentSignals, ["danger_now"]);
+  assert.ok(urgentInterviewCase.events.some((event) => event.title === "system.interview_urgent_risk"));
 
-  const objectRow = await DB.prepare(
-    "SELECT object_key FROM intake_document_files WHERE id = ?",
-  ).bind(upload.fileId).first();
-  assert.ok(objectRow?.object_key);
-  const storedObject = await BUCKET.put(objectRow.object_key, pdfBytes, {
-    httpMetadata: { contentType: "application/pdf" },
-    customMetadata: { upload: upload.fileId },
+  const caseResponse = await post("/api/portal", {
+    action: "create_case",
+    profileId,
+    caseType: "negative_decision",
+    title: "Pilne odwołanie",
+    priority: "critical",
+    deadlineDate: "2026-08-05",
+    deadlineBasis: "Pouczenie i data odbioru",
+    institution: "Urząd do Spraw Cudzoziemców",
+    caseNumber: "DPU-TEST",
+    summary: "Test przepływu sprawy.",
   });
+  assert.equal(caseResponse.status, 200);
+  const withCase = await caseResponse.json();
+  assert.equal(withCase.workQueue.length, 6);
+  const manuallyCreatedCase = withCase.workQueue.find((portalCase) => portalCase.title === "Pilne odwołanie");
+  assert.ok(manuallyCreatedCase);
+  assert.equal(manuallyCreatedCase.deadlineStatus, "unverified");
+  assert.equal(manuallyCreatedCase.daysLeft, null);
 
-  const partConfirmed = await expectJson(await mutate(
-    "/api/portal/intake/documents/uploads/" + upload.fileId + "/parts/1",
-    "POST",
-    { etag: storedObject.etag, sizeBytes: pdfBytes.byteLength },
-  ), 200);
-  assert.equal(partConfirmed.data.part.fileId, upload.fileId);
-  assert.equal(partConfirmed.data.part.partNumber, 1);
+  const deadlineNotification = withCase.notifications.find((notification) =>
+    notification.caseId === manuallyCreatedCase.id && notification.kind === "deadline_unverified");
+  assert.ok(deadlineNotification);
+  assert.equal(deadlineNotification.readAt, null);
+  assert.ok(withCase.dailyQueue.needsVerification.some((portalCase) => portalCase.id === manuallyCreatedCase.id));
+  const notificationCountBeforeRefresh = await globalThis.__AZYLGO_TEST_ENV__.DB.prepare(
+    "SELECT COUNT(*) AS count FROM account_notifications WHERE account_id = ? AND source_key = ?",
+  ).bind(withCase.account.id, `deadline.unverified.${manuallyCreatedCase.id}.2026-08-05`).first();
+  assert.equal(Number(notificationCountBeforeRefresh.count), 1);
 
-  const uploadCompleted = await expectJson(await mutate(
-    "/api/portal/intake/documents/uploads/" + upload.fileId + "/complete",
-    "POST",
-    {},
-  ), 200);
-  assert.equal(uploadCompleted.data.file.id, upload.fileId);
-  assert.equal(uploadCompleted.data.file.status, "stored");
-  assert.equal(
-    uploadCompleted.data.state.draftPackage.files[0].originalFilename,
-    "decyzja.pdf",
-  );
-  assert.equal(uploadCompleted.data.state.draftPackage.files[0].status, "stored");
+  const refreshedDashboardResponse = await worker.fetch(new Request(`${appOrigin}/api/portal`, { headers: baseHeaders }), runtimeEnv, ctx);
+  assert.equal(refreshedDashboardResponse.status, 200);
+  const refreshedDashboard = await refreshedDashboardResponse.json();
+  assert.equal(refreshedDashboard.notifications.filter((notification) => notification.caseId === manuallyCreatedCase.id && notification.kind === "deadline_unverified").length, 1);
 
-  const expectedRevision = uploadCompleted.data.state.draftPackage.revision;
-  const packageSubmitted = await expectJson(await mutate(
-    "/api/portal/intake/documents/packages/" + draftPackage.id + "/submit",
-    "POST",
-    {
-      requestId: crypto.randomUUID(),
-      expectedRevision,
-    },
-  ), 200);
-  const waiting = packageSubmitted.data.state;
-  assert.equal(waiting.phase, "waiting");
-  assert.equal(waiting.latestSubmittedVersion, 1);
-  assert.equal(waiting.draftPackage, null);
-  assert.equal(waiting.submittedPackages.length, 1);
-  assert.equal(waiting.submittedPackages[0].fileCount, 1);
-  assert.equal(waiting.submittedPackages[0].files.length, 1);
-  assert.equal(
-    waiting.submittedPackages[0].files[0].originalFilename,
-    "decyzja.pdf",
-  );
-  assert.equal(waiting.submittedPackages[0].files[0].status, "stored");
+  const readNotificationResponse = await post("/api/portal", {
+    action: "mark_notification_read",
+    notificationId: deadlineNotification.id,
+  });
+  assert.equal(readNotificationResponse.status, 200);
+  const dashboardAfterRead = await readNotificationResponse.json();
+  assert.ok(dashboardAfterRead.notifications.find((notification) => notification.id === deadlineNotification.id)?.readAt);
 
-  const persistedDocuments = await expectJson(
-    await get("/api/portal/intake/documents"),
-    200,
-  );
-  assert.equal(persistedDocuments.data.state.phase, "waiting");
-  assert.equal(persistedDocuments.data.state.latestSubmittedVersion, 1);
-  assert.equal(
-    persistedDocuments.data.state.submittedPackages[0].files[0].originalFilename,
-    "decyzja.pdf",
-  );
+  const oversizedPortalResponse = await worker.fetch(new Request(`${appOrigin}/api/portal`, {
+    method: "POST",
+    headers: { ...baseHeaders, "content-type": "application/json", origin: appOrigin, "sec-fetch-site": "same-origin" },
+    body: JSON.stringify({ action: "mark_notification_read", notificationId: "x", padding: "x".repeat(100_000) }),
+  }), runtimeEnv, ctx);
+  assert.equal(oversizedPortalResponse.status, 413);
 
-  const revisions = await DB.prepare(
-    "SELECT version, change_kind, payload_json FROM intake_r1_revisions ORDER BY version",
-  ).all();
-  assert.deepEqual(
-    revisions.results.map((row) => row.change_kind),
-    ["initialize", "save", "submit"],
-  );
-  assert.deepEqual(
-    revisions.results.map((row) => Number(row.version)),
-    [1, 2, 3],
-  );
-  for (const revision of revisions.results) {
-    assert.match(revision.payload_json, /^ag1\.test-current\./);
-    assert.doesNotMatch(
-      revision.payload_json,
-      /Amina|Rahimi|TZTC-123|48123123123/,
-    );
-  }
+  const markAllNotificationsResponse = await post("/api/portal", { action: "mark_all_notifications_read" });
+  assert.equal(markAllNotificationsResponse.status, 200);
+  const dashboardAfterMarkAll = await markAllNotificationsResponse.json();
+  assert.equal(dashboardAfterMarkAll.unreadNotificationCount, 0);
 
-  const encryptedDraft = await DB.prepare(
-    "SELECT given_names, family_name, birth_date, tztc_number, tztc_issued_at, tztc_expires_at, phone_e164 FROM intake_r1_drafts",
-  ).first();
-  assert.ok(encryptedDraft);
-  for (const value of Object.values(encryptedDraft)) {
-    assert.match(value, /^ag1\.test-current\./);
-  }
-  assert.doesNotMatch(
-    JSON.stringify(encryptedDraft),
-    /Amina|Rahimi|1990-01-15|TZTC-123|2025-01-01|2026-12-31|48123123123/,
-  );
+  const caseId = manuallyCreatedCase.id;
+  const teamHelper = await registerAndSignIn({
+    name: "Osoba Zespołowa",
+    email: "zespol@example.org",
+    password: "Team-Correct-AzylGo-2026!",
+    role: "helper",
+  });
+  const createOrganizationResponse = await post("/api/portal", {
+    action: "create_organization",
+    name: "Inicjatywa Testowa",
+    kind: "volunteer_group",
+  });
+  assert.equal(createOrganizationResponse.status, 200);
+  const organizationDashboard = await createOrganizationResponse.json();
+  assert.equal(organizationDashboard.organizations.length, 1);
+  const organization = organizationDashboard.organizations[0];
+  assert.equal(organization.role, "owner");
+  assert.equal(organization.members.length, 1);
 
-  const encryptedFilename = await DB.prepare(
-    "SELECT original_filename FROM intake_document_files WHERE id = ?",
-  ).bind(upload.fileId).first();
-  assert.match(encryptedFilename?.original_filename ?? "", /^ag1\.test-current\./);
-  assert.doesNotMatch(encryptedFilename.original_filename, /decyzja\.pdf/i);
+  const addOrganizationMemberResponse = await post("/api/portal", {
+    action: "add_organization_member",
+    organizationId: organization.id,
+    accountCode: teamHelper.dashboard.representative.accountCode,
+    role: "case_worker",
+  });
+  assert.equal(addOrganizationMemberResponse.status, 200);
+  const organizationWithMember = await addOrganizationMemberResponse.json();
+  const teamMembership = organizationWithMember.organizations[0].members.find((member) => member.accountId === teamHelper.dashboard.account.id);
+  assert.ok(teamMembership);
+  assert.equal(teamMembership.role, "case_worker");
+  assert.equal(teamMembership.codeSuffix, teamHelper.dashboard.representative.accountCode.slice(-5));
 
-  const auditRows = await DB.prepare(
-    "SELECT action FROM audit_events ORDER BY created_at, rowid",
-  ).all();
-  const auditActions = new Set(auditRows.results.map((row) => row.action));
-  for (const action of [
-    "intake.documents.case_created",
-    "intake.documents.package_created",
-    "intake.documents.upload_reserved",
-    "intake.documents.upload_stored",
-    "intake.documents.package_submitted",
+  const attachOrganizationProfileResponse = await post("/api/portal", {
+    action: "add_organization_profile",
+    organizationId: organization.id,
+    profileId,
+  });
+  assert.equal(attachOrganizationProfileResponse.status, 200);
+  const organizationWithProfile = await attachOrganizationProfileResponse.json();
+  assert.equal(organizationWithProfile.organizations[0].profiles.length, 1);
+  assert.equal(organizationWithProfile.organizations[0].profiles[0].profileId, profileId);
+  assert.equal(organizationWithProfile.organizations[0].caseQueue.all.length, 1);
+  assert.equal(organizationWithProfile.organizations[0].caseQueue.mine[0].id, caseId);
+  assert.equal(organizationWithProfile.organizations[0].caseQueue.unassigned.length, 0);
+
+  const teamHeaders = { cookie: teamHelper.cookie, host: "app.azylgo.pl" };
+  const teamPost = (path, body) => worker.fetch(new Request(`${appOrigin}${path}`, {
+    method: "POST",
+    headers: { ...teamHeaders, "content-type": "application/json", origin: appOrigin, "sec-fetch-site": "same-origin" },
+    body: JSON.stringify(body),
+  }), runtimeEnv, ctx);
+  const teamDashboardResponse = await worker.fetch(new Request(`${appOrigin}/api/portal`, { headers: teamHeaders }), runtimeEnv, ctx);
+  assert.equal(teamDashboardResponse.status, 200);
+  const teamDashboard = await teamDashboardResponse.json();
+  assert.equal(teamDashboard.organizations.length, 1);
+  assert.equal(teamDashboard.profiles.length, 1);
+  assert.equal(teamDashboard.profiles[0].accessRole, "organization");
+  assert.deepEqual(teamDashboard.profiles[0].emailAccess, []);
+  assert.deepEqual(teamDashboard.profiles[0].representativeAccess, []);
+  assert.ok(teamDashboard.notifications.some((notification) => notification.caseId === caseId));
+
+  const teamCaseResponse = await worker.fetch(new Request(`${appOrigin}/api/portal/case?caseId=${caseId}`, { headers: teamHeaders }), runtimeEnv, ctx);
+  assert.equal(teamCaseResponse.status, 200);
+  const initialTeamCase = await teamCaseResponse.json();
+  assert.equal(initialTeamCase.profile.accessRole, "organization");
+  assert.equal(initialTeamCase.teamAssignments.length, 1);
+  assert.equal(initialTeamCase.teamAssignments[0].assignedToAccountId, organizationDashboard.account.id);
+  assert.equal(initialTeamCase.teamAssignments[0].canTake, false);
+
+  const forbiddenSelfReassignmentResponse = await teamPost("/api/portal/case", {
+    action: "assign_organization_case",
+    caseId,
+    organizationId: organization.id,
+    assigneeAccountId: organizationDashboard.account.id,
+  });
+  assert.equal(forbiddenSelfReassignmentResponse.status, 403);
+
+  const unassignOrganizationCaseResponse = await post("/api/portal/case", {
+    action: "assign_organization_case",
+    caseId,
+    organizationId: organization.id,
+    assigneeAccountId: "",
+  });
+  assert.equal(unassignOrganizationCaseResponse.status, 200);
+  const unassignedOrganizationCase = await unassignOrganizationCaseResponse.json();
+  assert.equal(unassignedOrganizationCase.teamAssignments[0].assignedToAccountId, null);
+  assert.ok(unassignedOrganizationCase.events.some((event) => event.title === "system.organization_case_unassigned"));
+
+  const teamQueueAfterUnassignResponse = await worker.fetch(new Request(`${appOrigin}/api/portal`, { headers: teamHeaders }), runtimeEnv, ctx);
+  assert.equal(teamQueueAfterUnassignResponse.status, 200);
+  const teamQueueAfterUnassign = await teamQueueAfterUnassignResponse.json();
+  assert.equal(teamQueueAfterUnassign.organizations[0].caseQueue.unassigned[0].id, caseId);
+
+  const takeOrganizationCaseResponse = await teamPost("/api/portal/case", {
+    action: "assign_organization_case",
+    caseId,
+    organizationId: organization.id,
+    assigneeAccountId: teamHelper.dashboard.account.id,
+  });
+  assert.equal(takeOrganizationCaseResponse.status, 200);
+  const takenOrganizationCase = await takeOrganizationCaseResponse.json();
+  assert.equal(takenOrganizationCase.teamAssignments[0].isMine, true);
+  assert.equal(takenOrganizationCase.teamAssignments[0].canTake, false);
+  assert.ok(takenOrganizationCase.events.some((event) => event.title === "system.organization_case_assigned"));
+
+  const ownerReassignmentResponse = await post("/api/portal/case", {
+    action: "assign_organization_case",
+    caseId,
+    organizationId: organization.id,
+    assigneeAccountId: organizationDashboard.account.id,
+  });
+  assert.equal(ownerReassignmentResponse.status, 200);
+
+  const forbiddenStealResponse = await teamPost("/api/portal/case", {
+    action: "assign_organization_case",
+    caseId,
+    organizationId: organization.id,
+    assigneeAccountId: teamHelper.dashboard.account.id,
+  });
+  assert.equal(forbiddenStealResponse.status, 409);
+
+  const forbiddenTeamManagementResponse = await teamPost("/api/portal", {
+    action: "add_organization_member",
+    organizationId: organization.id,
+    accountCode: organizationDashboard.representative.accountCode,
+    role: "case_worker",
+  });
+  assert.equal(forbiddenTeamManagementResponse.status, 403);
+
+  const revokeOrganizationMemberResponse = await post("/api/portal", {
+    action: "revoke_organization_member",
+    organizationId: organization.id,
+    membershipId: teamMembership.membershipId,
+  });
+  assert.equal(revokeOrganizationMemberResponse.status, 200);
+  const teamAfterRevocationResponse = await worker.fetch(new Request(`${appOrigin}/api/portal`, { headers: teamHeaders }), runtimeEnv, ctx);
+  assert.equal(teamAfterRevocationResponse.status, 200);
+  const teamAfterRevocation = await teamAfterRevocationResponse.json();
+  assert.deepEqual(teamAfterRevocation.organizations, []);
+  assert.deepEqual(teamAfterRevocation.profiles, []);
+  assert.deepEqual(teamAfterRevocation.notifications, []);
+  const teamCaseAfterRevocationResponse = await worker.fetch(new Request(`${appOrigin}/api/portal/case?caseId=${caseId}`, { headers: teamHeaders }), runtimeEnv, ctx);
+  assert.equal(teamCaseAfterRevocationResponse.status, 403);
+
+  const firstInterviewResponse = await post("/api/portal/case", {
+    action: "save_interview",
+    caseId,
+    sectionKey: "immediate",
+    answers: { danger_now: "no", safe_contact: "yes", preferred_language: "dari", contact_details: "" },
+    advance: true,
+    complete: false,
+  });
+  assert.equal(firstInterviewResponse.status, 200);
+  const firstInterviewCase = await firstInterviewResponse.json();
+  assert.equal(firstInterviewCase.interview.templateKey, "negative_decision");
+  assert.equal(firstInterviewCase.interview.status, "draft");
+  assert.equal(firstInterviewCase.interview.currentSection, "decision_delivery");
+
+  const invalidInterviewResponse = await post("/api/portal/case", {
+    action: "save_interview",
+    caseId,
+    sectionKey: "decision_delivery",
+    answers: { invented_question: "yes" },
+    advance: false,
+    complete: false,
+  });
+  assert.equal(invalidInterviewResponse.status, 400);
+
+  const oversizedInterviewResponse = await post("/api/portal/case", {
+    action: "save_interview",
+    caseId,
+    sectionKey: "decision_delivery",
+    answers: { decision_received: "yes", decision_authority: "x".repeat(100_000) },
+    advance: false,
+    complete: false,
+  });
+  assert.equal(oversizedInterviewResponse.status, 413);
+
+  for (const interviewStep of [
+    { sectionKey: "decision_delivery", answers: { decision_received: "unknown" } },
+    { sectionKey: "previous_procedure", answers: {} },
+    { sectionKey: "protection_story", answers: { return_risk: "Ryzyko indywidualne wymaga weryfikacji.", persecution_events: "Opis zdarzeń testowych." } },
   ]) {
-    assert.ok(auditActions.has(action), "Missing audit action: " + action);
+    const stepResponse = await post("/api/portal/case", {
+      action: "save_interview",
+      caseId,
+      ...interviewStep,
+      advance: true,
+      complete: false,
+    });
+    assert.equal(stepResponse.status, 200);
   }
-
-  const processingJob = await DB.prepare(
-    "SELECT source_kind, source_ref_id, status, wake_status FROM processing_jobs WHERE file_id = ?",
-  ).bind(upload.fileId).first();
-  assert.deepEqual(processingJob, {
-    source_kind: "INTAKE_DOCUMENT",
-    source_ref_id: upload.fileId,
-    status: "QUEUED",
-    wake_status: "RETRY",
+  const completedInterviewResponse = await post("/api/portal/case", {
+    action: "save_interview",
+    caseId,
+    sectionKey: "evidence_support",
+    answers: { documents_available: "", new_evidence: "", lawyer_or_helper: "", help_needed: "Przygotowanie materiału do odwołania." },
+    advance: true,
+    complete: true,
   });
+  assert.equal(completedInterviewResponse.status, 200);
+  const completedInterviewCase = await completedInterviewResponse.json();
+  assert.equal(completedInterviewCase.interview.status, "completed");
+  assert.equal(completedInterviewCase.interview.missingKeys.length, 0);
+  assert.ok(completedInterviewCase.interview.nextStepKeys.includes("lawyer_review"));
+  assert.ok(completedInterviewCase.events.some((event) => event.title === "system.interview_completed"));
+  assert.ok(completedInterviewCase.events.some((event) => event.title === "system.interview_plan_created"));
+  assert.equal(completedInterviewCase.interview.workPlan.tasks.length, 4);
+  assert.equal(completedInterviewCase.interview.workPlan.requirementKeys.length, 5);
+  assert.equal(completedInterviewCase.tasks.filter((task) => task.sourceKey?.startsWith("interview.")).length, 4);
+  assert.equal(completedInterviewCase.requirements.length, 5);
 
-  const legacyCounts = await DB.prepare(
-    "SELECT (SELECT COUNT(*) FROM person_profiles) AS profiles, (SELECT COUNT(*) FROM portal_cases) AS cases",
+  const repeatedCompletedInterviewResponse = await post("/api/portal/case", {
+    action: "save_interview",
+    caseId,
+    sectionKey: "evidence_support",
+    answers: { documents_available: "", new_evidence: "", lawyer_or_helper: "", help_needed: "Przygotowanie materiału do odwołania." },
+    advance: true,
+    complete: true,
+  });
+  assert.equal(repeatedCompletedInterviewResponse.status, 200);
+  const repeatedCompletedInterviewCase = await repeatedCompletedInterviewResponse.json();
+  assert.equal(repeatedCompletedInterviewCase.tasks.length, 4);
+  assert.equal(repeatedCompletedInterviewCase.requirements.length, 5);
+  assert.equal(repeatedCompletedInterviewCase.events.filter((event) => event.title === "system.interview_plan_created").length, 1);
+  const interviewPageResponse = await worker.fetch(new Request(`${appOrigin}/konto/sprawa/${caseId}`, { headers: baseHeaders }), runtimeEnv, ctx);
+  assert.equal(interviewPageResponse.status, 200);
+  const interviewPageHtml = await interviewPageResponse.text();
+  assert.match(interviewPageHtml, /Wywiad został uporządkowany/);
+  assert.match(interviewPageHtml, /Plan pracy został utworzony/);
+
+  const taskResponse = await post("/api/portal/case", {
+    action: "add_task",
+    caseId,
+    title: "Uzyskać pełną decyzję i kopertę",
+    dueDate: "2026-08-03",
+  });
+  assert.equal(taskResponse.status, 200);
+  const caseDetail = await taskResponse.json();
+  assert.equal(caseDetail.profile.fullName, "Osoba Testowa");
+  assert.equal(caseDetail.openTaskCount, 5);
+  assert.ok(caseDetail.tasks.some((task) => task.title === "Uzyskać pełną decyzję i kopertę"));
+  assert.equal(caseDetail.requirements.length, 5);
+
+  const reminderResponse = await post("/api/portal/case", {
+    action: "add_reminder",
+    caseId,
+    title: "Sprawdzić odpowiedź urzędu",
+    remindOn: "2026-08-04",
+  });
+  assert.equal(reminderResponse.status, 200);
+  const withReminder = await reminderResponse.json();
+  assert.equal(withReminder.reminders.length, 1);
+  assert.equal(withReminder.reminders[0].title, "Sprawdzić odpowiedź urzędu");
+
+  const rejectedDeadlineResponse = await post("/api/portal/case", {
+    action: "verify_deadline",
+    caseId,
+    deadlineDate: "2026-08-20",
+    deadlineBasis: "Pouczenie w pełnej decyzji i potwierdzenie odbioru.",
+    deadlineSource: "instruction",
+    confirmed: false,
+  });
+  assert.equal(rejectedDeadlineResponse.status, 400);
+
+  const verifiedDeadlineResponse = await post("/api/portal/case", {
+    action: "verify_deadline",
+    caseId,
+    deadlineDate: "2026-08-20",
+    deadlineBasis: "Pouczenie w pełnej decyzji i potwierdzenie odbioru.",
+    deadlineSource: "instruction",
+    confirmed: true,
+  });
+  assert.equal(verifiedDeadlineResponse.status, 200);
+  const withVerifiedDeadline = await verifiedDeadlineResponse.json();
+  assert.equal(withVerifiedDeadline.deadlineStatus, "verified");
+  assert.equal(withVerifiedDeadline.deadlineDate, "2026-08-20");
+  assert.equal(withVerifiedDeadline.deadlineSource, "instruction");
+  assert.ok(withVerifiedDeadline.deadlineVerifiedAt);
+  assert.equal(withVerifiedDeadline.deadlineVerifiedByName, "Koordynator Testowy");
+  assert.equal(withVerifiedDeadline.reminders.filter((reminder) => reminder.sourceKey?.startsWith("deadline.auto.")).length, 5);
+  assert.ok(withVerifiedDeadline.events.some((event) => event.title === "system.deadline_verified"));
+
+  const repeatedDeadlineResponse = await post("/api/portal/case", {
+    action: "verify_deadline",
+    caseId,
+    deadlineDate: "2026-08-20",
+    deadlineBasis: "Pouczenie w pełnej decyzji i potwierdzenie odbioru.",
+    deadlineSource: "instruction",
+    confirmed: true,
+  });
+  assert.equal(repeatedDeadlineResponse.status, 200);
+  const repeatedDeadline = await repeatedDeadlineResponse.json();
+  assert.equal(repeatedDeadline.reminders.length, 6);
+  assert.equal(repeatedDeadline.events.filter((event) => event.title === "system.deadline_verified").length, 1);
+
+  const editedDeadlineResponse = await post("/api/portal/case", {
+    action: "update_case",
+    caseId,
+    title: "Pilne odwołanie",
+    status: "new",
+    priority: "critical",
+    deadlineDate: "2026-08-21",
+    deadlineBasis: "Nowa robocza data do ponownego sprawdzenia.",
+    institution: "Urząd do Spraw Cudzoziemców",
+    caseNumber: "DPU-TEST",
+    summary: "Test przepływu sprawy.",
+  });
+  assert.equal(editedDeadlineResponse.status, 200);
+  const editedDeadline = await editedDeadlineResponse.json();
+  assert.equal(editedDeadline.deadlineStatus, "unverified");
+  assert.equal(editedDeadline.deadlineVerifiedAt, null);
+  assert.equal(editedDeadline.reminders.filter((reminder) => reminder.sourceKey?.startsWith("deadline.auto.") && reminder.status === "active").length, 0);
+  assert.ok(editedDeadline.events.some((event) => event.title === "system.deadline_unverified"));
+  const deadlinePageResponse = await worker.fetch(new Request(`${appOrigin}/konto/sprawa/${caseId}`, { headers: baseHeaders }), runtimeEnv, ctx);
+  assert.equal(deadlinePageResponse.status, 200);
+  assert.match(await deadlinePageResponse.text(), /Najpierw źródło, potem odliczanie/);
+
+  const documentForm = new FormData();
+  documentForm.set("caseId", caseId);
+  documentForm.set("category", "decision");
+  documentForm.set("requirementId", caseDetail.requirements[0].id);
+  documentForm.set("note", "Pełna decyzja testowa");
+  documentForm.set("document", new File(["%PDF-1.7\nAzylGo test\n%%EOF"], "decyzja.pdf", { type: "text/plain" }));
+  const documentResponse = await worker.fetch(new Request(`${appOrigin}/api/portal/case/document`, {
+    method: "POST",
+    headers: { ...baseHeaders, origin: appOrigin, "sec-fetch-site": "same-origin" },
+    body: documentForm,
+  }), runtimeEnv, ctx);
+  assert.equal(documentResponse.status, 200);
+  const withDocument = await documentResponse.json();
+  assert.equal(withDocument.documents.length, 1);
+  assert.equal(withDocument.documents[0].contentType, "application/pdf");
+  assert.equal(withDocument.requirements.find((requirement) => requirement.id === caseDetail.requirements[0].id)?.status, "received");
+
+  const documentId = withDocument.documents[0].id;
+  const analysisResponse = await post("/api/portal/case/document/analysis", { documentId });
+  assert.equal(analysisResponse.status, 200);
+  const withAnalysis = await analysisResponse.json();
+  assert.equal(withAnalysis.documents[0].analysis.status, "needs_review");
+  assert.equal(withAnalysis.documents[0].analysis.detectedType, "negative_decision");
+  assert.equal(withAnalysis.documents[0].analysis.authority, "Urząd do Spraw Cudzoziemców");
+  assert.equal(withAnalysis.documents[0].analysis.importantDates[0].date, "2026-08-01");
+  assert.match(withAnalysis.documents[0].analysis.textPreview, /DECYZJA/);
+
+  const recognizedTextResponse = await worker.fetch(new Request(`${appOrigin}/api/portal/case/document/analysis?documentId=${documentId}`, {
+    headers: baseHeaders,
+  }), runtimeEnv, ctx);
+  assert.equal(recognizedTextResponse.status, 200);
+  assert.equal(recognizedTextResponse.headers.get("content-type"), "text/markdown; charset=utf-8");
+  assert.match(await recognizedTextResponse.text(), /Urząd do Spraw Cudzoziemców/);
+
+  const eventResponse = await post("/api/portal/case", {
+    action: "add_event",
+    caseId,
+    eventType: "contact",
+    title: "Rozmowa z osobą",
+    description: "Potwierdzono datę odbioru decyzji.",
+    occurredOn: "2026-08-02",
+  });
+  assert.equal(eventResponse.status, 200);
+  const withEvent = await eventResponse.json();
+  assert.ok(withEvent.events.some((event) => event.title === "Rozmowa z osobą"));
+
+  const helper = await registerAndSignIn({
+    name: "Pomocnik Testowy",
+    email: "pomocnik@example.org",
+    password: "Another-Correct-AzylGo-2026!",
+    role: "helper",
+  });
+  const accessResponse = await post("/api/portal", {
+    action: "add_code",
+    profileId,
+    accountCode: helper.dashboard.representative.accountCode,
+  });
+  assert.equal(accessResponse.status, 200);
+  const pendingDashboard = await accessResponse.json();
+  assert.equal(pendingDashboard.pendingGrants.length, 1);
+
+  const authorizationForm = new FormData();
+  authorizationForm.set("grantId", pendingDashboard.pendingGrants[0].id);
+  authorizationForm.set("authorization", new File(["%PDF-1.7\nSigned authorization\n%%EOF"], "upowaznienie.pdf", { type: "application/pdf" }));
+  const authorizationResponse = await worker.fetch(new Request(`${appOrigin}/api/portal/authorization`, {
+    method: "POST",
+    headers: { ...baseHeaders, origin: appOrigin, "sec-fetch-site": "same-origin" },
+    body: authorizationForm,
+  }), runtimeEnv, ctx);
+  assert.equal(authorizationResponse.status, 200, await authorizationResponse.text());
+
+  const helperDashboardResponse = await worker.fetch(new Request(`${appOrigin}/api/portal`, {
+    headers: { cookie: helper.cookie, host: "app.azylgo.pl" },
+  }), runtimeEnv, ctx);
+  assert.equal(helperDashboardResponse.status, 200);
+  const helperDashboard = await helperDashboardResponse.json();
+  assert.equal(helperDashboard.profiles.length, 1);
+  assert.equal(helperDashboard.profiles[0].accessRole, "representative");
+  assert.equal(helperDashboard.profiles[0].cases.length, 1);
+  assert.deepEqual(helperDashboard.profiles[0].emailAccess, []);
+  assert.deepEqual(helperDashboard.profiles[0].representativeAccess, []);
+
+  const helperCaseResponse = await worker.fetch(new Request(`${appOrigin}/api/portal/case?caseId=${caseId}`, {
+    headers: { cookie: helper.cookie, host: "app.azylgo.pl" },
+  }), runtimeEnv, ctx);
+  assert.equal(helperCaseResponse.status, 200);
+  const helperCase = await helperCaseResponse.json();
+  assert.equal(helperCase.documents.length, 1);
+  const helperDocumentId = helperCase.documents[0].id;
+  const downloadResponse = await worker.fetch(new Request(`${appOrigin}/api/portal/case/document?documentId=${helperDocumentId}`, {
+    headers: { cookie: helper.cookie, host: "app.azylgo.pl" },
+  }), runtimeEnv, ctx);
+  assert.equal(downloadResponse.status, 200);
+  assert.equal(downloadResponse.headers.get("content-type"), "application/pdf");
+  assert.match(downloadResponse.headers.get("content-disposition") ?? "", /attachment/);
+  assert.match(await downloadResponse.text(), /^%PDF-1\.7/);
+
+  assert.ok(helperDashboard.notifications.some((notification) => notification.caseId === caseId));
+  const revokeHelperResponse = await post("/api/portal", {
+    action: "revoke_access",
+    profileId,
+    accessId: pendingDashboard.pendingGrants[0].id,
+    accessType: "code",
+  });
+  assert.equal(revokeHelperResponse.status, 200);
+  const revokedHelperDashboardResponse = await worker.fetch(new Request(`${appOrigin}/api/portal`, {
+    headers: { cookie: helper.cookie, host: "app.azylgo.pl" },
+  }), runtimeEnv, ctx);
+  assert.equal(revokedHelperDashboardResponse.status, 200);
+  const revokedHelperDashboard = await revokedHelperDashboardResponse.json();
+  assert.equal(revokedHelperDashboard.profiles.length, 0);
+  assert.deepEqual(revokedHelperDashboard.notifications, []);
+  const revokedHelperCaseResponse = await worker.fetch(new Request(`${appOrigin}/api/portal/case?caseId=${caseId}`, {
+    headers: { cookie: helper.cookie, host: "app.azylgo.pl" },
+  }), runtimeEnv, ctx);
+  assert.equal(revokedHelperCaseResponse.status, 403);
+
+  const applicant = await registerAndSignIn({
+    name: "Wnioskodawca Testowy",
+    email: "wnioskodawca@example.org",
+    password: "Applicant-Correct-AzylGo-2026!",
+    role: "applicant",
+  });
+  assert.equal(applicant.dashboard.account.mode, "self");
+  assert.equal(applicant.dashboard.representative, null);
+  assert.equal(applicant.dashboard.canCreateProfiles, true);
+
+  const applicantHeaders = { cookie: applicant.cookie, host: "app.azylgo.pl" };
+  const applicantPost = (path, body) => worker.fetch(new Request(`${appOrigin}${path}`, {
+    method: "POST",
+    headers: { ...applicantHeaders, "content-type": "application/json", origin: appOrigin, "sec-fetch-site": "same-origin" },
+    body: JSON.stringify(body),
+  }), runtimeEnv, ctx);
+  const forbiddenApplicantOrganizationResponse = await applicantPost("/api/portal", {
+    action: "create_organization",
+    name: "Niedozwolony zespół",
+    kind: "other",
+  });
+  assert.equal(forbiddenApplicantOrganizationResponse.status, 403);
+  const ownProfileResponse = await applicantPost("/api/portal", {
+    action: "create_profile",
+    fullName: "Wnioskodawca Testowy",
+    birthDate: "1992-04-03",
+    nationality: "Testowa",
+    identifierKind: "TZTC",
+    identifierValue: "SELF-001",
+    currentLocation: "at_liberty",
+    protectionStatus: "not_in_procedure",
+  });
+  assert.equal(ownProfileResponse.status, 200);
+  const ownDashboard = await ownProfileResponse.json();
+  assert.equal(ownDashboard.profiles.length, 1);
+  assert.equal(ownDashboard.canCreateProfiles, false);
+  const ownPageResponse = await worker.fetch(new Request(`${appOrigin}/konto`, {
+    headers: { ...applicantHeaders, accept: "text/html" },
+  }), runtimeEnv, ctx);
+  assert.equal(ownPageResponse.status, 200);
+  const ownPageHtml = await ownPageResponse.text();
+  assert.match(ownPageHtml, /Wczytujemy zapisane odpowiedzi/i);
+  assert.doesNotMatch(ownPageHtml, /Centrum powiadomień|Dzienna kolejka działań|Własna sprawa/i);
+  assert.doesNotMatch(ownPageHtml, /Twój account code|Załóż profil osoby/i);
+
+  const secondProfileResponse = await applicantPost("/api/portal", {
+    action: "create_profile",
+    fullName: "Inna Osoba",
+    birthDate: "1991-01-02",
+    nationality: "Testowa",
+    identifierKind: "TZTC",
+    identifierValue: "OTHER-002",
+    currentLocation: "at_liberty",
+    protectionStatus: "in_procedure",
+  });
+  assert.equal(secondProfileResponse.status, 403);
+  assert.deepEqual(await secondProfileResponse.json(), { error: "Konto osobiste może mieć tylko jeden własny profil." });
+
+  const switchModeResponse = await applicantPost("/api/portal/onboarding", { role: "helper" });
+  assert.equal(switchModeResponse.status, 409);
+
+  const applicantRepresentative = await globalThis.__AZYLGO_TEST_ENV__.DB.prepare(
+    `SELECT r.id FROM representative_profiles r
+     JOIN accounts a ON a.id = r.account_id WHERE a.email = 'wnioskodawca@example.org'`,
   ).first();
-  assert.deepEqual(
-    { profiles: Number(legacyCounts?.profiles), cases: Number(legacyCounts?.cases) },
-    { profiles: 0, cases: 0 },
-  );
+  await globalThis.__AZYLGO_TEST_ENV__.DB.prepare(
+    `INSERT INTO profile_access_grants
+     (id, profile_id, representative_id, granted_by_account_id, status)
+     VALUES ('forced-self-grant', ?, ?, (SELECT id FROM accounts WHERE email = 'koordynator@example.org'), 'active')`,
+  ).bind(profileId, applicantRepresentative.id).run();
+  const restrictedDashboardResponse = await worker.fetch(new Request(`${appOrigin}/api/portal`, { headers: applicantHeaders }), runtimeEnv, ctx);
+  assert.equal(restrictedDashboardResponse.status, 200);
+  const restrictedDashboard = await restrictedDashboardResponse.json();
+  assert.equal(restrictedDashboard.profiles.length, 1);
+  assert.equal(restrictedDashboard.profiles[0].identifierValue, "SELF-001");
+  const restrictedCaseResponse = await worker.fetch(new Request(`${appOrigin}/api/portal/case?caseId=${caseId}`, { headers: applicantHeaders }), runtimeEnv, ctx);
+  assert.equal(restrictedCaseResponse.status, 403);
+
+  const auditRows = await globalThis.__AZYLGO_TEST_ENV__.DB.prepare("SELECT action FROM audit_events ORDER BY created_at, rowid").all();
+  assert.deepEqual(auditRows.results.map((row) => row.action), [
+    "account.role_added",
+    "profile.created",
+    "profile.created",
+    "profile.context_updated",
+    "case.created",
+    "case.created",
+    "case.created",
+    "case.created",
+    "case.created",
+    "profile.intake_submitted",
+    "profile.intake_submitted",
+    "case.interview_saved",
+    "case.created",
+    "account.role_added",
+    "organization.created",
+    "organization.member_added",
+    "organization.profile_added",
+    "organization.case_unassigned",
+    "organization.case_assigned",
+    "organization.case_assigned",
+    "organization.member_revoked",
+    "case.interview_saved",
+    "case.interview_saved",
+    "case.interview_saved",
+    "case.interview_saved",
+    "case.interview_completed",
+    "case.interview_completed",
+    "case.task_added",
+    "case.reminder_added",
+    "case.deadline_verified",
+    "case.updated",
+    "case.document_uploaded",
+    "case.document_analysis_started",
+    "case.document_analyzed",
+    "case.event_added",
+    "account.role_added",
+    "access.code_pending",
+    "access.code_activated",
+    "access.code_revoked",
+    "account.role_added",
+    "profile.created",
+  ]);
 });
+

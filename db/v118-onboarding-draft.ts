@@ -2,6 +2,7 @@ import { env } from "cloudflare:workers";
 import type { PortalUser } from "../lib/portal-auth";
 import type { V118OnboardingInput } from "../lib/v118-case-reconstruction";
 import {
+  V118_PROFILE_IDENTIFIER_KINDS,
   normalizeV118OnboardingDraft,
   onboardingDraftFromBase,
   validateCompletedV118OnboardingDraft,
@@ -74,7 +75,7 @@ function defaultBaseInput(): V118OnboardingInput {
     lawyerDetails: "",
     urgentFlags: [],
     idDocumentStatus: "unknown",
-    currentStep: "urgent",
+    currentStep: "location",
   };
 }
 
@@ -165,6 +166,14 @@ export async function getV118OnboardingDraft(user: PortalUser): Promise<V118Onbo
   const workspace = await getV118WorkspaceState(user, dashboard);
   const locale = await readV118PreferredLocaleForAccount(db, dashboard.account.id);
   const fallback = onboardingDraftFromBase(baseInputFromState(workspace.onboarding), locale);
+  fallback.profileFullName = workspace.profileName || dashboard.account.displayName;
+  const profile = dashboard.profiles.find((item) => item.id === workspace.profileId) ?? dashboard.profiles[0];
+  if (profile) {
+    fallback.identifierKind = V118_PROFILE_IDENTIFIER_KINDS.includes(
+      profile.identifierKind as V118OnboardingDraftInput["identifierKind"],
+    ) ? profile.identifierKind as V118OnboardingDraftInput["identifierKind"] : "OTHER";
+    fallback.identifierValue = profile.identifierValue;
+  }
   const row = await db.prepare(
     `SELECT payload_json, current_step, status, updated_at
      FROM v118_onboarding_drafts WHERE account_id = ?`,
@@ -300,6 +309,9 @@ export async function saveV118OnboardingDraft(
   }
 
   const {
+    profileFullName: _profileFullName,
+    identifierKind: _identifierKind,
+    identifierValue: _identifierValue,
     locale: _locale,
     benefitApplicationStatus: _benefitApplicationStatus,
     benefitPaymentStatus: _benefitPaymentStatus,
@@ -312,6 +324,16 @@ export async function saveV118OnboardingDraft(
   if (!state.profileId) {
     throw new PortalActionError("Nie udało się utworzyć profilu osoby.", 503);
   }
+  await db.prepare(
+    `UPDATE person_profiles SET full_name = ?, identifier_kind = ?, identifier_value = ?, updated_at = CURRENT_TIMESTAMP
+     WHERE id = ? AND created_by_account_id = ? AND deleted_at IS NULL`,
+  ).bind(
+    input.profileFullName,
+    input.identifierKind,
+    input.identifierValue,
+    state.profileId,
+    dashboard.account.id,
+  ).run();
   const statements = await benefitObservationStatements(
     db,
     state.profileId,
@@ -342,3 +364,4 @@ export async function saveV118OnboardingDraft(
     state,
   };
 }
+

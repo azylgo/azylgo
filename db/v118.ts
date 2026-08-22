@@ -16,6 +16,8 @@ import {
 } from "../lib/v118-case-reconstruction";
 import { getDashboard, PortalActionError, type PortalDashboard } from "./portal";
 
+export type { V118ReviewLevel } from "../lib/v118-case-reconstruction";
+
 type RuntimeEnv = CloudflareEnv & { DB?: D1Database };
 
 export type V118OnboardingRecord = V118OnboardingInput & {
@@ -453,18 +455,6 @@ function accessibleProfile(dashboard: PortalDashboard, profileId: string) {
   return dashboard.profiles.find((profile) => profile.id === profileId) ?? null;
 }
 
-function assertLegacyV118Account(dashboard: PortalDashboard) {
-  if (dashboard.account.mode === "self") {
-    throw new PortalActionError("This legacy route is unavailable during Intake R1.", 403);
-  }
-}
-
-export async function assertR1LegacyRouteAccess(user: PortalUser) {
-  const dashboard = await getDashboard(user);
-  assertLegacyV118Account(dashboard);
-  return dashboard;
-}
-
 async function audit(db: D1Database, accountId: string, profileId: string | null, action: string, objectId: string | null, metadata: unknown = {}) {
   await db.prepare(
     `INSERT INTO v118_audit_events (id, account_id, profile_id, action, object_id, metadata_json)
@@ -474,7 +464,6 @@ async function audit(db: D1Database, accountId: string, profileId: string | null
 
 export async function getV118WorkspaceState(user: PortalUser, providedDashboard?: PortalDashboard): Promise<V118WorkspaceState> {
   const dashboard = providedDashboard ?? await getDashboard(user);
-  assertLegacyV118Account(dashboard);
   const db = database();
   await ensureV118Schema(db);
   const profile = dashboard.profiles[0] ?? null;
@@ -602,7 +591,6 @@ async function replaceOnboardingCandidates(db: D1Database, accountId: string, pr
 
 export async function saveV118Onboarding(user: PortalUser, rawInput: V118OnboardingInput, complete: boolean) {
   const dashboard = await getDashboard(user);
-  assertLegacyV118Account(dashboard);
   const db = database();
   await ensureV118Schema(db);
   const input = normalizeConditionalAnswers(rawInput);
@@ -652,7 +640,6 @@ export async function saveV118Onboarding(user: PortalUser, rawInput: V118Onboard
 
 export async function startV118UploadSession(user: PortalUser, profileId: string) {
   const dashboard = await getDashboard(user);
-  assertLegacyV118Account(dashboard);
   const profile = accessibleProfile(dashboard, profileId);
   if (!profile) throw new PortalActionError("Nie masz dostępu do tego profilu.", 403);
   const db = database();
@@ -670,7 +657,6 @@ export async function startV118UploadSession(user: PortalUser, profileId: string
 
 export async function getV118UploadTarget(user: PortalUser, profileId: string, sessionId: string): Promise<V118UploadTarget> {
   const dashboard = await getDashboard(user);
-  assertLegacyV118Account(dashboard);
   if (!accessibleProfile(dashboard, profileId)) throw new PortalActionError("Nie masz dostępu do tego profilu.", 403);
   const db = database();
   await ensureV118Schema(db);
@@ -705,7 +691,6 @@ export async function registerV118ProfileDocument(
   },
 ) {
   const dashboard = await getDashboard(user);
-  assertLegacyV118Account(dashboard);
   const db = database();
   await ensureV118Schema(db);
   const target = await getV118UploadTarget(user, input.profileId, input.sessionId);
@@ -743,7 +728,6 @@ export async function registerV118ProfileDocument(
 
 export async function getV118DocumentForAnalysis(user: PortalUser, documentId: string) {
   const dashboard = await getDashboard(user);
-  assertLegacyV118Account(dashboard);
   const db = database();
   await ensureV118Schema(db);
   const row = await db.prepare(
@@ -791,7 +775,6 @@ export async function completeV118DocumentAnalysis(
   provider: string,
 ) {
   const dashboard = await getDashboard(user);
-  assertLegacyV118Account(dashboard);
   const document = await getV118DocumentForAnalysis(user, documentId);
   const db = database();
   const reviewLevel = reviewLevelForDocument(analysis.documentType);
@@ -859,7 +842,6 @@ export async function completeV118DocumentAnalysis(
 
 export async function failV118DocumentAnalysis(user: PortalUser, documentId: string, unavailable: boolean, reason: string) {
   const dashboard = await getDashboard(user);
-  assertLegacyV118Account(dashboard);
   const db = database();
   await ensureV118Schema(db);
   const row = await db.prepare("SELECT profile_id FROM v118_profile_documents WHERE id = ? AND deleted_at IS NULL")
@@ -873,7 +855,6 @@ export async function failV118DocumentAnalysis(user: PortalUser, documentId: str
 
 export async function deleteV118ProfileDocument(user: PortalUser, documentId: string) {
   const dashboard = await getDashboard(user);
-  assertLegacyV118Account(dashboard);
   const db = database();
   await ensureV118Schema(db);
   const row = await db.prepare(
@@ -896,7 +877,6 @@ function canReviewLevel(roles: string[], level: V118ReviewLevel) {
 
 export async function listV118ReviewQueue(user: PortalUser): Promise<V118ReviewItem[]> {
   const dashboard = await getDashboard(user);
-  assertLegacyV118Account(dashboard);
   if (dashboard.account.mode !== "helper" && !dashboard.account.roles.includes("system_admin")) {
     throw new PortalActionError("Kolejka sprawdzenia jest dostępna dla osób pomagających.", 403);
   }
@@ -937,13 +917,12 @@ export async function listV118ReviewQueue(user: PortalUser): Promise<V118ReviewI
 
 export async function decideV118Review(user: PortalUser, reviewId: string, decision: "confirmed" | "rejected", note: string) {
   const dashboard = await getDashboard(user);
-  assertLegacyV118Account(dashboard);
   const db = database();
   await ensureV118Schema(db);
   const review = await db.prepare(
-    "SELECT id, profile_id, source_key, review_level, status, payload_json FROM v118_review_items WHERE id = ?",
+    "SELECT id, profile_id, source_key, kind, review_level, status, payload_json FROM v118_review_items WHERE id = ?",
   ).bind(reviewId).first<{
-    id: string; profile_id: string; source_key: string; review_level: V118ReviewLevel; status: string; payload_json: string;
+    id: string; profile_id: string; source_key: string; kind: string; review_level: V118ReviewLevel; status: string; payload_json: string;
   }>();
   if (!review || review.status !== "pending") throw new PortalActionError("Ta pozycja nie oczekuje już na sprawdzenie.", 409);
   const isAdmin = dashboard.account.roles.includes("system_admin");
@@ -974,3 +953,4 @@ export async function decideV118Review(user: PortalUser, reviewId: string, decis
   await db.batch(statements);
   await audit(db, dashboard.account.id, review.profile_id, `v118.review_${decision}`, review.id, { level: review.review_level });
 }
+

@@ -1,5 +1,6 @@
 import {
   benefitsQuestionApplies,
+  isValidPastDate,
   normalizeConditionalAnswers,
   type V118OnboardingInput,
 } from "./v118-case-reconstruction";
@@ -26,12 +27,24 @@ export const V118_BENEFIT_PAYMENT_STATUSES = [
 ] as const;
 
 export const V118_TRI_STATE_WITH_NA = ["not_applicable", "yes", "no", "unknown"] as const;
+export const V118_PROFILE_IDENTIFIER_KINDS = [
+  "TZTC",
+  "CASE_NUMBER",
+  "DETENTION_INTERNAL",
+  "PASSPORT",
+  "OTHER",
+  "NONE",
+] as const;
 
 export type V118BenefitApplicationStatus = (typeof V118_BENEFIT_APPLICATION_STATUSES)[number];
 export type V118BenefitPaymentStatus = (typeof V118_BENEFIT_PAYMENT_STATUSES)[number];
 export type V118TriStateWithNa = (typeof V118_TRI_STATE_WITH_NA)[number];
+export type V118ProfileIdentifierKind = (typeof V118_PROFILE_IDENTIFIER_KINDS)[number];
 
 export type V118OnboardingDraftInput = V118OnboardingInput & {
+  profileFullName: string;
+  identifierKind: V118ProfileIdentifierKind;
+  identifierValue: string;
   locale: V118Locale;
   benefitApplicationStatus: V118BenefitApplicationStatus;
   benefitPaymentStatus: V118BenefitPaymentStatus;
@@ -70,6 +83,9 @@ export function onboardingDraftFromBase(
 ): V118OnboardingDraftInput {
   return normalizeV118OnboardingDraft({
     ...input,
+    profileFullName: "",
+    identifierKind: "NONE",
+    identifierValue: "",
     locale,
     benefitApplicationStatus: benefitApplicationFromLegacy(input.benefitStatus),
     benefitPaymentStatus: benefitPaymentFromLegacy(input.benefitStatus),
@@ -94,6 +110,13 @@ export function legacyBenefitStatus(input: Pick<
 export function normalizeV118OnboardingDraft(input: V118OnboardingDraftInput): V118OnboardingDraftInput {
   const next: V118OnboardingDraftInput = {
     ...input,
+    profileFullName: typeof input.profileFullName === "string"
+      ? input.profileFullName.trim().slice(0, 160)
+      : "",
+    identifierKind: inList(V118_PROFILE_IDENTIFIER_KINDS, input.identifierKind) ? input.identifierKind : "NONE",
+    identifierValue: typeof input.identifierValue === "string"
+      ? input.identifierValue.trim().slice(0, 120)
+      : "",
     locale: resolveV118Locale(input.locale),
     urgentFlags: input.urgentFlags.filter((flag) => LEGAL_URGENT_FLAGS.has(flag)),
     benefitApplicationStatus: inList(V118_BENEFIT_APPLICATION_STATUSES, input.benefitApplicationStatus)
@@ -131,8 +154,22 @@ export function normalizeV118OnboardingDraft(input: V118OnboardingDraftInput): V
   }
 
   next.benefitStatus = legacyBenefitStatus(next);
+  if (next.identifierKind === "NONE") next.identifierValue = "";
+  if (next.identifierKind === "DETENTION_INTERNAL" && next.location !== "detained") {
+    next.identifierKind = "NONE";
+    next.identifierValue = "";
+  }
+  if ((next.identifierKind === "TZTC" || next.identifierKind === "CASE_NUMBER")
+    && next.location !== "detained"
+    && next.applicationStatus !== "accepted") {
+    next.identifierKind = "NONE";
+    next.identifierValue = "";
+  }
   return {
     ...normalizeConditionalAnswers(next),
+    profileFullName: next.profileFullName,
+    identifierKind: next.identifierKind,
+    identifierValue: next.identifierValue,
     locale: next.locale,
     urgentFlags: next.urgentFlags,
     benefitApplicationStatus: next.benefitApplicationStatus,
@@ -157,6 +194,9 @@ export function parseV118OnboardingDraft(value: unknown): V118OnboardingDraftInp
   }
   return normalizeV118OnboardingDraft({
     ...base,
+    profileFullName: typeof record.profileFullName === "string" ? record.profileFullName : "",
+    identifierKind: inList(V118_PROFILE_IDENTIFIER_KINDS, record.identifierKind) ? record.identifierKind : "NONE",
+    identifierValue: typeof record.identifierValue === "string" ? record.identifierValue : "",
     locale: resolveV118Locale(record.locale),
     benefitApplicationStatus: record.benefitApplicationStatus,
     benefitPaymentStatus: record.benefitPaymentStatus,
@@ -168,17 +208,10 @@ export function parseV118OnboardingDraft(value: unknown): V118OnboardingDraftInp
 
 export function validateCompletedV118OnboardingDraft(input: V118OnboardingDraftInput) {
   const errors: string[] = [];
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(input.birthDate)) errors.push("birthDate");
+  if (input.profileFullName.trim().length < 2) errors.push("profileFullName");
+  if (!isValidPastDate(input.birthDate)) errors.push("birthDate");
   if (input.nationality.trim().length < 2) errors.push("nationality");
-  if (benefitsQuestionApplies(input)) {
-    if (input.benefitApplicationStatus === "not_applicable") errors.push("benefitApplicationStatus");
-    if (input.benefitApplicationStatus === "submitted"
-      && input.benefitPaymentStatus === "not_applicable") errors.push("benefitPaymentStatus");
-    if (input.benefitPaymentStatus === "stopped"
-      && input.benefitAddressChanged === "not_applicable") errors.push("benefitAddressChanged");
-    if (input.benefitPaymentStatus === "stopped"
-      && input.benefitAddressChanged === "yes"
-      && input.benefitAuthorityNotified === "not_applicable") errors.push("benefitAuthorityNotified");
-  }
+  if (input.identifierKind !== "NONE" && input.identifierValue.trim().length < 2) errors.push("identifierValue");
   return errors;
 }
+

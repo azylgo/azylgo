@@ -1,13 +1,15 @@
 import type { V118Locale } from "../../lib/v118-locale";
 import { authPl } from "./auth-pl";
 
-type DeepStrings<T> = {
-  [Key in keyof T]: T[Key] extends string
-    ? string
-    : T[Key] extends readonly (infer Item)[]
-      ? readonly DeepStrings<Item>[]
-      : DeepStrings<T[Key]>;
-};
+type DeepStrings<T> = T extends readonly (infer Item)[]
+  ? readonly DeepStrings<Item>[]
+  : T extends object
+    ? {
+        [Key in keyof T]: Key extends "value" ? T[Key] : DeepStrings<T[Key]>;
+      }
+    : T extends string
+      ? string
+      : T;
 
 export type AuthMessages = DeepStrings<typeof authPl>;
 
@@ -292,3 +294,4 @@ export const authLocaleRegistry: Record<V118Locale, AuthMessages> = {
 export function authMessages(locale: V118Locale) {
   return authLocaleRegistry[locale];
 }
+
