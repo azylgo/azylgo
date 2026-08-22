@@ -85,7 +85,8 @@ jobs:
               body: json ? JSON.stringify(json) : undefined,
               signal: AbortSignal.timeout(60000),
             });
-            const payload = await response.json();
+            const text = await response.text();
+            const payload = text ? JSON.parse(text) : { success: response.ok, result: null, errors: [] };
             if (!response.ok || payload.success === false) {
               const details = (payload.errors || []).map((item) => item?.message).filter(Boolean).join("; ");
               throw new Error("Cloudflare API failed (" + response.status + ")" + (details ? ": " + details : "."));
@@ -107,7 +108,7 @@ jobs:
           async function upsert(type, name, content) {
             const found = await api("/zones/" + zoneId + "/dns_records?" + new URLSearchParams({ type, name, per_page: "100" }));
             const existing = (found || []).find((record) => record?.type === type && record?.name === name);
-            const body = { type, name, content, ttl: 1, proxied: false };
+            const body = { type, name, content, ttl: 1, ...(type === "CNAME" ? { proxied: false } : {}) };
             if (existing) return api("/zones/" + zoneId + "/dns_records/" + existing.id, { method: "PUT", json: body });
             return api("/zones/" + zoneId + "/dns_records", { method: "POST", json: body });
           }
