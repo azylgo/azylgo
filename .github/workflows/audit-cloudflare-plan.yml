@@ -1,0 +1,93 @@
+name: Audit Cloudflare account plan
+
+on:
+  push:
+    branches:
+      - codex/cloudflare-plan-audit
+    paths:
+      - .github/workflows/audit-cloudflare-plan.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    name: Read account subscriptions
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment:
+      name: production
+    env:
+      CLOUDFLARE_ACCOUNT_ID: "1838cabc3da8f0c0a3cc1df697d60ec3"
+      DEPLOY_TOKEN: ${{ secrets.CLOUDFLARE_DEPLOY_TOKEN }}
+      LEGACY_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      ADMIN_TOKEN: ${{ secrets.CLOUDFLARE_ADMIN_API_TOKEN }}
+
+    steps:
+      - name: Query Cloudflare Billing API without exposing credentials
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --input-type=module <<'NODE'
+          const accountId = String(process.env.CLOUDFLARE_ACCOUNT_ID || "").trim();
+          if (!/^[a-f0-9]{32}$/i.test(accountId)) {
+            throw new Error("Cloudflare account ID is missing or invalid.");
+          }
+
+          const candidates = [
+            ["deploy", process.env.DEPLOY_TOKEN],
+            ["legacy", process.env.LEGACY_TOKEN],
+            ["admin", process.env.ADMIN_TOKEN],
+          ].filter(([, token]) => typeof token === "string" && token.length > 0);
+
+          if (candidates.length === 0) {
+            throw new Error("No Cloudflare API credential is configured in the production environment.");
+          }
+
+          const endpoint =
+            "https://api.cloudflare.com/client/v4/accounts/"
+            + encodeURIComponent(accountId)
+            + "/subscriptions";
+          const failures = [];
+
+          for (const [credential, token] of candidates) {
+            const response = await fetch(endpoint, {
+              headers: {
+                authorization: "Bearer " + token,
+                accept: "application/json",
+              },
+              signal: AbortSignal.timeout(30_000),
+            });
+            const payload = await response.json().catch(() => null);
+
+            if (response.ok && payload?.success !== false && Array.isArray(payload?.result)) {
+              const subscriptions = payload.result.map((item) => ({
+                publicName: item?.rate_plan?.public_name ?? null,
+                ratePlanId: item?.rate_plan?.id ?? null,
+                scope: item?.rate_plan?.scope ?? null,
+                sets: Array.isArray(item?.rate_plan?.sets) ? item.rate_plan.sets : [],
+                state: item?.state ?? null,
+                price: Number.isFinite(item?.price) ? item.price : null,
+                currency: item?.currency ?? item?.rate_plan?.currency ?? null,
+                frequency: item?.frequency ?? null,
+              }));
+              console.log("CLOUDFLARE_PLAN_AUDIT=" + JSON.stringify({
+                credential,
+                subscriptions,
+              }));
+              process.exit(0);
+            }
+
+            failures.push({
+              credential,
+              status: response.status,
+              errorCodes: Array.isArray(payload?.errors)
+                ? payload.errors.map((error) => Number(error?.code) || 0)
+                : [],
+            });
+          }
+
+          console.error("CLOUDFLARE_PLAN_AUDIT_FAILED=" + JSON.stringify(failures));
+          process.exit(1);
+          NODE
