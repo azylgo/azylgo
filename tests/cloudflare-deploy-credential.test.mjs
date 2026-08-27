@@ -6,10 +6,12 @@ import test from "node:test";
 import {
   DEPLOY_PROBE_NAMES,
   EMAIL_SENDING_PROBE_NAMES,
+  ZONE_IDENTITY_PROBE_NAMES,
   ZONE_PROBE_NAMES,
   runWithCloudflareCredential,
   selectCloudflareCredentialBundle,
   selectCloudflareDeployCredential,
+  selectCloudflareZoneIdentity,
   selectCloudflareZoneCredential,
 } from "../scripts/select-cloudflare-deploy-credential.mjs";
 
@@ -70,10 +72,14 @@ test("credential bundle composes independent deploy, Email Sending and zone role
     requests.push({
       token,
       pathname: url.pathname,
+      search: url.search,
       method: init.method,
       body: init.body,
       r2Jurisdiction: init.headers["cf-r2-jurisdiction"],
     });
+    if (token === "zone-security-token" && url.pathname.endsWith("/zones")) {
+      return response(null, 403);
+    }
     if (token === "legacy-deploy-token" && url.pathname.includes("/dns_records")) {
       return response(null, 403);
     }
@@ -82,15 +88,18 @@ test("credential bundle composes independent deploy, Email Sending and zone role
   const selected = await selectCloudflareCredentialBundle({
     deployCandidates: [{ name: "legacy", token: "legacy-deploy-token" }],
     emailSendingCandidates: [{ name: "legacy", token: "legacy-deploy-token" }],
+    zoneIdentityCandidates: [{ name: "legacy", token: "legacy-deploy-token" }],
     zoneCandidates: [{ name: "zone-security", token: "zone-security-token" }],
     ...commonOptions(fetchImpl),
   });
 
   assert.equal(selected.deploy.candidateName, "legacy");
   assert.equal(selected.emailSending.candidateName, "legacy");
+  assert.equal(selected.zoneIdentity.candidateName, "legacy");
   assert.equal(selected.zone.candidateName, "zone-security");
   assert.deepEqual(selected.deploy.probes, DEPLOY_PROBE_NAMES);
   assert.deepEqual(selected.emailSending.probes, EMAIL_SENDING_PROBE_NAMES);
+  assert.deepEqual(selected.zoneIdentity.probes, ZONE_IDENTITY_PROBE_NAMES);
   assert.deepEqual(selected.zone.probes, ZONE_PROBE_NAMES);
   assert.equal(selected.zone.zoneId, zoneId);
   assert.ok(requests.every((request) => request.method === "GET" && request.body === undefined));
@@ -104,6 +113,18 @@ test("credential bundle composes independent deploy, Email Sending and zone role
   assert.ok(requests.some((request) => (
     request.token === "zone-security-token" && request.pathname.includes("/dns_records")
   )));
+  assert.equal(requests.some((request) => (
+    request.token === "zone-security-token" && request.pathname.endsWith("/zones")
+  )), false);
+  const discovery = requests.find((request) => (
+    request.token === "legacy-deploy-token" && request.pathname.endsWith("/zones")
+  ));
+  assert.equal(new URLSearchParams(discovery?.search).get("account.id"), accountId);
+  assert.equal(new URLSearchParams(discovery?.search).get("match"), "all");
+  assert.equal(new URLSearchParams(discovery?.search).get("per_page"), "50");
+  const workerDomains = requests.find((request) => request.pathname.endsWith("/workers/domains"));
+  assert.equal(new URLSearchParams(workerDomains?.search).get("zone_id"), zoneId);
+  assert.equal(new URLSearchParams(workerDomains?.search).get("zone_name"), "azylgo.pl");
   const r2Request = requests.find((request) => request.pathname.includes("/r2/buckets/"));
   assert.equal(r2Request?.r2Jurisdiction, "eu");
 });
@@ -152,16 +173,51 @@ test("deploy selection rejects an R2 bucket outside the exact EU jurisdiction", 
   );
 });
 
-test("zone selection rejects an exact-name zone owned by another account", async () => {
+test("zone identity discovery rejects an exact-name zone owned by another account", async () => {
   const fetchImpl = async (input) => response(successfulProbeResult(new URL(input), {
     zoneAccountId: foreignAccountId,
   }));
   await assert.rejects(
-    selectCloudflareZoneCredential({
-      candidates: [{ name: "zone-security", token: "zone-security-token" }],
+    selectCloudflareZoneIdentity({
+      candidates: [{ name: "legacy", token: "legacy-deploy-token" }],
       ...commonOptions(fetchImpl),
     }),
-    /zone-security:active-zone/,
+    /legacy:active-zone/,
+  );
+});
+
+test("zone capability uses only the discovered id and rejects foreign domain metadata", async () => {
+  const requests = [];
+  const fetchImpl = async (input) => {
+    const url = new URL(input);
+    requests.push(url.pathname);
+    if (url.pathname.endsWith("/workers/domains")) {
+      return response([{ zone_id: foreignAccountId, zone_name: "azylgo.pl" }]);
+    }
+    return response(successfulProbeResult(url));
+  };
+  await assert.rejects(
+    selectCloudflareZoneCredential({
+      candidates: [{ name: "zone-security", token: "zone-security-token" }],
+      zoneId,
+      ...commonOptions(fetchImpl),
+    }),
+    /zone-security:worker-domains/,
+  );
+  assert.equal(requests.some((pathname) => pathname.endsWith("/zones")), false);
+});
+
+test("bundle fails closed when exact zone identity cannot be discovered", async () => {
+  const fetchImpl = async (input) => response(successfulProbeResult(new URL(input)));
+  await assert.rejects(
+    selectCloudflareCredentialBundle({
+      deployCandidates: [{ name: "legacy", token: "legacy-deploy-token" }],
+      emailSendingCandidates: [{ name: "legacy", token: "legacy-deploy-token" }],
+      zoneIdentityCandidates: [],
+      zoneCandidates: [{ name: "zone-security", token: "zone-security-token" }],
+      ...commonOptions(fetchImpl),
+    }),
+    /No Cloudflare zone-identity credential/,
   );
 });
 
@@ -178,6 +234,7 @@ test("bundle fails closed for a missing role and never exposes rejected tokens",
     selectCloudflareCredentialBundle({
       deployCandidates: [{ name: "legacy", token: rejected[0] }],
       emailSendingCandidates: [{ name: "legacy", token: rejected[1] }],
+      zoneIdentityCandidates: [{ name: "legacy", token: rejected[0] }],
       zoneCandidates: [{ name: "zone-security", token: rejected[2] }],
       ...commonOptions(fetchImpl),
     }),
@@ -367,7 +424,7 @@ test("production workflow selects late, scopes every Cloudflare mutation and scr
   assert.match(workflow, /'AZYLGO_RELEASE_SMOKE_RECIPIENT='/);
 });
 
-test("selector probes the three roles and persists token values only through GitHub environment", async () => {
+test("selector composes identity with three scoped roles and persists no discovery token", async () => {
   const source = await readFile(
     new URL("../scripts/select-cloudflare-deploy-credential.mjs", import.meta.url),
     "utf8",
@@ -388,6 +445,9 @@ test("selector probes the three roles and persists token values only through Git
     assert.match(source, new RegExp(fragment.replace(/[/?]/g, "\\$&")));
   }
   assert.match(source, /zone\?\.account\?\.id/);
+  assert.match(source, /zoneIdentityCandidates/);
+  assert.match(source, /return \{ candidateName, zoneId, probes: \[\.\.\.ZONE_IDENTITY_PROBE_NAMES\] \}/);
+  assert.doesNotMatch(source, /CLOUDFLARE_ZONE_IDENTITY_API_TOKEN/);
   assert.match(source, /appendFile\(githubEnv/);
   assert.match(source, /Persist values only through GITHUB_ENV, never stdout\/artifacts/);
   assert.match(

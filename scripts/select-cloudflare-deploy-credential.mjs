@@ -15,8 +15,10 @@ export const DEPLOY_PROBE_NAMES = Object.freeze([
 export const EMAIL_SENDING_PROBE_NAMES = Object.freeze([
   "email-sending-collection",
 ]);
-export const ZONE_PROBE_NAMES = Object.freeze([
+export const ZONE_IDENTITY_PROBE_NAMES = Object.freeze([
   "active-zone",
+]);
+export const ZONE_PROBE_NAMES = Object.freeze([
   "zone-dns",
   "email-routing-configuration",
   "email-routing-dns",
@@ -24,7 +26,12 @@ export const ZONE_PROBE_NAMES = Object.freeze([
   "worker-domains",
 ]);
 export const REQUIRED_PROBE_NAMES = Object.freeze([
-  ...new Set([...DEPLOY_PROBE_NAMES, ...EMAIL_SENDING_PROBE_NAMES, ...ZONE_PROBE_NAMES]),
+  ...new Set([
+    ...DEPLOY_PROBE_NAMES,
+    ...EMAIL_SENDING_PROBE_NAMES,
+    ...ZONE_IDENTITY_PROBE_NAMES,
+    ...ZONE_PROBE_NAMES,
+  ]),
 ]);
 
 const ACCOUNT_ID_PATTERN = /^[a-f0-9]{32}$/i;
@@ -194,8 +201,20 @@ function exactConfiguration({
   };
 }
 
-async function probeWorkerDomains({ fetchImpl, token, candidateName, role, accountId, zoneName }) {
-  const domainQuery = new URLSearchParams({ hostname: zoneName });
+async function probeWorkerDomains({
+  fetchImpl,
+  token,
+  candidateName,
+  role,
+  accountId,
+  zoneId,
+  zoneName,
+}) {
+  const domainQuery = new URLSearchParams({
+    hostname: zoneName,
+    zone_id: zoneId,
+    zone_name: zoneName,
+  });
   const domains = await probeJson({
     fetchImpl,
     token,
@@ -205,6 +224,14 @@ async function probeWorkerDomains({ fetchImpl, token, candidateName, role, accou
     path: `/accounts/${encodeURIComponent(accountId)}/workers/domains?${domainQuery}`,
   });
   if (!Array.isArray(domains)) throw safeProbeError(candidateName, role, "worker-domains");
+  const foreign = domains.some((domain) => (
+    (domain?.zone_id != null && String(domain.zone_id).trim().toLowerCase() !== zoneId)
+    || (domain?.zone_name != null
+      && String(domain.zone_name).trim().toLowerCase() !== zoneName)
+    || (domain?.hostname != null
+      && String(domain.hostname).trim().toLowerCase() !== zoneName)
+  ));
+  if (foreign) throw safeProbeError(candidateName, role, "worker-domains");
 }
 
 export async function probeCloudflareDeployCredential({
@@ -287,7 +314,13 @@ async function probeActiveZone({
   accountId,
   zoneName,
 }) {
-  const zoneQuery = new URLSearchParams({ name: zoneName, status: "active" });
+  const zoneQuery = new URLSearchParams({
+    "account.id": accountId,
+    match: "all",
+    name: zoneName,
+    per_page: "50",
+    status: "active",
+  });
   const zones = await probeJson({
     fetchImpl,
     token,
@@ -304,7 +337,27 @@ async function probeActiveZone({
   if (exactZones.length !== 1 || !ACCOUNT_ID_PATTERN.test(String(exactZones[0]?.id || ""))) {
     throw safeProbeError(candidateName, role, "active-zone");
   }
-  return String(exactZones[0].id);
+  return String(exactZones[0].id).toLowerCase();
+}
+
+export async function probeCloudflareZoneIdentityCredential({
+  candidate,
+  accountId,
+  zoneName,
+  fetchImpl = globalThis.fetch,
+}) {
+  const role = "zone-identity";
+  const candidateName = safeCandidateName(candidate?.name);
+  const token = probeToken(candidateName, role, candidate?.token);
+  const zoneId = await probeActiveZone({
+    fetchImpl,
+    token,
+    candidateName,
+    role,
+    accountId,
+    zoneName,
+  });
+  return { candidateName, zoneId, probes: [...ZONE_IDENTITY_PROBE_NAMES] };
 }
 
 export async function probeCloudflareEmailSendingCredential({
@@ -335,20 +388,18 @@ export async function probeCloudflareEmailSendingCredential({
 export async function probeCloudflareZoneCredential({
   candidate,
   accountId,
+  zoneId,
   zoneName,
   fetchImpl = globalThis.fetch,
 }) {
   const role = "zone";
   const candidateName = safeCandidateName(candidate?.name);
   const token = probeToken(candidateName, role, candidate?.token);
-  const zoneId = await probeActiveZone({
-    fetchImpl,
-    token,
-    candidateName,
-    role,
-    accountId,
-    zoneName,
-  });
+  const exactZoneId = requireConfiguration(
+    zoneId,
+    ACCOUNT_ID_PATTERN,
+    "CLOUDFLARE_ZONE_ID",
+  ).toLowerCase();
 
   const dnsQuery = new URLSearchParams({ name: zoneName });
   const dnsRecords = await probeJson({
@@ -357,7 +408,7 @@ export async function probeCloudflareZoneCredential({
     candidateName,
     role,
     probeName: "zone-dns",
-    path: `/zones/${encodeURIComponent(zoneId)}/dns_records?${dnsQuery}`,
+    path: `/zones/${encodeURIComponent(exactZoneId)}/dns_records?${dnsQuery}`,
   });
   if (!Array.isArray(dnsRecords)) throw safeProbeError(candidateName, role, "zone-dns");
 
@@ -367,7 +418,7 @@ export async function probeCloudflareZoneCredential({
     candidateName,
     role,
     probeName: "email-routing-configuration",
-    path: `/zones/${encodeURIComponent(zoneId)}/email/routing`,
+    path: `/zones/${encodeURIComponent(exactZoneId)}/email/routing`,
   });
   if (!routingSettings || typeof routingSettings !== "object") {
     throw safeProbeError(candidateName, role, "email-routing-configuration");
@@ -380,7 +431,7 @@ export async function probeCloudflareZoneCredential({
     candidateName,
     role,
     probeName: "email-routing-dns",
-    path: `/zones/${encodeURIComponent(zoneId)}/email/routing/dns?${routingDnsQuery}`,
+    path: `/zones/${encodeURIComponent(exactZoneId)}/email/routing/dns?${routingDnsQuery}`,
   });
   if (!routingDns || typeof routingDns !== "object") {
     throw safeProbeError(candidateName, role, "email-routing-dns");
@@ -392,7 +443,7 @@ export async function probeCloudflareZoneCredential({
     candidateName,
     role,
     probeName: "email-routing-rules",
-    path: `/zones/${encodeURIComponent(zoneId)}/email/routing/rules`,
+    path: `/zones/${encodeURIComponent(exactZoneId)}/email/routing/rules`,
   });
   if (!Array.isArray(routingRules)) {
     throw safeProbeError(candidateName, role, "email-routing-rules");
@@ -404,9 +455,10 @@ export async function probeCloudflareZoneCredential({
     candidateName,
     role,
     accountId,
+    zoneId: exactZoneId,
     zoneName,
   });
-  return { candidateName, token, zoneId, probes: [...ZONE_PROBE_NAMES] };
+  return { candidateName, token, zoneId: exactZoneId, probes: [...ZONE_PROBE_NAMES] };
 }
 
 async function selectRoleCredential({ role, candidates, probe }) {
@@ -516,6 +568,7 @@ export async function selectCloudflareZoneCredential({
   r2BucketName = "azylgo-documents",
   workerName = "azylgo",
   zoneName = "azylgo.pl",
+  zoneId,
   fetchImpl = globalThis.fetch,
 }) {
   const exact = exactConfiguration({
@@ -532,6 +585,36 @@ export async function selectCloudflareZoneCredential({
     probe: ({ candidate }) => probeCloudflareZoneCredential({
       candidate,
       ...exact,
+      zoneId,
+      fetchImpl,
+    }),
+  });
+}
+
+export async function selectCloudflareZoneIdentity({
+  candidates,
+  accountId,
+  databaseId,
+  databaseName,
+  r2BucketName = "azylgo-documents",
+  workerName = "azylgo",
+  zoneName = "azylgo.pl",
+  fetchImpl = globalThis.fetch,
+}) {
+  const exact = exactConfiguration({
+    accountId,
+    databaseId,
+    databaseName,
+    r2BucketName,
+    workerName,
+    zoneName,
+  });
+  return selectRoleCredential({
+    role: "zone-identity",
+    candidates,
+    probe: ({ candidate }) => probeCloudflareZoneIdentityCredential({
+      candidate,
+      ...exact,
       fetchImpl,
     }),
   });
@@ -540,6 +623,7 @@ export async function selectCloudflareZoneCredential({
 export async function selectCloudflareCredentialBundle({
   deployCandidates,
   emailSendingCandidates,
+  zoneIdentityCandidates,
   zoneCandidates,
   ...options
 }) {
@@ -547,8 +631,13 @@ export async function selectCloudflareCredentialBundle({
     candidates: deployCandidates,
     ...options,
   });
+  const zoneIdentity = await selectCloudflareZoneIdentity({
+    candidates: zoneIdentityCandidates,
+    ...options,
+  });
   const zone = await selectCloudflareZoneCredential({
     candidates: zoneCandidates,
+    zoneId: zoneIdentity.zoneId,
     ...options,
   });
   const emailSending = await selectCloudflareEmailSendingCredential({
@@ -556,7 +645,7 @@ export async function selectCloudflareCredentialBundle({
     zoneId: zone.zoneId,
     ...options,
   });
-  return { deploy, emailSending, zone };
+  return { deploy, emailSending, zone, zoneIdentity };
 }
 
 export async function runWithCloudflareCredential({
@@ -640,6 +729,10 @@ async function selectAndPersistBundle() {
       { name: "legacy", token: process.env.LEGACY_TOKEN },
       { name: "primary", token: process.env.PRIMARY_TOKEN },
     ],
+    zoneIdentityCandidates: [
+      { name: "primary", token: process.env.PRIMARY_TOKEN },
+      { name: "legacy", token: process.env.LEGACY_TOKEN },
+    ],
     zoneCandidates: [
       { name: "zone-security", token: process.env.ZONE_SECURITY_TOKEN },
       { name: "primary", token: process.env.PRIMARY_TOKEN },
@@ -670,23 +763,35 @@ async function selectAndPersistBundle() {
       deploy: selected.deploy.probes,
       emailSending: selected.emailSending.probes,
       zone: selected.zone.probes,
+      zoneIdentity: selected.zoneIdentity.probes,
     },
     tokenExposed: false,
   }));
 }
 
 async function selectAndPersistZoneCredential() {
+  const sharedOptions = {
+    accountId: process.env.CLOUDFLARE_ACCOUNT_ID,
+    databaseId: process.env.CLOUDFLARE_D1_DATABASE_ID,
+    databaseName: process.env.CLOUDFLARE_D1_DATABASE_NAME,
+    workerName: process.env.CLOUDFLARE_WORKER_NAME,
+    zoneName: "azylgo.pl",
+  };
+  const zoneIdentity = await selectCloudflareZoneIdentity({
+    candidates: [
+      { name: "primary", token: process.env.PRIMARY_TOKEN },
+      { name: "legacy", token: process.env.LEGACY_TOKEN },
+    ],
+    ...sharedOptions,
+  });
   const zone = await selectCloudflareZoneCredential({
     candidates: [
       { name: "zone-security", token: process.env.ZONE_SECURITY_TOKEN },
       { name: "primary", token: process.env.PRIMARY_TOKEN },
       { name: "legacy", token: process.env.LEGACY_TOKEN },
     ],
-    accountId: process.env.CLOUDFLARE_ACCOUNT_ID,
-    databaseId: process.env.CLOUDFLARE_D1_DATABASE_ID,
-    databaseName: process.env.CLOUDFLARE_D1_DATABASE_NAME,
-    workerName: process.env.CLOUDFLARE_WORKER_NAME,
-    zoneName: "azylgo.pl",
+    zoneId: zoneIdentity.zoneId,
+    ...sharedOptions,
   });
   const githubEnv = String(process.env.GITHUB_ENV || "").trim();
   if (!githubEnv) throw new Error("GITHUB_ENV is required for safe credential handoff.");
@@ -698,7 +803,7 @@ async function selectAndPersistZoneCredential() {
   ].join("\n"), "utf8");
   console.log(JSON.stringify({
     selectedCredentials: { zone: zone.candidateName },
-    capabilityProbes: { zone: zone.probes },
+    capabilityProbes: { zone: zone.probes, zoneIdentity: zoneIdentity.probes },
     tokenExposed: false,
   }));
 }
