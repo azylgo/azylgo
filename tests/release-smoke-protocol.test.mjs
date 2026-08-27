@@ -343,7 +343,8 @@ test("routed live smoke rejects invalid provider credentials and tampered captur
   let providerCalled = false;
   const tamperedHeaders = {
     ...headers,
-    [RELEASE_SMOKE_ACTION_HEADER]: headers[RELEASE_SMOKE_ACTION_HEADER].slice(0, -1) + "a",
+    [RELEASE_SMOKE_ACTION_HEADER]: headers[RELEASE_SMOKE_ACTION_HEADER].slice(0, -1)
+      + (headers[RELEASE_SMOKE_ACTION_HEADER].endsWith("a") ? "b" : "a"),
   };
   const tampered = routedMessage(created.email, tamperedHeaders);
   await handleReleaseSmokeEmail(tampered, env, {
