@@ -1,0 +1,43 @@
+name: Diagnose Cloudflare ownership
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cloudflare-ownership-diagnostic
+  cancel-in-progress: false
+
+jobs:
+  diagnose:
+    name: Build a read-only capability matrix
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment:
+      name: production
+
+    steps:
+      - name: Reject non-main diagnostic dispatch
+        if: github.ref != 'refs/heads/main'
+        shell: bash
+        run: |
+          echo "Cloudflare ownership diagnostics must run from refs/heads/main." >&2
+          exit 1
+
+      - name: Check out main
+        uses: actions/checkout@v6
+        with:
+          ref: main
+
+      - name: Use Node.js 22.13
+        uses: actions/setup-node@v6
+        with:
+          node-version: 22.13.0
+
+      - name: Diagnose existing Cloudflare credentials without mutation
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_AUDIT_TOKEN: ${{ secrets.CLOUDFLARE_AUDIT_TOKEN }}
+        run: node scripts/diagnose-cloudflare-ownership.mjs

@@ -45,8 +45,8 @@ handoff. The gates are implemented but remain awaiting their production run.
 
 The final integrated local checkpoint on `2026-08-27` passed release identity,
 TypeScript, ESLint with no errors, the production build, generated-Worker
-validation and strict Wrangler dry-run. The complete suite reported `506`
-tests: `505` passed, `0` failed and the single environment-only symlink test was
+validation and strict Wrangler dry-run. The complete suite reported `520`
+tests: `519` passed, `0` failed and the single environment-only symlink test was
 skipped because the Windows sandbox cannot create symlinks. This is local
 release evidence only; the production run must still be recorded below.
 
