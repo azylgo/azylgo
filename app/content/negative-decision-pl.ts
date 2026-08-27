@@ -1,6 +1,8 @@
+import { AZYLGO_RELEASE } from "../../lib/release";
+
 export const negativeDecisionPl = {
   languageShort: "PL",
-  status: "AzylGo v1.15 · pilna decyzja", home: "Navigator", privacy: "Dane nie opuszczają tej strony", privacyText: "Nie zapisujemy ani nie wysyłamy odpowiedzi. Znikną po zamknięciu lub odświeżeniu strony.",
+  status: `AzylGo ${AZYLGO_RELEASE} · pilna decyzja`, home: "Navigator", privacy: "Dane nie opuszczają tej strony", privacyText: "Nie zapisujemy ani nie wysyłamy odpowiedzi. Znikną po zamknięciu lub odświeżeniu strony.",
   source: "Aktualne zasady odwołania — gov.pl", startEyebrow: "PILNY MODUŁ", startTitle: "Negatywna decyzja. Termin może już biec.", startLead: "Najpierw ustalimy doręczenie, kompletność dokumentu i pilne ryzyka. Potem powstanie pakiet dla prawnika oraz — gdy dane na to pozwalają — awaryjny projekt odwołania po polsku.",
   limitation: "Moduł służy głównie do pierwszej decyzji Szefa Urzędu do Spraw Cudzoziemców. Nie zastępuje prawnika i nie gwarantuje prawidłowego obliczenia terminu.", creates: "Co powstanie", outputOne: "Wstępny alarm terminu i lista braków", outputTwo: "Uporządkowany pakiet dla prawnika", outputThree: "Awaryjny projekt odwołania — tylko do pilnego sprawdzenia", start: "Sprawdź decyzję", step: "Krok", of: "z", back: "Wstecz", next: "Dalej", required: "Uzupełnij wymagane odpowiedzi.",
   identityTitle: "Dane osoby i sprawy", identityLead: "Przepisz je z TZTC lub decyzji. Wystarczy jeden numer identyfikacyjny.", firstName: "Imię / imiona", lastName: "Nazwisko", birthDate: "Data urodzenia", nationality: "Obywatelstwo", tztc: "Numer TZTC", caseNumber: "Numer sprawy / sygnatura", oneNumber: "Podaj numer TZTC albo numer sprawy.", address: "Aktualny adres (opcjonalnie)", phone: "Telefon (opcjonalnie)", email: "E-mail (opcjonalnie)",

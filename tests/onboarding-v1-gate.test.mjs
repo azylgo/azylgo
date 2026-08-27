@@ -14,13 +14,31 @@ test("stable onboarding route is server protected in both directions", async () 
   assert.match(onboarding, /if \(!user\) redirect\("\/logowanie\?returnTo=%2Fonboarding"\)/);
   assert.match(onboarding, /!user\.emailVerified/);
   assert.match(onboarding, /returnTo=%2Fonboarding/);
+  assert.match(onboarding, /accountContext\.account\.roles\.length === 0/);
+  assert.match(onboarding, /<AccountModeStep/);
   assert.match(onboarding, /accountContext\.account\.mode !== "self"\) redirect\("\/konto"\)/);
+  assert.match(account, /accountContext\.account\.roles\.length === 0\) redirect\("\/onboarding"\)/);
+  assert.match(account, /isIntakeR1SelfAccount\(accountContext\.account\)/);
   assert.match(onboarding, /initialState\.status === "documents"\) redirect\("\/konto"\)/);
   assert.match(account, /intake\.status !== "documents"\) redirect\("\/onboarding"\)/);
   assert.ok(
     account.indexOf('redirect("/onboarding")') < account.indexOf("!isLifeToLawEnabled()"),
     "the mandatory gate must not depend on an optional cabinet capability",
   );
+});
+
+test("protected case deep links cannot bypass account mode or self intake", async () => {
+  const layout = await read("../app/sprawa/protected-layout.tsx");
+
+  assert.match(layout, /const user = await getPortalUser\(\)/);
+  assert.match(layout, /const accountContext = await ensureAccount\(user\)/);
+  assert.match(
+    layout,
+    /accountContext\.account\.roles\.length === 0\) redirect\("\/onboarding"\)/,
+  );
+  assert.match(layout, /isIntakeR1SelfAccount\(accountContext\.account\)/);
+  assert.match(layout, /getIntakeR1State\(user, accountContext\.account\)/);
+  assert.match(layout, /intake\.status !== "documents"\) redirect\("\/onboarding"\)/);
 });
 
 test("first two questions are independent and old liberty drafts cannot skip procedure", async () => {

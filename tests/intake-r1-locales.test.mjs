@@ -7,6 +7,9 @@ import {
   intakeR1En,
   intakeR1LocaleRegistry,
 } from "../app/content/intake-r1.ts";
+import {
+  intakeR1SituationLocaleRegistry,
+} from "../app/content/intake-r1-situation.ts";
 
 function leaves(value, prefix = "", result = new Map()) {
   if (value && typeof value === "object" && !Array.isArray(value)) {
@@ -93,4 +96,19 @@ test("localized mapper constructs every visible field explicitly", async () => {
   assert.doesNotMatch(mapper, /\.\.\.intakeR1En/);
   assert.match(mapper, /photoUnavailable: value\.photoUnavailable/);
   assert.match(mapper, /summaryNoPhone/);
+});
+
+test("situation correction has complete localized copy for all 13 locales", () => {
+  assert.deepEqual(
+    Object.keys(intakeR1SituationLocaleRegistry).sort(),
+    [...AZYLGO_LOCALE_VALUES].sort(),
+  );
+  const englishKeys = Object.keys(intakeR1SituationLocaleRegistry.en);
+  for (const locale of AZYLGO_LOCALE_VALUES) {
+    const messages = intakeR1SituationLocaleRegistry[locale];
+    assert.deepEqual(Object.keys(messages), englishKeys, locale);
+    for (const [key, value] of Object.entries(messages)) {
+      assert.ok(value.trim().length > 3, `${locale}:${key}`);
+    }
+  }
 });

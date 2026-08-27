@@ -5,16 +5,17 @@ import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
 export const EXPECTED_DOMAINS = Object.freeze(["azylgo.pl"]);
+export const EXPECTED_AUTH_EMAIL_SENDER = "no-reply@auth.azylgo.pl";
+export const EXPECTED_RELEASE_SMOKE_CRON = "17 * * * *";
 export const EXPECTED_FLAGS = Object.freeze({
   AZYLGO_LIFE_TO_LAW_ENABLED: "true",
-  AZYLGO_INTAKE_R1_ENABLED: "false",
+  AZYLGO_INTAKE_R1_ENABLED: "true",
   AZYLGO_ADMIN_UI_ENABLED: "false",
   AZYLGO_REVIEW_UI_ENABLED: "false",
   AZYLGO_POST_REVIEW_UNLOCK_ENABLED: "false",
   AZYLGO_DOCUMENT_UPLOAD_MODE: "worker_proxy",
 });
 export const FORBIDDEN_BINDING_KEYS = Object.freeze([
-  "ai",
   "analytics_engine_datasets",
   "browser",
   "containers",
@@ -27,8 +28,18 @@ export const FORBIDDEN_BINDING_KEYS = Object.freeze([
   "workflows",
 ]);
 
+function exactScheduledReconciliation(config) {
+  if (
+    !config.triggers
+    || JSON.stringify(Object.keys(config.triggers)) !== JSON.stringify(["crons"])
+    || JSON.stringify(config.triggers.crons) !== JSON.stringify([EXPECTED_RELEASE_SMOKE_CRON])
+  ) {
+    fail(`triggers must contain only the release-smoke cron ${EXPECTED_RELEASE_SMOKE_CRON}.`);
+  }
+}
+
 function fail(message) {
-  throw new Error(`Life → Law production baseline rejected: ${message}`);
+  throw new Error(`AzylGo v1 production baseline rejected: ${message}`);
 }
 
 function exactRoutes(config) {
@@ -70,6 +81,24 @@ function exactStaticBindings(config, { sourceConfig }) {
     fail(`ASSETS must bind ${expectedDirectory}.`);
   }
   if (config.images?.binding !== "IMAGES") fail("IMAGES binding is required.");
+  if (config.ai?.binding !== "AI" || Object.keys(config.ai).length !== 1) {
+    fail("AI must be the exact Workers AI binding required by document analysis.");
+  }
+}
+
+function exactAuthEmailBinding(config) {
+  if (!Array.isArray(config.send_email) || config.send_email.length !== 1) {
+    fail("AUTH_EMAIL must be the only send_email binding.");
+  }
+  const [binding] = config.send_email;
+  if (
+    binding?.name !== "AUTH_EMAIL"
+    || JSON.stringify(Object.keys(binding).sort())
+      !== JSON.stringify(["allowed_sender_addresses", "name"])
+    || JSON.stringify(binding.allowed_sender_addresses) !== JSON.stringify([EXPECTED_AUTH_EMAIL_SENDER])
+  ) {
+    fail(`AUTH_EMAIL must allow only ${EXPECTED_AUTH_EMAIL_SENDER}.`);
+  }
 }
 
 function exactPiiBinding(config, { sourceConfig }) {
@@ -127,9 +156,11 @@ export function verifyLifeToLawBaseline(config, { sourceConfig = false } = {}) {
     fail("workers.dev and preview URLs must be disabled.");
   }
   exactRoutes(config);
+  exactScheduledReconciliation(config);
   exactFlags(config);
   noAdvancedBindings(config);
   exactStaticBindings(config, { sourceConfig });
+  exactAuthEmailBinding(config);
   exactPiiBinding(config, { sourceConfig });
   exactDataBindings(config, { sourceConfig });
   return true;
@@ -151,14 +182,17 @@ function parseArgs(argv) {
 async function main() {
   const configPath = parseArgs(process.argv.slice(2));
   const config = JSON.parse(await readFile(configPath, "utf8"));
-  const sourceConfig = configPath.endsWith("/wrangler.jsonc") && !configPath.includes("/dist/");
+  const normalizedConfigPath = configPath.replaceAll("\\", "/");
+  const sourceConfig = normalizedConfigPath.endsWith("/wrangler.jsonc")
+    && !normalizedConfigPath.includes("/dist/");
   verifyLifeToLawBaseline(config, { sourceConfig });
   console.log(JSON.stringify({
     verified: true,
     config: configPath,
     domains: EXPECTED_DOMAINS,
+    release: "v1",
     lifeToLaw: true,
-    intakeR1: false,
+    intakeR1: true,
   }));
 }
 

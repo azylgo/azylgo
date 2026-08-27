@@ -26,14 +26,14 @@ test("unauthenticated and cross-origin legal-map requests never touch D1", async
   const assets = { fetch: async () => new Response("Not found", { status: 404 }) };
 
   const unauthenticated = await worker.fetch(
-    new Request("https://app.azylgo.pl/api/portal/v122/legal-core"),
+    new Request("https://azylgo.pl/api/portal/v122/legal-core"),
     { ASSETS: assets, DB: database, AZYLGO_V118_ENABLED: "true" },
     ctx,
   );
   assert.equal(unauthenticated.status, 401);
   assert.equal(touchedDatabase, false);
 
-  const crossOrigin = await worker.fetch(new Request("https://app.azylgo.pl/api/portal/v122/legal-core", {
+  const crossOrigin = await worker.fetch(new Request("https://azylgo.pl/api/portal/v122/legal-core", {
     method: "POST",
     headers: {
       "content-type": "application/json",

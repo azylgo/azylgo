@@ -20,6 +20,12 @@ export type IntakeR1ReturnDecision = (typeof INTAKE_R1_RETURN_DECISIONS)[number]
 export type IntakeR1IdentityMethod = (typeof INTAKE_R1_IDENTITY_METHODS)[number];
 export type IntakeR1Status = "draft" | "documents";
 
+export type IntakeR1SituationCorrection = {
+  mutationId: string;
+  location: IntakeR1Location;
+  protectionAccepted: IntakeR1ProtectionAnswer;
+};
+
 export type IntakeR1Input = {
   location: IntakeR1Location | null;
   housing: IntakeR1Housing | null;
@@ -90,6 +96,7 @@ export const INTAKE_R1_MAX_CITIZENSHIPS = 16;
 const COUNTRY_CODE_SET = new Set(INTAKE_R1_COUNTRY_CODES);
 const CONTROL_CHARACTERS = /[\u0000-\u001F\u007F-\u009F]/g;
 const E164_PHONE = /^\+[1-9]\d{6,14}$/;
+const MUTATION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 function isOneOf<T extends readonly string[]>(values: T, value: unknown): value is T[number] {
   return typeof value === "string" && values.includes(value as T[number]);
@@ -109,6 +116,45 @@ export function isIntakeR1Step(value: unknown): value is IntakeR1Step {
 }
 export function isIntakeR1CountryCode(value: unknown): value is string {
   return typeof value === "string" && COUNTRY_CODE_SET.has(value.toUpperCase());
+}
+
+export function parseIntakeR1SituationCorrection(
+  value: unknown,
+): IntakeR1SituationCorrection {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    throw new IntakeR1DomainError("INVALID_INPUT", "The correction must be an object.");
+  }
+  const input = value as Record<string, unknown>;
+  const allowed = new Set([
+    "action",
+    "expectedVersion",
+    "mutationId",
+    "location",
+    "protectionAccepted",
+  ]);
+  if (Object.keys(input).some((key) => !allowed.has(key))) {
+    throw new IntakeR1DomainError(
+      "INVALID_INPUT",
+      "Only the current location and protection procedure may be corrected here.",
+    );
+  }
+  if (typeof input.mutationId !== "string" || !MUTATION_ID.test(input.mutationId)) {
+    throw new IntakeR1DomainError("INVALID_INPUT", "mutationId must be a UUID.");
+  }
+  if (!isOneOf(INTAKE_R1_LOCATIONS, input.location)) {
+    throw new IntakeR1DomainError("INVALID_INPUT", "location has an unsupported value.");
+  }
+  if (!isOneOf(INTAKE_R1_PROTECTION_ANSWERS, input.protectionAccepted)) {
+    throw new IntakeR1DomainError(
+      "INVALID_INPUT",
+      "protectionAccepted has an unsupported value.",
+    );
+  }
+  return {
+    mutationId: input.mutationId.toLowerCase(),
+    location: input.location,
+    protectionAccepted: input.protectionAccepted,
+  };
 }
 
 export function emptyIntakeR1Input(): IntakeR1Input {

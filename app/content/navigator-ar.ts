@@ -1,5 +1,6 @@
 import type { navigatorPl } from "./navigator-pl";
 import { LEGAL_SOURCES } from "../../lib/legal-assurance";
+import { AZYLGO_RELEASE } from "../../lib/release";
 
 type DeepStrings<T> = T extends string
   ? string
@@ -23,7 +24,7 @@ export const navigatorAr = {
     languageShort: "AR",
     backHome: "الصفحة الرئيسية",
     status: "الموجّه",
-    version: "AzylGo v1.15 · العربية",
+    version: `AzylGo ${AZYLGO_RELEASE} · العربية`,
     chooseLanguage: "اختر اللغة",
     chooseLanguageLead: "اختر اللغة التي تريد استخدامها في التقييم القصير لوضعك.",
     languageNote: "نعرض أسماء اللغات من دون أعلام. ينطبق الاختيار على هذه الصفحة المفتوحة فقط ولا يتم حفظه.",

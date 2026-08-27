@@ -1,54 +1,40 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
+import { access, readFile } from "node:fs/promises";
 import test from "node:test";
 
-const read = (path) => readFile(new URL(path, import.meta.url), "utf8");
+const file = (path) => new URL(path, import.meta.url);
+const read = (path) => readFile(file(path), "utf8");
 
-test("admin routes fail closed and repeat authorization in data access", async () => {
-  const [home, layout, page, task, access, queue, feature, host, auth, config] = await Promise.all([
-    read("../app/page.tsx"),
-    read("../app/admin/layout.tsx"), read("../app/admin/page.tsx"),
-    read("../app/admin/tasks/[jobId]/page.tsx"), read("../db/admin-access.ts"),
-    read("../db/admin-processing.ts"), read("../lib/admin-feature.ts"),
-    read("../lib/admin-host.ts"), read("../lib/auth.ts"), read("../config/wrangler.intake-r1.jsonc"),
-  ]);
-  assert.match(home, /host === "admin\.azylgo\.pl"/);
-  assert.match(home, /redirect\(user \? "\/admin" : "\/logowanie\?returnTo=\/admin&lang=pl"\)/);
-  assert.match(layout, /getPortalUser\(\)/);
-  assert.match(layout, /redirect\("\/logowanie\?returnTo=\/admin&lang=pl"\)/);
-  assert.match(layout, /isAdminUiEnabled\(\)/);
-  assert.match(layout, /requireSystemAdmin\(user\)/);
-  assert.match(page, /isAdminUiEnabled\(\)/);
-  assert.match(task, /isAdminUiEnabled\(\)/);
-  assert.match(queue, /await requireSystemAdmin\(user\)/);
-  assert.match(access, /role = 'system_admin' AND source = 'admin'/);
-  assert.match(queue, /await requireAdminRequestHost\(\)/);
-  assert.match(feature, /AZYLGO_ADMIN_UI_ENABLED/);
-  assert.match(host, /admin\.azylgo\.pl/);
-  assert.match(auth, /"https:\/\/admin\.azylgo\.pl"/);
-  assert.match(config, /"AZYLGO_ADMIN_UI_ENABLED": "true"/);
-});
-
-test("admin queue selects only manual-required mechanical metadata", async () => {
-  const queue = await read("../db/admin-processing.ts");
-  assert.match(queue, /j\.status = 'MANUAL_REQUIRED'/);
-  assert.match(queue, /ORDER BY j\.created_at ASC/);
-  assert.match(queue, /LIMIT \?/);
-  const select = queue.match(/const SAFE_MANUAL_JOB_SELECT = `([\s\S]*?)`;/)?.[1] ?? "";
-  for (const forbidden of ["account_id", "source_object_key", "source_ref_id", "file_id", "case_id", "original_filename", "encrypted_candidate", "crypto_context", "machine_extractions"]) {
-    assert.doesNotMatch(select, new RegExp(forbidden));
+test("v1 ships no public admin or reviewer implementation", async () => {
+  for (const path of [
+    "../app/admin/layout.tsx",
+    "../app/admin/page.tsx",
+    "../app/admin/tasks/[jobId]/page.tsx",
+    "../lib/admin-feature.ts",
+    "../lib/admin-host.ts",
+    "../db/admin-processing.ts",
+    "../app/konto/review/page.tsx",
+    "../app/api/portal/v118/review/route.ts",
+    "../app/konto/V118ReviewQueue.tsx",
+    "../app/konto/V118Review.module.css",
+    "../db/v118-review-policy.ts",
+  ]) {
+    await assert.rejects(() => access(file(path)), { code: "ENOENT" });
   }
-});
 
-test("admin UI is Polish, read-only and keyboard-visible", async () => {
-  const [copy, page, task, styles] = await Promise.all([
-    read("../app/content/admin-pl.ts"), read("../app/admin/page.tsx"),
-    read("../app/admin/tasks/[jobId]/page.tsx"), read("../app/konto/V118Review.module.css"),
+  const [home, account, auth, config] = await Promise.all([
+    read("../app/page.tsx"),
+    read("../app/konto/page.tsx"),
+    read("../lib/auth.ts"),
+    read("../wrangler.jsonc"),
   ]);
-  assert.match(copy, /Pliki wymagające decyzji człowieka/);
-  assert.match(copy, /bez treści dokumentu/);
-  assert.match(page, /adminPl\.queue\.open/);
-  assert.doesNotMatch(page + task, /fetch\s*\(|<button|POST|PATCH|DELETE/);
-  assert.match(styles, /:focus-visible/);
-  assert.match(styles, /min-block-size: 44px/);
+  assert.doesNotMatch(home, /admin\.azylgo\.pl|returnTo=\/admin|["']\/admin["']/);
+  assert.doesNotMatch(home, /next\/headers|next\/navigation/);
+  assert.doesNotMatch(account, /\/konto\/review|canOpenV118Review|V118ReviewQueue/);
+  assert.match(auth, /"https:\/\/azylgo\.pl"/);
+  assert.doesNotMatch(auth, /"https:\/\/(?:app|www|admin)\.azylgo\.pl"/);
+  assert.match(config, /"AZYLGO_INTAKE_R1_ENABLED": "true"/);
+  assert.match(config, /"AZYLGO_ADMIN_UI_ENABLED": "false"/);
+  assert.match(config, /"AZYLGO_REVIEW_UI_ENABLED": "false"/);
+  assert.match(config, /"AZYLGO_POST_REVIEW_UNLOCK_ENABLED": "false"/);
 });

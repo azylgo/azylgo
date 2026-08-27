@@ -51,7 +51,7 @@ requires an uploaded signed authorisation document. Lookup attempts are bounded,
 full Account Codes are not written to audit metadata, and the release adds no
 automatic right to sign or submit documents on the person's behalf.
 
-`v1.27` combines the legal MVP into one account flow:
+The internal `v1.27` milestone combined the legal MVP into one account flow:
 
 - a three-track legal map for protection, detention and return;
 - one deterministic next task without automatic legal outcomes;
@@ -109,21 +109,24 @@ show a separate pre-send verification gate.
 - Node.js `>=22.13.0`
 - Linux with `flock`, `curl`, and GNU `timeout`
 
-## Sites Lifecycle
+## Worker lifecycle
 
-The Sites lifecycle CLI runs the locked dependency install before returning this checkout. Edit the source under `app/`, then checkpoint when a coherent milestone is ready to inspect or share. The remote Sites builder runs `npm run build` against the pushed commit. Do not repeat install or build as a normal pre-checkpoint step.
+The canonical application is built and deployed as the `azylgo` Cloudflare Worker. Edit the source under `app/`, checkpoint coherent milestones, and use the reviewed production workflow on `main`. The retired Sites project is rollback evidence only and is not part of the build.
 
-`wrangler.jsonc` is the source of truth for direct Cloudflare deployment. It
-builds the Vinext Worker, serves hashed browser assets through the `ASSETS`
-binding, and enables Workers observability. No secrets belong in that file.
-When Cloudflare Workers Builds sets `WORKERS_CI=1`, the Vite build emits draft
+`wrangler.jsonc` is the reviewed source template for the Cloudflare Worker. The
+build produces `dist/server/wrangler.json`, and the canonical GitHub production
+workflow validates and deploys that generated artifact. No secrets belong in
+either configuration file.
+When the production workflow sets `WORKERS_CI=1`, the Vite build emits draft
 bindings for the account-owned `azylgo-portal` D1 database and
-`azylgo-documents` R2 bucket. Wrangler provisions them on the first deployment;
-local and Sites builds keep using isolated placeholder resources.
+`azylgo-documents` R2 bucket. Before deployment, the workflow replaces those
+drafts with the reviewed identifiers of the existing production resources; it
+must not provision a second production database or bucket. Local builds use
+isolated placeholder resources with the same logical binding names.
 
-`install:ci` is intentionally a single, non-retrying `npm ci`. It refuses a concurrent install for the same project, consumes a matching image-seeded npm cache with `--prefer-offline` while retaining registry fallback for a missing cache object, otherwise downloads and verifies the complete vinext tarball recorded in `package-lock.json`, limits npm to one socket, and terminates a stalled install. `build` applies a short timeout and then validates the Sites artifact. These helpers target Linux and use GNU `timeout`; they are not native macOS scripts.
+`install:ci` is intentionally a single, non-retrying `npm ci`. It refuses a concurrent install for the same project, can consume a matching trusted cache seed with `--prefer-offline` while retaining registry fallback for a missing cache object, otherwise downloads and verifies the complete vinext tarball recorded in `package-lock.json`, limits npm to one socket, and terminates a stalled install. `build` applies a short timeout and then validates the Worker artifact. These helpers target Linux and use GNU `timeout`; they are not native macOS scripts.
 
-Scripts that need writable project-scoped home, npm, XDG, and temporary paths use `scripts/sites-env.sh`. The `dev` and `start` scripts honor the caller's runtime environment and keep Wrangler logs inside the checkout. The generated `.sites-runtime/` directory is disposable and ignored by Git.
+Scripts that need writable project-scoped npm, XDG, temporary, and Worker runtime paths use `scripts/worker-env.sh` without replacing the caller's system home. The `dev` and `start` scripts honor the caller's runtime environment and keep Wrangler logs inside the checkout. The generated `.worker-runtime/` directory is disposable and ignored by Git.
 
 ## Included Shape
 
@@ -137,8 +140,8 @@ Scripts that need writable project-scoped home, npm, XDG, and temporary paths us
   one-time, hashed capability link without automatic profile merging
 - `lib/auth.ts` configures Better Auth sign-in and server-side sessions
 - `lib/guest-triage.ts` contains language-independent guest safety rules
-- `.openai/hosting.json` declares optional Sites D1 and R2 bindings
-- `vite.config.ts` simulates declared bindings for local development
+- `wrangler.jsonc` is the sole production Worker and binding configuration
+- `vite.config.ts` simulates the same logical D1/R2 bindings for local development
 - `db/index.ts` reads the D1 binding from the Cloudflare Worker environment
 - `db/schema.ts` defines the application-owned D1 model
 - `examples/d1/` contains an optional D1 example surface
@@ -155,19 +158,19 @@ secret named `BETTER_AUTH_SECRET` containing at least 32 random characters.
 
 - `npm run install:ci`: perform the one bounded lockfile install
 - `npm run dev`: start the Vite/Vinext development server
-- `npm run build`: build and validate the deployable Sites artifact
+- `npm run build`: build and validate the deployable Worker artifact
 - `npm run whoami:cloudflare`: check the active Cloudflare account
-- `npm run typegen:cloudflare`: regenerate Cloudflare binding types
-- `npm run check:cloudflare`: build and validate a Cloudflare deployment without publishing
-- `npm run deploy:cloudflare`: build and deploy to the `azylgo` Worker
+- `npm run typegen:cloudflare`: build and regenerate types from the generated Worker configuration
+- `npm run check:cloudflare`: build and validate the generated Cloudflare deployment without publishing
+- production publishing: run the reviewed `Deploy AzylGo production` workflow on `main`
 - `npm run start`: start the built Vinext application
 - `npm test`: build, validate, and verify the rendered development-preview metadata
-- `npm run validate:artifact`: recheck an existing artifact's manifest and ESM `default.fetch` export
+- `npm run validate:artifact`: recheck an existing artifact's bindings and ESM `default.fetch` export
 - `npm run db:generate`: generate Drizzle migrations after schema changes
 
 Use build and validation commands for targeted diagnosis after a remote failure, not as part of the normal checkpoint path.
 
-The timeout defaults can be overridden for a controlled canary with `SITES_INSTALL_TIMEOUT`, `SITES_INSTALL_KILL_AFTER`, `SITES_BUILD_TIMEOUT`, and `SITES_BUILD_KILL_AFTER`. A timeout fails the command; the helpers never retry an unchanged install or build.
+The timeout defaults can be overridden for a controlled canary with `AZYLGO_INSTALL_TIMEOUT`, `AZYLGO_INSTALL_KILL_AFTER`, `AZYLGO_BUILD_TIMEOUT`, and `AZYLGO_BUILD_KILL_AFTER`. A timeout fails the command; the helpers never retry an unchanged install or build.
 
 ## Learn More
 

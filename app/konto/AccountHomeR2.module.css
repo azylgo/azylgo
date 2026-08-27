@@ -71,6 +71,10 @@
   pointer-events: none;
 }
 
+.primaryCard[data-priority="urgent"] {
+  border: 4px solid var(--deadline-red);
+}
+
 .primaryCard .cardEyebrow {
   color: #b9cbff;
 }
@@ -81,7 +85,7 @@
   line-height: 1.05;
 }
 
-.primaryCard > span:not(.arrow):last-of-type {
+.primaryDetail {
   max-width: 78%;
   color: #dfe6ff;
   line-height: 1.4;
@@ -208,6 +212,58 @@
   font: inherit;
   font-weight: 800;
   cursor: pointer;
+}
+
+.languageBoundary {
+  width: min(100% - 2rem, 820px);
+  margin: 2rem auto;
+  padding: clamp(2rem, 6vw, 4.5rem);
+  border: 1px solid #dce4f2;
+  border-radius: 2rem;
+  color: #101a38;
+  background: linear-gradient(145deg, #fff, #f3f7ff);
+  box-shadow: 0 1.5rem 4rem rgb(21 58 121 / 10%);
+}
+
+.languageBoundary h2 {
+  max-width: 680px;
+  margin: .7rem 0 0;
+  font-size: clamp(2rem, 5vw, 4rem);
+  line-height: 1;
+  letter-spacing: -.055em;
+}
+
+.languageBoundary > p:not(.eyebrow) {
+  max-width: 680px;
+  margin: 1.3rem 0 0;
+  color: #58657b;
+  font-size: 1.05rem;
+  line-height: 1.65;
+}
+
+.languageBoundary button {
+  min-height: 3.4rem;
+  margin-top: 1.7rem;
+  padding: 0 1.3rem;
+  display: inline-flex;
+  align-items: center;
+  gap: 1.5rem;
+  border: 0;
+  border-radius: .9rem;
+  color: #fff;
+  background: #1859f1;
+  font: inherit;
+  font-weight: 850;
+  cursor: pointer;
+}
+
+.languageBoundary button:focus-visible {
+  outline: 3px solid #ff8a2a;
+  outline-offset: 3px;
+}
+
+[dir="rtl"] .languageBoundary button span {
+  transform: rotate(180deg);
 }
 
 [dir="rtl"] .situationCard {

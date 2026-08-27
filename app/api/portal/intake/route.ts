@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import {
+  correctIntakeR1Situation,
   getIntakeR1State,
   saveIntakeR1Draft,
   submitIntakeR1Draft,
@@ -10,6 +11,7 @@ import {
   IntakeR1DomainError,
   isIntakeR1Step,
   parseIntakeR1Input,
+  parseIntakeR1SituationCorrection,
   type IntakeR1State,
 } from "../../../../lib/intake-r1";
 import { getPortalUser, type PortalUser } from "../../../../lib/portal-auth";
@@ -26,12 +28,14 @@ const INTAKE_PROBLEMS = {
   EMAIL_NOT_VERIFIED: { status: 403, retryable: false },
   INTAKE_ALREADY_SUBMITTED: { status: 409, retryable: false },
   INTAKE_INCOMPLETE: { status: 422, retryable: false },
+  INTAKE_NOT_SUBMITTED: { status: 409, retryable: false },
   INTAKE_NOT_READY: { status: 409, retryable: false },
   INTAKE_UNAVAILABLE: { status: 503, retryable: true },
   INVALID_INPUT: { status: 400, retryable: false },
   INVALID_JSON: { status: 400, retryable: false },
   INVALID_STEP: { status: 400, retryable: false },
   INVALID_VERSION: { status: 400, retryable: false },
+  IDEMPOTENCY_CONFLICT: { status: 409, retryable: false },
   JSON_REQUIRED: { status: 415, retryable: false },
   PII_DATA_UNAVAILABLE: { status: 503, retryable: false },
   PII_KEY_UNAVAILABLE: { status: 503, retryable: true },
@@ -261,9 +265,15 @@ export async function POST(request: Request) {
     if (payload.action === "submit") {
       return response(await submitIntakeR1Draft(user, version));
     }
+    if (payload.action === "correct-situation") {
+      return response(await correctIntakeR1Situation(user, {
+        expectedVersion: version,
+        ...parseIntakeR1SituationCorrection(payload),
+      }));
+    }
     throw new IntakeR1DomainError(
       "UNKNOWN_ACTION",
-      "Use summary or submit.",
+      "Use summary, submit, or correct-situation.",
     );
   } catch (error) {
     return handledError(error);

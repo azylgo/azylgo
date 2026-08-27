@@ -5,6 +5,7 @@ import { homePl } from "./home-pl";
 import { navigatorPl } from "./navigator-pl";
 import { negativeDecisionPl } from "./negative-decision-pl";
 import { paymentsPl } from "./payments-pl";
+import { AZYLGO_RELEASE } from "../../lib/release";
 
 export const pl = {
   home: homePl,
@@ -18,7 +19,7 @@ export const pl = {
     home: "Strona główna",
     navigator: "Navigator",
     practicalHelp: "Pomoc praktyczna",
-    version: "AzylGo v1.15 · Polski",
+    version: `AzylGo ${AZYLGO_RELEASE} · Polski`,
     privacyTitle: "Dane zostają w tej przeglądarce",
     privacyText:
       "Odpowiedzi nie są zapisywane ani wysyłane do AzylGo. Znikną po odświeżeniu lub zamknięciu strony.",
@@ -351,7 +352,7 @@ export const pl = {
   },
   account: {
     languageShort: "PL",
-    version: "AzylGo v1.15 · klucze językowe",
+    version: `AzylGo ${AZYLGO_RELEASE} · klucze językowe`,
     dashboardEyebrow: "PANEL PEŁNOMOCNIKA",
     dashboardTitle: "Osoby, którym pomagasz.",
     dashboardLead:
@@ -722,7 +723,7 @@ export const pl = {
   },
   caseWorkspace: {
     languageShort: "PL",
-    version: "AzylGo v1.15 · klucze językowe",
+    version: `AzylGo ${AZYLGO_RELEASE} · klucze językowe`,
     backToAccount: "Wróć do panelu",
     profileLabel: "PROFIL OSOBY",
     caseLabel: "KARTA SPRAWY",

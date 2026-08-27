@@ -979,6 +979,12 @@ export async function ensureAccount(user: PortalUser) {
 const SELF_SERVICE_ROLES = new Set<AccountRole>(["applicant", "helper", "lawyer"]);
 const HELPER_ROLES = new Set<AccountRole>(["helper", "volunteer", "lawyer", "organization_staff", "system_admin"]);
 
+export function isIntakeR1SelfAccount(account: PortalAccount) {
+  return account.roles.length === 1
+    && account.roles[0] === "applicant"
+    && account.mode === "self";
+}
+
 function accountMode(roles: AccountRole[]): AccountMode {
   return roles.some((role) => HELPER_ROLES.has(role)) ? "helper" : "self";
 }

@@ -1,145 +1,117 @@
-"use client";
-
+import type { Metadata } from "next";
+import Image from "next/image";
 import Link from "next/link";
-import { useMemo, useState } from "react";
-import SaveCaseResult from "../../components/SaveCaseResult";
-import { LegalAssuranceNotice } from "../../components/LegalAssuranceNotice";
-import { formatMessage, getMessages } from "../../content";
+import { redirect } from "next/navigation";
+import { resolveAuthPageLocale } from "../../components/auth-page-locale";
+import { detentionUrgentMessages } from "../../content/detention-urgent-r1";
+import { postOnboardingHierarchyMessages } from "../../content/account-home-r2";
+import { getIntakeR1State } from "../../../db/intake-r1";
+import { ensureAccount } from "../../../db/portal";
+import { AZYLGO_LOCALE_META } from "../../../lib/azylgo-locale";
 import { LEGAL_SOURCES } from "../../../lib/legal-assurance";
+import { getPortalUser } from "../../../lib/portal-auth";
+import { resolvePostOnboardingPolicy } from "../../../lib/post-onboarding-hierarchy";
+import AccountLocaleSelect from "../../konto/AccountLocaleSelect";
+import DetentionSessionGuard from "../../konto/DetentionSessionGuard";
+import SelfAccountActions from "../../konto/SelfAccountActions";
+import styles from "./detention-urgent.module.css";
 
-type Step = "start" | "situation" | "risk" | "result";
-type Answer = "yes" | "no" | "unknown" | "";
+export const dynamic = "force-dynamic";
 
-type Form = {
-  place: string;
-  caseNumber: string;
-  courtOrder: Answer;
-  removal: Answer;
-  removalDate: string;
-  lawyer: Exclude<Answer, "unknown">;
-  health: Exclude<Answer, "unknown">;
-  emergency: Exclude<Answer, "unknown">;
-  documents: Answer;
-  note: string;
+export const metadata: Metadata = {
+  robots: { index: false, follow: false },
+  referrer: "no-referrer",
 };
 
-const empty: Form = { place: "", caseNumber: "", courtOrder: "", removal: "", removalDate: "", lawyer: "", health: "", emergency: "", documents: "", note: "" };
-const c = getMessages("pl").detention;
+const SOURCES = [
+  LEGAL_SOURCES.emergency112,
+  LEGAL_SOURCES.udscLegalAid,
+  LEGAL_SOURCES.ombudsmanDetention,
+] as const;
 
-export default function DetentionPage() {
-  const [step, setStep] = useState<Step>("start");
-  const [form, setForm] = useState<Form>(empty);
-  const [error, setError] = useState("");
+export default async function DetentionPage() {
+  const user = await getPortalUser();
+  if (!user) redirect("/logowanie?returnTo=%2Fsprawa%2Fdetencja");
 
-  const set = <K extends keyof Form>(key: K, value: Form[K]) => {
-    setForm((previous) => ({ ...previous, [key]: value }));
-    setError("");
-  };
+  const locale = (await resolveAuthPageLocale(undefined, user)).locale;
+  const localeMeta = AZYLGO_LOCALE_META[locale];
+  const copy = detentionUrgentMessages(locale);
+  const accountContext = await ensureAccount(user);
+  if (accountContext.account.mode !== "self") redirect("/konto");
 
-  const choose = (key: keyof Form, value: Exclude<Answer, "">) => (
-    <button type="button" className={form[key] === value ? "selected" : ""} onClick={() => set(key, value as never)}>
-      <span>{c.choices[value]}</span><span aria-hidden="true">{form[key] === value ? "✓" : "→"}</span>
-    </button>
-  );
+  const intake = await getIntakeR1State(user, accountContext.account);
+  if (intake.status !== "documents") redirect("/onboarding");
+  const policy = resolvePostOnboardingPolicy(intake.input);
+  if (!policy || policy.location !== "detention") redirect("/konto");
+  const hierarchy = postOnboardingHierarchyMessages(locale, policy);
 
-  const alerts = useMemo(() => [
-    form.emergency === "yes" && c.alerts.emergency,
-    form.removal === "yes" && c.alerts.removal,
-    form.health === "yes" && c.alerts.health,
-    form.documents !== "yes" && c.alerts.documents,
-    form.lawyer === "no" && c.alerts.lawyer,
-  ].filter(Boolean) as string[], [form]);
+  return (
+    <main className={styles.page} lang={localeMeta.htmlLang} dir={localeMeta.direction}>
+      <DetentionSessionGuard locale={locale} />
+      <header className={styles.header}>
+        <Link href="/" className={styles.brand} aria-label="AzylGo">
+          <Image src="/azylgo-logo.svg" alt="AzylGo" width={131} height={38} priority />
+        </Link>
+        <div className={styles.headerActions}>
+          <AccountLocaleSelect locale={locale} />
+          <SelfAccountActions locale={locale} />
+        </div>
+      </header>
 
-  const nextSituation = () => {
-    if (!form.place.trim() || !form.courtOrder || !form.removal || !form.lawyer) return setError(c.situation.error);
-    setError("");
-    setStep("risk");
-  };
+      <div className={styles.shell}>
+        <section className={styles.hero} aria-labelledby="detention-title">
+          <p className={styles.eyebrow}>{copy.eyebrow}</p>
+          <h1 id="detention-title">{hierarchy.title}</h1>
+          <p className={styles.lead}>{hierarchy.lead}</p>
+          <dl className={styles.facts}>
+            <div><dt>{hierarchy.locationLabel}</dt><dd>{hierarchy.locationValue}</dd></div>
+            <div><dt>{hierarchy.procedureLabel}</dt><dd>{hierarchy.procedureValue}</dd></div>
+          </dl>
+        </section>
 
-  const nextRisk = () => {
-    if (!form.health || !form.emergency || !form.documents) return setError(c.risk.error);
-    setError("");
-    setStep("result");
-  };
+        <section className={styles.steps} aria-label={copy.eyebrow}>
+          <article className={styles.emergency}>
+            <span className={styles.number} aria-hidden="true">01</span>
+            <div>
+              <h2>{copy.immediateTitle}</h2>
+              <p>{copy.immediateText}</p>
+              <p className={styles.detail}>{copy.tellStaff}</p>
+              <a className={styles.callButton} href="tel:112">{copy.call112}</a>
+            </div>
+          </article>
 
-  const highestPriority = form.emergency === "yes" ? c.priorities.medical : form.removal === "yes" ? c.priorities.removal : c.priorities.documents;
-  const resultSummary = formatMessage(c.summary, {
-    priority: highestPriority,
-    place: form.place,
-    actions: alerts.join(" · "),
-    note: form.note ? formatMessage(c.summaryNote, { note: form.note }) : "",
-  });
-  const courtOrderValue = form.courtOrder === "yes" ? c.result.exists : form.courtOrder === "no" ? c.result.missing : c.result.unknown;
-  const removalValue = form.removal === "yes" ? c.choices.yes : form.removal === "no" ? c.choices.no : c.result.unknown;
-  const handoffRemovalValue = form.removal === "yes" ? c.result.planned : form.removal === "no" ? c.result.notPlanned : c.result.unknown;
+          <article className={styles.step}>
+            <span className={styles.number} aria-hidden="true">02</span>
+            <div><h2>{copy.legalTitle}</h2><p>{copy.legalText}</p></div>
+          </article>
 
-  return <main className="case-page decision-case-page">
-    <header className="navigator-header case-header no-print">
-      <Link href="/" className="navigator-brand" aria-label="AzylGo"><img src="/azylgo-logo.svg" alt="AzylGo" /></Link>
-      <div className="navigator-header-meta"><span>{c.version}</span></div>
-    </header>
-    <div className="case-layout no-print">
-      <aside className="case-side">
-        <Link href="/navigator?issue=detention" className="navigator-home-link"><span>←</span> {c.navigator}</Link>
-        <div className="navigator-privacy case-privacy"><span>✓</span><div><strong>{c.privacyTitle}</strong><p>{c.privacyText}</p></div></div>
-        <a className="case-source" href={LEGAL_SOURCES.udscRights.url} target="_blank" rel="noreferrer">{c.source}</a>
-      </aside>
-      <section className="case-card">
-        {step === "start" && <div className="case-start">
-          <p className="navigator-eyebrow">{c.start.eyebrow}</p><h1>{c.start.title}</h1><p className="case-lead">{c.start.lead}</p>
-          <div className="case-alert"><strong>{c.start.alertTitle}</strong> {c.start.alertText}</div>
-          <div className="case-output-list"><h2>{c.start.creates}</h2>{c.start.outputs.map((output, index) => <div key={output}><span>{String(index + 1).padStart(2, "0")}</span><p>{output}</p></div>)}</div>
-          <button className="case-primary" onClick={() => setStep("situation")}>{c.start.action} <span>→</span></button>
-        </div>}
+          <article className={styles.step}>
+            <span className={styles.number} aria-hidden="true">03</span>
+            <div><h2>{copy.documentsTitle}</h2><p>{copy.documentsText}</p></div>
+          </article>
+        </section>
 
-        {step === "situation" && <div className="case-form-screen">
-          <button className="navigator-back" onClick={() => setStep("start")}>← {getMessages("pl").common.back}</button><p className="navigator-eyebrow">01</p><h1>{c.situation.title}</h1><p className="case-lead">{c.situation.lead}</p>
-          <div className="case-form-grid">
-            <label className="case-field"><span>{c.situation.place} <b>*</b></span><input value={form.place} onChange={(event) => set("place", event.target.value)} /></label>
-            <label className="case-field"><span>{c.situation.caseNumber}</span><input value={form.caseNumber} onChange={(event) => set("caseNumber", event.target.value)} /></label>
+        <aside className={styles.boundary} role="note">
+          <strong>{copy.reviewRequired}</strong>
+          <p>{hierarchy.boundary}</p>
+        </aside>
+
+        <section className={styles.sources} aria-labelledby="detention-sources">
+          <h2 id="detention-sources">{copy.sourcesTitle}</h2>
+          <div className={styles.sourceGrid}>
+            {SOURCES.map((source) => (
+              <a key={source.url} href={source.url} target="_blank" rel="noreferrer">
+                <strong>{source.authority}</strong>
+                <span>{copy.officialInformation}<span aria-hidden="true">↗</span></span>
+              </a>
+            ))}
           </div>
-          <div className="case-question-stack">
-            <fieldset className="case-fieldset"><legend>{c.situation.courtOrder} *</legend><div className="case-choices">{choose("courtOrder", "yes")}{choose("courtOrder", "no")}{choose("courtOrder", "unknown")}</div></fieldset>
-            <fieldset className="case-fieldset"><legend>{c.situation.removal} *</legend><div className="case-choices">{choose("removal", "yes")}{choose("removal", "no")}{choose("removal", "unknown")}</div></fieldset>
-            {form.removal === "yes" && <label className="case-field"><span>{c.situation.removalDate}</span><input type="date" value={form.removalDate} onChange={(event) => set("removalDate", event.target.value)} /></label>}
-            <fieldset className="case-fieldset"><legend>{c.situation.lawyer} *</legend><div className="case-choices">{choose("lawyer", "yes")}{choose("lawyer", "no")}</div></fieldset>
-          </div>
-          {error && <p className="case-error">{error}</p>}<button className="case-primary" onClick={nextSituation}>{getMessages("pl").common.next} <span>→</span></button>
-        </div>}
+        </section>
 
-        {step === "risk" && <div className="case-form-screen">
-          <button className="navigator-back" onClick={() => setStep("situation")}>← {getMessages("pl").common.back}</button><p className="navigator-eyebrow">02</p><h1>{c.risk.title}</h1><p className="case-lead">{c.risk.lead}</p>
-          <div className="case-question-stack">
-            <fieldset className="case-fieldset"><legend>{c.risk.health} *</legend><div className="case-choices">{choose("health", "yes")}{choose("health", "no")}</div></fieldset>
-            <fieldset className="case-fieldset"><legend>{c.risk.emergency} *</legend><div className="case-choices">{choose("emergency", "yes")}{choose("emergency", "no")}</div></fieldset>
-            <fieldset className="case-fieldset"><legend>{c.risk.documents} *</legend><div className="case-choices">{choose("documents", "yes")}{choose("documents", "no")}{choose("documents", "unknown")}</div></fieldset>
-            <label className="case-field"><span>{c.risk.note}</span><textarea value={form.note} onChange={(event) => set("note", event.target.value)} placeholder={c.risk.notePlaceholder} /></label>
-          </div>
-          {error && <p className="case-error">{error}</p>}<button className="case-primary" onClick={nextRisk}>{c.risk.action} <span>→</span></button>
-        </div>}
-
-        {step === "result" && <div className="case-review">
-          <p className="navigator-eyebrow">{c.result.eyebrow}</p><h1>{c.result.title}</h1><p className="case-lead">{c.result.lead}</p>
-          <LegalAssuranceNotice policyId="detention" />
-          <div className="deadline-card urgent"><p>{c.result.highestPriority}</p><strong>{highestPriority}</strong>{form.removalDate && <span>{formatMessage(c.result.knownDate, { date: form.removalDate })}</span>}</div>
-          <div className="decision-final-grid"><section><h2>{c.result.actNow}</h2><ol>{alerts.map((alert) => <li key={alert}>{alert}</li>)}<li>{c.result.confirmReports}</li></ol></section><section><h2>{c.result.lawyerPack}</h2><ul><li>{c.result.place}: {form.place}</li><li>{c.result.caseNumber}: {form.caseNumber || c.result.missing}</li><li>{c.result.courtOrder}: {courtOrderValue}</li><li>{c.result.removal}: {removalValue}</li><li>{c.result.note}: {form.note || c.result.missing}</li></ul></section></div>
-          <div className="decision-sources"><a href={LEGAL_SOURCES.udscRights.url} target="_blank" rel="noreferrer">{c.result.udscSource}</a><a href={LEGAL_SOURCES.ombudsmanDetention.url} target="_blank" rel="noreferrer">{c.result.ombudsmanSource}</a></div>
-          <button className="case-primary" onClick={() => window.print()}>{c.result.print}</button>
-          <SaveCaseResult moduleType="detention" title={c.result.saveTitle} summary={resultSummary} result={{ answers: form, alerts, highestPriority }} />
-          <button className="navigator-back result-back" onClick={() => { setForm(empty); setStep("start"); }}>← {c.result.restart}</button>
-        </div>}
-      </section>
-    </div>
-
-    {step === "result" && <div className="generated-documents"><article className="sending-instruction lawyer-handoff">
-      <p className="document-warning">{c.handoff.warning}</p><h2>{c.handoff.title}</h2>
-      <div className="handoff-grid">
-        <p><strong>{c.handoff.place}:</strong><br />{form.place}</p><p><strong>{c.handoff.caseNumber}:</strong><br />{form.caseNumber || c.result.missing}</p>
-        <p><strong>{c.handoff.courtOrder}:</strong><br />{courtOrderValue}</p><p><strong>{c.handoff.removal}:</strong><br />{handoffRemovalValue}{form.removalDate && <><br />{formatMessage(c.handoff.date, { date: form.removalDate })}</>}</p>
-        <p><strong>{c.handoff.health}:</strong><br />{form.health === "yes" ? c.handoff.yes : c.handoff.no}</p><p><strong>{c.handoff.emergency}:</strong><br />{form.emergency === "yes" ? c.handoff.emergencyYes : c.handoff.emergencyNone}</p>
+        <footer className={styles.footer}>
+          <Link href="/konto"><span aria-hidden="true">←</span>{copy.backAccount}</Link>
+        </footer>
       </div>
-      <h3>{c.handoff.actions}</h3><ol>{alerts.map((alert) => <li key={alert}>{alert}</li>)}<li>{c.result.confirmReports}</li></ol>
-      <h3>{c.handoff.note}</h3><p className="preserve-lines">{form.note || c.handoff.noNote}</p><p className="draft-footer-warning">{c.handoff.warningFooter}</p>
-    </article></div>}
-  </main>;
+    </main>
+  );
 }

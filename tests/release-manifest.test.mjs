@@ -11,8 +11,8 @@ test("the v1 release manifest, packages, migration journal and compile-time meta
     productVersion: "v1",
     packageVersion: "1.0.0",
     releaseDate: "2026-08-27",
-    schemaVersion: "0023",
-    latestMigration: "0023_intake_r1_procedure_unknown",
+    schemaVersion: "0025",
+    latestMigration: "0025_intake_procedure_rollback_bridge",
     minimumRollbackCommit: "b3c18dc70192d5788d922162c9bed5f485823a33",
   });
 });

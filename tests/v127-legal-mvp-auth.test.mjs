@@ -21,14 +21,14 @@ test("unauthenticated and cross-origin v1.27 requests stop before D1", async () 
   };
 
   const unauthenticated = await worker.fetch(
-    new Request("https://app.azylgo.pl/api/portal/v127"),
+    new Request("https://azylgo.pl/api/portal/v127"),
     runtime,
     ctx,
   );
   assert.equal(unauthenticated.status, 401);
   assert.equal(touchedDatabase, false);
 
-  const crossOrigin = await worker.fetch(new Request("https://app.azylgo.pl/api/portal/v127", {
+  const crossOrigin = await worker.fetch(new Request("https://azylgo.pl/api/portal/v127", {
     method: "POST",
     headers: {
       "content-type": "application/json",

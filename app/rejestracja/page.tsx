@@ -13,7 +13,7 @@ export default async function RegistrationPage({
 }) {
   const params = await searchParams;
   const returnTo = safeAuthReturnTo(params.returnTo, "/onboarding");
-  if (await getPortalUser()) redirect(returnTo);
+  if (await getPortalUser()) redirect("/onboarding");
 
   const language = await resolveAuthPageLocale(params.lang);
   return (

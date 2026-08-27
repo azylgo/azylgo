@@ -5,7 +5,9 @@ import test from "node:test";
 
 const MIGRATION_NAME = "0020_intake_r1_v2.sql";
 const PROCEDURE_MIGRATION_NAME = "0023_intake_r1_procedure_unknown.sql";
-const LATEST_MIGRATION_NAME = PROCEDURE_MIGRATION_NAME;
+const LIFE_TO_LAW_IDEMPOTENCY_MIGRATION_NAME = "0024_life_to_law_idempotency.sql";
+const ROLLBACK_BRIDGE_MIGRATION_NAME = "0025_intake_procedure_rollback_bridge.sql";
+const LATEST_MIGRATION_NAME = ROLLBACK_BRIDGE_MIGRATION_NAME;
 const drizzleDirectory = new URL("../drizzle/", import.meta.url);
 const read = (path) => readFile(new URL(path, import.meta.url), "utf8");
 
@@ -32,7 +34,7 @@ async function migratedDatabase() {
 
 async function databaseBeforeProcedureMigration() {
   const names = (await readdir(drizzleDirectory))
-    .filter((name) => /^\d{4}_.+\.sql$/.test(name) && name !== PROCEDURE_MIGRATION_NAME)
+    .filter((name) => /^\d{4}_.+\.sql$/.test(name) && name < PROCEDURE_MIGRATION_NAME)
     .sort();
   const db = new DatabaseSync(":memory:");
   db.exec("PRAGMA foreign_keys = ON");
@@ -102,6 +104,7 @@ test("0020 applies after the complete v1.27 chain and is idempotent", async (t) 
     "intake_retention_event_expiry_idx",
     "intake_tztc_capture_purge_idx",
     "life_to_law_account_idx",
+    "life_to_law_revision_mutation_unique",
   ]) {
     assert.ok(indexes.has(name), name);
   }
@@ -122,7 +125,7 @@ test("0020 applies after the complete v1.27 chain and is idempotent", async (t) 
   assert.deepEqual(
     db.prepare("SELECT version FROM intake_r1_schema_migrations ORDER BY version")
       .all().map((row) => row.version),
-    [1, 2, 3],
+    [1, 2, 3, 4],
   );
   assert.equal(
     db.prepare("SELECT version FROM intake_document_schema_migrations").get().version,
@@ -198,6 +201,70 @@ test("0023 preserves existing rows and backfills the additive procedure axis", a
   assert.throws(
     () => db.exec("UPDATE intake_r1_drafts SET procedure_status = 'maybe' WHERE id = 'draft-procedure'"),
     /CHECK constraint failed/,
+  );
+  assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(), []);
+});
+
+test("0025 marks only a procedure value that still matches the legacy axis", async (t) => {
+  const db = await databaseBeforeProcedureMigration();
+  t.after(() => db.close());
+
+  db.exec(`
+    INSERT INTO accounts(id,email,display_name) VALUES
+      ('account-bridge-match','bridge-match@example.test','acct_bridge_match'),
+      ('account-bridge-race','bridge-race@example.test','acct_bridge_race');
+    INSERT INTO intake_r1_drafts(
+      id,account_id,version,location,protection_accepted,last_mutation_id
+    ) VALUES
+      ('draft-bridge-match','account-bridge-match',7,'liberty','yes','mutation-bridge-match'),
+      ('draft-bridge-race','account-bridge-race',7,'liberty','yes','mutation-bridge-race');
+  `);
+  await applyMigration(db, PROCEDURE_MIGRATION_NAME);
+
+  // A pre-0023 Worker can write between the 0023 backfill and the 0025
+  // marker migration. Its newer legacy value must not make the stale
+  // procedure_status authoritative merely because the row version changed.
+  db.exec(`UPDATE intake_r1_drafts
+    SET protection_accepted = 'no', version = 8
+    WHERE id = 'draft-bridge-race'`);
+  await applyMigration(db, LIFE_TO_LAW_IDEMPOTENCY_MIGRATION_NAME);
+  await applyMigration(db, ROLLBACK_BRIDGE_MIGRATION_NAME);
+
+  assert.deepEqual(
+    { ...db.prepare(`SELECT version, protection_accepted, procedure_status, procedure_status_version
+      FROM intake_r1_drafts WHERE id = 'draft-bridge-match'`).get() },
+    {
+      version: 7,
+      protection_accepted: "yes",
+      procedure_status: "yes",
+      procedure_status_version: 7,
+    },
+  );
+  assert.deepEqual(
+    { ...db.prepare(`SELECT version, protection_accepted, procedure_status, procedure_status_version
+      FROM intake_r1_drafts WHERE id = 'draft-bridge-race'`).get() },
+    {
+      version: 8,
+      protection_accepted: "no",
+      procedure_status: "yes",
+      procedure_status_version: null,
+    },
+  );
+
+  // A pre-0023 Worker can still write the legacy column and increment version.
+  // The stale marker lets the current Worker prefer that later legacy write.
+  db.exec(`UPDATE intake_r1_drafts
+    SET protection_accepted = 'no', version = 8
+    WHERE id = 'draft-bridge-match'`);
+  assert.deepEqual(
+    { ...db.prepare(`SELECT version, protection_accepted, procedure_status, procedure_status_version
+      FROM intake_r1_drafts WHERE id = 'draft-bridge-match'`).get() },
+    {
+      version: 8,
+      protection_accepted: "no",
+      procedure_status: "yes",
+      procedure_status_version: 7,
+    },
   );
   assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(), []);
 });
@@ -417,6 +484,7 @@ test("0020 enforces the V2 size, immutable-submit, encryption, and retention bou
 test("0020, runtime bootstrap, journal, and Drizzle registration remain aligned", async () => {
   const [
     migration,
+    intakeSchema,
     documentBootstrap,
     processingBootstrap,
     journal,
@@ -424,6 +492,7 @@ test("0020, runtime bootstrap, journal, and Drizzle registration remain aligned"
     database,
   ] = await Promise.all([
     read("../drizzle/0020_intake_r1_v2.sql"),
+    read("../db/intake-r1-schema.ts"),
     read("../db/intake-documents-bootstrap.ts"),
     read("../db/intake-processing-bootstrap.ts"),
     read("../drizzle/meta/_journal.json"),
@@ -433,10 +502,17 @@ test("0020, runtime bootstrap, journal, and Drizzle registration remain aligned"
 
   assert.match(journal, /"idx": 20[\s\S]*"tag": "0020_intake_r1_v2"/);
   assert.match(journal, /"idx": 23[\s\S]*"tag": "0023_intake_r1_procedure_unknown"/);
+  assert.match(journal, /"idx": 24[\s\S]*"tag": "0024_life_to_law_idempotency"/);
+  assert.match(journal, /"idx": 25[\s\S]*"tag": "0025_intake_procedure_rollback_bridge"/);
   const procedureMigration = await read("../drizzle/0023_intake_r1_procedure_unknown.sql");
+  const rollbackBridgeMigration = await read("../drizzle/0025_intake_procedure_rollback_bridge.sql");
   assert.match(procedureMigration, /ALTER TABLE intake_r1_drafts ADD COLUMN procedure_status/);
   assert.match(procedureMigration, /SET procedure_status = protection_accepted/);
   assert.doesNotMatch(procedureMigration, /\b(?:DROP|RENAME|PRAGMA foreign_keys)\b/i);
+  assert.doesNotMatch(rollbackBridgeMigration, /\b(?:DROP|RENAME|PRAGMA foreign_keys)\b/i);
+  assert.match(rollbackBridgeMigration, /procedure_status IS protection_accepted/);
+  assert.match(intakeSchema, /procedureStatusVersion: integer\("procedure_status_version"\)/);
+  assert.match(intakeSchema, /procedureStatusVersion} >= 1/);
   for (const path of [
     "intake-r1-schema",
     "intake-documents-schema",

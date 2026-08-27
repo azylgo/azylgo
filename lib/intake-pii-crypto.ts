@@ -50,7 +50,9 @@ function base64UrlDecode(value: string) {
 async function secretText(source: SecretSource) {
   try {
     if (typeof source === "string" && source.trim()) return source.trim();
-    if (source && typeof source.get === "function") return (await source.get()).trim();
+    if (typeof source === "object" && source !== null && typeof source.get === "function") {
+      return (await source.get()).trim();
+    }
   } catch {
     // Secret binding failures must not expose provider details or continue without encryption.
   }

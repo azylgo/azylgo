@@ -1,5 +1,7 @@
+import { AZYLGO_RELEASE } from "../../lib/release";
+
 export const v118Pl = {
-  version: "AzylGo v1.27 · Polski",
+  version: `AzylGo ${AZYLGO_RELEASE} · Polski`,
   onboarding: {
     eyebrow: "PIERWSZE USTALENIE SYTUACJI",
     title: "Najpierw sprawdźmy, co dzieje się w Twojej sprawie.",

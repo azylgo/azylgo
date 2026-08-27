@@ -1,0 +1,44 @@
+.form {
+  display: grid;
+  gap: 20px;
+  margin-block-start: 28px;
+}
+
+.fieldset {
+  min-inline-size: 0;
+  margin: 0;
+}
+
+.fieldset legend {
+  max-inline-size: 760px;
+  padding: 0;
+  color: var(--ink);
+  font-size: clamp(1.45rem, 6vw, 2rem);
+  font-weight: 800;
+  letter-spacing: -0.025em;
+  line-height: 1.2;
+}
+
+.fieldset > p {
+  margin-block: 12px 0;
+  color: #405366;
+  font-size: 1.05rem;
+  line-height: 1.65;
+}
+
+.status {
+  min-block-size: 24px;
+  color: #52677b;
+  font-size: 0.9rem;
+  line-height: 1.5;
+}
+
+.actions {
+  margin-block-start: 0;
+}
+
+@media (max-width: 480px) {
+  .actions > * {
+    inline-size: 100%;
+  }
+}

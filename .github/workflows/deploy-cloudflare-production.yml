@@ -1,9 +1,12 @@
-name: Deploy Life to Law production
+name: Deploy AzylGo production
 
 on:
   push:
     branches:
       - main
+    paths-ignore:
+      - "docs/**"
+      - "README.md"
   workflow_dispatch:
 
 permissions:
@@ -16,9 +19,9 @@ concurrency:
 
 jobs:
   deploy:
-    name: Build, gate and deploy Life to Law
+    name: Build, gate and deploy AzylGo v1
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    timeout-minutes: 60
     environment:
       name: production
       url: https://azylgo.pl
@@ -32,8 +35,19 @@ jobs:
       CLOUDFLARE_WORKER_NAME: "azylgo"
       AZYLGO_PRODUCTION_HOSTNAMES: "azylgo.pl"
       AZYLGO_PII_KEY_ID: "life_to_law_2026_08"
+      AZYLGO_PRODUCT_VERSION: "v1"
+      AZYLGO_PACKAGE_VERSION: "1.0.0"
+      AZYLGO_SCHEMA_VERSION: "0025"
+      AZYLGO_AUTH_EMAIL_SENDER: "no-reply@auth.azylgo.pl"
 
     steps:
+      - name: Reject non-main production dispatch
+        if: github.ref != 'refs/heads/main'
+        shell: bash
+        run: |
+          echo "::error::AzylGo production deploys must run from refs/heads/main."
+          exit 1
+
       - name: Check out main
         uses: actions/checkout@v6
 
@@ -42,36 +56,71 @@ jobs:
         with:
           node-version: 22.13.0
 
-      - name: Select an available Cloudflare write credential
-        env:
-          PRIMARY_TOKEN: ${{ secrets.CLOUDFLARE_DEPLOY_TOKEN }}
-          LEGACY_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          ADMIN_TOKEN: ${{ secrets.CLOUDFLARE_ADMIN_API_TOKEN }}
+      - name: Initialize release evidence
         shell: bash
         run: |
           set -euo pipefail
-          token="${PRIMARY_TOKEN:-}"
-          [[ -n "${token}" ]] || token="${LEGACY_TOKEN:-}"
-          [[ -n "${token}" ]] || token="${ADMIN_TOKEN:-}"
-          if [[ -z "${token}" ]]; then
-            echo "No configured Cloudflare credential can deploy the approved baseline." >&2
-            exit 78
-          fi
-          echo "::add-mask::${token}"
-          echo "CLOUDFLARE_API_TOKEN=${token}" >> "${GITHUB_ENV}"
+          evidence_dir="${RUNNER_TEMP}/azylgo-release-evidence"
+          mkdir -p "${evidence_dir}"
+          cp release.json "${evidence_dir}/release.json"
+
+      - name: Probe capabilities and select one complete Cloudflare credential
+        env:
+          ADMIN_TOKEN: ${{ secrets.CLOUDFLARE_ADMIN_API_TOKEN }}
+          PRIMARY_TOKEN: ${{ secrets.CLOUDFLARE_DEPLOY_TOKEN }}
+          LEGACY_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: node scripts/select-cloudflare-deploy-credential.mjs
 
       - name: Install locked dependencies
         run: npm ci --no-audit --no-fund
 
-      - name: Verify safe source configuration
-        run: node scripts/verify-life-to-law-production-baseline.mjs --config wrangler.jsonc
-
-      - name: Build and test production artifact
+      - name: Preflight Cloudflare Email Sending without changing Proton root mail
         shell: bash
         run: |
+          set -euo pipefail
+          node scripts/ensure-cloudflare-email-sending.mjs \
+            | tee "${RUNNER_TEMP}/azylgo-release-evidence/email-sending-preflight.json"
+
+      - name: Verify exact v1 release identity
+        shell: bash
+        run: |
+          set -euo pipefail
+          node scripts/verify-release.mjs
+          node --input-type=module <<'NODE'
+          import { readFile } from "node:fs/promises";
+
+          const manifest = JSON.parse(await readFile("release.json", "utf8"));
+          const expected = {
+            productVersion: process.env.AZYLGO_PRODUCT_VERSION,
+            packageVersion: process.env.AZYLGO_PACKAGE_VERSION,
+            schemaVersion: process.env.AZYLGO_SCHEMA_VERSION,
+          };
+          for (const [key, value] of Object.entries(expected)) {
+            if (manifest[key] !== value) {
+              throw new Error("Release manifest mismatch for " + key + ".");
+            }
+          }
+          NODE
+          node scripts/verify-life-to-law-production-baseline.mjs --config wrangler.jsonc
+
+      - name: Build production artifact and generate deterministic Cloudflare types
+        shell: bash
+        run: |
+          set -euo pipefail
           chmod +x scripts/*.sh
-          npm test
+          npm run build
+          npx --no-install wrangler types \
+            --config dist/server/wrangler.json \
+            --env-interface CloudflareEnv \
+            .wrangler/cloudflare-env.d.ts
+
+      - name: Typecheck, lint and run the complete test suite
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm run typecheck
           npm run lint
+          npm run test:unit
 
       - name: Prepare exact production bindings
         shell: bash
@@ -87,22 +136,39 @@ jobs:
           const accountId = String(process.env.CLOUDFLARE_ACCOUNT_ID || "").trim();
           const workerName = String(process.env.CLOUDFLARE_WORKER_NAME || "").trim();
           const token = String(process.env.CLOUDFLARE_API_TOKEN || "").trim();
-          if (!/^[a-f0-9-]{32,64}$/i.test(databaseId)) throw new Error("Production D1 ID is invalid.");
-          if (!/^[a-f0-9]{40}$/.test(buildSha)) throw new Error("GITHUB_SHA is invalid.");
-          const settingsResponse = await fetch(
-            `https://api.cloudflare.com/client/v4/accounts/${accountId}/workers/scripts/${workerName}/settings`,
-            {
-              headers: { authorization: `Bearer ${token}`, accept: "application/json" },
-              signal: AbortSignal.timeout(60_000),
-            },
-          );
+          const authEmailSender = String(process.env.AZYLGO_AUTH_EMAIL_SENDER || "").trim();
+          const piiCurrentKeyId = String(process.env.AZYLGO_PII_KEY_ID || "").trim();
+          if (!/^[a-f0-9-]{32,64}$/i.test(databaseId)) {
+            throw new Error("Production D1 ID is invalid.");
+          }
+          if (!/^[a-f0-9]{40}$/.test(buildSha)) {
+            throw new Error("GITHUB_SHA is invalid.");
+          }
+          if (authEmailSender !== "no-reply@auth.azylgo.pl") {
+            throw new Error("The v1 auth e-mail sender is invalid.");
+          }
+          if (!/^[A-Za-z0-9_-]{1,32}$/.test(piiCurrentKeyId)) {
+            throw new Error("The current production PII key ID is invalid.");
+          }
+
+          const settingsUrl = "https://api.cloudflare.com/client/v4/accounts/"
+            + encodeURIComponent(accountId)
+            + "/workers/scripts/"
+            + encodeURIComponent(workerName)
+            + "/settings";
+          const settingsResponse = await fetch(settingsUrl, {
+            headers: { authorization: "Bearer " + token, accept: "application/json" },
+            signal: AbortSignal.timeout(60_000),
+          });
           const settings = await settingsResponse.json();
           if (!settingsResponse.ok || settings.success === false) {
             throw new Error("Unable to read the existing production PII binding.");
           }
-          const piiBindings = (Array.isArray(settings?.result?.bindings)
+          const existingBindings = Array.isArray(settings?.result?.bindings)
             ? settings.result.bindings
-            : []).filter((binding) => binding?.name === "INTAKE_PII_KEY_CURRENT");
+            : [];
+          const namedBindings = (name) => existingBindings.filter((binding) => binding?.name === name);
+          const piiBindings = namedBindings("INTAKE_PII_KEY_CURRENT");
           if (piiBindings.length !== 1 || piiBindings[0]?.type !== "secrets_store_secret") {
             throw new Error("Production must already have exactly one Secrets Store PII binding.");
           }
@@ -114,23 +180,65 @@ jobs:
           ) {
             throw new Error("The existing production PII binding reference is invalid.");
           }
+          const currentKeyIdBindings = namedBindings("INTAKE_PII_KEY_ID");
+          if (
+            currentKeyIdBindings.length !== 1
+            || currentKeyIdBindings[0]?.type !== "plain_text"
+            || String(currentKeyIdBindings[0]?.text || "").trim() !== piiCurrentKeyId
+          ) {
+            throw new Error("The deployed current PII key ID does not match the protected release value.");
+          }
+
+          const previousKeyBindings = namedBindings("INTAKE_PII_KEY_PREVIOUS");
+          const previousKeyIdBindings = namedBindings("INTAKE_PII_PREVIOUS_KEY_ID");
+          if (previousKeyBindings.length > 1 || previousKeyIdBindings.length > 1) {
+            throw new Error("Production has duplicate previous PII key rotation bindings.");
+          }
+          if (Boolean(previousKeyBindings.length) !== Boolean(previousKeyIdBindings.length)) {
+            throw new Error("Previous PII key binding and key ID must already exist as one atomic pair.");
+          }
+          let previousPii;
+          if (previousKeyBindings.length === 1) {
+            const previousKey = previousKeyBindings[0];
+            const previousKeyId = previousKeyIdBindings[0];
+            const previousStoreId = String(previousKey?.store_id || "").trim();
+            const previousSecretName = String(previousKey?.secret_name || "").trim();
+            const previousId = String(previousKeyId?.text || "").trim();
+            if (
+              previousKey?.type !== "secrets_store_secret"
+              || previousKeyId?.type !== "plain_text"
+              || !/^[A-Za-z0-9_-]{1,128}$/.test(previousStoreId)
+              || !/^[^\s\u0000-\u001F\u007F]{1,128}$/.test(previousSecretName)
+              || !/^[A-Za-z0-9_-]{1,32}$/.test(previousId)
+              || previousId === piiCurrentKeyId
+              || (previousStoreId === piiStoreId && previousSecretName === piiSecretName)
+            ) {
+              throw new Error("The existing previous PII key rotation pair is invalid.");
+            }
+            previousPii = {
+              storeId: previousStoreId,
+              secretName: previousSecretName,
+              keyId: previousId,
+            };
+          }
 
           config.workers_dev = false;
           config.preview_urls = false;
-          config.routes = [
-            { pattern: "azylgo.pl", custom_domain: true },
-          ];
+          config.routes = [{ pattern: "azylgo.pl", custom_domain: true }];
           config.vars = {
             AZYLGO_V118_ENABLED: "true",
             AZYLGO_LIFE_TO_LAW_ENABLED: "true",
-            AZYLGO_INTAKE_R1_ENABLED: "false",
+            AZYLGO_INTAKE_R1_ENABLED: "true",
             AZYLGO_ADMIN_UI_ENABLED: "false",
             AZYLGO_REVIEW_UI_ENABLED: "false",
             AZYLGO_POST_REVIEW_UNLOCK_ENABLED: "false",
             AZYLGO_DOCUMENT_UPLOAD_MODE: "worker_proxy",
             AZYLGO_BUILD_SHA: buildSha,
-            INTAKE_PII_KEY_ID: String(process.env.AZYLGO_PII_KEY_ID || ""),
+            INTAKE_PII_KEY_ID: piiCurrentKeyId,
           };
+          if (previousPii) {
+            config.vars.INTAKE_PII_PREVIOUS_KEY_ID = previousPii.keyId;
+          }
           for (const key of [
             "ai",
             "analytics_engine_datasets",
@@ -141,12 +249,17 @@ jobs:
             "hyperdrive",
             "queues",
             "secrets",
+            "send_email",
             "services",
             "vectorize",
             "workflows",
-          ]) delete config[key];
+          ]) {
+            delete config[key];
+          }
+          config.triggers = { crons: ["17 * * * *"] };
           config.assets = { directory: "../client", binding: "ASSETS" };
           config.images = { binding: "IMAGES" };
+          config.ai = { binding: "AI" };
           config.d1_databases = [{
             binding: "DB",
             database_name: process.env.CLOUDFLARE_D1_DATABASE_NAME,
@@ -164,152 +277,632 @@ jobs:
             store_id: piiStoreId,
             secret_name: piiSecretName,
           }];
-          await writeFile(configPath, `${JSON.stringify(config, null, 2)}\n`, "utf8");
+          if (previousPii) {
+            config.secrets_store_secrets.push({
+              binding: "INTAKE_PII_KEY_PREVIOUS",
+              store_id: previousPii.storeId,
+              secret_name: previousPii.secretName,
+            });
+          }
+          config.send_email = [{
+            name: "AUTH_EMAIL",
+            allowed_sender_addresses: [authEmailSender],
+          }];
+          await writeFile(configPath, JSON.stringify(config, null, 2) + "\n", "utf8");
           NODE
           node scripts/verify-life-to-law-production-baseline.mjs --config dist/server/wrangler.json
 
-      - name: Ensure required Worker secrets without exposing values
+      - name: Preserve canonical aliases already attached to AzylGo
+        shell: bash
+        run: |
+          set -euo pipefail
+          node scripts/cutover-cloudflare-aliases.mjs \
+            --preserve-config-routes dist/server/wrangler.json \
+            | tee "${RUNNER_TEMP}/azylgo-release-evidence/preserved-canonical-routes.json"
+
+      - name: Ensure auth secret, require OAuth pairs and preserve legacy mail rollback secrets
         shell: bash
         run: |
           set -euo pipefail
           node --input-type=module <<'NODE'
           import { randomBytes } from "node:crypto";
+          import { appendFile, mkdir, writeFile } from "node:fs/promises";
 
           const accountId = process.env.CLOUDFLARE_ACCOUNT_ID;
           const workerName = process.env.CLOUDFLARE_WORKER_NAME;
           const token = process.env.CLOUDFLARE_API_TOKEN;
-          const api = `https://api.cloudflare.com/client/v4/accounts/${accountId}/workers/scripts/${workerName}/secrets`;
-          const headers = { authorization: `Bearer ${token}`, accept: "application/json" };
-          const response = await fetch(api, { headers, signal: AbortSignal.timeout(60_000) });
+          const api = "https://api.cloudflare.com/client/v4/accounts/"
+            + encodeURIComponent(accountId)
+            + "/workers/scripts/"
+            + encodeURIComponent(workerName)
+            + "/secrets";
+          const headers = { authorization: "Bearer " + token, accept: "application/json" };
+          const response = await fetch(api, {
+            headers,
+            signal: AbortSignal.timeout(60_000),
+          });
           const payload = await response.json();
           if (!response.ok || payload.success === false) {
             throw new Error("Unable to audit production Worker secrets.");
           }
-          const names = new Set((Array.isArray(payload.result) ? payload.result : []).map((item) => item?.name));
-          for (const name of ["BETTER_AUTH_SECRET"]) {
-            if (names.has(name)) continue;
-            const value = randomBytes(32).toString("base64url");
+          const names = new Set(
+            (Array.isArray(payload.result) ? payload.result : []).map((item) => item?.name),
+          );
+          const putSecret = async (name, text) => {
             const create = await fetch(api, {
               method: "PUT",
               headers: { ...headers, "content-type": "application/json" },
-              body: JSON.stringify({ name, text: value, type: "secret_text" }),
+              body: JSON.stringify({ name, text, type: "secret_text" }),
               signal: AbortSignal.timeout(60_000),
             });
             const created = await create.json();
             if (!create.ok || created.success === false) {
-              const settingsResponse = await fetch(
-                `https://api.cloudflare.com/client/v4/accounts/${accountId}/workers/scripts/${workerName}/settings`,
-                { headers, signal: AbortSignal.timeout(60_000) },
-              );
-              const settings = await settingsResponse.json();
-              const bindingTypes = (Array.isArray(settings?.result?.bindings)
-                ? settings.result.bindings
-                : [])
-                .filter((binding) => binding?.name === name)
-                .map((binding) => String(binding?.type || "unknown"));
-              const errors = (Array.isArray(created?.errors) ? created.errors : [])
-                .map((error) => ({
-                  code: Number(error?.code) || 0,
-                  message: String(error?.message || "Cloudflare rejected the binding."),
-                }));
-              throw new Error(`Unable to create required Worker secret ${name}: ${JSON.stringify({
-                status: create.status,
-                bindingTypes,
-                errors,
-              })}`);
+              throw new Error("Unable to create required Worker secret " + name + ".");
             }
+            names.add(name);
+          };
+          if (!names.has("BETTER_AUTH_SECRET")) {
+            await putSecret("BETTER_AUTH_SECRET", randomBytes(32).toString("base64url"));
           }
-          console.log(JSON.stringify({ requiredSecretsReady: true }));
+          const releaseSmokeSecret = randomBytes(32).toString("base64url");
+          console.log("::add-mask::" + releaseSmokeSecret);
+          await putSecret("AZYLGO_RELEASE_SMOKE_SECRET", releaseSmokeSecret);
+          await appendFile(
+            process.env.GITHUB_ENV,
+            "AZYLGO_RELEASE_SMOKE_SECRET=" + releaseSmokeSecret + "\n",
+            "utf8",
+          );
+
+          const legacyRollbackSecrets = ["AUTH_EMAIL_FROM", "AUTH_EMAIL_FROM_NAME", "BREVO_API_KEY"];
+          const socialProviderSecrets = {
+            google: ["GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET"],
+            apple: ["APPLE_CLIENT_ID", "APPLE_CLIENT_SECRET"],
+          };
+          const socialProvidersConfigured = {};
+          for (const [provider, requiredNames] of Object.entries(socialProviderSecrets)) {
+            const present = requiredNames.filter((name) => names.has(name));
+            if (present.length !== 0 && present.length !== requiredNames.length) {
+              throw new Error("Production has an incomplete " + provider + " OAuth credential pair.");
+            }
+            socialProvidersConfigured[provider] = present.length === requiredNames.length;
+          }
+          if (!socialProvidersConfigured.google || !socialProvidersConfigured.apple) {
+            throw new Error("AzylGo v1 requires complete Google and Apple OAuth credential pairs.");
+          }
+          const requiredSocialSecretNames = Object.values(socialProviderSecrets).flat();
+          const evidence = {
+            requiredSecretsPresent: [
+              "BETTER_AUTH_SECRET",
+              "AZYLGO_RELEASE_SMOKE_SECRET",
+              ...requiredSocialSecretNames,
+            ],
+            socialProvidersConfigured,
+            legacyRollbackSecretsPreserved: legacyRollbackSecrets.filter((name) => names.has(name)),
+            legacyRollbackSecretsRequired: false,
+          };
+          const evidenceDirectory = process.env.RUNNER_TEMP + "/azylgo-release-evidence";
+          await mkdir(evidenceDirectory, { recursive: true });
+          await writeFile(
+            evidenceDirectory + "/worker-secret-names.json",
+            JSON.stringify(evidence, null, 2) + "\n",
+            "utf8",
+          );
+          console.log(JSON.stringify(evidence));
           NODE
 
-      - name: Capture active Worker version for automatic rollback
+      - name: Capture active Worker version for automatic code rollback
         id: previous_deployment
         shell: bash
         run: |
           set -euo pipefail
-          npx --no-install wrangler deployments list             --name "${CLOUDFLARE_WORKER_NAME}"             --config dist/server/wrangler.json             --json > "${RUNNER_TEMP}/azylgo-deployments.json"
+          evidence_dir="${RUNNER_TEMP}/azylgo-release-evidence"
+          npx --no-install wrangler deployments list \
+            --name "${CLOUDFLARE_WORKER_NAME}" \
+            --config dist/server/wrangler.json \
+            --json > "${evidence_dir}/worker-before.json"
           node --input-type=module <<'NODE'
           import { appendFile, readFile } from "node:fs/promises";
-          const deployments = JSON.parse(await readFile(
-            `${process.env.RUNNER_TEMP}/azylgo-deployments.json`,
+
+          const path = process.env.RUNNER_TEMP + "/azylgo-release-evidence/worker-before.json";
+          const deployments = JSON.parse(await readFile(path, "utf8"));
+          if (!Array.isArray(deployments)) {
+            throw new Error("Production Worker deployment history is invalid.");
+          }
+          let versionId = "";
+          let workerPresent = false;
+          if (deployments.length > 0) {
+            const versions = deployments[0]?.versions;
+            if (!Array.isArray(versions) || versions.length !== 1) {
+              throw new Error("Production must have one active Worker version before deployment.");
+            }
+            versionId = String(versions[0]?.version_id || "").trim();
+            if (!/^[a-f0-9-]{32,64}$/i.test(versionId)) {
+              throw new Error("The active Worker version ID is missing or invalid.");
+            }
+            workerPresent = true;
+          }
+          await appendFile(
+            process.env.GITHUB_OUTPUT,
+            `version_id=${versionId}\nworker_present=${workerPresent}\n`,
             "utf8",
-          ));
-          const versions = deployments?.[0]?.versions;
-          if (!Array.isArray(versions) || versions.length !== 1) {
-            throw new Error("Production must have one active Worker version before deployment.");
-          }
-          const versionId = String(versions[0]?.version_id || "").trim();
-          if (!/^[a-f0-9-]{32,64}$/i.test(versionId)) {
-            throw new Error("The active Worker version ID is missing or invalid.");
-          }
-          await appendFile(process.env.GITHUB_OUTPUT, `version_id=${versionId}\n`, "utf8");
+          );
           NODE
+
+      - name: Capture current apex build identity for exact rollback
+        id: previous_build
+        shell: bash
+        env:
+          AZYLGO_PREVIOUS_WORKER_VERSION_PRESENT: ${{ steps.previous_deployment.outputs.worker_present }}
+          AZYLGO_ROLLBACK_BASELINE_EVIDENCE_PATH: ${{ runner.temp }}/azylgo-release-evidence/pre-deploy-apex-health.json
+        run: node scripts/verify-production-rollback-identity.mjs capture
 
       - name: Verify strict Wrangler production dry run
         run: npx --no-install wrangler deploy --config dist/server/wrangler.json --dry-run --strict
 
-      - name: Apply additive D1 migrations before code deployment
+      - name: Capture D1 Time Travel bookmark and pending migrations
+        id: d1_preflight
+        shell: bash
+        run: |
+          set -euo pipefail
+          evidence_dir="${RUNNER_TEMP}/azylgo-release-evidence"
+          npx --no-install wrangler d1 time-travel info \
+            "${CLOUDFLARE_D1_DATABASE_NAME}" \
+            --config dist/server/wrangler.json \
+            --json > "${evidence_dir}/d1-time-travel-before.json"
+          npx --no-install wrangler d1 migrations list \
+            "${CLOUDFLARE_D1_DATABASE_NAME}" \
+            --remote \
+            --config dist/server/wrangler.json \
+            > "${evidence_dir}/d1-pending-migrations-before.txt"
+          D1_PENDING_MIGRATIONS_PATH="${evidence_dir}/d1-pending-migrations-before.txt" \
+            node --input-type=module <<'NODE'
+          // D1_PENDING_MIGRATION_GATE_START
+          import { readFile } from "node:fs/promises";
+
+          const approvedMigrationSequence = [
+            "0023_intake_r1_procedure_unknown.sql",
+            "0024_life_to_law_idempotency.sql",
+            "0025_intake_procedure_rollback_bridge.sql",
+          ];
+          const outputPath = String(process.env.D1_PENDING_MIGRATIONS_PATH || "").trim();
+          if (!outputPath) {
+            throw new Error("The pending D1 migration evidence path is missing.");
+          }
+
+          const rawOutput = await readFile(outputPath, "utf8");
+          const output = rawOutput
+            .replace(/\u001B\[[0-?]*[ -\/]*[@-~]/g, "")
+            .replace(/\r\n?/g, "\n");
+          const lines = output.split("\n").map((line) => line.trimEnd());
+          const emptyMarkers = lines.filter(
+            (line) => line.trim() === "✅ No migrations to apply!",
+          );
+          const listMarkers = lines.filter(
+            (line) => line.trim() === "Migrations to be applied:",
+          );
+          let pendingMigrations;
+
+          if (emptyMarkers.length === 1 && listMarkers.length === 0) {
+            pendingMigrations = [];
+          } else if (emptyMarkers.length === 0 && listMarkers.length === 1) {
+            const tableRows = lines
+              .slice(lines.findIndex((line) => line.trim() === "Migrations to be applied:") + 1)
+              .map((line) => line.trim())
+              .filter((line) => (
+                (line.startsWith("│") && line.endsWith("│"))
+                || (line.startsWith("|") && line.endsWith("|"))
+              ))
+              .map((line) => line.slice(1, -1).trim());
+            if (tableRows[0] !== "Name" || tableRows.length < 2) {
+              throw new Error("Unable to parse the pending D1 migration list safely.");
+            }
+            pendingMigrations = tableRows.slice(1);
+            if (pendingMigrations.some((name) => (
+              !/^[A-Za-z0-9][A-Za-z0-9._-]*\.sql$/.test(name)
+              || name.includes("│")
+              || name.includes("|")
+            ))) {
+              throw new Error("Unable to parse the pending D1 migration list safely.");
+            }
+          } else {
+            throw new Error("Unable to parse the pending D1 migration list safely.");
+          }
+
+          const suffixOffset = approvedMigrationSequence.length - pendingMigrations.length;
+          const isApprovedSuffix = suffixOffset >= 0 && pendingMigrations.every(
+            (name, index) => name === approvedMigrationSequence[suffixOffset + index],
+          );
+          if (!isApprovedSuffix) {
+            throw new Error("Pending D1 migrations are not the approved AzylGo v1 suffix.");
+          }
+          console.log(JSON.stringify({
+            pendingMigrationGate: "approved",
+            pendingMigrationCount: pendingMigrations.length,
+          }));
+          // D1_PENDING_MIGRATION_GATE_END
+          NODE
+          node --input-type=module <<'NODE'
+          import { appendFile, readFile } from "node:fs/promises";
+
+          const path = process.env.RUNNER_TEMP
+            + "/azylgo-release-evidence/d1-time-travel-before.json";
+          const info = JSON.parse(await readFile(path, "utf8"));
+          const bookmark = String(info?.bookmark || "").trim();
+          if (!/^[A-Za-z0-9_-]{8,256}$/.test(bookmark)) {
+            throw new Error("D1 Time Travel did not return a valid pre-migration bookmark.");
+          }
+          await appendFile(process.env.GITHUB_OUTPUT, "bookmark=" + bookmark + "\n", "utf8");
+          await appendFile(
+            process.env.GITHUB_STEP_SUMMARY,
+            "D1 pre-migration Time Travel bookmark captured. "
+              + "Automatic D1 restore is forbidden; use reviewed forward repair or manual recovery.\n",
+            "utf8",
+          );
+          NODE
+
+      - name: Apply reviewed additive D1 migrations
         id: migrations
-        run: npx --no-install wrangler d1 migrations apply "${CLOUDFLARE_D1_DATABASE_NAME}" --remote --config dist/server/wrangler.json
+        shell: bash
+        run: |
+          set -euo pipefail
+          npx --no-install wrangler d1 migrations apply \
+            "${CLOUDFLARE_D1_DATABASE_NAME}" \
+            --remote \
+            --config dist/server/wrangler.json \
+            | tee "${RUNNER_TEMP}/azylgo-release-evidence/d1-migrations-apply.txt"
 
-      - name: Deploy Worker with complete production bindings
+      - name: Deploy Worker with complete v1 bindings
         id: deploy
-        run: >-
-          npx --no-install wrangler deploy
-          --config dist/server/wrangler.json
-          --keep-vars
-          --tag "${GITHUB_SHA}"
-          --message "AzylGo Life to Law ${GITHUB_SHA}"
+        shell: bash
+        run: |
+          set -euo pipefail
+          npx --no-install wrangler deploy \
+            --config dist/server/wrangler.json \
+            --strict \
+            --tag "${AZYLGO_PRODUCT_VERSION}" \
+            --message "AzylGo ${AZYLGO_PRODUCT_VERSION} package ${AZYLGO_PACKAGE_VERSION} schema ${AZYLGO_SCHEMA_VERSION} ${GITHUB_SHA}" \
+            | tee "${RUNNER_TEMP}/azylgo-release-evidence/worker-deploy.txt"
 
-      - name: Verify required secrets and branded production release
+      - name: Verify required send_email binding and apex production release
         id: post_gates
         shell: bash
         env:
           AZYLGO_EXPECTED_BUILD_SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
-          secrets_json="$(npx --no-install wrangler secret list --name "${CLOUDFLARE_WORKER_NAME}" --config dist/server/wrangler.json)"
+          secrets_json="$(npx --no-install wrangler secret list \
+            --name "${CLOUDFLARE_WORKER_NAME}" \
+            --config dist/server/wrangler.json)"
           SECRETS_JSON="${secrets_json}" node --input-type=module <<'NODE'
+          import { readFile, writeFile } from "node:fs/promises";
+
           const items = JSON.parse(process.env.SECRETS_JSON || "[]");
           const names = new Set(items.map((item) => item?.name));
-          for (const name of ["BETTER_AUTH_SECRET"]) {
-            if (!names.has(name)) throw new Error(`Production is missing required secret ${name}.`);
+          const requiredSecretNames = [
+            "BETTER_AUTH_SECRET",
+            "AZYLGO_RELEASE_SMOKE_SECRET",
+            "GOOGLE_CLIENT_ID",
+            "GOOGLE_CLIENT_SECRET",
+            "APPLE_CLIENT_ID",
+            "APPLE_CLIENT_SECRET",
+          ];
+          for (const name of requiredSecretNames) {
+            if (!names.has(name)) {
+              throw new Error("Production is missing required Worker secret " + name + ".");
+            }
           }
           const accountId = process.env.CLOUDFLARE_ACCOUNT_ID;
           const workerName = process.env.CLOUDFLARE_WORKER_NAME;
           const token = process.env.CLOUDFLARE_API_TOKEN;
-          const settingsResponse = await fetch(
-            `https://api.cloudflare.com/client/v4/accounts/${accountId}/workers/scripts/${workerName}/settings`,
-            {
-              headers: { authorization: `Bearer ${token}`, accept: "application/json" },
-              signal: AbortSignal.timeout(60_000),
-            },
-          );
+          const settingsUrl = "https://api.cloudflare.com/client/v4/accounts/"
+            + encodeURIComponent(accountId)
+            + "/workers/scripts/"
+            + encodeURIComponent(workerName)
+            + "/settings";
+          const settingsResponse = await fetch(settingsUrl, {
+            headers: { authorization: "Bearer " + token, accept: "application/json" },
+            signal: AbortSignal.timeout(60_000),
+          });
           const settings = await settingsResponse.json();
-          const piiBindings = (Array.isArray(settings?.result?.bindings)
+          const bindings = Array.isArray(settings?.result?.bindings)
             ? settings.result.bindings
-            : []).filter((binding) => (
-              binding?.name === "INTAKE_PII_KEY_CURRENT"
-              && binding?.type === "secrets_store_secret"
-            ));
-          if (!settingsResponse.ok || settings.success === false || piiBindings.length !== 1) {
+            : [];
+          const expectedConfig = JSON.parse(await readFile("dist/server/wrangler.json", "utf8"));
+          const piiSecretNames = new Set(["INTAKE_PII_KEY_CURRENT", "INTAKE_PII_KEY_PREVIOUS"]);
+          const piiIdNames = new Set(["INTAKE_PII_KEY_ID", "INTAKE_PII_PREVIOUS_KEY_ID"]);
+          const normalizePiiSecret = (binding) => ({
+            binding: String(binding?.binding || binding?.name || ""),
+            type: String(binding?.type || (binding?.binding ? "secrets_store_secret" : "")),
+            store_id: String(binding?.store_id || ""),
+            secret_name: String(binding?.secret_name || ""),
+          });
+          const expectedPiiBindings = (Array.isArray(expectedConfig.secrets_store_secrets)
+            ? expectedConfig.secrets_store_secrets
+            : [])
+            .filter((binding) => piiSecretNames.has(binding?.binding))
+            .map(normalizePiiSecret)
+            .sort((left, right) => left.binding.localeCompare(right.binding));
+          const deployedPiiBindings = bindings
+            .filter((binding) => piiSecretNames.has(binding?.name))
+            .map(normalizePiiSecret)
+            .sort((left, right) => left.binding.localeCompare(right.binding));
+          const expectedPiiIds = Object.entries(expectedConfig.vars || {})
+            .filter(([name]) => piiIdNames.has(name))
+            .map(([name, text]) => ({ name, type: "plain_text", text: String(text) }))
+            .sort((left, right) => left.name.localeCompare(right.name));
+          const deployedPiiIds = bindings
+            .filter((binding) => piiIdNames.has(binding?.name))
+            .map((binding) => ({
+              name: String(binding?.name || ""),
+              type: String(binding?.type || ""),
+              text: String(binding?.text || ""),
+            }))
+            .sort((left, right) => left.name.localeCompare(right.name));
+          const emailBindings = bindings.filter((binding) => (
+            binding?.name === "AUTH_EMAIL"
+            && binding?.type === "send_email"
+          ));
+          const aiBindings = bindings.filter((binding) => (
+            binding?.name === "AI"
+            && binding?.type === "ai"
+          ));
+          const emailBinding = emailBindings[0];
+          if (
+            !settingsResponse.ok
+            || settings.success === false
+            || expectedPiiBindings.length < 1
+            || expectedPiiBindings.length > 2
+            || expectedPiiBindings[0]?.binding !== "INTAKE_PII_KEY_CURRENT"
+            || JSON.stringify(deployedPiiBindings) !== JSON.stringify(expectedPiiBindings)
+            || JSON.stringify(deployedPiiIds) !== JSON.stringify(expectedPiiIds)
+          ) {
             throw new Error("Production PII binding verification failed.");
           }
+          if (aiBindings.length !== 1) {
+            throw new Error("Production Workers AI binding verification failed.");
+          }
+          if (
+            emailBindings.length !== 1
+            || JSON.stringify(emailBinding?.allowed_sender_addresses)
+              !== JSON.stringify(["no-reply@auth.azylgo.pl"])
+            || emailBinding?.destination_address !== undefined
+            || emailBinding?.allowed_destination_addresses !== undefined
+          ) {
+            throw new Error("Production AUTH_EMAIL send_email binding is missing or unrestricted.");
+          }
+          const evidence = {
+            verifiedBindings: [
+              ...expectedPiiBindings.map(({ binding }) => `${binding}:secrets_store_secret`),
+              "AUTH_EMAIL:send_email",
+              "AI:ai",
+            ],
+            previousPiiRotationPreserved: expectedPiiBindings.some(
+              ({ binding }) => binding === "INTAKE_PII_KEY_PREVIOUS",
+            ),
+            authEmailAllowedSenders: emailBinding.allowed_sender_addresses,
+            requiredSecretsPresent: requiredSecretNames,
+          };
+          await writeFile(
+            process.env.RUNNER_TEMP + "/azylgo-release-evidence/post-deploy-bindings.json",
+            JSON.stringify(evidence, null, 2) + "\n",
+            "utf8",
+          );
           NODE
-          node scripts/ensure-cloudflare-domains.mjs --verify-only
+          node scripts/ensure-cloudflare-domains.mjs --verify-only \
+            | tee "${RUNNER_TEMP}/azylgo-release-evidence/post-deploy-apex-health.json"
 
-      - name: Roll back Worker after failed deployment verification
+      - name: Verify the live public auth surface without mutation
+        id: public_auth_surface_smoke
+        shell: bash
+        env:
+          AZYLGO_EXPECTED_BUILD_SHA: ${{ github.sha }}
+          AZYLGO_PUBLIC_AUTH_SMOKE_EVIDENCE_PATH: ${{ runner.temp }}/azylgo-release-evidence/public-auth-surface-smoke.json
+        run: |
+          set -euo pipefail
+          node scripts/verify-production-public-auth-surface.mjs \
+            | tee "${RUNNER_TEMP}/azylgo-release-evidence/public-auth-surface-smoke.stdout.json"
+          {
+            echo "### Live public auth surface gate"
+            echo
+            echo "Registration, verification and unauthenticated onboarding passed bounded GET-only checks on https://azylgo.pl."
+            echo "Google and Apple were verified from their server-rendered controls; their POST-only start endpoint was not invoked."
+            echo "No account, e-mail, provider navigation, cookie or PII was created or recorded."
+          } >> "${GITHUB_STEP_SUMMARY}"
+
+      - name: Prepare an isolated live auth release identity
+        id: live_auth_prepare
+        shell: bash
+        env:
+          AZYLGO_RELEASE_SMOKE_STATE_PATH: ${{ runner.temp }}/azylgo-release-private/live-auth.json
+        run: |
+          set -euo pipefail
+          node --experimental-loader ./scripts/cloudflare-test-loader.mjs \
+            scripts/verify-production-live-auth-flow.mjs prepare
+
+      - name: Create the isolated Cloudflare release-smoke mail route
+        id: live_auth_route
+        shell: bash
+        run: |
+          set -euo pipefail
+          node scripts/manage-cloudflare-release-smoke-route.mjs prepare \
+            | tee "${RUNNER_TEMP}/azylgo-release-evidence/live-auth-mail-route.json"
+
+      - name: Verify live signup, Cloudflare mail, OAuth credentials and mandatory onboarding
+        id: live_auth_flow
+        shell: bash
+        env:
+          AZYLGO_RELEASE_SMOKE_STATE_PATH: ${{ runner.temp }}/azylgo-release-private/live-auth.json
+          AZYLGO_LIVE_AUTH_SMOKE_EVIDENCE_PATH: ${{ runner.temp }}/azylgo-release-evidence/live-auth-flow.json
+        run: |
+          set -euo pipefail
+          node --experimental-loader ./scripts/cloudflare-test-loader.mjs \
+            scripts/verify-production-live-auth-flow.mjs run \
+            | tee "${RUNNER_TEMP}/azylgo-release-evidence/live-auth-flow.stdout.json"
+
+      - name: Remove the temporary Cloudflare release-smoke mail route
+        id: live_auth_route_cleanup
+        if: ${{ always() && steps.live_auth_prepare.outcome == 'success' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          node scripts/manage-cloudflare-release-smoke-route.mjs cleanup \
+            | tee "${RUNNER_TEMP}/azylgo-release-evidence/live-auth-mail-route-cleanup.json"
+
+      - name: Expire the signed identity and close the late-write window
+        id: live_auth_quiescence
+        if: ${{ always() && steps.live_auth_prepare.outcome == 'success' }}
+        shell: bash
+        env:
+          AZYLGO_RELEASE_SMOKE_STATE_PATH: ${{ runner.temp }}/azylgo-release-private/live-auth.json
+          AZYLGO_RELEASE_SMOKE_ROUTE_REMOVED: ${{ steps.live_auth_route_cleanup.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          node --experimental-loader ./scripts/cloudflare-test-loader.mjs \
+            scripts/verify-production-live-auth-flow.mjs quiesce \
+            | tee "${RUNNER_TEMP}/azylgo-release-evidence/live-auth-quiescence.json"
+
+      - name: Remove all synthetic live auth state after quiescence
+        id: live_auth_cleanup
+        if: ${{ always() && steps.live_auth_prepare.outcome == 'success' }}
+        shell: bash
+        env:
+          AZYLGO_RELEASE_SMOKE_STATE_PATH: ${{ runner.temp }}/azylgo-release-private/live-auth.json
+          AZYLGO_LIVE_AUTH_CLEANUP_EVIDENCE_PATH: ${{ runner.temp }}/azylgo-release-evidence/live-auth-cleanup.json
+        run: |
+          set -euo pipefail
+          node --experimental-loader ./scripts/cloudflare-test-loader.mjs \
+            scripts/verify-production-live-auth-flow.mjs cleanup \
+            | tee "${RUNNER_TEMP}/azylgo-release-evidence/live-auth-cleanup.stdout.json"
+
+      - name: Gate promotion on the exact-artifact auth and onboarding smoke
+        id: auth_onboarding_smoke
+        shell: bash
+        env:
+          AZYLGO_AUTH_SMOKE_EVIDENCE_PATH: ${{ runner.temp }}/azylgo-release-evidence/auth-onboarding-smoke.json
+        run: |
+          set -euo pipefail
+          # The live release-smoke flow above verifies the deployed Worker, actual Cloudflare
+          # e-mail transport, confirmation redirect and mandatory onboarding, then proves
+          # exact cleanup. This exact-artifact run remains a deterministic defense in depth
+          # for the complete post-onboarding workspace initialization path.
+          node \
+            --import ./tests/fixed-clock.mjs \
+            --experimental-loader ./scripts/cloudflare-test-loader.mjs \
+            --test \
+            --test-name-pattern="^production release smoke captures verification and initializes the self workspace$" \
+            tests/rendered-html.test.mjs \
+            | tee "${RUNNER_TEMP}/azylgo-release-evidence/auth-onboarding-smoke.tap"
+          node --input-type=module <<'NODE'
+          import { readFile } from "node:fs/promises";
+
+          const path = process.env.AZYLGO_AUTH_SMOKE_EVIDENCE_PATH;
+          const evidence = JSON.parse(await readFile(path, "utf8"));
+          const expectedChecks = [
+            "registration-request-accepted",
+            "verification-message-captured",
+            "canonical-confirmation-url-extracted",
+            "confirmation-created-auto-session",
+            "confirmation-page-redirected-to-onboarding",
+            "mandatory-account-mode-rendered",
+            "unconfigured-intake-blocked-server-side",
+            "self-account-configured",
+            "intake-workspace-initialized",
+          ];
+          if (
+            evidence?.schemaVersion !== 1
+            || evidence?.kind !== "azylgo-production-auth-onboarding-smoke"
+            || evidence?.result !== "pass"
+            || evidence?.release !== process.env.AZYLGO_PRODUCT_VERSION
+            || evidence?.buildSha !== process.env.GITHUB_SHA.toLowerCase()
+            || evidence?.scope !== "exact-built-worker-with-ephemeral-bindings"
+            || evidence?.syntheticIdentity !== "reserved-example-domain"
+            || evidence?.emailTransport !== "in-memory-send-email-capture"
+            || JSON.stringify(evidence?.checks) !== JSON.stringify(expectedChecks)
+            || evidence?.productionBoundary?.liveAccountCreated !== false
+            || evidence?.productionBoundary?.liveMailboxRequired !== false
+            || evidence?.productionBoundary?.secretsOrTokensRecorded !== false
+            || evidence?.productionBoundary?.productionEmailBindingVerifiedSeparately !== true
+            || evidence?.productionBoundary?.productionApexVerifiedSeparately !== true
+          ) {
+            throw new Error("Exact-artifact auth/onboarding smoke evidence is incomplete.");
+          }
+          NODE
+          {
+            echo "### Auth and onboarding production gate"
+            echo
+            echo "Passed the live production signup, Cloudflare e-mail, confirmation, OAuth-client and mandatory-onboarding flow."
+            echo "The synthetic live account, OAuth states, rate-limit changes, R2 capture and temporary mail route were removed and verified absent."
+            echo "A deterministic exact-artifact test also passed with ephemeral bindings as defense in depth."
+          } >> "${GITHUB_STEP_SUMMARY}"
+
+      - name: Roll back Worker code after failed deployment verification
         id: rollback
-        if: ${{ failure() && (steps.deploy.outcome == 'success' || steps.deploy.outcome == 'failure') && steps.previous_deployment.outputs.version_id != '' }}
-        run: >-
-          npx --no-install wrangler rollback
-          "${{ steps.previous_deployment.outputs.version_id }}"
-          --name "${CLOUDFLARE_WORKER_NAME}"
-          --config dist/server/wrangler.json
-          --message "Automated rollback after failed Life to Law verification for ${GITHUB_SHA}"
-          --yes
+        if: ${{ failure() && (steps.deploy.outcome == 'success' || steps.deploy.outcome == 'failure') && steps.previous_deployment.outputs.version_id != '' && steps.previous_build.outputs.build_sha != '' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          npx --no-install wrangler rollback \
+            "${{ steps.previous_deployment.outputs.version_id }}" \
+            --name "${CLOUDFLARE_WORKER_NAME}" \
+            --config dist/server/wrangler.json \
+            --yes \
+            --message "Automated Worker-only rollback after failed AzylGo v1 verification for ${GITHUB_SHA}" \
+            | tee "${RUNNER_TEMP}/azylgo-release-evidence/worker-rollback.txt"
 
-      - name: Publish Life to Law production result
+      - name: Verify rollback restored healthy apex Worker
+        id: rollback_smoke
+        if: ${{ always() && steps.rollback.outcome == 'success' }}
+        shell: bash
+        env:
+          AZYLGO_PREVIOUS_BUILD_SHA: ${{ steps.previous_build.outputs.build_sha }}
+          AZYLGO_NEW_BUILD_SHA: ${{ github.sha }}
+          AZYLGO_ROLLBACK_VERIFICATION_EVIDENCE_PATH: ${{ runner.temp }}/azylgo-release-evidence/post-rollback-health.json
+        run: node scripts/verify-production-rollback-identity.mjs verify
+
+      - name: Retry temporary mail-route removal after failed primary cleanup
+        id: live_auth_route_recovery
+        if: ${{ always() && steps.live_auth_prepare.outcome == 'success' && steps.live_auth_cleanup.outcome == 'failure' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          node scripts/manage-cloudflare-release-smoke-route.mjs cleanup \
+            | tee "${RUNNER_TEMP}/azylgo-release-evidence/live-auth-mail-route-recovery.json"
+
+      - name: Re-establish the late-write barrier after failed primary cleanup
+        id: live_auth_quiescence_recovery
+        if: ${{ always() && steps.live_auth_prepare.outcome == 'success' && steps.live_auth_cleanup.outcome == 'failure' }}
+        shell: bash
+        env:
+          AZYLGO_RELEASE_SMOKE_STATE_PATH: ${{ runner.temp }}/azylgo-release-private/live-auth.json
+          AZYLGO_RELEASE_SMOKE_ROUTE_REMOVED: ${{ steps.live_auth_route_recovery.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          node --experimental-loader ./scripts/cloudflare-test-loader.mjs \
+            scripts/verify-production-live-auth-flow.mjs quiesce \
+            | tee "${RUNNER_TEMP}/azylgo-release-evidence/live-auth-quiescence-recovery.json"
+
+      - name: Prove scoped live-auth cleanup after rollback
+        id: live_auth_recovery
+        if: ${{ always() && steps.live_auth_prepare.outcome == 'success' && steps.live_auth_cleanup.outcome == 'failure' && steps.live_auth_quiescence_recovery.outcome == 'success' }}
+        shell: bash
+        env:
+          AZYLGO_RELEASE_SMOKE_STATE_PATH: ${{ runner.temp }}/azylgo-release-private/live-auth.json
+        run: |
+          set -euo pipefail
+          node --experimental-loader ./scripts/cloudflare-test-loader.mjs \
+            scripts/verify-production-live-auth-flow.mjs recover \
+            | tee "${RUNNER_TEMP}/azylgo-release-evidence/live-auth-recovery.stdout.json"
+
+      - name: Upload v1 release evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: azylgo-v1-production-${{ github.run_id }}
+          path: ${{ runner.temp }}/azylgo-release-evidence
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Publish apex deployment result
         if: always()
         shell: bash
         env:
@@ -319,10 +912,221 @@ jobs:
           set -euo pipefail
           if [[ "${JOB_STATUS}" == "success" ]]; then
             state="success"
-            description="Life to Law verified on branded production routes"
+            description="AzylGo v1 live mail, OAuth and onboarding gates verified"
           else
             state="failure"
-            description="Life to Law production gate or deployment failed"
+            description="AzylGo v1 apex gate or deployment failed"
           fi
-          payload="$(jq -cn             --arg state "${state}"             --arg context "azylgo/production-life-to-law"             --arg description "${description}"             --arg target_url "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"             '{state:$state,context:$context,description:$description,target_url:$target_url}')"
-          curl --silent --show-error --fail-with-body             --request POST             --header "Accept: application/vnd.github+json"             --header "Authorization: Bearer ${GH_TOKEN}"             --header "X-GitHub-Api-Version: 2022-11-28"             "${GITHUB_API_URL}/repos/${GITHUB_REPOSITORY}/statuses/${GITHUB_SHA}"             --data "${payload}"
+          payload="$(jq -cn \
+            --arg state "${state}" \
+            --arg context "azylgo/production-apex" \
+            --arg description "${description}" \
+            --arg target_url "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}" \
+            '{state:$state,context:$context,description:$description,target_url:$target_url}')"
+          curl --silent --show-error --fail-with-body \
+            --request POST \
+            --header "Accept: application/vnd.github+json" \
+            --header "Authorization: Bearer ${GH_TOKEN}" \
+            --header "X-GitHub-Api-Version: 2022-11-28" \
+            --header "Content-Type: application/json" \
+            --data "${payload}" \
+            "${GITHUB_API_URL}/repos/${GITHUB_REPOSITORY}/statuses/${GITHUB_SHA}" >/dev/null
+
+  cutover_aliases:
+    name: Cut over app/www canonical aliases
+    needs: deploy
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment:
+      name: production
+      url: https://azylgo.pl
+    env:
+      CLOUDFLARE_ACCOUNT_ID: "1838cabc3da8f0c0a3cc1df697d60ec3"
+      CLOUDFLARE_D1_DATABASE_ID: "8461e55b-993f-4800-b973-d34a3bf7979e"
+      CLOUDFLARE_D1_DATABASE_NAME: "azylgo-portal"
+      CLOUDFLARE_WORKER_NAME: "azylgo"
+      AZYLGO_EXPECTED_BUILD_SHA: ${{ github.sha }}
+
+    steps:
+      - name: Check out the deployed release
+        uses: actions/checkout@v6
+
+      - name: Use Node.js 22.13
+        uses: actions/setup-node@v6
+        with:
+          node-version: 22.13.0
+
+      - name: Install locked release validators
+        run: npm ci --no-audit --no-fund
+
+      - name: Probe capabilities and select one complete Cloudflare credential
+        env:
+          ADMIN_TOKEN: ${{ secrets.CLOUDFLARE_ADMIN_API_TOKEN }}
+          PRIMARY_TOKEN: ${{ secrets.CLOUDFLARE_DEPLOY_TOKEN }}
+          LEGACY_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: node scripts/select-cloudflare-deploy-credential.mjs
+
+      - name: Download the gated production release evidence
+        uses: actions/download-artifact@v4
+        with:
+          name: azylgo-v1-production-${{ github.run_id }}
+          path: ${{ runner.temp }}/azylgo-production-evidence
+
+      - name: Require explicit public auth and onboarding smoke evidence before alias cutover
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --experimental-loader ./scripts/cloudflare-test-loader.mjs --input-type=module <<'NODE'
+          import { readFile } from "node:fs/promises";
+          import { assertProductionPublicAuthSurfaceEvidence } from "./scripts/verify-production-public-auth-surface.mjs";
+          import {
+            assertProductionLiveAuthCleanupEvidence,
+            assertProductionLiveAuthEvidence,
+          } from "./scripts/verify-production-live-auth-flow.mjs";
+
+          const authPath = process.env.RUNNER_TEMP
+            + "/azylgo-production-evidence/auth-onboarding-smoke.json";
+          const publicAuthPath = process.env.RUNNER_TEMP
+            + "/azylgo-production-evidence/public-auth-surface-smoke.json";
+          const liveAuthPath = process.env.RUNNER_TEMP
+            + "/azylgo-production-evidence/live-auth-flow.json";
+          const liveAuthCleanupPath = process.env.RUNNER_TEMP
+            + "/azylgo-production-evidence/live-auth-cleanup.json";
+          const liveAuthRouteCleanupPath = process.env.RUNNER_TEMP
+            + "/azylgo-production-evidence/live-auth-mail-route-cleanup.json";
+          const liveAuthQuiescencePath = process.env.RUNNER_TEMP
+            + "/azylgo-production-evidence/live-auth-quiescence.json";
+          const evidence = JSON.parse(await readFile(authPath, "utf8"));
+          const publicAuthEvidence = JSON.parse(await readFile(publicAuthPath, "utf8"));
+          const liveAuthEvidence = JSON.parse(await readFile(liveAuthPath, "utf8"));
+          const liveAuthCleanupEvidence = JSON.parse(await readFile(liveAuthCleanupPath, "utf8"));
+          const liveAuthRouteCleanupEvidence = JSON.parse(await readFile(liveAuthRouteCleanupPath, "utf8"));
+          const liveAuthQuiescenceEvidence = JSON.parse(await readFile(liveAuthQuiescencePath, "utf8"));
+          assertProductionPublicAuthSurfaceEvidence(publicAuthEvidence, {
+            buildSha: process.env.AZYLGO_EXPECTED_BUILD_SHA,
+            release: "v1",
+          });
+          assertProductionLiveAuthEvidence(liveAuthEvidence, {
+            buildSha: process.env.AZYLGO_EXPECTED_BUILD_SHA,
+            release: "v1",
+          });
+          assertProductionLiveAuthCleanupEvidence(liveAuthCleanupEvidence, {
+            buildSha: process.env.AZYLGO_EXPECTED_BUILD_SHA,
+          });
+          if (
+            liveAuthCleanupEvidence.priorAccountState !== "verified-onboarding"
+            || liveAuthCleanupEvidence.oauthStateRowsDeleted !== 2
+            || liveAuthRouteCleanupEvidence?.ok !== true
+            || liveAuthRouteCleanupEvidence?.mode !== "cleanup"
+            || liveAuthRouteCleanupEvidence?.status !== "clean"
+            || liveAuthRouteCleanupEvidence?.domain !== "smoke.auth.azylgo.pl"
+            || liveAuthRouteCleanupEvidence?.temporaryRuleAbsent !== true
+            || liveAuthRouteCleanupEvidence?.rootMailDnsPreserved !== true
+            || liveAuthRouteCleanupEvidence?.piiRecorded !== false
+            || liveAuthQuiescenceEvidence?.schemaVersion !== 1
+            || liveAuthQuiescenceEvidence?.kind !== "azylgo-production-live-auth-quiescence"
+            || liveAuthQuiescenceEvidence?.result !== "pass"
+            || liveAuthQuiescenceEvidence?.release !== "v1"
+            || liveAuthQuiescenceEvidence?.buildSha !== process.env.AZYLGO_EXPECTED_BUILD_SHA.toLowerCase()
+            || liveAuthQuiescenceEvidence?.temporaryMailRouteRemoved !== true
+            || liveAuthQuiescenceEvidence?.signedIdentityExpired !== true
+            || liveAuthQuiescenceEvidence?.lateWriteClockSkewElapsed !== true
+            || liveAuthQuiescenceEvidence?.sensitiveValuesRecorded !== false
+          ) {
+            throw new Error("Alias cutover is blocked: the successful live auth flow was not cleaned exactly.");
+          }
+          const requiredChecks = new Set([
+            "registration-request-accepted",
+            "verification-message-captured",
+            "canonical-confirmation-url-extracted",
+            "confirmation-created-auto-session",
+            "confirmation-page-redirected-to-onboarding",
+            "mandatory-account-mode-rendered",
+            "unconfigured-intake-blocked-server-side",
+            "self-account-configured",
+            "intake-workspace-initialized",
+          ]);
+          const checks = Array.isArray(evidence?.checks) ? new Set(evidence.checks) : new Set();
+          if (
+            evidence?.schemaVersion !== 1
+            || evidence?.kind !== "azylgo-production-auth-onboarding-smoke"
+            || evidence?.result !== "pass"
+            || evidence?.release !== "v1"
+            || evidence?.buildSha !== process.env.AZYLGO_EXPECTED_BUILD_SHA.toLowerCase()
+            || evidence?.scope !== "exact-built-worker-with-ephemeral-bindings"
+            || evidence?.syntheticIdentity !== "reserved-example-domain"
+            || evidence?.productionBoundary?.liveAccountCreated !== false
+            || evidence?.productionBoundary?.secretsOrTokensRecorded !== false
+            || requiredChecks.size !== checks.size
+            || [...requiredChecks].some((check) => !checks.has(check))
+          ) {
+            throw new Error("Alias cutover is blocked: auth/onboarding smoke evidence is missing or invalid.");
+          }
+          console.log(JSON.stringify({
+            result: "pass",
+            release: evidence.release,
+            buildSha: evidence.buildSha,
+            evidenceKind: evidence.kind,
+            publicAuthEvidenceKind: publicAuthEvidence.kind,
+            liveAuthEvidenceKind: liveAuthEvidence.kind,
+            liveAuthCleanupEvidenceKind: liveAuthCleanupEvidence.kind,
+            liveAuthRouteCleanupStatus: liveAuthRouteCleanupEvidence.status,
+            liveAuthQuiescenceEvidenceKind: liveAuthQuiescenceEvidence.kind,
+          }));
+          NODE
+
+      - name: Cut over and verify exact canonical redirects
+        shell: bash
+        run: |
+          set -euo pipefail
+          evidence_dir="${RUNNER_TEMP}/azylgo-alias-cutover-evidence"
+          mkdir -p "${evidence_dir}"
+          node scripts/cutover-cloudflare-aliases.mjs \
+            | tee "${evidence_dir}/canonical-alias-cutover.json"
+
+      - name: Upload canonical-alias cutover evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: azylgo-v1-alias-cutover-${{ github.run_id }}
+          path: ${{ runner.temp }}/azylgo-alias-cutover-evidence
+          if-no-files-found: error
+          retention-days: 30
+
+  publish_result:
+    name: Publish final AzylGo production result
+    needs:
+      - deploy
+      - cutover_aliases
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Publish final deployment and alias status
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEPLOY_RESULT: ${{ needs.deploy.result }}
+          ALIAS_RESULT: ${{ needs.cutover_aliases.result }}
+        run: |
+          set -euo pipefail
+          if [[ "${DEPLOY_RESULT}" == "success" && "${ALIAS_RESULT}" == "success" ]]; then
+            state="success"
+            description="AzylGo v1 apex and canonical aliases verified"
+          else
+            state="failure"
+            description="AzylGo v1 production or canonical alias verification failed"
+          fi
+          payload="$(jq -cn \
+            --arg state "${state}" \
+            --arg context "azylgo/production" \
+            --arg description "${description}" \
+            --arg target_url "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}" \
+            '{state:$state,context:$context,description:$description,target_url:$target_url}')"
+          curl --silent --show-error --fail-with-body \
+            --request POST \
+            --header "Accept: application/vnd.github+json" \
+            --header "Authorization: Bearer ${GH_TOKEN}" \
+            --header "X-GitHub-Api-Version: 2022-11-28" \
+            --header "Content-Type: application/json" \
+            --data "${payload}" \
+            "${GITHUB_API_URL}/repos/${GITHUB_REPOSITORY}/statuses/${GITHUB_SHA}" >/dev/null

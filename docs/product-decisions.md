@@ -8,26 +8,37 @@ testów i przyszłych wersji językowych.
 
 - Rejestracja jest publiczna. Nie ma flagi zamkniętej bety, allowlisty ani kodów
   zaproszeń wymaganych do utworzenia konta.
-- `azylgo.pl` pozostaje publiczną stroną informacyjną. Publiczny Navigator może
-  wykonać wyłącznie bezstanowe rozpoznanie bezpieczeństwa i problemu. Dane osoby,
-  zapis sprawy, dokumenty, terminy i procesy trwałe są dostępne wyłącznie po
-  zalogowaniu.
-- `app.azylgo.pl` jest aplikacją. System ma jeden mechanizm logowania. Przy
-  rejestracji wybiera się tylko: „prowadzę swoją sprawę” albo „pomagam innym”.
+- `azylgo.pl` jest jedynym kanonicznym originem strony publicznej, konta i
+  uwierzytelniania. `www.azylgo.pl` oraz `app.azylgo.pl` są wyłącznie aliasami
+  przekierowującymi kodem `308` do `https://azylgo.pl` z zachowaniem ścieżki i
+  query;
+  `admin.azylgo.pl` nie jest podłączony w v1. Publiczna strona jest
+  informacyjna i może udostępniać podstawową pomoc praktyczną lub ratunkową bez
+  rozpoczynania sprawy. Navigator i wszystkie funkcje sprawy wymagają rejestracji
+  albo logowania. Dane osoby, zapis sprawy, dokumenty, terminy i procesy trwałe
+  są dostępne wyłącznie po zalogowaniu.
+- System ma jeden mechanizm logowania dostępny wyłącznie na kanonicznym originie.
+  Rejestracja i logowanie zbierają wyłącznie dane uwierzytelniające. Po
+  potwierdzeniu adresu e-mail, przed właściwym onboardingiem, użytkownik wybiera
+  jeden sposób korzystania: „prowadzę swoją sprawę” albo „pomagam innym”. Wybór
+  własnej sprawy prowadzi do obowiązkowego Intake R1; wybór pomocy prowadzi do
+  przestrzeni konta osoby pomagającej.
 - Konto osoby prowadzącej własną sprawę ma dokładnie jeden profil osoby. Nie może
   tworzyć ani otwierać profili innych ludzi, również przez bezpośrednie wywołanie
   API.
 - Sytuację osoby opisują dwie niezależne osie: aktualne miejsce pobytu
   (`detencja` albo `na wolności`) oraz status ochrony międzynarodowej
-  (`w procedurze` albo `poza procedurą`). Detencja nie jest etapem procedury.
+  (`w procedurze`, `poza procedurą` albo `nie wiem`). Detencja nie jest etapem
+  procedury, a brak wiedzy o procedurze nie oznacza odpowiedzi „poza procedurą”.
 - Każda zmiana tych dwóch osi jest zapisywana w historii. Wyjście z detencji nie
   może automatycznie zamknąć procedury, a przyjęcie wniosku nie może automatycznie
   zmienić miejsca pobytu.
-- W formularzu rejestracji krewny, znajomy, wolontariusz, pełnomocnik i prawnik
-  wybierają jeden wspólny sposób korzystania: „pomagam innym”. Następne pytanie
-  pozwala opisać rolę prostymi słowami: prawnik, pełnomocnik albo osoba pomagająca
-  bez pełnomocnictwa. Zakres rzeczywistych uprawnień nadal wynika wyłącznie z
-  dostępu do konkretnego profilu albo członkostwa w organizacji.
+- Na kroku wyboru sposobu korzystania po weryfikacji e-maila krewny, znajomy,
+  wolontariusz, pełnomocnik i prawnik wybierają jeden wspólny tryb: „pomagam
+  innym”. Następne pytanie pozwala opisać rolę prostymi słowami: prawnik,
+  pełnomocnik albo osoba pomagająca bez pełnomocnictwa. Zakres rzeczywistych
+  uprawnień nadal wynika wyłącznie z dostępu do konkretnego profilu albo
+  członkostwa w organizacji.
 - Konto, profil osoby oraz profil pełnomocnika są trzema odrębnymi bytami.
 - Pełnomocnika można powiązać z profilem osoby za pomocą trudnego do odgadnięcia
   account code. Sam kod nie daje dostępu. Aktywacja wymaga przesłania podpisanego,
@@ -61,29 +72,36 @@ testów i przyszłych wersji językowych.
 
 ## Języki
 
-- Pierwszy etap portalu powstaje wyłącznie po polsku.
+- Krytyczne publiczne i kontowe przepływy v1 obsługują 13 zatwierdzonych
+  lokalizacji. Żaden z tych przepływów nie może wracać do wariantu wyłącznie
+  polskiego ani mieszać języków na jednym ekranie.
 - W wersji językowej wszystkie teksty interfejsu, komunikaty błędów, etykiety,
   instrukcje i treści procesów muszą korzystać z kluczy tłumaczeń. Dodanie języka
   nie może wymagać zmiany logiki aplikacji.
 
 ## Pierwsze rozpoznanie problemów
 
-### Publiczne rozpoznanie bez konta
+### Navigator po zalogowaniu i publiczna pomoc podstawowa
 
-- Przed zwykłym wyborem problemu Navigator zawsze pyta o bezpośrednie zagrożenie,
+- Publiczna strona nie uruchamia Navigatora, nie zbiera odpowiedzi dotyczących
+  sprawy, nie przyjmuje nagrań ani dokumentów i nie rozpoczyna pracy nad sprawą.
+  Może bez konta pokazać podstawowe informacje ratunkowe i praktyczne oraz
+  wyjaśnić, do czego służy konto.
+- Po rejestracji albo zalogowaniu, przed zwykłym wyborem problemu, Navigator
+  zawsze pyta o bezpośrednie zagrożenie,
   możliwą szybką deportację lub przewiezienie, pilny albo nieznany termin,
   bezpieczny nocleg oraz leki, jedzenie i bezpieczny transport na najbliższe 24
   godziny.
-- Publiczne rozpoznanie nie przyjmuje imienia, numeru sprawy, tekstu swobodnego ani
-  dokumentów. Nie wywołuje API, nie zapisuje odpowiedzi na serwerze, w cookies,
+- Sam krok orientacyjny Navigatora nie przyjmuje imienia, numeru sprawy, tekstu
+  swobodnego ani dokumentów. Nie zapisuje odpowiedzi na serwerze, w cookies,
   `localStorage`, `sessionStorage` ani w adresie URL. Odświeżenie lub zamknięcie
-  strony usuwa stan.
+  strony usuwa jego stan.
 - Odpowiedź wskazująca bezpośrednie zagrożenie natychmiast przerywa pytania i
   pokazuje jeden pierwszy krok. Niepewność dotycząca deportacji, terminu, noclegu
   albo podstawowych środków nie jest automatycznie uznawana za brak ryzyka.
-- Rejestracja i logowanie pojawiają się dopiero po przekazaniu natychmiastowego
-  kroku. Są wymagane do zapisu sprawy, dokumentów, terminów, wywiadu i pracy nad
-  pismami, ale nie do uzyskania pierwszej informacji bezpieczeństwa.
+- Navigator nie importuje po cichu odpowiedzi do sprawy. Zapis sprawy,
+  dokumentów, terminów, wywiadu lub pracy nad pismem wymaga osobnego,
+  świadomego kroku w chronionej przestrzeni konta.
 - Każdy komunikat prawny lub bezpieczeństwa wskazuje oficjalne źródło i datę jego
   ostatniego sprawdzenia. Navigator nie oblicza terminu prawnego, nie zastępuje
   prawnika, lekarza ani służb ratunkowych i nie gwarantuje wyniku.

@@ -1,5 +1,4 @@
 import Link from "next/link";
-import { redirect } from "next/navigation";
 import { accessPl as c } from "../../content/access-pl";
 import { getDashboard } from "../../../db/portal";
 import { getPortalUser } from "../../../lib/portal-auth";
@@ -82,7 +81,6 @@ export default async function AccessPage() {
     );
   }
 
-  if (dashboard.account.mode === "self") redirect("/konto");
   if (dashboard.account.mode !== "self") {
     return (
       <Closed

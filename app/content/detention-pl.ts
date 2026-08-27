@@ -1,5 +1,7 @@
+import { AZYLGO_RELEASE } from "../../lib/release";
+
 export const detentionPl = {
-  version: "AzylGo v1.15 · Detencja",
+  version: `AzylGo ${AZYLGO_RELEASE} · Detencja`,
   navigator: "Navigator",
   privacyTitle: "Dane nie opuszczają tej strony",
   privacyText: "Nie zapisujemy ani nie wysyłamy odpowiedzi. Znikną po odświeżeniu lub zamknięciu strony.",

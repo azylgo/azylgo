@@ -137,5 +137,5 @@ test("landing renders one visual information architecture without Polish-only or
   assert.doesNotMatch(source, /href=\{[^}]*navigator/);
   assert.match(page, /export async function generateMetadata/);
   assert.match(page, /landingR4Messages\(language\.locale\)/);
-  assert.match(page, /redirect\(user \? "\/admin" : "\/logowanie\?returnTo=\/admin&lang=pl"\)/);
+  assert.doesNotMatch(page, /admin\.azylgo\.pl|returnTo=\/admin|["']\/admin["']/);
 });

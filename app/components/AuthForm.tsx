@@ -320,7 +320,7 @@ export default function AuthForm({
   const verificationCallback = authHref(
     "/potwierdz-email",
     locale,
-    returnTo,
+    "/onboarding",
     { verified: "1" },
   );
   const resetDestination = authHref("/reset-hasla", locale, returnTo);

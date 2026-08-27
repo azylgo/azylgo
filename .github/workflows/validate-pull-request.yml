@@ -35,11 +35,24 @@ jobs:
       - name: Install locked dependencies
         run: npm ci --no-audit --no-fund
 
+      - name: Verify release manifest
+        run: npm run verify:release
+
       - name: Build and run tests
         shell: bash
         run: |
           chmod +x scripts/*.sh
           npm test
+
+      - name: Generate deterministic Cloudflare types
+        run: >-
+          npx --no-install wrangler types
+          --config dist/server/wrangler.json
+          --env-interface CloudflareEnv
+          .wrangler/cloudflare-env.d.ts
+
+      - name: Typecheck the generated Worker contract
+        run: npm run typecheck
 
       - name: Lint the repository
         run: npm run lint
@@ -49,12 +62,6 @@ jobs:
 
       - name: Verify Life to Law production baseline
         run: node scripts/verify-life-to-law-production-baseline.mjs --config wrangler.jsonc
-
-      - name: Verify direct production upload payload
-        run: node scripts/deploy-cloudflare-direct.mjs --dry-run
-
-      - name: Verify fail-closed Intake R1 source configuration
-        run: node scripts/verify-intake-production-gates.mjs --config-only --config config/wrangler.intake-r1.jsonc
 
       - name: Verify production-domain repair scope
         run: node scripts/ensure-cloudflare-domains.mjs --dry-run

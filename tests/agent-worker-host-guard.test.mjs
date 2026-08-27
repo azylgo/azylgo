@@ -91,16 +91,26 @@ test("trusted host postflight detects deletions even when another allowed file c
   );
 });
 
-test("trusted host postflight rejects symlinks and oversized files", async (t) => {
+test("trusted host postflight rejects symlinks", async (t) => {
   const symlinkFixture = await fixture();
   t.after(() => rm(symlinkFixture.root, { recursive: true, force: true }));
   await rm(path.join(symlinkFixture.repo, "docs", "working-example.md"));
-  await symlink("AGENTS.md", path.join(symlinkFixture.repo, "docs", "working-example.md"));
+  try {
+    await symlink("AGENTS.md", path.join(symlinkFixture.repo, "docs", "working-example.md"));
+  } catch (error) {
+    if (error?.code === "EPERM") {
+      t.skip("test environment does not permit creating symlinks");
+      return;
+    }
+    throw error;
+  }
   await assert.rejects(
     () => postflight(symlinkFixture.repo, symlinkFixture.taskPath, {}),
     /regular non-symlink file|may not delete files, change file modes or create symlinks/,
   );
+});
 
+test("trusted host postflight rejects oversized files", async (t) => {
   const largeFixture = await fixture({
     limits: {
       maxFiles: 1,

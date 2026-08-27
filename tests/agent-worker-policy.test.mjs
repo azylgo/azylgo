@@ -126,7 +126,7 @@ test("post-run gate rejects protected and out-of-scope changes", () => {
     /outside task scope/,
   );
   assert.equal(isProtectedPath("wrangler.jsonc"), true);
-  assert.equal(isProtectedPath("scripts/deploy-cloudflare-direct.mjs"), true);
+  assert.equal(isProtectedPath(".github/workflows/deploy-cloudflare-production.yml"), true);
   assert.equal(isProtectedPath("ops/agent-worker/run-container.sh"), true);
   assert.equal(isProtectedPath("docs/design/decisions.md"), true);
 });

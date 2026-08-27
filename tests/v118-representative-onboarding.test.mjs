@@ -13,7 +13,7 @@ test("registration preserves ordinary helper, authorised representative and lawy
   assert.match(route, /HELPER_KINDS/);
   assert.match(persistence, /ordinary_helper/);
   assert.match(persistence, /authorized_representative/);
-  assert.match(persistence, /VALUES \(\?, \?, 'self_declared'\)/);
+  assert.match(persistence, /SELECT \?, \?, 'self_declared'/);
   assert.match(migration, /v118_representative_configurations/);
 });
 
@@ -22,17 +22,17 @@ test("representative onboarding never creates a person profile or grants person 
   assert.doesNotMatch(persistence, /INSERT INTO person_profiles/);
   assert.doesNotMatch(persistence, /INSERT INTO profile_access_grants/);
   assert.doesNotMatch(persistence, /INSERT INTO organization_profile_access/);
-  assert.match(persistence, /addSelfServiceRole/);
+  assert.doesNotMatch(persistence, /addSelfServiceRole/);
+  assert.match(persistence, /INSERT OR IGNORE INTO account_roles/);
+  assert.match(persistence, /WHERE NOT EXISTS[\s\S]*existing_role/);
   assert.match(persistence, /verification_status TEXT NOT NULL DEFAULT 'self_declared'/);
 });
 
 test("verification and suspension cannot be downgraded by repeating self-service onboarding", async () => {
   const persistence = await readFile(new URL("../db/v118-representative-onboarding.ts", import.meta.url), "utf8");
-  assert.match(persistence, /verification_status = CASE/);
-  assert.match(persistence, /verification_status = 'verified'/);
-  assert.match(persistence, /THEN 'verified'/);
-  assert.match(persistence, /verification_status = 'suspended'/);
-  assert.match(persistence, /THEN 'suspended'/);
+  assert.match(persistence, /ON CONFLICT\(account_id\) DO NOTHING/);
+  assert.doesNotMatch(persistence, /verification_status\s*=|profile_kind\s*=\s*excluded/);
+  assert.match(persistence, /configuration\?\.profile_kind === kind/);
 });
 
 test("unauthenticated and cross-origin representative configuration stop before D1", async () => {
@@ -49,15 +49,15 @@ test("unauthenticated and cross-origin representative configuration stop before 
   };
   const assets = { fetch: async () => new Response("Not found", { status: 404 }) };
 
-  const unauthenticated = await worker.fetch(new Request("https://app.azylgo.pl/api/portal/onboarding", {
+  const unauthenticated = await worker.fetch(new Request("https://azylgo.pl/api/portal/onboarding", {
     method: "POST",
-    headers: { "content-type": "application/json", origin: "https://app.azylgo.pl" },
+    headers: { "content-type": "application/json", origin: "https://azylgo.pl" },
     body: JSON.stringify({ action: "configure_account", role: "helper", helperKind: "representative", locale: "pl" }),
   }), { ASSETS: assets, DB: database }, ctx);
   assert.equal(unauthenticated.status, 401);
   assert.equal(touchedDatabase, false);
 
-  const crossOrigin = await worker.fetch(new Request("https://app.azylgo.pl/api/portal/onboarding", {
+  const crossOrigin = await worker.fetch(new Request("https://azylgo.pl/api/portal/onboarding", {
     method: "POST",
     headers: {
       "content-type": "application/json",

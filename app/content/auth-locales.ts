@@ -5,7 +5,7 @@ type DeepStrings<T> = {
   [Key in keyof T]: T[Key] extends string
     ? string
     : T[Key] extends readonly (infer Item)[]
-      ? readonly DeepStrings<Item>[]
+      ? readonly (Item extends string ? string : DeepStrings<Item>)[]
       : DeepStrings<T[Key]>;
 };
 

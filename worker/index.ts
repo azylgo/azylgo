@@ -8,10 +8,19 @@ import {
   verifyDocumentAnalysisRequest,
 } from "../lib/document-analysis";
 import { AZYLGO_RELEASE } from "../lib/release";
+import { reconcileStaleReleaseSmoke } from "../lib/release-smoke-reconciler";
+import { handleReleaseSmokeEmail } from "./release-smoke-email";
 
 type Env = CloudflareEnv & {
   AI?: Ai;
+  DB?: D1Database;
+  BUCKET?: R2Bucket;
   AZYLGO_BUILD_SHA?: string;
+  AZYLGO_RELEASE_SMOKE_SECRET?: string;
+  GOOGLE_CLIENT_ID?: string;
+  GOOGLE_CLIENT_SECRET?: string;
+  APPLE_CLIENT_ID?: string;
+  APPLE_CLIENT_SECRET?: string;
   BETTER_AUTH_SECRET?: string;
   INTAKE_R2_ACCOUNT_ID?: string;
   INTAKE_R2_JURISDICTION?: string;
@@ -32,6 +41,8 @@ type Env = CloudflareEnv & {
 
 const R2_ACCOUNT_ID_PATTERN = /^[a-f0-9]{32}$/i;
 const BUILD_SHA_PATTERN = /^[a-f0-9]{40}$/;
+const CANONICAL_PUBLIC_HOST = "azylgo.pl";
+const PUBLIC_ALIAS_HOSTS = new Set(["www.azylgo.pl", "app.azylgo.pl"]);
 
 export function normalizeBuildSha(value: unknown) {
   const candidate = String(value || "").trim().toLowerCase();
@@ -119,8 +130,34 @@ function internalJson(body: Record<string, unknown>, status: number) {
   });
 }
 
+function canonicalPublicHostRedirect(url: URL): Response | null {
+  if (!PUBLIC_ALIAS_HOSTS.has(url.hostname.toLowerCase())) return null;
+
+  const location = new URL(url.href);
+  location.protocol = "https:";
+  location.hostname = CANONICAL_PUBLIC_HOST;
+  location.port = "";
+
+  return new Response(null, {
+    status: 308,
+    headers: {
+      "cache-control": "private, no-store, max-age=0",
+      location: location.href,
+      "referrer-policy": "no-referrer",
+      "strict-transport-security": "max-age=31536000; includeSubDomains",
+      "x-content-type-options": "nosniff",
+    },
+  });
+}
+
 function healthResponse(request: Request, env: Env) {
-  const ready = Boolean(env.DB && env.BUCKET && env.BETTER_AUTH_SECRET && env.BETTER_AUTH_SECRET.length >= 32);
+  const ready = Boolean(
+    env.DB
+    && env.BUCKET
+    && env.AUTH_EMAIL
+    && env.BETTER_AUTH_SECRET
+    && env.BETTER_AUTH_SECRET.length >= 32,
+  );
   const buildSha = normalizeBuildSha(env.AZYLGO_BUILD_SHA);
   const body = request.method === "HEAD"
     ? null
@@ -183,8 +220,23 @@ async function handleInternalDocumentAnalysis(request: Request, env: Env) {
 }
 
 const worker = {
+  async email(message: ForwardableEmailMessage, env: Env): Promise<void> {
+    await handleReleaseSmokeEmail(message, env);
+  },
+
+  async scheduled(controller: ScheduledController, env: Env): Promise<void> {
+    if (!env.DB || !env.BUCKET) throw new Error("RELEASE_SMOKE_RECONCILE_UNAVAILABLE");
+    await reconcileStaleReleaseSmoke({
+      bindings: { db: env.DB, bucket: env.BUCKET },
+      now: new Date(controller.scheduledTime),
+      maxItems: 25,
+    });
+  },
+
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const url = new URL(request.url);
+    const canonicalRedirect = canonicalPublicHostRedirect(url);
+    if (canonicalRedirect) return canonicalRedirect;
 
     if (url.pathname === "/healthz" && (request.method === "GET" || request.method === "HEAD")) {
       return withSecurityHeaders(request, healthResponse(request, env), env);

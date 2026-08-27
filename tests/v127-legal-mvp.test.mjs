@@ -83,16 +83,13 @@ test("v1.27 route derives identity from the server session and bounds writes", a
   assert.doesNotMatch(route, /payload\.profileId|body\.profileId|x-user-id/i);
 });
 
-test("v1.27 durable draft migration and review effect are registered", async () => {
+test("v1.27 durable draft migration is registered", async () => {
   const migration = await readFile(new URL("../drizzle/0019_v127_legal_mvp.sql", import.meta.url), "utf8");
   const journal = await readFile(new URL("../drizzle/meta/_journal.json", import.meta.url), "utf8");
   const config = await readFile(new URL("../drizzle.config.ts", import.meta.url), "utf8");
-  const review = await readFile(new URL("../db/v118-review-effects.ts", import.meta.url), "utf8");
   assert.match(migration, /v127_legal_drafts/);
   assert.match(journal, /0019_v127_legal_mvp/);
   assert.match(config, /v127-schema/);
-  assert.match(review, /legal_letter_draft/);
-  assert.match(review, /changes_requested/);
 });
 
 test("letter UI separates draft, review and delivery states", async () => {

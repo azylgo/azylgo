@@ -169,6 +169,20 @@
       "when": 1787788800000,
       "tag": "0023_intake_r1_procedure_unknown",
       "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "6",
+      "when": 1787875200000,
+      "tag": "0024_life_to_law_idempotency",
+      "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "6",
+      "when": 1787878800000,
+      "tag": "0025_intake_procedure_rollback_bridge",
+      "breakpoints": true
     }
   ]
 }

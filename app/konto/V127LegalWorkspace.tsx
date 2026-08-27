@@ -10,6 +10,7 @@ import {
   type V127LegalDraft,
   type V127LegalWorkspaceState,
 } from "../../lib/v127-legal-workspace";
+import { AZYLGO_RELEASE } from "../../lib/release";
 import styles from "./V127LegalWorkspace.module.css";
 
 const steps = ["Urząd", "Adresy", "Sprawa", "Podgląd"] as const;
@@ -107,7 +108,7 @@ export default function V127LegalWorkspace({
   return (
     <section className={styles.shell} aria-labelledby="v127-title">
       <header className={styles.heading}>
-        <p className={styles.eyebrow}>Plan działania · v1.27</p>
+        <p className={styles.eyebrow}>Plan działania · {AZYLGO_RELEASE}</p>
         <h1 id="v127-title">Jedna następna rzecz</h1>
         <p>AzylGo porządkuje kroki. Nie rozstrzyga sprawy i nie zastępuje prawnika.</p>
       </header>

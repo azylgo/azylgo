@@ -1,9 +1,56 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import test from "node:test";
 
 const developmentPreviewMeta =
   /<meta(?=[^>]*\bname=["']codex-preview["'])(?=[^>]*\bcontent=["']development["'])[^>]*>/i;
+
+test("redirects public aliases to the canonical HTTPS host before reading the request body", async () => {
+  const workerUrl = new URL("../dist/server/index.js", import.meta.url);
+  workerUrl.searchParams.set("canonical-host-test", `${process.pid}-${Date.now()}`);
+  const { default: worker } = await import(workerUrl.href);
+  const runtime = {
+    ASSETS: {
+      fetch() {
+        throw new Error("Alias redirects must stop before application handling");
+      },
+    },
+  };
+  const ctx = { waitUntil() {}, passThroughOnException() {} };
+
+  const getResponse = await worker.fetch(
+    new Request("https://www.azylgo.pl/a%20b//c?returnTo=%2Fonboarding&lang=pl"),
+    runtime,
+    ctx,
+  );
+  assert.equal(getResponse.status, 308);
+  assert.equal(
+    getResponse.headers.get("location"),
+    "https://azylgo.pl/a%20b//c?returnTo=%2Fonboarding&lang=pl",
+  );
+
+  const postRequest = new Request(
+    "http://app.azylgo.pl/api/auth/sign-in?callbackURL=%2Fkonto%3Fstep%3D1",
+    {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ synthetic: "body-must-not-be-read" }),
+    },
+  );
+  const postResponse = await worker.fetch(postRequest, runtime, ctx);
+  assert.equal(postResponse.status, 308);
+  assert.equal(
+    postResponse.headers.get("location"),
+    "https://azylgo.pl/api/auth/sign-in?callbackURL=%2Fkonto%3Fstep%3D1",
+  );
+  assert.equal(postRequest.bodyUsed, false);
+  for (const response of [getResponse, postResponse]) {
+    assert.equal(
+      response.headers.get("strict-transport-security"),
+      "max-age=31536000; includeSubDomains",
+    );
+  }
+});
 
 test("publishes a dependency-aware health check for pilot monitoring", async () => {
   const workerUrl = new URL("../dist/server/index.js", import.meta.url);
@@ -12,11 +59,12 @@ test("publishes a dependency-aware health check for pilot monitoring", async () 
   const ctx = { waitUntil() {}, passThroughOnException() {} };
   const assets = { fetch: async () => new Response("Not found", { status: 404 }) };
 
-  const ready = await worker.fetch(new Request("https://app.azylgo.pl/healthz"), {
+  const ready = await worker.fetch(new Request("https://azylgo.pl/healthz"), {
     ASSETS: assets,
     AZYLGO_BUILD_SHA: "A".repeat(40),
     DB: { prepare() {} },
     BUCKET: { get() {} },
+    AUTH_EMAIL: { send() {} },
     BETTER_AUTH_SECRET: "azylgo-health-check-test-secret-2026-08-06",
   }, ctx);
   assert.equal(ready.status, 200);
@@ -30,7 +78,7 @@ test("publishes a dependency-aware health check for pilot monitoring", async () 
     buildSha: "a".repeat(40),
   });
 
-  const degraded = await worker.fetch(new Request("https://app.azylgo.pl/healthz"), { ASSETS: assets }, ctx);
+  const degraded = await worker.fetch(new Request("https://azylgo.pl/healthz"), { ASSETS: assets }, ctx);
   assert.equal(degraded.status, 503);
   assert.equal(degraded.headers.get("x-azylgo-build-sha"), "unknown");
   assert.deepEqual(await degraded.json(), {
@@ -40,14 +88,41 @@ test("publishes a dependency-aware health check for pilot monitoring", async () 
     buildSha: "unknown",
   });
 
+  const missingEmail = await worker.fetch(new Request("https://azylgo.pl/healthz"), {
+    ASSETS: assets,
+    DB: { prepare() {} },
+    BUCKET: { get() {} },
+    BETTER_AUTH_SECRET: "azylgo-health-check-test-secret-2026-08-06",
+  }, ctx);
+  assert.equal(missingEmail.status, 503);
+
   const intake = await worker.fetch(
-    new Request("https://app.azylgo.pl/api/portal/intake"),
+    new Request("https://azylgo.pl/api/portal/intake"),
     { ASSETS: assets },
     ctx,
   );
   assert.equal(intake.status, 401);
   assert.match(intake.headers.get("content-type") ?? "", /^application\/problem\+json/);
   assert.equal((await intake.json()).code, "AUTH_REQUIRED");
+});
+
+test("production bundle exposes no admin or reviewer surface", async () => {
+  const workerUrl = new URL("../dist/server/index.js", import.meta.url);
+  workerUrl.searchParams.set("removed-routes-test", `${process.pid}-${Date.now()}`);
+  const { default: worker } = await import(workerUrl.href);
+  const ctx = { waitUntil() {}, passThroughOnException() {} };
+  const runtime = {
+    ASSETS: { fetch: async () => new Response("Not found", { status: 404 }) },
+  };
+
+  for (const path of ["/admin", "/konto/review", "/api/portal/v118/review"]) {
+    const response = await worker.fetch(
+      new Request(`https://azylgo.pl${path}`),
+      runtime,
+      ctx,
+    );
+    assert.equal(response.status, 404, `${path} must not exist in the v1 bundle`);
+  }
 });
 
 test("keeps locale packs complete, keyed and ready for RTL", async () => {
@@ -230,7 +305,7 @@ test("renders the visual-first localized landing without public case collection"
 
   const html = await response.text();
   assert.match(html, developmentPreviewMeta);
-  assert.match(html, /<meta[^>]+name=["']azylgo-release["'][^>]+content=["']v1\.17\.5["']/i);
+  assert.match(html, /<meta[^>]+name=["']azylgo-release["'][^>]+content=["']v1["']/i);
   assert.match(html, /href=["']#main-content["'][^>]*>Skip to main content</i);
   assert.match(html, /id=["']main-content["'][^>]+tabindex=["']-1["']/i);
   assert.match(html, /<title>AzylGo — mniej chaosu, jeden następny krok<\/title>/i);
@@ -250,7 +325,7 @@ test("marks authenticated surfaces as private and enables HSTS on HTTPS", async 
   workerUrl.searchParams.set("private-cache-test", `${process.pid}-${Date.now()}`);
   const { default: worker } = await import(workerUrl.href);
   const response = await worker.fetch(
-    new Request("https://app.azylgo.pl/konto", { headers: { accept: "text/html" } }),
+    new Request("https://azylgo.pl/konto", { headers: { accept: "text/html" } }),
     { ASSETS: { fetch: async () => new Response("Not found", { status: 404 }) } },
     { waitUntil() {}, passThroughOnException() {} },
   );
@@ -264,7 +339,7 @@ test("redirects legacy Navigator traffic to V2 registration", async () => {
   const { default: worker } = await import(workerUrl.href);
 
   const response = await worker.fetch(
-    new Request("https://app.azylgo.pl/navigator", {
+    new Request("https://azylgo.pl/navigator", {
       headers: { accept: "text/html" },
     }),
     {
@@ -281,7 +356,7 @@ test("redirects legacy Navigator traffic to V2 registration", async () => {
   assert.equal(response.status, 307);
   assert.equal(response.headers.get("cache-control"), "private, no-store, max-age=0");
   assert.equal(response.headers.get("strict-transport-security"), "max-age=31536000; includeSubDomains");
-  assert.equal(response.headers.get("location"), "https://app.azylgo.pl/rejestracja");
+  assert.equal(response.headers.get("location"), "https://azylgo.pl/rejestracja");
 });
 
 test("protects the address and payment document generator", async () => {
@@ -314,7 +389,7 @@ test("protects the detention urgent module", async () => {
   const { default: worker } = await import(workerUrl.href);
   const response = await worker.fetch(new Request("http://localhost/sprawa/detencja"), { ASSETS: { fetch: async () => new Response("Not found", { status: 404 }) } }, { waitUntil() {}, passThroughOnException() {} });
   assert.equal(response.status, 307);
-  assert.equal(response.headers.get("location"), "http://localhost/logowanie?returnTo=/navigator");
+  assert.equal(response.headers.get("location"), "http://localhost/logowanie?returnTo=%2Fsprawa%2Fdetencja");
 });
 
 test("protects the urgent negative-decision module", async () => {
@@ -455,7 +530,7 @@ test("rejects cross-origin account mutations", async () => {
     new Request("http://localhost/api/portal", {
       method: "POST",
       headers: {
-        host: "app.azylgo.pl",
+        host: "azylgo.pl",
         "content-type": "application/json",
         origin: "https://evil.example",
         "sec-fetch-site": "cross-site",
@@ -631,8 +706,12 @@ test("applies the full D1 migration chain, backfills cases and stores module res
   assert.ok(organizationAssignmentIndexes.results.some((index) => index.name === "organization_case_assignment_queue_idx"));
 });
 
-test("creates an encrypted V2 intake and reaches document waiting state", async (t) => {
+test("production release smoke captures verification and initializes the self workspace", async (t) => {
   const { Miniflare } = await import("miniflare");
+  const { createIntakePiiKeyring, decryptIntakePiiJson } = await import(
+    "../lib/intake-pii-crypto.ts"
+  );
+  const intakePiiSecret = "A".repeat(43);
   const mf = new Miniflare({
     modules: true,
     script: "export default { fetch() { return new Response('ok'); } }",
@@ -640,17 +719,9 @@ test("creates an encrypted V2 intake and reaches document waiting state", async 
     d1Databases: ["DB"],
     r2Buckets: ["BUCKET"],
   });
-  const originalFetch = globalThis.fetch;
-  globalThis.fetch = async (input, init) => {
-    const url = input instanceof Request ? input.url : String(input);
-    if (url === "https://api.brevo.com/v3/smtp/email") {
-      return new Response(null, { status: 202 });
-    }
-    return originalFetch(input, init);
-  };
+  const sentAuthEmails = [];
   t.after(async () => {
     delete globalThis.__AZYLGO_TEST_ENV__;
-    globalThis.fetch = originalFetch;
     await mf.dispose();
   });
 
@@ -659,12 +730,16 @@ test("creates an encrypted V2 intake and reaches document waiting state", async 
   globalThis.__AZYLGO_TEST_ENV__ = {
     ...bindings,
     BETTER_AUTH_SECRET: "azylgo-test-secret-2026-08-02-please-never-use-in-production-7f4a",
-    BREVO_API_KEY: "test-only-brevo-key",
-    AUTH_EMAIL_FROM: "test-sender@example.org",
+    AUTH_EMAIL: {
+      async send(message) {
+        sentAuthEmails.push(message);
+        return { messageId: "test-auth-email" };
+      },
+    },
     AZYLGO_INTAKE_R1_ENABLED: "true",
     INTAKE_PII_KEY_ID: "test-current",
     INTAKE_PII_KEY_CURRENT: {
-      get: async () => "base64:" + "A".repeat(43),
+      get: async () => "base64:" + intakePiiSecret,
     },
     INTAKE_R2_ACCOUNT_ID: "a".repeat(32),
     INTAKE_R2_BUCKET_NAME: "azylgo-intake-test",
@@ -679,12 +754,12 @@ test("creates an encrypted V2 intake and reaches document waiting state", async 
     ASSETS: { fetch: async () => new Response("Not found", { status: 404 }) },
   };
   const ctx = { waitUntil() {}, passThroughOnException() {} };
-  const appOrigin = "https://app.azylgo.pl";
+  const appOrigin = "https://azylgo.pl";
 
   function sessionCookie(response) {
     const setCookie = response.headers.get("set-cookie") ?? "";
     const match = setCookie.match(/((?:__Secure-)?azylgo\.session_token=[^;,\s]+)/i);
-    assert.ok(match, "Expected an AzylGo session cookie, received: " + setCookie);
+    assert.ok(match, "Expected an AzylGo session cookie");
     return match[1];
   }
 
@@ -692,7 +767,7 @@ test("creates an encrypted V2 intake and reaches document waiting state", async 
     return worker.fetch(new Request(appOrigin + "/api/auth/" + path, {
       method: "POST",
       headers: {
-        host: "app.azylgo.pl",
+        host: "azylgo.pl",
         "content-type": "application/json",
         origin: appOrigin,
         "sec-fetch-site": "same-origin",
@@ -703,16 +778,57 @@ test("creates an encrypted V2 intake and reaches document waiting state", async 
   }
 
   const credentials = {
-    name: "Amina Rahimi",
-    email: "amina.v2@example.org",
+    name: "AzylGo release smoke",
+    email: "azylgo-release-smoke@example.org",
     password: "Correct-Horse-AzylGo-V2-2026!",
   };
+  const verificationCallback = "/potwierdz-email?lang=pl&returnTo=%2Fonboarding&verified=1";
   const signUp = await authPost("sign-up/email", {
     ...credentials,
-    callbackURL: "/konto",
+    callbackURL: verificationCallback,
   });
   const signUpPayload = await signUp.json();
   assert.equal(signUp.status, 200, JSON.stringify(signUpPayload));
+
+  const verificationMessage = sentAuthEmails.find((message) => message.to === credentials.email);
+  assert.ok(verificationMessage, "Expected the signup verification message to be delivered");
+  const verificationUrlMatch = verificationMessage.text.match(
+    /https:\/\/azylgo\.pl\/api\/auth\/verify-email\?[^\s]+/,
+  );
+  assert.ok(verificationUrlMatch, "Expected a canonical verification URL in the delivered message");
+  const verificationUrl = new URL(verificationUrlMatch[0]);
+  assert.equal(verificationUrl.origin, appOrigin);
+  assert.equal(verificationUrl.pathname, "/api/auth/verify-email");
+  assert.equal(verificationUrl.searchParams.get("callbackURL"), verificationCallback);
+
+  const verification = await worker.fetch(new Request(verificationUrl, {
+    headers: { host: "azylgo.pl", "cf-connecting-ip": "198.51.100.23" },
+  }), runtimeEnv, ctx);
+  assert.ok([302, 303, 307].includes(verification.status), await verification.text());
+  const verifiedCookie = sessionCookie(verification);
+  const verificationDestination = new URL(
+    verification.headers.get("location") ?? "",
+    appOrigin,
+  );
+  assert.equal(verificationDestination.pathname, "/potwierdz-email");
+  assert.equal(verificationDestination.searchParams.get("returnTo"), "/onboarding");
+  assert.equal(verificationDestination.searchParams.get("verified"), "1");
+
+  const verificationResult = await worker.fetch(new Request(verificationDestination, {
+    headers: { cookie: verifiedCookie, host: "azylgo.pl" },
+  }), runtimeEnv, ctx);
+  assert.equal(verificationResult.status, 307);
+  assert.equal(
+    verificationResult.headers.get("location"),
+    appOrigin + "/onboarding",
+  );
+  const mandatoryMode = await worker.fetch(new Request(appOrigin + "/onboarding", {
+    headers: { cookie: verifiedCookie, host: "azylgo.pl" },
+  }), runtimeEnv, ctx);
+  assert.equal(mandatoryMode.status, 200);
+  const mandatoryModeHtml = await mandatoryMode.text();
+  assert.match(mandatoryModeHtml, /id="account-mode-title"/);
+  assert.match(mandatoryModeHtml, /name="accountMode"/);
 
   const duplicate = await authPost("sign-up/email", {
     name: "Amina Rahimi ponownie",
@@ -752,9 +868,6 @@ test("creates an encrypted V2 intake and reaches document waiting state", async 
   ).bind(removableCredentials.email).first();
   assert.equal(Number(removedCredentials?.count), 0);
 
-  await DB.prepare(
-    'UPDATE "user" SET "emailVerified" = 1 WHERE email = ?',
-  ).bind(credentials.email).run();
   const signIn = await authPost("sign-in/email", {
     email: credentials.email,
     password: credentials.password,
@@ -765,7 +878,7 @@ test("creates an encrypted V2 intake and reaches document waiting state", async 
     assert.fail("Sign-in failed: " + signIn.status + " " + await signIn.text());
   }
   const cookie = sessionCookie(signIn);
-  const baseHeaders = { cookie, host: "app.azylgo.pl" };
+  const baseHeaders = { cookie, host: "azylgo.pl" };
 
   const get = (path) => worker.fetch(new Request(appOrigin + path, {
     headers: baseHeaders,
@@ -786,14 +899,104 @@ test("creates an encrypted V2 intake and reaches document waiting state", async 
     return payload;
   }
 
+  const unsignedCorrection = await worker.fetch(new Request(appOrigin + "/api/portal/intake", {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      origin: appOrigin,
+      "sec-fetch-site": "same-origin",
+    },
+    body: JSON.stringify({
+      action: "correct-situation",
+      expectedVersion: 1,
+      mutationId: crypto.randomUUID(),
+      location: "detention",
+      protectionAccepted: "unknown",
+    }),
+  }), runtimeEnv, ctx);
+  assert.equal((await expectJson(unsignedCorrection, 401)).code, "AUTH_REQUIRED");
+
+  const crossOriginCorrection = await worker.fetch(new Request(appOrigin + "/api/portal/intake", {
+    method: "POST",
+    headers: {
+      ...baseHeaders,
+      "content-type": "application/json",
+      origin: "https://evil.example",
+      "sec-fetch-site": "cross-site",
+    },
+    body: JSON.stringify({
+      action: "correct-situation",
+      expectedVersion: 1,
+      mutationId: crypto.randomUUID(),
+      location: "detention",
+      protectionAccepted: "unknown",
+    }),
+  }), runtimeEnv, ctx);
+  assert.equal((await expectJson(crossOriginCorrection, 403)).code, "CROSS_ORIGIN_REJECTED");
+
+  await DB.prepare(
+    'UPDATE "user" SET "emailVerified" = 0 WHERE email = ?',
+  ).bind(credentials.email).run();
+  const unverifiedCorrection = await mutate("/api/portal/intake", "POST", {
+    action: "correct-situation",
+    expectedVersion: 1,
+    mutationId: crypto.randomUUID(),
+    location: "detention",
+    protectionAccepted: "unknown",
+  });
+  assert.equal((await expectJson(unverifiedCorrection, 401)).code, "AUTH_REQUIRED");
+  const unverifiedCorrectionPage = await get("/konto/sytuacja");
+  assert.equal(unverifiedCorrectionPage.status, 307);
+  assert.match(
+    unverifiedCorrectionPage.headers.get("location") ?? "",
+    /\/potwierdz-email\?returnTo=%2Fkonto%2Fsytuacja$/,
+  );
+  await DB.prepare(
+    'UPDATE "user" SET "emailVerified" = 1 WHERE email = ?',
+  ).bind(credentials.email).run();
+
+  const unconfiguredAccountPage = await get("/konto");
+  assert.equal(unconfiguredAccountPage.status, 307);
+  assert.equal(
+    unconfiguredAccountPage.headers.get("location"),
+    appOrigin + "/onboarding",
+  );
+
+  const unconfiguredIntakeRequests = [
+    await get("/api/portal/intake"),
+    await mutate("/api/portal/intake", "PUT", {
+      expectedVersion: 1,
+      currentStep: "location",
+      input: {},
+    }),
+    await mutate("/api/portal/intake", "POST", {
+      action: "submit",
+      expectedVersion: 1,
+    }),
+  ];
+  for (const blocked of unconfiguredIntakeRequests) {
+    const blockedPayload = await expectJson(blocked, 403);
+    assert.equal(blockedPayload.code, "SELF_ACCOUNT_REQUIRED");
+  }
+  const intakeTableBeforeModeSelection = await DB.prepare(
+    "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'intake_r1_drafts'",
+  ).first();
+  assert.equal(intakeTableBeforeModeSelection, null);
+
   const blockedLegacyDashboard = await get("/api/portal");
   assert.equal(blockedLegacyDashboard.status, 403);
-  const blockedLegacyOnboarding = await mutate(
+  const configuredAccount = await mutate(
     "/api/portal/onboarding",
     "POST",
-    { role: "applicant" },
+    {
+      action: "configure_account",
+      role: "applicant",
+      helperKind: "not_applicable",
+      locale: "pl",
+    },
   );
-  assert.equal(blockedLegacyOnboarding.status, 403);
+  const configuredAccountPayload = await expectJson(configuredAccount, 200);
+  assert.deepEqual(configuredAccountPayload.account.roles, ["applicant"]);
 
   const initial = await expectJson(await get("/api/portal/intake"), 200);
   assert.equal(initial.schemaVersion, 1);
@@ -856,6 +1059,32 @@ test("creates an encrypted V2 intake and reaches document waiting state", async 
   assert.equal(summary.version, 2);
   assert.deepEqual(summary.summary, completeInput);
 
+  const beforeSubmitCorrection = await mutate("/api/portal/intake", "POST", {
+    action: "correct-situation",
+    expectedVersion: summary.version,
+    mutationId: crypto.randomUUID(),
+    location: "detention",
+    protectionAccepted: "unknown",
+  });
+  assert.equal(
+    (await expectJson(beforeSubmitCorrection, 409)).code,
+    "INTAKE_NOT_SUBMITTED",
+  );
+
+  const beforeSubmitLifeToLaw = await mutate(
+    "/api/portal/life-to-law",
+    "POST",
+    {
+      mutationId: crypto.randomUUID(),
+      procedureId: "IP-PROC-001",
+      eventText: "This must remain blocked until onboarding is submitted",
+    },
+  );
+  assert.equal(
+    (await expectJson(beforeSubmitLifeToLaw, 409)).code,
+    "ONBOARDING_REQUIRED",
+  );
+
   const submitted = await expectJson(await mutate("/api/portal/intake", "POST", {
     action: "submit",
     expectedVersion: summary.version,
@@ -871,6 +1100,161 @@ test("creates an encrypted V2 intake and reaches document waiting state", async 
   }), 200);
   assert.equal(repeatedSubmit.version, 3);
   assert.equal(repeatedSubmit.status, "documents");
+
+  const correctionPage = await get("/konto/sytuacja");
+  assert.equal(correctionPage.status, 200);
+  const correctionHtml = await correctionPage.text();
+  assert.match(correctionHtml, /Update two important answers/);
+  assert.match(correctionHtml, /Where are you now\?/);
+  assert.match(correctionHtml, /Are you currently in the international protection procedure\?/);
+
+  const preservedBeforeCorrections = await DB.prepare(`SELECT
+    housing, return_decision, identity_method, given_names, family_name,
+    birth_date, tztc_number, tztc_issued_at, tztc_expires_at,
+    stateless, phone_e164, submitted_at
+    FROM intake_r1_drafts`).first();
+  assert.ok(preservedBeforeCorrections);
+
+  const corrections = [
+    { location: "detention", protectionAccepted: "no" },
+    { location: "liberty", protectionAccepted: "unknown" },
+    { location: "detention", protectionAccepted: "yes" },
+    { location: "liberty", protectionAccepted: "no" },
+    { location: "detention", protectionAccepted: "unknown" },
+    { location: "liberty", protectionAccepted: "yes" },
+  ];
+  let corrected = submitted;
+  let lastCorrectionRequest = null;
+  for (const correction of corrections) {
+    const request = {
+      action: "correct-situation",
+      expectedVersion: corrected.version,
+      mutationId: crypto.randomUUID(),
+      ...correction,
+    };
+    corrected = await expectJson(
+      await mutate("/api/portal/intake", "POST", request),
+      200,
+    );
+    assert.equal(corrected.version, request.expectedVersion + 1);
+    assert.equal(corrected.status, "documents");
+    assert.equal(corrected.currentStep, "documents");
+    assert.equal(corrected.input.location, correction.location);
+    assert.equal(
+      corrected.input.protectionAccepted,
+      correction.protectionAccepted,
+    );
+    lastCorrectionRequest = request;
+  }
+  assert.ok(lastCorrectionRequest);
+  assert.deepEqual(corrected.input, completeInput);
+
+  const repeatedCorrection = await expectJson(
+    await mutate("/api/portal/intake", "POST", lastCorrectionRequest),
+    200,
+  );
+  assert.equal(repeatedCorrection.version, corrected.version);
+  assert.deepEqual(repeatedCorrection.input, corrected.input);
+
+  const reusedMutation = await mutate("/api/portal/intake", "POST", {
+    ...lastCorrectionRequest,
+    expectedVersion: corrected.version,
+    location: "detention",
+  });
+  assert.equal(
+    (await expectJson(reusedMutation, 409)).code,
+    "IDEMPOTENCY_CONFLICT",
+  );
+
+  const staleCorrection = await mutate("/api/portal/intake", "POST", {
+    action: "correct-situation",
+    expectedVersion: submitted.version,
+    mutationId: crypto.randomUUID(),
+    location: "detention",
+    protectionAccepted: "unknown",
+  });
+  assert.equal(
+    (await expectJson(staleCorrection, 409)).code,
+    "VERSION_CONFLICT",
+  );
+
+  const broadCorrection = await mutate("/api/portal/intake", "POST", {
+    action: "correct-situation",
+    expectedVersion: corrected.version,
+    mutationId: crypto.randomUUID(),
+    location: "detention",
+    protectionAccepted: "unknown",
+    givenNames: "This field must never be reopened",
+  });
+  assert.equal((await expectJson(broadCorrection, 400)).code, "INVALID_INPUT");
+
+  const preservedAfterCorrections = await DB.prepare(`SELECT
+    housing, return_decision, identity_method, given_names, family_name,
+    birth_date, tztc_number, tztc_issued_at, tztc_expires_at,
+    stateless, phone_e164, submitted_at
+    FROM intake_r1_drafts`).first();
+  assert.deepEqual(preservedAfterCorrections, preservedBeforeCorrections);
+
+  const lifeStartRequest = {
+    mutationId: crypto.randomUUID(),
+    procedureId: "IP-PROC-001",
+    eventText: "I moved to a new address",
+  };
+  const lifeStarted = await expectJson(
+    await mutate("/api/portal/life-to-law", "POST", lifeStartRequest),
+    201,
+  );
+  assert.equal(lifeStarted.version, 1);
+  assert.equal(lifeStarted.lastMutationId, lifeStartRequest.mutationId);
+  const repeatedLifeStart = await expectJson(
+    await mutate("/api/portal/life-to-law", "POST", lifeStartRequest),
+    201,
+  );
+  assert.equal(repeatedLifeStart.id, lifeStarted.id);
+  assert.equal(repeatedLifeStart.version, 1);
+  const conflictingLifeStart = await mutate("/api/portal/life-to-law", "POST", {
+    ...lifeStartRequest,
+    eventText: "A different event with a reused mutation id",
+  });
+  assert.equal(
+    (await expectJson(conflictingLifeStart, 409)).code,
+    "IDEMPOTENCY_CONFLICT",
+  );
+
+  const lifeUpdateRequest = {
+    mutationId: crypto.randomUUID(),
+    id: lifeStarted.id,
+    expectedVersion: lifeStarted.version,
+    status: "questions",
+    answers: { ...lifeStarted.answers, oldAddress: "Previous address" },
+    currentQuestion: lifeStarted.currentQuestion,
+  };
+  await mutate("/api/portal/life-to-law", "PUT", lifeUpdateRequest); // Simulate a lost response.
+  const recoveredLifeUpdate = await expectJson(
+    await mutate("/api/portal/life-to-law", "PUT", lifeUpdateRequest),
+    200,
+  );
+  assert.equal(recoveredLifeUpdate.version, 2);
+  assert.equal(recoveredLifeUpdate.lastMutationId, lifeUpdateRequest.mutationId);
+  const staleLifeUpdate = await mutate("/api/portal/life-to-law", "PUT", {
+    ...lifeUpdateRequest,
+    mutationId: crypto.randomUUID(),
+  });
+  assert.equal((await expectJson(staleLifeUpdate, 409)).code, "VERSION_CONFLICT");
+  const authoritativeLifeState = await expectJson(
+    await get("/api/portal/life-to-law"),
+    200,
+  );
+  assert.equal(authoritativeLifeState.sessions[0].version, 2);
+  assert.equal(authoritativeLifeState.sessions[0].lastMutationId, lifeUpdateRequest.mutationId);
+  assert.equal(
+    Number((await DB.prepare("SELECT COUNT(*) AS count FROM life_to_law_sessions").first()).count),
+    1,
+  );
+  assert.equal(
+    Number((await DB.prepare("SELECT COUNT(*) AS count FROM life_to_law_revisions").first()).count),
+    2,
+  );
 
   const documentsInitial = await expectJson(
     await get("/api/portal/intake/documents"),
@@ -986,15 +1370,15 @@ test("creates an encrypted V2 intake and reaches document waiting state", async 
   );
 
   const revisions = await DB.prepare(
-    "SELECT version, change_kind, payload_json FROM intake_r1_revisions ORDER BY version",
+    "SELECT draft_id, version, mutation_id, change_kind, payload_json FROM intake_r1_revisions ORDER BY version",
   ).all();
   assert.deepEqual(
     revisions.results.map((row) => row.change_kind),
-    ["initialize", "save", "submit"],
+    ["initialize", "save", "submit", "save", "save", "save", "save", "save", "save"],
   );
   assert.deepEqual(
     revisions.results.map((row) => Number(row.version)),
-    [1, 2, 3],
+    [1, 2, 3, 4, 5, 6, 7, 8, 9],
   );
   for (const revision of revisions.results) {
     assert.match(revision.payload_json, /^ag1\.test-current\./);
@@ -1002,6 +1386,39 @@ test("creates an encrypted V2 intake and reaches document waiting state", async 
       revision.payload_json,
       /Amina|Rahimi|TZTC-123|48123123123/,
     );
+  }
+  const correctionRevisions = revisions.results.slice(3);
+  const correctionKeyring = await createIntakePiiKeyring({
+    current: {
+      id: "test-current",
+      secret: "base64:" + intakePiiSecret,
+    },
+  });
+  let previousAxes = {
+    location: completeInput.location,
+    protectionAccepted: completeInput.protectionAccepted,
+  };
+  for (const [index, revision] of correctionRevisions.entries()) {
+    const expectedAxes = corrections[index];
+    assert.match(
+      revision.mutation_id,
+      /^situation_correction:[0-9a-f-]{36}$/,
+    );
+    const auditPayload = await decryptIntakePiiJson(
+      revision.payload_json,
+      `draft:${revision.draft_id}:revision:${revision.version}:payload`,
+      correctionKeyring,
+    );
+    assert.deepEqual(auditPayload.audit, {
+      kind: "situation_correction",
+      previous: previousAxes,
+      next: expectedAxes,
+    });
+    assert.deepEqual(auditPayload.input, {
+      ...completeInput,
+      ...expectedAxes,
+    });
+    previousAxes = expectedAxes;
   }
 
   const encryptedDraft = await DB.prepare(
@@ -1053,4 +1470,39 @@ test("creates an encrypted V2 intake and reaches document waiting state", async 
     { profiles: Number(legacyCounts?.profiles), cases: Number(legacyCounts?.cases) },
     { profiles: 0, cases: 0 },
   );
+
+  const evidencePath = process.env.AZYLGO_AUTH_SMOKE_EVIDENCE_PATH?.trim();
+  if (evidencePath) {
+    const buildSha = String(process.env.GITHUB_SHA || "").trim().toLowerCase();
+    assert.match(buildSha, /^[a-f0-9]{40}$/);
+    await writeFile(evidencePath, JSON.stringify({
+      schemaVersion: 1,
+      kind: "azylgo-production-auth-onboarding-smoke",
+      result: "pass",
+      release: "v1",
+      buildSha,
+      scope: "exact-built-worker-with-ephemeral-bindings",
+      syntheticIdentity: "reserved-example-domain",
+      emailTransport: "in-memory-send-email-capture",
+      checks: [
+        "registration-request-accepted",
+        "verification-message-captured",
+        "canonical-confirmation-url-extracted",
+        "confirmation-created-auto-session",
+        "confirmation-page-redirected-to-onboarding",
+        "mandatory-account-mode-rendered",
+        "unconfigured-intake-blocked-server-side",
+        "self-account-configured",
+        "intake-workspace-initialized",
+      ],
+      productionBoundary: {
+        liveAccountCreated: false,
+        liveMailboxRequired: false,
+        secretsOrTokensRecorded: false,
+        productionEmailBindingVerifiedSeparately: true,
+        productionApexVerifiedSeparately: true,
+      },
+      defenseInDepth: "The separate live production gate verifies actual Cloudflare Email Sending and Routing, canonical verification, mandatory onboarding and exact synthetic cleanup. This ephemeral artifact deterministically verifies self-mode onboarding and initialized-workspace behavior without production data.",
+    }, null, 2) + "\n", "utf8");
+  }
 });

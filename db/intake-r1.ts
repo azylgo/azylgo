@@ -2,6 +2,7 @@ import { env } from "cloudflare:workers";
 import type { PortalUser } from "../lib/portal-auth";
 import {
   IntakePiiCryptoError,
+  decryptIntakePiiJson,
   decryptIntakePiiText,
   encryptIntakePiiJson,
   encryptIntakePiiText,
@@ -17,12 +18,18 @@ import {
   normalizeIntakeR1Input,
   validateIntakeR1,
   type IntakeR1Input,
+  type IntakeR1SituationCorrection,
   type IntakeR1State,
   type IntakeR1Step,
   type IntakeR1Status,
 } from "../lib/intake-r1";
-import { ensureAccount, type PortalAccount } from "./portal";
+import {
+  ensureAccount,
+  isIntakeR1SelfAccount,
+  type PortalAccount,
+} from "./portal";
 import { synchronizeDetentionSession } from "./detention-session";
+import { resolveVersionedProcedureStatus } from "../lib/intake-procedure-compatibility";
 
 type RuntimeEnv = CloudflareEnv & { DB?: D1Database };
 type DraftRow = {
@@ -34,6 +41,7 @@ type DraftRow = {
   housing: IntakeR1Input["housing"];
   protection_accepted: IntakeR1Input["protectionAccepted"];
   procedure_status: IntakeR1Input["protectionAccepted"];
+  procedure_status_version: number | null;
   return_decision: IntakeR1Input["returnDecision"];
   identity_method: IntakeR1Input["identityMethod"];
   given_names: string;
@@ -53,7 +61,7 @@ type RevisionRow = { version: number; payload_json: string };
 type PiiMigrationRow = { envelope_version: string; key_id: string };
 
 type Migration = { version: number; statements: readonly string[] };
-const INTAKE_R1_RUNTIME_SCHEMA_VERSION = 3;
+const INTAKE_R1_RUNTIME_SCHEMA_VERSION = 4;
 const MIGRATIONS: readonly Migration[] = [{
   version: 1,
   statements: [
@@ -131,6 +139,16 @@ const MIGRATIONS: readonly Migration[] = [{
       CHECK (procedure_status IS NULL OR procedure_status IN ('yes','no','unknown'))`,
     `UPDATE intake_r1_drafts SET procedure_status = protection_accepted
       WHERE procedure_status IS NULL AND protection_accepted IS NOT NULL`,
+  ],
+}, {
+  version: 4,
+  statements: [
+    `ALTER TABLE intake_r1_drafts ADD COLUMN procedure_status_version INTEGER
+      CHECK (procedure_status_version IS NULL OR procedure_status_version >= 1)`,
+    `UPDATE intake_r1_drafts SET procedure_status_version = version
+      WHERE procedure_status_version IS NULL
+        AND procedure_status IS NOT NULL
+        AND procedure_status IS protection_accepted`,
   ],
 }];
 
@@ -317,12 +335,18 @@ async function encryptedRevisionPayload(
   draftId: string,
   version: number,
   keyring: IntakePiiKeyring,
+  audit?: {
+    kind: "situation_correction";
+    previous: Pick<IntakeR1Input, "location" | "protectionAccepted">;
+    next: Pick<IntakeR1Input, "location" | "protectionAccepted">;
+  },
 ) {
   return requirePii(() => encryptIntakePiiJson({
     schemaVersion: INTAKE_R1_SCHEMA_VERSION,
     status,
     currentStep,
     input,
+    ...(audit ? { audit } : {}),
   }, revisionPiiContext(draftId, version), keyring));
 }
 
@@ -520,10 +544,10 @@ async function verifiedAccountId(user: PortalUser, preparedAccount?: PortalAccou
     );
   }
   const account = preparedAccount ?? (await ensureAccount(user)).account;
-  if (account.mode !== "self") {
+  if (!isIntakeR1SelfAccount(account)) {
     throw new IntakeR1StorageError(
       "SELF_ACCOUNT_REQUIRED",
-      "This intake belongs to a self account.",
+      "Choose the own-case account mode before using this intake.",
       403,
     );
   }
@@ -616,10 +640,11 @@ async function ensureDraft(
   const statements: D1PreparedStatement[] = [
     db.prepare(`INSERT INTO intake_r1_drafts (
       id, account_id, schema_version, version, status, current_step,
-      location, housing, protection_accepted, procedure_status, return_decision, identity_method,
+      location, housing, protection_accepted, procedure_status, procedure_status_version,
+      return_decision, identity_method,
       given_names, family_name, birth_date, tztc_number, tztc_issued_at,
       tztc_expires_at, stateless, phone_e164, legacy_imported, last_mutation_id
-    ) VALUES (?, ?, 1, 1, 'draft', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ) VALUES (?, ?, 1, 1, 'draft', ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(account_id) DO NOTHING`).bind(
       id,
       accountId,
@@ -673,13 +698,14 @@ async function ensureDraft(
   return created.id;
 }
 
-async function readState(
+async function readStoredDraft(
   db: D1Database,
   accountId: string,
   keyring: IntakePiiKeyring,
-): Promise<IntakeR1State> {
+) {
   const row = await db.prepare(`SELECT id, version, status, current_step,
-    location, housing, protection_accepted, procedure_status, return_decision, identity_method,
+    location, housing, protection_accepted, procedure_status, procedure_status_version,
+    return_decision, identity_method,
     given_names, family_name, birth_date, tztc_number, tztc_issued_at,
     tztc_expires_at, stateless, phone_e164, legacy_imported, updated_at, submitted_at
     FROM intake_r1_drafts WHERE account_id = ?`
@@ -697,26 +723,45 @@ async function readState(
     ).bind(row.id).all<CitizenshipRow>(),
     decryptDraftPii(row, keyring),
   ]);
+  const input: IntakeR1Input = {
+    location: row.location,
+    housing: row.housing,
+    protectionAccepted: resolveVersionedProcedureStatus({
+      version: row.version,
+      protectionAccepted: row.protection_accepted,
+      procedureStatus: row.procedure_status,
+      procedureStatusVersion: row.procedure_status_version,
+    }),
+    returnDecision: row.return_decision,
+    identityMethod: row.identity_method,
+    givenNames: pii.givenNames,
+    familyName: pii.familyName,
+    birthDate: pii.birthDate,
+    tztcNumber: pii.tztcNumber,
+    tztcIssuedAt: pii.tztcIssuedAt,
+    tztcExpiresAt: pii.tztcExpiresAt,
+    citizenships: citizenships.results.map((item) => item.country_code),
+    stateless: Boolean(row.stateless),
+    phone: pii.phone,
+  };
+  return { input, row };
+}
+
+async function readState(
+  db: D1Database,
+  accountId: string,
+  keyring: IntakePiiKeyring,
+): Promise<IntakeR1State> {
+  const { input, row } = await readStoredDraft(db, accountId, keyring);
+  return stateFromStoredDraft(row, input);
+}
+
+function stateFromStoredDraft(row: DraftRow, input: IntakeR1Input) {
   return buildIntakeR1State({
     version: row.version,
     status: row.status,
     currentStep: row.current_step,
-    input: normalizeIntakeR1Input({
-      location: row.location,
-      housing: row.housing,
-      protectionAccepted: row.procedure_status ?? row.protection_accepted,
-      returnDecision: row.return_decision,
-      identityMethod: row.identity_method,
-      givenNames: pii.givenNames,
-      familyName: pii.familyName,
-      birthDate: pii.birthDate,
-      tztcNumber: pii.tztcNumber,
-      tztcIssuedAt: pii.tztcIssuedAt,
-      tztcExpiresAt: pii.tztcExpiresAt,
-      citizenships: citizenships.results.map((item) => item.country_code),
-      stateless: Boolean(row.stateless),
-      phone: pii.phone,
-    }),
+    input,
     updatedAt: row.updated_at,
     submittedAt: row.submitted_at,
     legacyImported: Boolean(row.legacy_imported),
@@ -812,7 +857,8 @@ export async function saveIntakeR1Draft(
   );
   const statements: D1PreparedStatement[] = [
     db.prepare(`UPDATE intake_r1_drafts SET
-      location = ?, housing = ?, protection_accepted = ?, procedure_status = ?, return_decision = ?,
+      location = ?, housing = ?, protection_accepted = ?, procedure_status = ?,
+      procedure_status_version = ?, return_decision = ?,
       identity_method = ?, given_names = ?, family_name = ?, birth_date = ?,
       tztc_number = ?, tztc_issued_at = ?, tztc_expires_at = ?, stateless = ?,
       phone_e164 = ?, current_step = ?, version = ?, last_mutation_id = ?,
@@ -823,6 +869,7 @@ export async function saveIntakeR1Draft(
       input.housing,
       legacyProtectionStorage(input.protectionAccepted),
       input.protectionAccepted,
+      targetVersion,
       input.returnDecision,
       input.identityMethod,
       pii.given_names,
@@ -907,10 +954,11 @@ export async function submitIntakeR1Draft(
   const results = await db.batch([
     db.prepare(`UPDATE intake_r1_drafts SET
       status = 'documents', current_step = 'documents', version = ?,
+      procedure_status_version = ?,
       last_mutation_id = ?, submitted_at = COALESCE(submitted_at, CURRENT_TIMESTAMP),
       updated_at = CURRENT_TIMESTAMP
       WHERE account_id = ? AND version = ? AND status = 'draft'`
-    ).bind(targetVersion, mutationId, accountId, expectedVersion),
+    ).bind(targetVersion, targetVersion, mutationId, accountId, expectedVersion),
     db.prepare(`INSERT OR IGNORE INTO intake_r1_revisions
       (draft_id, version, account_id, mutation_id, change_kind, status, current_step, payload_json)
       SELECT id, version, account_id, last_mutation_id, 'submit', status, current_step, ?
@@ -918,6 +966,163 @@ export async function submitIntakeR1Draft(
     ).bind(revision, accountId, mutationId),
   ]);
   if (!results[0]?.meta.changes) {
+    throw versionConflict(await readState(db, accountId, keyring));
+  }
+  return synchronizedState(user, db, accountId, keyring);
+}
+
+export type CorrectIntakeR1SituationCommand = IntakeR1SituationCorrection & {
+  expectedVersion: number;
+};
+
+const SITUATION_CORRECTION_MUTATION_PREFIX = "situation_correction:";
+
+function situationCorrectionMutationId(clientMutationId: string) {
+  return `${SITUATION_CORRECTION_MUTATION_PREFIX}${clientMutationId}`;
+}
+
+async function existingSituationCorrection(
+  db: D1Database,
+  clientMutationId: string,
+) {
+  return db.prepare(`SELECT draft_id, version, mutation_id, account_id, payload_json
+    FROM intake_r1_revisions WHERE mutation_id = ? LIMIT 1`
+  ).bind(situationCorrectionMutationId(clientMutationId)).first<{
+    draft_id: string;
+    version: number;
+    mutation_id: string;
+    account_id: string;
+    payload_json: string;
+  }>();
+}
+
+async function situationCorrectionMatches(
+  row: NonNullable<Awaited<ReturnType<typeof existingSituationCorrection>>>,
+  accountId: string,
+  command: IntakeR1SituationCorrection,
+  keyring: IntakePiiKeyring,
+) {
+  if (row.account_id !== accountId) return false;
+  const payload = await requirePii(() => decryptIntakePiiJson<{
+    audit?: {
+      kind?: string;
+      next?: {
+        location?: unknown;
+        protectionAccepted?: unknown;
+      };
+    };
+  }>(
+    row.payload_json,
+    revisionPiiContext(row.draft_id, row.version),
+    keyring,
+  ));
+  return payload.audit?.kind === "situation_correction"
+    && payload.audit.next?.location === command.location
+    && payload.audit.next?.protectionAccepted === command.protectionAccepted;
+}
+
+export async function correctIntakeR1Situation(
+  user: PortalUser,
+  command: CorrectIntakeR1SituationCommand,
+) {
+  requireVersion(command.expectedVersion);
+  const { accountId, db, draftId, keyring } = await context(user);
+  const mutationId = situationCorrectionMutationId(command.mutationId);
+  const previousMutation = await existingSituationCorrection(db, command.mutationId);
+  if (previousMutation) {
+    if (!await situationCorrectionMatches(previousMutation, accountId, command, keyring)) {
+      throw new IntakeR1StorageError(
+        "IDEMPOTENCY_CONFLICT",
+        "This correction request identifier was already used.",
+        409,
+      );
+    }
+    return synchronizedState(user, db, accountId, keyring);
+  }
+
+  const stored = await readStoredDraft(db, accountId, keyring);
+  const current = stateFromStoredDraft(stored.row, stored.input);
+  if (current.status !== "documents") {
+    throw new IntakeR1StorageError(
+      "INTAKE_NOT_SUBMITTED",
+      "Complete onboarding before correcting the submitted situation.",
+      409,
+      current,
+    );
+  }
+  if (current.version !== command.expectedVersion) throw versionConflict(current);
+
+  const targetVersion = command.expectedVersion + 1;
+  const correctedInput: IntakeR1Input = {
+    ...stored.input,
+    location: command.location,
+    protectionAccepted: command.protectionAccepted,
+  };
+  const revision = await encryptedRevisionPayload(
+    correctedInput,
+    "documents",
+    "documents",
+    draftId,
+    targetVersion,
+    keyring,
+    {
+      kind: "situation_correction",
+      previous: {
+        location: stored.input.location,
+        protectionAccepted: stored.input.protectionAccepted,
+      },
+      next: {
+        location: command.location,
+        protectionAccepted: command.protectionAccepted,
+      },
+    },
+  );
+  const results = await db.batch([
+    db.prepare(`UPDATE intake_r1_drafts SET
+      location = ?, protection_accepted = ?, procedure_status = ?,
+      procedure_status_version = ?,
+      version = ?, last_mutation_id = ?, updated_at = CURRENT_TIMESTAMP
+      WHERE account_id = ? AND version = ? AND status = 'documents'
+        AND NOT EXISTS (
+          SELECT 1 FROM intake_r1_revisions WHERE mutation_id = ?
+        )`
+    ).bind(
+      command.location,
+      legacyProtectionStorage(command.protectionAccepted),
+      command.protectionAccepted,
+      targetVersion,
+      targetVersion,
+      mutationId,
+      accountId,
+      command.expectedVersion,
+      mutationId,
+    ),
+    // The deployed v1 schema allowlists `save`; the encrypted audit payload
+    // records the narrower post-submit correction without a destructive table rebuild.
+    db.prepare(`INSERT INTO intake_r1_revisions
+      (draft_id, version, account_id, mutation_id, change_kind, status, current_step, payload_json)
+      SELECT id, version, account_id, last_mutation_id, 'save', status, current_step, ?
+      FROM intake_r1_drafts WHERE account_id = ? AND last_mutation_id = ?
+        AND NOT EXISTS (
+          SELECT 1 FROM intake_r1_revisions WHERE mutation_id = ?
+        )`
+    ).bind(revision, accountId, mutationId, mutationId),
+  ]);
+  if (!results[0]?.meta.changes) {
+    const concurrentMutation = await existingSituationCorrection(db, command.mutationId);
+    if (
+      concurrentMutation
+      && await situationCorrectionMatches(concurrentMutation, accountId, command, keyring)
+    ) {
+      return synchronizedState(user, db, accountId, keyring);
+    }
+    if (concurrentMutation) {
+      throw new IntakeR1StorageError(
+        "IDEMPOTENCY_CONFLICT",
+        "This correction request identifier was already used.",
+        409,
+      );
+    }
     throw versionConflict(await readState(db, accountId, keyring));
   }
   return synchronizedState(user, db, accountId, keyring);

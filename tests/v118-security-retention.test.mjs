@@ -7,7 +7,6 @@ const routeFiles = [
   "../app/api/portal/v118/documents/route.ts",
   "../app/api/portal/v118/documents/analysis/route.ts",
   "../app/api/portal/v118/reconstruction/route.ts",
-  "../app/api/portal/v118/review/route.ts",
   "../app/api/portal/v118/bundles/route.ts",
   "../app/api/portal/v118/subjects/route.ts",
   "../app/api/portal/v127/route.ts",

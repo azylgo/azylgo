@@ -1,9 +1,9 @@
-name: Verify Cloudflare branded domains
+name: Verify AzylGo production domains
 
 on:
   workflow_run:
     workflows:
-      - Deploy Cloudflare production
+      - Deploy AzylGo production
     types:
       - completed
   workflow_dispatch:
@@ -18,7 +18,7 @@ concurrency:
 
 jobs:
   verify:
-    name: Verify public domains without mutation
+    name: Verify apex and canonical aliases without mutation
     if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -26,7 +26,6 @@ jobs:
       name: production
       url: https://azylgo.pl
     env:
-      AZYLGO_PRODUCTION_HOSTNAMES: azylgo.pl,app.azylgo.pl,admin.azylgo.pl
       AZYLGO_EXPECTED_BUILD_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
 
     steps:
@@ -46,6 +45,10 @@ jobs:
           set -euo pipefail
           node --input-type=module <<'NODE'
           import { verifyProductionHostname } from "./scripts/ensure-cloudflare-domains.mjs";
+          import {
+            ALIAS_HOSTNAMES,
+            verifyAliasRedirect,
+          } from "./scripts/cutover-cloudflare-aliases.mjs";
 
           const expectedBuildSha = String(process.env.AZYLGO_EXPECTED_BUILD_SHA || "")
             .trim()
@@ -53,46 +56,26 @@ jobs:
           if (!/^[a-f0-9]{40}$/.test(expectedBuildSha)) {
             throw new Error("The deployed commit SHA is missing or invalid.");
           }
-          const canonicalUrl = "https://azylgo.pl/healthz";
-          const canonicalResponse = await fetch(canonicalUrl, {
-            headers: {
-              accept: "application/json",
-              "cache-control": "no-cache",
-              "user-agent": "AzylGo branded-domain verifier",
-            },
-            signal: AbortSignal.timeout(30_000),
+          const apex = await verifyProductionHostname({
+            hostname: "azylgo.pl",
+            release: "v1",
+            buildSha: expectedBuildSha,
+            attempts: 18,
+            delayMs: 5_000,
           });
-          if (!canonicalResponse.ok) {
-            throw new Error(`Canonical Worker health failed with HTTP ${canonicalResponse.status}.`);
-          }
-          const canonical = await canonicalResponse.json();
-          if (
-            canonical?.status !== "ok"
-            || canonical?.service !== "azylgo"
-            || !canonical?.release
-            || canonical?.buildSha !== expectedBuildSha
-          ) {
-            throw new Error("Canonical Worker returned an unexpected health payload.");
-          }
-
-          const hostnames = String(process.env.AZYLGO_PRODUCTION_HOSTNAMES || "")
-            .split(",")
-            .map((value) => value.trim())
-            .filter(Boolean);
-          const verified = [];
-          for (const hostname of hostnames) {
-            verified.push(await verifyProductionHostname({
+          const aliases = [];
+          for (const hostname of ALIAS_HOSTNAMES) {
+            aliases.push(await verifyAliasRedirect({
               hostname,
-              release: canonical.release,
-              buildSha: expectedBuildSha,
               attempts: 18,
               delayMs: 5_000,
             }));
           }
           console.log(JSON.stringify({
-            expectedRelease: canonical.release,
+            expectedRelease: "v1",
             expectedBuildSha,
-            verified,
+            apex,
+            aliases,
           }));
           NODE
 
@@ -107,14 +90,14 @@ jobs:
           set -euo pipefail
           if [[ "${JOB_STATUS}" == "success" ]]; then
             state="success"
-            description="all three azylgo.pl production hosts verified"
+            description="AzylGo apex and app/www redirects verified"
           else
             state="failure"
-            description="branded-domain verification failed"
+            description="AzylGo production-domain verification failed"
           fi
           payload="$(jq -cn \
             --arg state "${state}" \
-            --arg context "azylgo/branded-domains" \
+            --arg context "azylgo/production-domains" \
             --arg description "${description}" \
             --arg target_url "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}" \
             '{state:$state,context:$context,description:$description,target_url:$target_url}')"

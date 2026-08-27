@@ -8,7 +8,7 @@ import { pathToFileURL } from "node:url";
 export const CLOUDFLARE_API_ROOT = "https://api.cloudflare.com/client/v4";
 export const DEFAULT_ZONE_NAME = "azylgo.pl";
 export const DEFAULT_WORKER_NAME = "azylgo";
-export const DEFAULT_HOSTNAMES = Object.freeze(["admin.azylgo.pl", "app.azylgo.pl", "azylgo.pl"]);
+export const DEFAULT_HOSTNAMES = Object.freeze(["azylgo.pl"]);
 export const DEFAULT_REGION_KEY = "eu";
 export const WEB_DNS_TYPES = Object.freeze(new Set(["A", "AAAA", "CNAME"]));
 export const VERIFIER_USER_AGENT = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36";
@@ -52,7 +52,7 @@ export function normalizeExpectedBuildSha(value) {
   return candidate;
 }
 
-export function isExactHealthBody(body, { release = "v1.27", buildSha } = {}) {
+export function isExactHealthBody(body, { release = "v1", buildSha } = {}) {
   if (!body || typeof body !== "object" || Array.isArray(body)) return false;
   const keys = Object.keys(body).sort();
   if (keys.join(",") !== "buildSha,release,service,status") return false;
@@ -450,7 +450,7 @@ async function requestFirstHealthyAddress({ hostname, path, expectedStatus }) {
 
 export async function verifyProductionHostname({
   hostname,
-  release = "v1.27",
+  release = "v1",
   buildSha,
   attempts = DEFAULT_VERIFY_ATTEMPTS,
   delayMs = DEFAULT_VERIFY_DELAY_MS,
@@ -518,12 +518,20 @@ export async function main(argv = process.argv.slice(2)) {
       hostnames,
       expectedBuildSha: buildSha ?? null,
       mutations: "attach-missing-worker-custom-domains-and-regionalize-eu",
-      untouched: ["MX", "TXT", "DKIM", "DMARC", "www.azylgo.pl"],
+      untouched: [
+        "MX",
+        "TXT",
+        "DKIM",
+        "DMARC",
+        "app.azylgo.pl",
+        "www.azylgo.pl",
+      ],
+      aliasMutation: "scripts/cutover-cloudflare-aliases.mjs only",
       verification: [
         "IPv4-first DNS-over-HTTPS",
         "hostname TLS",
         "browser-compatible headers",
-        buildSha ? `/healthz=v1.27+${buildSha}` : "/healthz=v1.27+reported-build-sha",
+        buildSha ? `/healthz=v1+${buildSha}` : "/healthz=v1+reported-build-sha",
         "/api/portal/intake=401",
       ],
     }));

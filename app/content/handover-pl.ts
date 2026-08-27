@@ -1,5 +1,7 @@
+import { AZYLGO_RELEASE } from "../../lib/release";
+
 export const handoverPl = {
-  version: "AzylGo v1.20 · Polski",
+  version: `AzylGo ${AZYLGO_RELEASE} · Polski`,
   helper: {
     navigationLabel: "Przekaż profil",
     eyebrow: "PRZEKAZANIE PROFILU",

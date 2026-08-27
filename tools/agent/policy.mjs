@@ -77,7 +77,7 @@ export const PROTECTED_SELECTORS = Object.freeze([
 const SENSITIVE_CONTEXT_DIRECTORIES = Object.freeze(new Set([
   ".git",
   ".next",
-  ".sites-runtime",
+  ".worker-runtime",
   ".wrangler",
   "coverage",
   "dist",

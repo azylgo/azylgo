@@ -15,35 +15,124 @@ Use this handoff to continue the release; do not begin by rediscovering old chec
 - Public release: `v1`
 - Package version: `1.0.0`
 - Release date: `2026-08-27`
-- Required schema: `0023`
+- Required schema: `0025`
 - Minimum code rollback commit: `b3c18dc70192d5788d922162c9bed5f485823a33`
 - Active release branch at handoff creation: `codex/v1`
 - Onboarding baseline commit at handoff creation: `5a6651fdd62ff7eca54a08c7946713d585375bea`; this is not the final v1 or deployed SHA.
 
 The v1 release is not considered deployed until a final handoff records the deployed commit, Worker version, D1 migration result and production smoke evidence. A local passing build is not deployment evidence.
 
+For this release, production promotion has four complementary evidence layers:
+
+1. a bounded GET-only probe of the live public auth surface that creates no
+   account, mail, cookie or provider navigation;
+2. a mutating live-production flow using a five-minute HMAC-signed identity at
+   `smoke.auth.azylgo.pl`, actual Cloudflare Email Sending and Routing,
+   canonical verification, a session bound through `/api/auth/get-session` to
+   the exact synthetic user, and the mandatory account-mode onboarding gate;
+3. route removal, signed-identity expiry, a 60-second late-write barrier and
+   exact R2/D1/OAuth/rate-limit cleanup; and
+4. the full self-mode onboarding and initialized-workspace flow on the exact
+   built Worker artifact with ephemeral D1/R2 and in-memory mail capture as
+   deterministic defense in depth.
+
+The live transport terminates at a controlled Cloudflare Email Routing Worker;
+it does not prove delivery to an external consumer inbox. Google and Apple
+credentials and start contracts are checked live, but provider UI, user consent,
+a real authorization code, callback token exchange and account linking are not
+invoked. Keep these boundaries in every status, release note and next-chat
+handoff. The gates are implemented but remain awaiting their production run.
+
+The final integrated local checkpoint on `2026-08-27` passed release identity,
+TypeScript, ESLint with no errors, the production build, generated-Worker
+validation and strict Wrangler dry-run. The complete suite reported `494`
+tests: `493` passed, `0` failed and the single environment-only symlink test was
+skipped because the Windows sandbox cannot create symlinks. This is local
+release evidence only; the production run must still be recorded below.
+
 ## Product facts that must survive integration
 
+- Registration and sign-in collect authentication data, not an account role.
+  After e-mail verification and before account-specific onboarding, the user
+  chooses either their own situation or helping somebody else. Own-situation
+  accounts continue into mandatory Intake R1; helper accounts continue into the
+  helper workspace without gaining access to another person's case.
+- An empty role set is never a self account. The server may open or initialize
+  Intake R1 only when the account has exactly one `applicant` role and its mode
+  is `self`; `/konto` and every direct Intake R1 API call share this invariant.
 - A new self-managed account must complete onboarding before `/konto`.
 - Liberty/detention and procedure state are separate questions; only procedure state includes an explicit `unknown` answer.
+- The account home has an explicit six-state priority contract for the two axes. Detention always keeps its urgent safety priority without deciding procedure status; at-liberty `yes`, `no` and `unknown` remain distinct.
+- After submission, `/konto/sytuacja` may correct only those two axes. The write is same-origin, verified-user-only, compare-and-set, idempotent and encrypted in revision history; it must not recreate or overwrite the rest of Intake R1.
 - E-mail confirmation must return the user to onboarding.
 - Registration, password management, Google/Apple entry and confirmation mail must share safe account and return-path rules.
+- Life → Law and Intake R1 are enabled in the one production application;
+  admin, review and post-review unlock flags remain false.
 - The public version is unconditional `v1`; historical `v1.13` through `v1.27` names remain only where they are history, migrations or module contracts.
 
 ## Do not do this
 
-- Do not deploy from the old Sites checkout or treat `.openai/hosting.json` as release authority.
+- Do not deploy from the old Sites project or recreate `.openai/hosting.json`; `wrangler.jsonc` is the sole production deployment configuration.
 - Do not treat the workspace Travel/`podroz` service as AzylGo core or delete it during core cleanup.
 - Do not create a second production Worker, database or object bucket for the same v1 application.
+- Do not create a second core-application production workflow. The only core
+  release authority is
+  `.github/workflows/deploy-cloudflare-production.yml` using `wrangler.jsonc`.
+- Preserve the separate `configure-poczta-sites-domain.yml` workflow for the
+  adjacent `poczta.azylgo.pl` mail proxy; it is not an AzylGo application
+  release path and must not mutate the core Worker, D1, R2 or root Proton Mail
+  records.
+- Do not render a second UI on `app.azylgo.pl` or `www.azylgo.pl`; they are exact
+  `308` aliases preserving path and query. `admin.azylgo.pl` stays unbound and
+  the apex application exposes no `/admin` surface.
 - Do not delete or reverse D1/R2 data as part of refactoring or an application-code rollback.
-- Do not change Proton root MX records while configuring transactional authentication mail.
+- Do not change root Proton Mail ownership while configuring transactional
+  authentication mail. The release workflow may reconcile only
+  `smoke.auth.azylgo.pl` and its exact temporary recipient rule. It must compare
+  the protected root Proton MX, SPF, DKIM, DMARC and verification records,
+  including record metadata, byte for byte before, during and after that route.
+- Google and Apple OAuth use only the canonical callbacks
+  `https://azylgo.pl/api/auth/callback/google` and
+  `https://azylgo.pl/api/auth/callback/apple`. Both complete credential pairs
+  are mandatory for v1 production. The live credential probe requires exact
+  HTTP `400 invalid_grant` for a deliberately invalid code, then binds the
+  probed client ID to the generated start URL by SHA-256. Google requires S256
+  PKCE; Apple requires `form_post` and a `SameSite=None`, `Secure`, `HttpOnly`
+  state cookie. Never report this as completed user consent or an OAuth callback
+  round trip.
+- Do not create a live release account with an arbitrary or external mailbox.
+  The only authorized identity is the HMAC-signed, build-bound, five-minute
+  address under `smoke.auth.azylgo.pl`. Remove its exact route before waiting
+  for expiry plus the 60-second late-write window, then prove exact synthetic
+  state cleanup. The `always()` recovery path retries route removal and cleanup;
+  route prepare/cleanup may scavenge an older expired rule only when its signed
+  address, SHA-256-derived name, exact Worker action, API source, priority and
+  rule ID prove ownership. The hourly stale reconciler is only a bounded
+  fail-closed safety net for exact expired OAuth rows, captures and strictly
+  minimal synthetic account shapes. Neither path may touch foreign, future or
+  ambiguous routing/OAuth state.
 - Do not deploy, migrate or tag a release from a dirty or partially reviewed integration state.
 
 ## Final release handoff must add
 
 - merged and deployed commit SHA;
 - review results and complete release-gate output;
-- D1 backup identifier and migration result;
+- D1 Time Travel recovery bookmark, approved pending-migration suffix and
+  migration result;
 - production Worker/version identifier and domain/callback preflight;
-- synthetic registration, confirmation, onboarding and account-workspace smoke results;
+- live GET-only public-auth evidence, including its no-mutation boundary;
+- exact protected Proton-record snapshots plus temporary routing-rule prepare
+  and removal evidence;
+- live signed-identity signup, actual Cloudflare mail capture, canonical
+  verification, exact synthetic `/api/auth/get-session` binding, mandatory
+  onboarding, Google/Apple credential/start and Apple state-cookie evidence;
+- route-removal → five-minute identity-expiry → 60-second quiescence evidence,
+  followed by exact R2, D1, two-row OAuth and rate-limit cleanup evidence;
+- exact-built-artifact synthetic registration, captured confirmation,
+  onboarding and account-workspace evidence;
+- an explicit statement that the live Cloudflare transport was programmatic,
+  while external inbox delivery, provider UI, user consent and a real OAuth
+  callback code exchange remained unexercised;
+- confirmation that the hourly stale-state fallback and failed-run route cleanup
+  recovery remain deployed and fail closed;
 - explicit rollback or forward-repair decision and any remaining risk.

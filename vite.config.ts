@@ -1,12 +1,8 @@
 import vinext from "vinext";
 import { defineConfig } from "vite";
-import hostingConfig from "./.openai/hosting.json";
-import { sites } from "./build/sites-vite-plugin";
 
-const SITE_CREATOR_PLACEHOLDER_DATABASE_ID =
+const LOCAL_PLACEHOLDER_DATABASE_ID =
   "00000000-0000-4000-8000-000000000000";
-
-const { d1, r2 } = hostingConfig;
 
 const isCloudflareWorkersBuild = process.env.WORKERS_CI === "1";
 
@@ -18,48 +14,42 @@ const localBindingConfig = {
   // The supervised agent-preview runtime currently supports this date. The
   // production Worker keeps the newer date in wrangler.jsonc below.
   compatibility_date: "2026-05-22",
-  d1_databases: d1
-    ? [
-        {
-          binding: d1,
-          database_name: "site-creator-d1",
-          database_id: SITE_CREATOR_PLACEHOLDER_DATABASE_ID,
-        },
-      ]
-    : [],
-  r2_buckets: r2
-    ? [
-        {
-          binding: r2,
-          bucket_name: "site-creator-r2",
-        },
-      ]
-    : [],
+  images: { binding: "IMAGES" },
+  d1_databases: [
+    {
+      binding: "DB",
+      database_name: "azylgo-local",
+      database_id: LOCAL_PLACEHOLDER_DATABASE_ID,
+    },
+  ],
+  r2_buckets: [
+    {
+      binding: "BUCKET",
+      bucket_name: "azylgo-local-documents",
+    },
+  ],
 };
 
-// Workers Builds provisions account-owned resources from draft bindings. Keep
-// the Sites placeholders only for local/Sites builds; they are not real
-// production resource identifiers in the user's Cloudflare account.
+// Workers Builds provisions account-owned resources from these draft bindings.
+// Production identity still comes from wrangler.jsonc and the deployment gate.
 const productionBindingConfig = {
   main: "./worker/index.ts",
   compatibility_date: "2026-08-01",
+  triggers: { crons: ["17 * * * *"] },
   ai: { binding: "AI" },
-  d1_databases: d1
-    ? [
-        {
-          binding: d1,
-          database_name: "azylgo-portal",
-        },
-      ]
-    : [],
-  r2_buckets: r2
-    ? [
-        {
-          binding: r2,
-          bucket_name: "azylgo-documents",
-        },
-      ]
-    : [],
+  images: { binding: "IMAGES" },
+  d1_databases: [
+    {
+      binding: "DB",
+      database_name: "azylgo-portal",
+    },
+  ],
+  r2_buckets: [
+    {
+      binding: "BUCKET",
+      bucket_name: "azylgo-documents",
+    },
+  ],
 };
 
 export default defineConfig(async () => {
@@ -82,7 +72,6 @@ export default defineConfig(async () => {
     },
     plugins: [
       vinext(),
-      sites(),
       cloudflare({
         viteEnvironment: { name: "rsc", childEnvironments: ["ssr"] },
         inspectorPort: false,

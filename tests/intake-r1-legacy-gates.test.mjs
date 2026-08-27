@@ -28,15 +28,21 @@ test("legal-map and address APIs reject Intake R1 self accounts server-side", as
 test("direct legacy applicant pages redirect self accounts to the Intake R1 account", async () => {
   const pages = await Promise.all([
     read("../app/konto/mapa-prawna/page.tsx"),
-    read("../app/konto/sytuacja/page.tsx"),
     read("../app/konto/rekonstrukcja/page.tsx"),
-    read("../app/konto/dostep/page.tsx"),
     read("../app/konto/sprawa/[caseId]/page.tsx"),
   ]);
   for (const source of pages) {
     assert.match(source, /dashboard\.account\.mode === "self"/);
     assert.match(source, /redirect\("\/konto"\)/);
   }
+});
+
+test("the situation bookmark now opens only the two-axis Intake R1 correction", async () => {
+  const source = await read("../app/konto/sytuacja/page.tsx");
+  assert.match(source, /getIntakeR1State/);
+  assert.match(source, /initialState\.status !== "documents"/);
+  assert.match(source, /<IntakeR1SituationCorrection/);
+  assert.doesNotMatch(source, /V118Onboarding|getV118WorkspaceState/);
 });
 
 test("the former guest Navigator has no public fallback", async () => {

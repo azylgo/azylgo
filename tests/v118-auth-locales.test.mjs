@@ -165,6 +165,7 @@ test("auth UI has no profile identity or role controls and handles all recovery 
 
 test("Better Auth requires verification and configures reset and private mail delivery", async () => {
   const auth = await readFile(new URL("../lib/auth.ts", import.meta.url), "utf8");
+  const authEmail = await readFile(new URL("../lib/auth-email.ts", import.meta.url), "utf8");
   assert.match(auth, /autoSignIn: false/);
   assert.match(auth, /requireEmailVerification: true/);
   assert.match(auth, /resetPasswordTokenExpiresIn: 60 \* 30/);
@@ -173,15 +174,18 @@ test("Better Auth requires verification and configures reset and private mail de
   assert.match(auth, /sendOnSignIn: true/);
   assert.match(auth, /autoSignInAfterVerification: true/);
   assert.match(auth, /expiresIn: 60 \* 60 \* 24/);
-  assert.match(auth, /BREVO_API_KEY/);
-  assert.match(auth, /textContent/);
-  assert.match(auth, /X-Mailin-track-clicks/);
-  assert.match(auth, /X-Mailin-track-opens/);
+  assert.match(auth, /AUTH_EMAIL\?: SendEmail/);
+  assert.match(auth, /await sendAuthEmail/);
   assert.match(
     auth,
-    /to: \[\{ email: to, contactPixelTrackingConsent: false \}\]/,
+    /export function authRuntimeAvailable\(\): boolean \{[\s\S]*?Boolean\(runtime\.DB && authLocaleSigningSecret\(\)\);[\s\S]*?\}/,
   );
-  assert.match(auth, /textContent:[\s\S]*headers: \{/);
+  assert.doesNotMatch(auth, /BREVO|waitUntil|api\.brevo\.com/);
+  assert.match(authEmail, /no-reply@auth\.azylgo\.pl/);
+  assert.match(authEmail, /await binding\.send/);
+  assert.match(authEmail, /\btext\b/);
+  assert.match(authEmail, /\bhtml\b/);
+  assert.doesNotMatch(authEmail, /fetch\(|waitUntil|BREVO|tracking|<img\b/i);
   assert.match(auth, /name: accountInternalName\(\)/);
   assert.match(auth, /GOOGLE_CLIENT_ID/);
   assert.match(auth, /GOOGLE_CLIENT_SECRET/);
@@ -190,7 +194,14 @@ test("Better Auth requires verification and configures reset and private mail de
   assert.match(auth, /completeCredentialPair/);
   assert.match(auth, /enabled: socialProviders\.google/);
   assert.match(auth, /enabled: socialProviders\.apple/);
+  assert.match(
+    auth,
+    /cookies:\s*\{\s*state:\s*\{\s*attributes:\s*\{[\s\S]*?httpOnly: true,[\s\S]*?secure: true,[\s\S]*?sameSite: "none",[\s\S]*?path: "\/",/,
+  );
   assert.match(auth, /"\/sign-in\/social": \{ window: 60, max: 10 \}/);
+  assert.match(auth, /const AUTH_HOSTS = \[\s*"azylgo\.pl",\s*"localhost",\s*"127\.0\.0\.1",\s*\] as const;/);
+  assert.match(auth, /const TRUSTED_ORIGINS = \[\s*"https:\/\/azylgo\.pl",\s*"http:\/\/localhost:\*",\s*"http:\/\/127\.0\.0\.1:\*",\s*\] as const;/);
+  assert.doesNotMatch(auth, /(?:app|www|admin)\.azylgo\.pl/);
 });
 
 test("every auth page uses shared safe return and locale resolution", async () => {
@@ -199,7 +210,6 @@ test("every auth page uses shared safe return and locale resolution", async () =
     "../app/logowanie/page.tsx",
     "../app/zapomniane-haslo/page.tsx",
     "../app/reset-hasla/page.tsx",
-    "../app/potwierdz-email/page.tsx",
   ]) {
     const source = await readFile(new URL(pathname, import.meta.url), "utf8");
     assert.match(source, /safeAuthReturnTo/);
@@ -215,9 +225,19 @@ test("every auth page uses shared safe return and locale resolution", async () =
   const registration = await readFile(new URL("../app/rejestracja/page.tsx", import.meta.url), "utf8");
   const login = await readFile(new URL("../app/logowanie/page.tsx", import.meta.url), "utf8");
   const verification = await readFile(new URL("../app/potwierdz-email/page.tsx", import.meta.url), "utf8");
+  const form = await readFile(new URL("../app/components/AuthForm.tsx", import.meta.url), "utf8");
   assert.match(registration, /safeAuthReturnTo\(params\.returnTo, "\/onboarding"\)/);
+  assert.match(registration, /if \(await getPortalUser\(\)\) redirect\("\/onboarding"\)/);
   assert.match(registration, /authSocialProviderAvailability\(\)/);
   assert.match(login, /authSocialProviderAvailability\(\)/);
+  assert.match(verification, /const returnTo = "\/onboarding"/);
+  assert.doesNotMatch(verification, /safeAuthReturnTo|params\.returnTo/);
   assert.match(verification, /user\?\.emailVerified\) redirect\(returnTo\)/);
   assert.doesNotMatch(verification, /verificationReady/);
+  assert.match(
+    form,
+    /const verificationCallback = authHref\(\s*"\/potwierdz-email",\s*locale,\s*"\/onboarding"/,
+  );
+  assert.match(form, /callbackURL: isSignUp \? "\/onboarding" : returnTo/);
+  assert.match(form, /callbackURL: returnTo/);
 });

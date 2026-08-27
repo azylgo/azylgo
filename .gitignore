@@ -44,6 +44,6 @@ next-env.d.ts
 *.tsbuildinfo
 /dist/
 /.wrangler/
-/.sites-runtime/
+/.worker-runtime/
 /outputs/
 /work/

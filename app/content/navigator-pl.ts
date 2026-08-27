@@ -1,4 +1,5 @@
 import { LEGAL_SOURCES } from "../../lib/legal-assurance";
+import { AZYLGO_RELEASE } from "../../lib/release";
 
 export type NavigatorIssueId = "money" | "decision" | "detention" | "complex";
 export type NavigatorResultLevel = "urgent" | "important" | "standard";
@@ -18,7 +19,7 @@ export const navigatorPl = {
     languageShort: "PL",
     backHome: "Strona główna",
     status: "Navigator",
-    version: "AzylGo v1.15 · Polski",
+    version: `AzylGo ${AZYLGO_RELEASE} · Polski`,
     chooseLanguage: "Wybierz język",
     chooseLanguageLead: "Wybierz język, w którym chcesz przejść krótkie rozpoznanie sytuacji.",
     languageNote: "Nazwy języków pokazujemy bez flag. Wybór dotyczy tylko tej otwartej strony i nie jest zapisywany.",

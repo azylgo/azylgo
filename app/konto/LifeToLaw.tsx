@@ -14,6 +14,10 @@ import {
   type LifeToLawProcedureId,
   type LifeToLawQuestion,
 } from "../../lib/life-to-law";
+import {
+  LifeToLawMutationClientError,
+  performLifeToLawMutation,
+} from "../../lib/life-to-law-mutation-client";
 import styles from "./LifeToLaw.module.css";
 
 type Messages = {
@@ -217,14 +221,22 @@ export default function LifeToLaw({
     if (!eventText.trim()) return;
     setBusy(true); setError("");
     try {
-      const result = await fetch("/api/portal/life-to-law", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ procedureId, eventText }) });
-      if (!result.ok) throw new Error("save");
-      const session = await result.json() as LifeToLawSession;
-      setSessions((current) => [session, ...current]);
+      const mutation = await performLifeToLawMutation({
+        method: "POST",
+        payload: { mutationId: crypto.randomUUID(), procedureId, eventText },
+      });
+      const session = mutation.session;
+      if (mutation.state) setSessions([...mutation.state.sessions]);
+      else setSessions((current) => [session, ...current.filter((item) => item.id !== session.id)]);
       window.sessionStorage.setItem("azylgo-life-to-law-active", session.id);
       const remaining = candidates.filter((item) => item !== procedureId);
       setActiveId(session.id); setCandidates(remaining); if (!remaining.length) setEventText(""); setDraftAnswer("");
-    } catch { setError(m.saveError); } finally { setBusy(false); }
+    } catch (requestError) {
+      if (requestError instanceof LifeToLawMutationClientError && requestError.state) {
+        setSessions([...requestError.state.sessions]);
+      }
+      setError(m.saveError);
+    } finally { setBusy(false); }
   }
 
   async function saveSession(
@@ -238,15 +250,28 @@ export default function LifeToLaw({
     }
     setBusy(true); setError("");
     try {
-      const payload = { id: session.id, expectedVersion: session.version, answers: update.answers ?? session.answers, currentQuestion: update.currentQuestion ?? session.currentQuestion, status: update.status ?? session.status };
-      const result = await fetch("/api/portal/life-to-law", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify(payload) });
-      if (!result.ok) throw new Error("save");
-      const saved = await result.json() as LifeToLawSession;
-      setSessions((current) => current.map((item) => item.id === saved.id ? saved : item));
+      const mutation = await performLifeToLawMutation({
+        method: "PUT",
+        payload: {
+          mutationId: crypto.randomUUID(),
+          id: session.id,
+          expectedVersion: session.version,
+          answers: update.answers ?? session.answers,
+          currentQuestion: update.currentQuestion ?? session.currentQuestion,
+          status: update.status ?? session.status,
+        },
+      });
+      const saved = mutation.session;
+      if (mutation.state) setSessions([...mutation.state.sessions]);
+      else setSessions((current) => current.map((item) => item.id === saved.id ? saved : item));
       setDraftAnswer("");
       return saved;
-    } catch {
-      if (optimistic) {
+    } catch (requestError) {
+      const authoritative = requestError instanceof LifeToLawMutationClientError
+        ? requestError.state
+        : null;
+      if (authoritative) setSessions([...authoritative.sessions]);
+      else if (optimistic) {
         setSessions((current) => current.map((item) => item.id === session.id ? session : item));
       }
       setError(m.saveError);

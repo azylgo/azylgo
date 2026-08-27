@@ -19,6 +19,14 @@ type Option = { value: string; label: string };
 type Question = { id: string; label: string; hint?: string; options: readonly Option[] };
 type SafetyQuestion = { id: GuestSafetyKey; label: string; hint?: string; options: readonly Option[] };
 type NavigatorResult = { level: ResultLevel; title: string; lead: string; findings: string[]; actions: string[]; documents: string[] };
+type WidenStrings<T> = T extends string
+  ? string
+  : T extends readonly (infer Item)[]
+    ? readonly WidenStrings<Item>[]
+    : T extends object
+      ? { [Key in keyof T]: WidenStrings<T[Key]> }
+      : T;
+type NavigatorResults = WidenStrings<(typeof navigatorPl)["results"]>;
 type Screen = "welcome" | "safety" | "safetyResult" | "start" | "questions" | "result";
 
 const issueRoutes: Record<IssueId, string> = {
@@ -32,7 +40,7 @@ function unique(items: string[]) {
   return Array.from(new Set(items));
 }
 
-function buildResult(issue: IssueId, answers: Record<string, string>, r: (typeof navigatorPl)["results"]): NavigatorResult {
+function buildResult(issue: IssueId, answers: Record<string, string>, r: NavigatorResults): NavigatorResult {
   if (issue === "money") {
     const findings: string[] = [];
     const actions: string[] = [];
@@ -48,7 +56,7 @@ function buildResult(issue: IssueId, answers: Record<string, string>, r: (typeof
 
   if (issue === "decision") {
     const findings: string[] = [];
-    const actions = [r.photographDecision, r.preserveEnvelope, r.lawyerToday];
+    const actions: string[] = [r.photographDecision, r.preserveEnvelope, r.lawyerToday];
     if (answers.receivedWhen === "older") findings.push(r.oldDecision);
     if (answers.receivedWhen === "unknown") findings.push(r.dateUnknown);
     if (answers.allPages !== "yes") findings.push(r.missingPages);

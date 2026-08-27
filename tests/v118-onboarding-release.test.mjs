@@ -2,10 +2,11 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 
-test("the completed onboarding contract advances the product release", async () => {
+test("the completed onboarding contract uses the public v1 release identity", async () => {
   const release = await readFile(new URL("../lib/release.ts", import.meta.url), "utf8");
-  assert.match(release, /v118Enabled \? "v1\.27"/);
-  assert.match(release, /2026-08-08/);
+  assert.match(release, /AZYLGO_RELEASE = "v1"/);
+  assert.match(release, /AZYLGO_RELEASE_DATE = "2026-08-27"/);
+  assert.match(release, /AZYLGO_SCHEMA_VERSION = "0025"/);
 });
 
 test("the resumable onboarding migration is registered in the migration chain", async () => {

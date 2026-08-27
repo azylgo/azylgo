@@ -1,6 +1,8 @@
+import { AZYLGO_RELEASE } from "../../lib/release";
+
 export const paymentsPl = {
   languageShort: "PL",
-  status: "AzylGo v1.15 · dokumenty",
+  status: `AzylGo ${AZYLGO_RELEASE} · dokumenty`,
   home: "Navigator",
   privacy: "Dane nie opuszczają tej strony",
   privacyText: "Nie zapisujemy ani nie wysyłamy wpisanych danych. Znikną po zamknięciu lub odświeżeniu strony.",

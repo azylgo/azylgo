@@ -3,7 +3,14 @@
 import type { IntakeDocumentState } from "../../db/intake-documents";
 import type { IntakeR1State } from "../../lib/intake-r1";
 import { AZYLGO_LOCALE_META, type AzylGoLocale } from "../../lib/azylgo-locale";
-import { accountHomeR2Messages } from "../content/account-home-r2";
+import type {
+  PostOnboardingPolicy,
+  PostOnboardingPrimaryTarget,
+} from "../../lib/post-onboarding-hierarchy";
+import {
+  accountHomeR2Messages,
+  postOnboardingHierarchyMessages,
+} from "../content/account-home-r2";
 import { intakeDocumentsR1Messages } from "../content/intake-documents-r1";
 import styles from "./AccountHomeR2.module.css";
 
@@ -11,11 +18,14 @@ type AccountHomeR2Props = {
   locale: AzylGoLocale;
   intakeState: IntakeR1State;
   documentState: IntakeDocumentState;
+  policy: PostOnboardingPolicy;
+  onOpenPrimary: (target: PostOnboardingPrimaryTarget) => void;
   onOpenSituation: () => void;
   onOpenDocuments: () => void;
   onOpenLifeToLaw: () => void;
   activeWorkflowCount: number;
   intakeEnabled: boolean;
+  lifeToLawAvailable: boolean;
 };
 
 function activeDocumentCount(state: IntakeDocumentState) {
@@ -31,13 +41,17 @@ export default function AccountHomeR2({
   locale,
   intakeState,
   documentState,
+  policy,
+  onOpenPrimary,
   onOpenSituation,
   onOpenDocuments,
   onOpenLifeToLaw,
   activeWorkflowCount,
   intakeEnabled,
+  lifeToLawAvailable,
 }: AccountHomeR2Props) {
   const messages = accountHomeR2Messages(locale);
+  const hierarchy = postOnboardingHierarchyMessages(locale, policy);
   const documentMessages = intakeDocumentsR1Messages(locale);
   const localeMeta = AZYLGO_LOCALE_META[locale];
   const documentCount = activeDocumentCount(documentState);
@@ -51,7 +65,14 @@ export default function AccountHomeR2({
     : intakeStarted
       ? messages.inProgress
       : messages.notStarted;
-  const primary = { label: messages.eventAction, action: onOpenLifeToLaw };
+  const primaryDetail = [
+    hierarchy.title,
+    hierarchy.lead,
+    hierarchy.boundary,
+    policy.primaryAction === "resume-workflow"
+      ? messages.activeWorkflows.replace("{count}", String(activeWorkflowCount))
+      : "",
+  ].filter(Boolean).join(" ");
 
   return (
     <section
@@ -66,21 +87,41 @@ export default function AccountHomeR2({
         <p>{messages.lead}</p>
       </header>
 
-      <button className={styles.primaryCard} type="button" onClick={primary.action}>
-        <span className={styles.cardEyebrow}>{messages.eventEyebrow}</span>
-        <strong>{primary.label}</strong>
-        <span>{activeWorkflowCount > 0 ? messages.activeWorkflows.replace("{count}", String(activeWorkflowCount)) : messages.eventLead}</span>
+      <button
+        className={styles.primaryCard}
+        type="button"
+        data-priority={policy.priority}
+        onClick={() => onOpenPrimary(policy.primaryTarget)}
+      >
+        <span className={styles.cardEyebrow}>{hierarchy.eyebrow}</span>
+        <span className={styles.primaryDetail}>{primaryDetail}</span>
+        <strong>{hierarchy.action}</strong>
         <span className={styles.arrow} aria-hidden="true">→</span>
       </button>
 
-      <button className={styles.situationCard} type="button" onClick={onOpenDocuments}>
-        <span>
-          <span className={styles.cardEyebrow}>{documentMessages.eyebrow}</span>
-          <strong>{documentCount > 0 ? messages.primaryOpen : messages.primaryUpload}</strong>
-          <small>{documentCount > 0 ? documentMessages.fileCount.replace("{count}", String(documentCount)) : documentMessages.empty}</small>
-        </span>
-        <span className={styles.arrow} aria-hidden="true">→</span>
-      </button>
+      {policy.primaryTarget !== "documents" && (
+        <button className={styles.situationCard} type="button" onClick={onOpenDocuments}>
+          <span>
+            <span className={styles.cardEyebrow}>{documentMessages.eyebrow}</span>
+            <strong>{documentCount > 0 ? messages.primaryOpen : messages.primaryUpload}</strong>
+            <small>{documentCount > 0 ? documentMessages.fileCount.replace("{count}", String(documentCount)) : documentMessages.empty}</small>
+          </span>
+          <span className={styles.arrow} aria-hidden="true">→</span>
+        </button>
+      )}
+
+      {lifeToLawAvailable && policy.primaryTarget !== "life-to-law" && (
+        <button className={styles.situationCard} type="button" onClick={onOpenLifeToLaw}>
+          <span>
+            <span className={styles.cardEyebrow}>{messages.eventEyebrow}</span>
+            <strong>{messages.eventAction}</strong>
+            <small>{activeWorkflowCount > 0
+              ? messages.activeWorkflows.replace("{count}", String(activeWorkflowCount))
+              : messages.eventLead}</small>
+          </span>
+          <span className={styles.arrow} aria-hidden="true">→</span>
+        </button>
+      )}
 
       <section className={styles.knowledgeCard} aria-labelledby="account-knowledge-title">
         <p className={styles.cardEyebrow}>{messages.summaryEyebrow}</p>
@@ -89,6 +130,14 @@ export default function AccountHomeR2({
         </h2>
         <p>{documentCount > 0 ? messages.knownLead : messages.unknownLead}</p>
         <dl>
+          <div>
+            <dt>{hierarchy.locationLabel}</dt>
+            <dd>{hierarchy.locationValue}</dd>
+          </div>
+          <div>
+            <dt>{hierarchy.procedureLabel}</dt>
+            <dd>{hierarchy.procedureValue}</dd>
+          </div>
           <div>
             <dt>{messages.stageLabel}</dt>
             <dd>{messages.unknownStage}</dd>

@@ -15,7 +15,7 @@ import * as detentionSessionSchema from "./detention-session-schema";
 import * as userPreferencesSchema from "./user-preferences-schema";
 import * as intakeRetentionSchema from "./intake-retention-schema";
 
-type SitesEnv = CloudflareEnv & { DB?: D1Database };
+type WorkerEnv = CloudflareEnv & { DB?: D1Database };
 
 const schema = {
   ...baseSchema,
@@ -35,10 +35,10 @@ const schema = {
 };
 
 export function getDb() {
-  const db = (env as SitesEnv).DB;
+  const db = (env as WorkerEnv).DB;
   if (!db) {
     throw new Error(
-      "Cloudflare D1 binding `DB` is unavailable. Set the `d1` field in .openai/hosting.json to `DB` or let your control plane inject the real binding values before using the database."
+      "Cloudflare D1 binding `DB` is unavailable. Configure the `DB` binding in wrangler.jsonc before using the database."
     );
   }
 

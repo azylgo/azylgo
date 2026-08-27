@@ -69,7 +69,10 @@ test("all 13 locales have equal chrome copy and the account selector reloads onl
   const expectedKeys = Object.keys(accountChromeR1Messages.en).sort();
   for (const locale of AZYLGO_LOCALE_VALUES) {
     assert.deepEqual(Object.keys(accountChromeR1Messages[locale]).sort(), expectedKeys, locale);
-    for (const value of Object.values(accountChromeR1Messages[locale])) assert.ok(value.trim(), locale);
+    for (const value of Object.values(accountChromeR1Messages[locale])) {
+      assert.ok(value.trim(), locale);
+      assert.doesNotMatch(value, /[?\uFFFD]/u, `${locale} contains a corruption marker`);
+    }
   }
   const selector = await readFile(new URL("../app/konto/AccountLocaleSelect.tsx", import.meta.url), "utf8");
   assert.match(selector, /AZYLGO_LOCALE_VALUES\.map/);
@@ -87,6 +90,7 @@ test("authenticated server surfaces use D1 locale and deletion notice uses an ex
   assert.match(layout, /\{chrome\.skipLink\}/);
   assert.match(account, /resolveAuthPageLocale\(undefined, user\)/);
   assert.match(account, /AccountLocaleSelect/);
+  assert.match(account, /locale === "pl" && <Link href="\/konto\/dostep">/);
   assert.match(landing, /params\.accountDeletion === "pending"/);
   assert.match(landing, /forcePicker \|\| language\.pickerRequired/);
   assert.match(form, /void persistAuthenticatedLocale\(locale\)/);

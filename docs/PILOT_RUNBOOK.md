@@ -1,11 +1,12 @@
-# AzylGo v1.27 — runbook kontrolowanego pilota prawnego
+# AzylGo v1 — runbook kontrolowanego pilota prawnego
 
 ## Przed otwarciem pilota
 
-1. Potwierdź `200` z `/healthz`, `status=ok` i `release=v1.27` na kanonicznym
+1. Potwierdź `200` z `/healthz`, `status=ok` i `release=v1` na kanonicznym
    Workerze oraz publicznej domenie.
-2. Potwierdź zastosowanie migracji `0019_v127_legal_mvp` bez cofania ani
-   ręcznego usuwania wcześniejszych tabel.
+2. Potwierdź zastosowanie pełnego łańcucha migracji do
+   `0025_intake_procedure_rollback_bridge` włącznie, bez cofania ani ręcznego
+   usuwania wcześniejszych tabel.
 3. Wykonaj scenariusz gościa PL i AR bez danych osobowych; `/navigator` ma
    przekierować do logowania.
 4. Wykonaj rejestrację syntetycznego konta własnej sprawy, onboarding, mapę
@@ -15,11 +16,12 @@
 6. Utwórz syntetyczne zawiadomienie o zmianie adresu. Potwierdź, że nazwa i
    adres organu nie są wybierane automatycznie, a interfejs stale pokazuje
    `PROJEKT · NIE WYSŁANO`.
-7. Przekaż projekt do R2. Zaloguj się zweryfikowanym kontem reviewera,
-   sprawdź źródła, pełny tekst i scenariusze `potwierdź` oraz `popraw`.
-8. Potwierdź, że tylko projekt ze statusem `reviewed` prowadzi do wersji do
-   druku i że wydruk nie jest oznaczany jako wysłany albo doręczony.
-9. Wyznacz dyżur R2 i R3 przed dopuszczeniem pierwszej prawdziwej sprawy.
+7. Potwierdź, że `/konto/review` i `/api/portal/v118/review` zwracają `404`;
+   v1 nie zawiera ukrytego ani wyłączonego przełącznikiem panelu reviewera.
+8. Potwierdź, że projekt i wydruk pozostają oznaczone jako niewysłane oraz że
+   aplikacja nie przedstawia ich jako wysłanych albo doręczonych.
+9. Wyznacz zewnętrzny dyżur eskalacyjny R2/R3 przed dopuszczeniem pierwszej
+   prawdziwej sprawy; nie opisuj go jako funkcji dostępnej w aplikacji v1.
 
 ## Kryteria otwarcia
 

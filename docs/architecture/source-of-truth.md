@@ -18,16 +18,76 @@ There is one core AzylGo application, one reviewed repository history and one pr
 The v1 target topology is:
 
 - `https://azylgo.pl` is the canonical public and authenticated application origin;
-- `https://www.azylgo.pl` and `https://app.azylgo.pl` are aliases that redirect to the canonical origin while preserving the path and query string;
+- `https://www.azylgo.pl` and `https://app.azylgo.pl` are exact `308` aliases that
+  redirect to the canonical origin while preserving the path and query string;
+- `admin.azylgo.pl` is unbound in v1, and the apex application exposes no
+  `/admin` route; that path and its descendants fail closed with the ordinary
+  not-found response;
 - authentication callbacks, confirmation links and product messages use the canonical HTTPS origin;
+- `auth.azylgo.pl` is the authentication sending identity, restricted to
+  `no-reply@auth.azylgo.pl` by the Worker `AUTH_EMAIL` binding;
+- `smoke.auth.azylgo.pl` is an isolated, programmatic release-verification
+  routing subdomain. It may receive only the exact temporary signed identity
+  routed to the existing `azylgo` Worker and is not a second user mailbox or
+  application origin;
 - a `workers.dev` address is an operational endpoint, not a customer-facing origin and not a link source for e-mail.
 
-All three hostnames may route through the same Worker, but only the apex is canonical. A release must verify redirect status, path/query preservation, callback allowlists and canonical metadata before production sign-off.
+All three public hostnames may route through the same Worker, but only the apex
+is canonical and only the apex renders application UI. A release must verify
+the exact redirect status, path/query preservation, callback allowlists and
+canonical metadata before production sign-off.
+
+The sole core-application production release workflow is
+`.github/workflows/deploy-cloudflare-production.yml`. The checked-in v1
+configuration enables Life → Law and Intake R1, while admin, review and
+post-review unlock remain false. Historical or manually dispatched workflows
+are not alternate production authorities.
+
+The workflow's production promotion evidence is deliberately layered. A
+bounded GET-only probe checks the live apex public-auth surface without an
+account, mail, cookie, redirect follow or provider navigation. A separate
+mutating gate creates one build-bound, HMAC-signed identity with a five-minute
+lifetime, performs a real production signup through actual Cloudflare Email
+Sending and Routing, decrypts and follows the canonical verification action,
+and binds the resulting session to the exact synthetic user through
+`/api/auth/get-session`. It then proves the mandatory account-mode step, the
+empty-role `/konto` redirect and the direct Intake server gate.
+
+Google and Apple are started through the deployed POST endpoint. Their token
+endpoints must return exact HTTP `400 invalid_grant` for a deliberately invalid
+code, and each probed client ID is tied by SHA-256 to the corresponding start
+URL. The URLs, scopes and canonical callbacks are validated; Google requires
+S256 PKCE, while Apple requires `form_post` and a `SameSite=None`, `Secure`,
+`HttpOnly` state cookie. Provider UI/navigation, user consent, a real
+authorization code, callback token exchange and account linking remain outside
+this automated gate and must never be reported as completed.
+
+Promotion also requires cleanup evidence. The exact mail rule is removed before
+the five-minute identity expires; the workflow then waits through a further
+60-second late-write window before removing the transient R2 capture and
+strictly scoped D1 auth, portal and two OAuth rows and restoring the runner's
+pre-existing rate-limit state. A failed-run path retries route removal,
+quiescence and scoped cleanup. Each route prepare/cleanup sweep can scavenge an
+older expired rule only when its signed-address timestamp, SHA-256-derived
+name, exact `azylgo` action, API source, priority and rule ID prove ownership;
+foreign, future and ambiguous rules remain untouched, and evidence exposes only
+a deletion count. Finally, the full self-mode onboarding and
+initialized-workspace flow runs against the exact built Worker artifact with
+ephemeral bindings as deterministic defense in depth. Alias cutover requires
+all of these artifacts for the same deployed build SHA.
 
 ## Non-authoritative copies and adjacent products
 
-- The old OpenAI Sites checkout is reference and rollback material only. It is not a source for new core application work and must not be deployed over the Worker application.
-- `.openai/hosting.json` remains legacy build compatibility metadata. It is not release authority and does not supersede `wrangler.jsonc` or the Cloudflare Worker deployment record.
+- The old OpenAI Sites deployment is rollback evidence only. Its custom domains
+  are detached only after the canonical Worker passes the GET-only, live auth,
+  route-removal, quiescence, exact-cleanup and exact-artifact gates, and it must
+  never be deployed over the Worker application.
+- The former `.openai/hosting.json` and Sites packaging plugin were removed from the canonical build. `wrangler.jsonc` is the only production deployment configuration.
+- `poczta.azylgo.pl` and its retained
+  `.github/workflows/configure-poczta-sites-domain.yml` workflow belong to the
+  adjacent mail-proxy surface. They are preserved but are outside the v1 core
+  application release authority; that workflow cannot deploy or reconfigure
+  the `azylgo` Worker, D1, R2 or root Proton Mail ownership.
 - The workspace-level Travel or `podroz` service is a separate product. It is not a second AzylGo core implementation, must not be merged into this repository as cleanup, and must not be deleted as obsolete AzylGo code.
 - Archived release notes and versioned modules remain historical evidence. They do not override the current `release.json` contract.
 
@@ -36,10 +96,29 @@ All three hostnames may route through the same Worker, but only the apex is cano
 - Primary relational store: D1 database `azylgo-portal`.
 - Document/object store: R2 bucket `azylgo-documents`.
 - Code refactoring never authorizes deleting, truncating, renaming or recreating these production stores.
-- Every remote migration requires a reviewed backup and rollback decision. Rolling application code back does not automatically reverse a D1 migration.
+- Live release verification may create only the signed synthetic identity's
+  strict minimal graph in D1 and one transient capture under
+  `internal/release-smoke/v1/` in R2. Primary cleanup must remove that exact
+  graph after route removal, identity expiry and the 60-second late-write
+  barrier and must restore any pre-existing rate-limit rows exactly.
+- The `17 * * * *` scheduled reconciler is a bounded fail-closed fallback for
+  release-smoke state older than one hour. It removes exact expired marked OAuth
+  rows and stale captures, deletes minimal unverified accounts, and sends
+  minimal verified accounts through the existing durable 16-minute account
+  deletion quiescence path for completion by a later run. Unexpected account,
+  OAuth or object shape blocks deletion rather than widening scope.
+- Every remote migration requires a recorded D1 Time Travel recovery bookmark,
+  an exact approved pending-migration suffix and a reviewed rollback decision.
+  Rolling application code back does not automatically reverse a D1 migration.
 - Release verification must distinguish code rollback, additive forward repair and data restoration; these are separate actions with separate evidence.
 
-Production secrets and real user data are not copied into source, test fixtures, external review prompts or screenshots. Root-domain Proton MX records are not changed to configure transactional authentication mail; any mail provider preflight must preserve existing inbound-mail ownership.
+Production secrets and real user data are not copied into source, test fixtures,
+external review prompts or screenshots. Root-domain Proton Mail ownership is an
+immutable release input: the route helper has no root DNS write/delete path and
+compares protected root MX, SPF, DKIM, DMARC and Proton-verification records,
+including TTL, proxy and other Cloudflare record metadata, byte for byte before,
+during and after the isolated smoke route. A missing record or any drift fails
+closed.
 
 ## Authority order
 

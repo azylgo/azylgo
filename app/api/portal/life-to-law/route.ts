@@ -18,6 +18,7 @@ export const dynamic = "force-dynamic";
 const MAX_REQUEST_BYTES = 64_000;
 const MAX_EVENT_LENGTH = 4_000;
 const MAX_ANSWER_LENGTH = 8_000;
+const MUTATION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 function response(value: unknown, status = 200) {
   return NextResponse.json(value, { status, headers: { "cache-control": "private, no-store, max-age=0", "x-content-type-options": "nosniff" } });
@@ -83,6 +84,13 @@ function integer(value: unknown, code: string, minimum: number) {
   return Number(value);
 }
 
+function mutationId(value: unknown) {
+  if (typeof value !== "string" || !MUTATION_ID.test(value)) {
+    throw new LifeToLawStorageError("INVALID_MUTATION_ID", "mutationId must be a UUID.", 400);
+  }
+  return value;
+}
+
 function handled(error: unknown) {
   if (error instanceof LifeToLawStorageError) return problem(error.code, error.status, error.status >= 500 || error.code === "VERSION_CONFLICT");
   if (error instanceof SyntaxError) return problem("INVALID_JSON", 400);
@@ -103,6 +111,7 @@ export async function POST(request: Request) {
   try {
     const payload = await boundedJson(request);
     return response(await startLifeToLawSession(await user(), {
+      mutationId: mutationId(payload.mutationId),
       procedureId: procedureId(payload.procedureId),
       eventText: shortString(payload.eventText, "INVALID_EVENT", MAX_EVENT_LENGTH),
     }), 201);
@@ -116,6 +125,7 @@ export async function PUT(request: Request) {
   try {
     const payload = await boundedJson(request);
     return response(await updateLifeToLawSession(await user(), {
+      mutationId: mutationId(payload.mutationId),
       id: shortString(payload.id, "INVALID_SESSION", 100),
       expectedVersion: integer(payload.expectedVersion, "INVALID_VERSION", 1),
       status: status(payload.status),

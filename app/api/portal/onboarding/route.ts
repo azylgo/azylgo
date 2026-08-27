@@ -7,6 +7,7 @@ import {
 } from "../../../../db/v118-representative-onboarding";
 import { PortalActionError } from "../../../../db/portal";
 import { assertR1LegacyRouteAccess } from "../../../../db/v118";
+import { resolveAuthPageLocale } from "../../../components/auth-page-locale";
 import { getPortalUser } from "../../../../lib/portal-auth";
 import { isV118Locale } from "../../../../lib/v118-locale";
 
@@ -30,6 +31,15 @@ function text(value: unknown, maxLength: number) {
   return typeof value === "string"
     ? value.trim().replace(/[\u0000-\u001F\u007F]/g, "").slice(0, maxLength)
     : "";
+}
+
+function validInitialConfiguration(
+  role: V118RegistrationRole,
+  helperKind: V118HelperKind,
+) {
+  return (role === "applicant" && helperKind === "not_applicable")
+    || (role === "lawyer" && helperKind === "lawyer")
+    || (role === "helper" && (helperKind === "helper" || helperKind === "representative"));
 }
 
 async function boundedJson(request: Request) {
@@ -72,15 +82,16 @@ export async function POST(request: Request) {
 
   const user = await getPortalUser();
   if (!user) return jsonError("Zaloguj się, aby skonfigurować konto.", 401);
+  if (!user.emailVerified) return jsonError("Najpierw potwierdź adres e-mail.", 403);
 
   try {
-    await assertR1LegacyRouteAccess(user);
     const body = await boundedJson(request);
     const action = text(body.action, 32) || "configure_account";
     const locale = text(body.locale, 8) || "pl";
     if (!isV118Locale(locale)) return jsonError("Wybierz prawidłowy język.", 400);
 
     if (action === "set_locale") {
+      await assertR1LegacyRouteAccess(user);
       return NextResponse.json(
         await setV118PreferredLocale(user, locale),
         { headers: { "cache-control": "no-store" } },
@@ -99,6 +110,12 @@ export async function POST(request: Request) {
     }
     if (!HELPER_KINDS.has(helperKind)) {
       return jsonError("Wybierz prawidłowy rodzaj pomocy.", 400);
+    }
+    if (!validInitialConfiguration(role, helperKind)) {
+      return jsonError("Wybierz zgodny sposób korzystania i rodzaj pomocy.", 400);
+    }
+    if (role !== "applicant" && (await resolveAuthPageLocale(undefined, user)).locale !== "pl") {
+      return jsonError("Przestrzeń dla osób pomagających jest teraz dostępna tylko po polsku.", 409);
     }
 
     return NextResponse.json(

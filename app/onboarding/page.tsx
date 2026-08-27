@@ -7,10 +7,11 @@ import { intakeR1Messages } from "../content/intake-r1";
 import { getIntakeR1State } from "../../db/intake-r1";
 import { ensureAccount } from "../../db/portal";
 import { getPortalUser } from "../../lib/portal-auth";
-import type { AzylGoLocale } from "../../lib/azylgo-locale";
+import { legacyV118Locale, type AzylGoLocale } from "../../lib/azylgo-locale";
 import AccountLocaleSelect from "../konto/AccountLocaleSelect";
 import IntakeR1 from "../konto/IntakeR1";
 import SelfAccountActions from "../konto/SelfAccountActions";
+import AccountModeStep from "./AccountModeStep";
 import styles from "./onboarding.module.css";
 
 export const dynamic = "force-dynamic";
@@ -65,6 +66,15 @@ export default async function OnboardingPage() {
   } catch {
     console.error(JSON.stringify({ event: "onboarding.account_load_failed" }));
     return <OnboardingUnavailable locale={locale} />;
+  }
+
+  if (accountContext.account.roles.length === 0) {
+    return (
+      <main className="account-page">
+        <OnboardingHeader locale={locale} />
+        <AccountModeStep locale={locale} persistenceLocale={legacyV118Locale(locale)} />
+      </main>
+    );
   }
 
   if (accountContext.account.mode !== "self") redirect("/konto");

@@ -81,4 +81,5 @@ Required states:
 - This slice does not change the transactional e-mail transport or Cloudflare configuration.
 - Google appears only with `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`; Apple appears only with `APPLE_CLIENT_ID` and `APPLE_CLIENT_SECRET`. Missing or partial pairs are a safe hidden state, not a broken UI.
 - Production OAuth consoles must allow Better Auth callbacks on the canonical HTTPS origin before their secret pairs are enabled.
+- The only production callback URLs are `https://azylgo.pl/api/auth/callback/google` and `https://azylgo.pl/api/auth/callback/apple`. Do not register `app.azylgo.pl` or `www.azylgo.pl`; both are permanent aliases to the canonical origin.
 - Non-Polish/English copy is complete enough to avoid an English failure-state fallback, but remains subject to the release language-review gate.

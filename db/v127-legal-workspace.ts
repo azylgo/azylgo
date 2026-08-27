@@ -1,5 +1,6 @@
 import { env } from "cloudflare:workers";
 import type { PortalUser } from "../lib/portal-auth";
+import { AZYLGO_RELEASE } from "../lib/release";
 import {
   buildV127LegalTasks,
   normalizeV127AddressDraftFields,
@@ -139,7 +140,7 @@ export async function getV127LegalWorkspaceState(
   await ensureV127Schema(db);
   const drafts = await draftsForProfile(db, context.workspace.profileId);
   const taskState = buildV127LegalTasks(context.workspace, context.legalCore, drafts);
-  return { release: "v1.27", drafts, ...taskState };
+  return { release: AZYLGO_RELEASE, drafts, ...taskState };
 }
 
 function validId(value: string) {

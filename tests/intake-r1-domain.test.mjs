@@ -7,6 +7,7 @@ import {
   emptyIntakeR1Input,
   normalizeIntakeR1Input,
   parseIntakeR1Input,
+  parseIntakeR1SituationCorrection,
   validateIntakeR1,
 } from "../lib/intake-r1.ts";
 
@@ -115,6 +116,32 @@ test("procedure status supports unknown independently of liberty or detention", 
         `${location}:${protectionAccepted}`,
       );
     }
+  }
+});
+
+test("post-submit correction accepts only the two independent axes and a UUID", () => {
+  const mutationId = "018f5e70-7b5a-4f24-8b65-2c8ac3564561";
+  for (const location of ["liberty", "detention"]) {
+    for (const protectionAccepted of ["yes", "no", "unknown"]) {
+      assert.deepEqual(parseIntakeR1SituationCorrection({
+        action: "correct-situation",
+        expectedVersion: 9,
+        mutationId,
+        location,
+        protectionAccepted,
+      }), { mutationId, location, protectionAccepted });
+    }
+  }
+  for (const invalid of [
+    { mutationId, location: "unknown", protectionAccepted: "yes" },
+    { mutationId, location: "liberty", protectionAccepted: "pending" },
+    { mutationId: "not-a-uuid", location: "liberty", protectionAccepted: "yes" },
+    { mutationId, location: "liberty", protectionAccepted: "yes", givenNames: "Must not change" },
+  ]) {
+    assert.throws(
+      () => parseIntakeR1SituationCorrection(invalid),
+      (error) => error.code === "INVALID_INPUT",
+    );
   }
 });
 

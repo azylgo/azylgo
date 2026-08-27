@@ -1,0 +1,583 @@
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import test from "node:test";
+
+import {
+  createReleaseSmokeIdentity,
+  sealReleaseSmokeAction,
+} from "../lib/release-smoke-protocol.ts";
+import {
+  LIVE_AUTH_CALLBACK,
+  LIVE_AUTH_CHECKS,
+  LIVE_AUTH_EVIDENCE_KIND,
+  LIVE_AUTH_ORIGIN,
+  LIVE_AUTH_STATE_KIND,
+  assertProductionLiveAuthCleanupEvidence,
+  assertProductionLiveAuthEvidence,
+  assertOAuthStateCookie,
+  assertSyntheticSession,
+  cleanupProductionLiveAuthSmoke,
+  normalizeRunnerIp,
+  r2ObjectIsMissing,
+  verifyProductionLiveAuthFlow,
+} from "../scripts/verify-production-live-auth-flow.mjs";
+
+const buildSha = "a".repeat(40);
+const secret = "release-smoke-secret-for-tests-" + "s".repeat(32);
+
+function json(value, status = 200, headers = {}) {
+  return new Response(JSON.stringify(value), {
+    status,
+    headers: { "content-type": "application/json; charset=utf-8", ...headers },
+  });
+}
+
+function redirect(location, { status = 307, cookie } = {}) {
+  return new Response(null, {
+    status,
+    headers: {
+      location,
+      ...(cookie ? { "set-cookie": cookie } : {}),
+    },
+  });
+}
+
+function googleUrl(state) {
+  const url = new URL("https://accounts.google.com/o/oauth2/v2/auth");
+  url.search = new URLSearchParams({
+    client_id: "google-client",
+    redirect_uri: "https://azylgo.pl/api/auth/callback/google",
+    response_type: "code",
+    state,
+    scope: "openid email profile",
+    code_challenge_method: "S256",
+    code_challenge: "c".repeat(43),
+  });
+  return url.href;
+}
+
+function appleUrl(state) {
+  const url = new URL("https://appleid.apple.com/auth/authorize");
+  url.search = new URLSearchParams({
+    client_id: "apple-client",
+    redirect_uri: "https://azylgo.pl/api/auth/callback/apple",
+    response_type: "code",
+    response_mode: "form_post",
+    state,
+    scope: "openid email name",
+  });
+  return url.href;
+}
+
+async function privateState(now = new Date()) {
+  const created = await createReleaseSmokeIdentity({
+    secret,
+    buildSha,
+    now,
+    nonce: new Uint8Array([1, 2, 3, 4, 5, 6, 7, 8]),
+  });
+  return {
+    schemaVersion: 1,
+    kind: LIVE_AUTH_STATE_KIND,
+    release: "v1",
+    buildSha,
+    createdAt: now.toISOString(),
+    expiresAt: created.expiresAt,
+    email: created.email,
+    identity: created.identity,
+    evidenceKey: created.evidenceKey,
+    oauthMarker: created.evidenceKey.split("/").at(-1).replace(/\.json$/, ""),
+    oauthStates: {},
+    oauthStartedAt: {},
+    password: "A9!" + "p".repeat(40),
+  };
+}
+
+test("live production flow uses real auth mutations but never follows provider navigation", async () => {
+  const now = new Date();
+  const state = await privateState(now);
+  const action = `${LIVE_AUTH_ORIGIN}/api/auth/verify-email?token=${"t".repeat(40)}&callbackURL=${encodeURIComponent(LIVE_AUTH_CALLBACK)}`;
+  const actionHeader = await sealReleaseSmokeAction({
+    secret,
+    identity: state.identity,
+    actionUrl: action,
+    iv: new Uint8Array(12).fill(7),
+  });
+  const requests = [];
+  const fetchImpl = async (input, init) => {
+    const url = new URL(input);
+    requests.push({ url, init, body: init.body ? JSON.parse(init.body) : null });
+    if (url.pathname === "/api/auth/sign-up/email") {
+      return json({ token: null, user: { email: state.email, emailVerified: false } });
+    }
+    if (url.pathname === "/api/auth/verify-email") {
+      return redirect(LIVE_AUTH_ORIGIN + LIVE_AUTH_CALLBACK, {
+        status: 302,
+        cookie: "__Secure-azylgo.session_token=session-secret; Path=/; HttpOnly; Secure; SameSite=Lax",
+      });
+    }
+    if (url.pathname === "/api/auth/get-session") {
+      return json({
+        session: { id: "session-000000000000000000000001" },
+        user: { email: state.email, emailVerified: true },
+      });
+    }
+    if (url.pathname === "/potwierdz-email") return redirect(LIVE_AUTH_ORIGIN + "/onboarding");
+    if (url.pathname === "/onboarding") {
+      return new Response('<main><h1 id="account-mode-title">Tryb konta</h1><input name="accountMode"></main>', {
+        status: 200,
+        headers: { "content-type": "text/html; charset=utf-8" },
+      });
+    }
+    if (url.pathname === "/konto") return redirect(LIVE_AUTH_ORIGIN + "/onboarding");
+    if (url.pathname === "/api/portal/intake") {
+      return new Response(JSON.stringify({ status: 403, code: "SELF_ACCOUNT_REQUIRED", retryable: false }), {
+        status: 403,
+        headers: { "content-type": "application/problem+json" },
+      });
+    }
+    if (url.pathname === "/api/auth/sign-in/social") {
+      const provider = JSON.parse(init.body).provider;
+      return json(
+        { url: provider === "google" ? googleUrl("g".repeat(32)) : appleUrl("p".repeat(32)) },
+        200,
+        { "set-cookie": "__Secure-azylgo.state=signed-state; Path=/; HttpOnly; Secure; SameSite=None; Max-Age=300" },
+      );
+    }
+    throw new Error(`Unexpected request ${url.pathname}`);
+  };
+  const persisted = [];
+  const evidence = await verifyProductionLiveAuthFlow({
+    state,
+    secret,
+    now,
+    fetchImpl,
+    readCapture: async () => ({
+      schemaVersion: 1,
+      kind: "azylgo-live-release-email-capture",
+      release: "v1",
+      buildSha,
+      identity: state.identity,
+      actionHeader,
+      receivedAt: now.toISOString(),
+      transport: "cloudflare-email-routing",
+      oauthCredentials: {
+        google: "valid-client-invalid-grant",
+        apple: "valid-client-invalid-grant",
+      },
+      oauthClientIdSha256: {
+        google: createHash("sha256").update("google-client").digest("hex"),
+        apple: createHash("sha256").update("apple-client").digest("hex"),
+      },
+    }),
+    persistState: async (value) => persisted.push(structuredClone(value.oauthStates)),
+  });
+
+  assert.equal(evidence.kind, LIVE_AUTH_EVIDENCE_KIND);
+  assert.deepEqual(evidence.checks, LIVE_AUTH_CHECKS);
+  assert.equal(evidence.productionBoundary.providerNavigationFollowed, false);
+  assert.deepEqual(persisted, [
+    {},
+    { google: "g".repeat(32) },
+    { google: "g".repeat(32) },
+    { google: "g".repeat(32), apple: "p".repeat(32) },
+  ]);
+  assert.deepEqual(requests.map(({ url }) => url.pathname), [
+    "/api/auth/sign-up/email",
+    "/api/auth/verify-email",
+    "/api/auth/get-session",
+    "/potwierdz-email",
+    "/onboarding",
+    "/konto",
+    "/api/portal/intake",
+    "/api/auth/sign-in/social",
+    "/api/auth/sign-in/social",
+  ]);
+  assert.ok(requests.every(({ init }) => init.redirect === "manual"));
+  const verificationRequest = requests.find(({ url }) => url.pathname === "/api/auth/verify-email");
+  assert.equal(verificationRequest.init.headers.origin, undefined);
+  assert.equal(verificationRequest.init.headers["sec-fetch-site"], "cross-site");
+  assert.equal(verificationRequest.init.headers["sec-fetch-mode"], "navigate");
+  const socialBodies = requests.filter(({ url }) => url.pathname === "/api/auth/sign-in/social").map(({ body }) => body);
+  assert.ok(socialBodies.every((body) => body.additionalData.azylgoReleaseSmoke === state.oauthMarker));
+  assert.deepEqual(socialBodies.map((body) => body.additionalData.azylgoReleaseSmokeProvider), ["google", "apple"]);
+  assert.ok(socialBodies.every((body) => body.requestSignUp === true && body.disableRedirect === true));
+  assertProductionLiveAuthEvidence(evidence, { buildSha });
+  assert.throws(
+    () => assertSyntheticSession({
+      session: { id: "session-000000000000000000000002" },
+      user: { email: "wrong@example.org", emailVerified: true },
+    }, state.email),
+    /not bound to the synthetic account/,
+  );
+  assert.doesNotMatch(JSON.stringify(evidence), /@|session-secret|t{16}/i);
+});
+
+test("secret-bearing malformed verification and provider URLs fail with sanitized errors", async () => {
+  const now = new Date();
+  const state = await privateState(now);
+  const secretFragment = "SECRET-VERIFICATION-VALUE";
+  const actionHeader = await sealReleaseSmokeAction({
+    secret,
+    identity: state.identity,
+    actionUrl: `not a url ${secretFragment}`,
+    iv: new Uint8Array(12).fill(3),
+  });
+  const fetchImpl = async (input) => {
+    const url = new URL(input);
+    if (url.pathname === "/api/auth/sign-up/email") {
+      return json({ token: null, user: { email: state.email, emailVerified: false } });
+    }
+    throw new Error("Unexpected request");
+  };
+  await assert.rejects(
+    verifyProductionLiveAuthFlow({
+      state,
+      secret,
+      now,
+      fetchImpl,
+      readCapture: async () => ({
+        schemaVersion: 1,
+        kind: "azylgo-live-release-email-capture",
+        release: "v1",
+        buildSha,
+        identity: state.identity,
+        actionHeader,
+        receivedAt: now.toISOString(),
+        transport: "cloudflare-email-routing",
+        oauthCredentials: {
+          google: "valid-client-invalid-grant",
+          apple: "valid-client-invalid-grant",
+        },
+        oauthClientIdSha256: {
+          google: createHash("sha256").update("google-client").digest("hex"),
+          apple: createHash("sha256").update("apple-client").digest("hex"),
+        },
+      }),
+    }),
+    (error) => {
+      assert.match(error.message, /verification action URL is invalid/);
+      assert.doesNotMatch(error.message, new RegExp(secretFragment));
+      assert.equal(Object.hasOwn(error, "input"), false);
+      return true;
+    },
+  );
+
+  assert.throws(
+    () => assertProductionLiveAuthEvidence({
+      ...{
+        schemaVersion: 1,
+        kind: LIVE_AUTH_EVIDENCE_KIND,
+        result: "pass",
+        release: "v1",
+        buildSha,
+        origin: LIVE_AUTH_ORIGIN,
+        checks: [...LIVE_AUTH_CHECKS],
+      },
+    }, { buildSha }),
+    /credential evidence|account boundary/,
+  );
+});
+
+test("atomic cleanup removes exact minimal flow state, OAuth markers and restores rate-limit rows", async () => {
+  const now = new Date();
+  const state = await privateState(now);
+  state.flowPassed = true;
+  state.oauthStates = { google: "g".repeat(32), apple: "p".repeat(32) };
+  state.oauthStartedAt = { google: now.toISOString(), apple: now.toISOString() };
+  state.quiescenceStartedAt = now.toISOString();
+  const cleanupNow = new Date(Date.parse(state.expiresAt) + 61_000);
+  state.quiescedAt = cleanupNow.toISOString();
+  state.temporaryMailRouteRemoved = true;
+  state.rateLimitSnapshot = {
+    keys: [
+      "203.0.113.9|/sign-up/email",
+      "203.0.113.9|/verify-email",
+      "203.0.113.9|/get-session",
+      "203.0.113.9|/sign-in/social",
+    ],
+    rows: [
+      { id: "rate-limit-row-0000000000000001", key: "203.0.113.9|/sign-up/email", count: 2, lastRequest: 100 },
+      { id: "rate-limit-row-0000000000000002", key: "203.0.113.9|/verify-email", count: 1, lastRequest: 101 },
+      { id: "rate-limit-row-0000000000000003", key: "203.0.113.9|/get-session", count: 3, lastRequest: 102 },
+      { id: "rate-limit-row-0000000000000004", key: "203.0.113.9|/sign-in/social", count: 4, lastRequest: 103 },
+    ],
+  };
+  const user = {
+    id: "user-00000000-0000-4000-8000-000000000001",
+    name: "acct_00000000-0000-4000-8000-000000000001",
+    email: state.email,
+    emailVerified: 1,
+    createdAt: now.toISOString(),
+  };
+  const portal = "portal-00000000-0000-4000-8000-00000001";
+  const representative = "representative-000000000000000000000001";
+  const oauthExpiry = new Date(now.getTime() + (10 * 60_000));
+  const oauthValue = (provider, oauthState) => JSON.stringify({
+    azylgoReleaseSmoke: state.oauthMarker,
+    azylgoReleaseSmokeProvider: provider,
+    oauthState,
+    callbackURL: "/onboarding",
+    newUserURL: "/onboarding",
+    errorURL: "/rejestracja?lang=pl&returnTo=%2Fonboarding&oauthError=1",
+    requestSignUp: true,
+    codeVerifier: "c".repeat(128),
+    expiresAt: oauthExpiry.getTime(),
+  });
+  let batch;
+  let captureDeleted = false;
+  const queryD1 = async (body) => {
+    if (body.batch) {
+      batch = body.batch;
+      return body.batch.map(() => ({ success: true, results: [] }));
+    }
+    const sql = body.sql.replace(/\s+/g, " ");
+    if (sql.includes('FROM "user" WHERE email')) return [{ success: true, results: [user] }];
+    if (sql.includes("SELECT id FROM accounts WHERE email")) return [{ success: true, results: [{ id: portal }] }];
+    if (sql.includes("json_extract(value, '$.azylgoReleaseSmoke')") && sql.includes("SELECT identifier")) {
+      return [{ success: true, results: [
+        { identifier: state.oauthStates.google, value: oauthValue("google", state.oauthStates.google), expiresAt: oauthExpiry.toISOString() },
+        { identifier: state.oauthStates.apple, value: oauthValue("apple", state.oauthStates.apple), expiresAt: oauthExpiry.toISOString() },
+      ] }];
+    }
+    if (sql.includes('FROM "verification" WHERE identifier IN')) {
+      return [{ success: true, results: [
+        { identifier: state.oauthStates.google, value: oauthValue("google", state.oauthStates.google), expiresAt: oauthExpiry.toISOString() },
+        { identifier: state.oauthStates.apple, value: oauthValue("apple", state.oauthStates.apple), expiresAt: oauthExpiry.toISOString() },
+      ] }];
+    }
+    if (sql.includes('FROM "account" WHERE userId')) {
+      return [{ success: true, results: [{
+        id: "credential-000000000000000000000001",
+        accountId: user.id,
+        providerId: "credential",
+        userId: user.id,
+        has_password: 1,
+      }] }];
+    }
+    if (sql.includes('FROM "session" WHERE userId')) return [{ success: true, results: [{ count: 1 }] }];
+    if (sql.includes("AS deletion_locks")) return [{ success: true, results: [{ deletion_locks: 0, detention_leases: 0, email_access: 0 }] }];
+    if (sql.includes("SELECT id, auth_user_id")) return [{ success: true, results: [{ id: portal, auth_user_id: user.id, email: state.email, display_name: user.name }] }];
+    if (sql.includes("FROM representative_profiles WHERE account_id")) return [{ success: true, results: [{ id: representative, account_id: portal, organization_name: null }] }];
+    if (sql.includes("FROM profile_access_grants")) return [{ success: true, results: [{ count: 0 }] }];
+    if (sql.includes("pragma_foreign_key_list")) return [{ success: true, results: [
+      { child_table: "account_roles", child_column: "account_id" },
+      { child_table: "representative_profiles", child_column: "account_id" },
+    ] }];
+    if (sql.includes("AS reference")) return [{ success: true, results: [
+      { reference: "account_roles.account_id", count: 0 },
+      { reference: "representative_profiles.account_id", count: 1 },
+    ] }];
+    if (sql.includes('FROM "rateLimit"')) return [{ success: true, results: state.rateLimitSnapshot.rows }];
+    throw new Error(`Unexpected D1 query: ${sql}`);
+  };
+
+  const evidence = await cleanupProductionLiveAuthSmoke({
+    state,
+    secret,
+    queryD1,
+    deleteCapture: async () => { captureDeleted = true; },
+    now: cleanupNow,
+  });
+  assert.equal(captureDeleted, true);
+  assert.equal(evidence.priorAccountState, "verified-onboarding");
+  assert.equal(evidence.oauthStateRowsDeleted, 2);
+  assert.equal(batch[0].sql.includes("json_extract(CASE WHEN"), true);
+  assert.equal(batch.at(-1).sql.includes("postcondition"), true);
+  assert.match(batch.at(-1).sql, /FROM "verification" WHERE identifier = \?/);
+  assert.ok(batch.at(-1).params.includes(state.oauthStates.google));
+  assert.ok(batch.at(-1).params.includes(state.oauthStates.apple));
+  const sqlOrder = batch.map((item) => item.sql).join("\n");
+  assert.ok(sqlOrder.indexOf("DELETE FROM representative_profiles") < sqlOrder.indexOf("DELETE FROM accounts"));
+  assert.ok(sqlOrder.indexOf('DELETE FROM "account"') < sqlOrder.indexOf('DELETE FROM "user"'));
+  assert.match(sqlOrder, /json_extract\(value, '\$\.azylgoReleaseSmoke'\)/);
+  assert.match(sqlOrder, /DELETE FROM "rateLimit"/);
+  assertProductionLiveAuthCleanupEvidence(evidence, { buildSha });
+  assert.doesNotMatch(JSON.stringify(evidence), /@|g{16}|p{16}|user-|portal-/i);
+});
+
+test("cleanup waits for signed-identity expiry before any R2 or D1 mutation", async () => {
+  const now = new Date();
+  const state = await privateState(now);
+  state.quiescenceStartedAt = now.toISOString();
+  state.quiescedAt = now.toISOString();
+  state.temporaryMailRouteRemoved = true;
+  let r2Mutations = 0;
+  let d1Mutations = 0;
+  await assert.rejects(
+    cleanupProductionLiveAuthSmoke({
+      state,
+      secret,
+      now,
+      deleteCapture: async () => { r2Mutations += 1; },
+      queryD1: async () => { d1Mutations += 1; return []; },
+    }),
+    /late-write barrier has not elapsed/,
+  );
+  assert.equal(r2Mutations, 0);
+  assert.equal(d1Mutations, 0);
+
+  const shortened = structuredClone(state);
+  shortened.expiresAt = new Date(now.getTime() + 60_000).toISOString();
+  shortened.quiescedAt = new Date(now.getTime() + 121_000).toISOString();
+  await assert.rejects(
+    cleanupProductionLiveAuthSmoke({
+      state: shortened,
+      secret,
+      now: new Date(now.getTime() + 121_000),
+      deleteCapture: async () => { r2Mutations += 1; },
+      queryD1: async () => { d1Mutations += 1; return []; },
+    }),
+    /cleanup identity is invalid/,
+  );
+  assert.equal(r2Mutations, 0);
+  assert.equal(d1Mutations, 0);
+});
+
+test("partial OAuth response state is still removed from its exact marked provider intent", async () => {
+  const now = new Date();
+  const state = await privateState(now);
+  state.oauthStartedAt = { google: now.toISOString() };
+  state.oauthStates = {};
+  state.rateLimitSnapshot = {
+    keys: [
+      "203.0.113.9|/sign-up/email",
+      "203.0.113.9|/verify-email",
+      "203.0.113.9|/get-session",
+      "203.0.113.9|/sign-in/social",
+    ],
+    rows: [],
+  };
+  state.quiescenceStartedAt = now.toISOString();
+  const cleanupNow = new Date(Date.parse(state.expiresAt) + 61_000);
+  state.quiescedAt = cleanupNow.toISOString();
+  state.temporaryMailRouteRemoved = true;
+  const oauthState = "g".repeat(32);
+  const oauthExpiry = new Date(now.getTime() + (10 * 60_000));
+  const oauthRow = {
+    identifier: oauthState,
+    expiresAt: oauthExpiry.toISOString(),
+    value: JSON.stringify({
+      azylgoReleaseSmoke: state.oauthMarker,
+      azylgoReleaseSmokeProvider: "google",
+      oauthState,
+      callbackURL: "/onboarding",
+      newUserURL: "/onboarding",
+      errorURL: "/rejestracja?lang=pl&returnTo=%2Fonboarding&oauthError=1",
+      requestSignUp: true,
+      codeVerifier: "c".repeat(128),
+      expiresAt: oauthExpiry.getTime(),
+    }),
+  };
+  let batch;
+  const queryD1 = async (body) => {
+    if (body.batch) {
+      batch = body.batch;
+      return body.batch.map(() => ({ success: true, results: [] }));
+    }
+    const sql = body.sql.replace(/\s+/g, " ");
+    if (sql.includes('FROM "user" WHERE email')) return [{ success: true, results: [] }];
+    if (sql.includes("SELECT id FROM accounts WHERE email")) return [{ success: true, results: [] }];
+    if (sql.includes("SELECT identifier") && sql.includes("azylgoReleaseSmoke")) {
+      return [{ success: true, results: [oauthRow] }];
+    }
+    if (sql.includes('FROM "rateLimit"')) return [{ success: true, results: [] }];
+    throw new Error(`Unexpected D1 query: ${sql}`);
+  };
+  const evidence = await cleanupProductionLiveAuthSmoke({
+    state,
+    secret,
+    queryD1,
+    deleteCapture: async () => {},
+    now: cleanupNow,
+  });
+  assert.equal(evidence.priorAccountState, "absent");
+  assert.equal(evidence.oauthStateRowsDeleted, 1);
+  assert.match(batch.map((entry) => entry.sql).join("\n"), /DELETE FROM "verification"/);
+  assertProductionLiveAuthCleanupEvidence(evidence, { buildSha });
+});
+
+test("recovery rejects a malformed row at an exact recorded OAuth state", async () => {
+  const now = new Date();
+  const state = await privateState(now);
+  state.oauthStates = { google: "g".repeat(32) };
+  state.oauthStartedAt = { google: now.toISOString() };
+  state.rateLimitSnapshot = {
+    keys: [
+      "203.0.113.9|/sign-up/email",
+      "203.0.113.9|/verify-email",
+      "203.0.113.9|/get-session",
+      "203.0.113.9|/sign-in/social",
+    ],
+    rows: [],
+  };
+  state.quiescenceStartedAt = now.toISOString();
+  const cleanupNow = new Date(Date.parse(state.expiresAt) + 61_000);
+  state.quiescedAt = cleanupNow.toISOString();
+  state.temporaryMailRouteRemoved = true;
+  let batchCalls = 0;
+  const queryD1 = async (body) => {
+    if (body.batch) {
+      batchCalls += 1;
+      return body.batch.map(() => ({ success: true, results: [] }));
+    }
+    const sql = body.sql.replace(/\s+/g, " ");
+    if (sql.includes('FROM "user" WHERE email')) return [{ success: true, results: [] }];
+    if (sql.includes("SELECT id FROM accounts WHERE email")) return [{ success: true, results: [] }];
+    if (sql.includes("json_extract(value, '$.azylgoReleaseSmoke')")) {
+      return [{ success: true, results: [] }];
+    }
+    if (sql.includes('FROM "verification" WHERE identifier IN')) {
+      return [{ success: true, results: [{
+        identifier: state.oauthStates.google,
+        value: "{malformed-json",
+        expiresAt: new Date(now.getTime() + (10 * 60_000)).toISOString(),
+      }] }];
+    }
+    throw new Error(`Unexpected D1 query: ${sql}`);
+  };
+
+  await assert.rejects(
+    cleanupProductionLiveAuthSmoke({
+      state,
+      secret,
+      queryD1,
+      deleteCapture: async () => {},
+      now: cleanupNow,
+      allowPreviouslyCleaned: true,
+    }),
+    /live auth D1 cleanup failed/,
+  );
+  assert.equal(batchCalls, 0);
+});
+
+test("R2 absence accepts only Wrangler's exact missing-key signal", () => {
+  assert.equal(r2ObjectIsMissing({ code: 1, oversized: false, output: "X [ERROR] The specified key does not exist.\n" }), true);
+  for (const output of [
+    "The specified bucket does not exist.",
+    "403 authentication failed",
+    "404 Not Found",
+    "network endpoint does not exist",
+  ]) {
+    assert.equal(r2ObjectIsMissing({ code: 1, oversized: false, output }), false);
+  }
+});
+
+test("Apple form_post requires a secure cross-site state cookie", () => {
+  const valid = json({}, 200, {
+    "set-cookie": "__Secure-azylgo.state=signed; Path=/; HttpOnly; Secure; SameSite=None; Max-Age=300",
+  });
+  assert.equal(assertOAuthStateCookie(valid), undefined);
+  const lax = json({}, 200, {
+    "set-cookie": "__Secure-azylgo.state=signed; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=300",
+  });
+  assert.throws(() => assertOAuthStateCookie(lax), /state cookie attributes are unsafe/);
+});
+
+test("rate-limit identity uses Better Auth's exact IPv6 /64 normalization", () => {
+  assert.equal(normalizeRunnerIp("203.0.113.9"), "203.0.113.9");
+  assert.equal(
+    normalizeRunnerIp("2001:db8:abcd:1234:5678:9abc:def0:1234"),
+    "2001:0db8:abcd:1234:0000:0000:0000:0000",
+  );
+});

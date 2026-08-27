@@ -941,9 +941,9 @@ export async function decideV118Review(user: PortalUser, reviewId: string, decis
   const db = database();
   await ensureV118Schema(db);
   const review = await db.prepare(
-    "SELECT id, profile_id, source_key, review_level, status, payload_json FROM v118_review_items WHERE id = ?",
+    "SELECT id, profile_id, source_key, kind, review_level, status, payload_json FROM v118_review_items WHERE id = ?",
   ).bind(reviewId).first<{
-    id: string; profile_id: string; source_key: string; review_level: V118ReviewLevel; status: string; payload_json: string;
+    id: string; profile_id: string; source_key: string; kind: string; review_level: V118ReviewLevel; status: string; payload_json: string;
   }>();
   if (!review || review.status !== "pending") throw new PortalActionError("Ta pozycja nie oczekuje już na sprawdzenie.", 409);
   const isAdmin = dashboard.account.roles.includes("system_admin");

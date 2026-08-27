@@ -37,8 +37,10 @@ export async function GET(
       template ? assetBytes(request, template.path) : Promise.resolve(undefined),
     ]);
     const bytes = await createLifeToLawPdf(session, { fontBytes, templateBytes });
+    const body = new Uint8Array(bytes.byteLength);
+    body.set(bytes);
     const filename = template?.filename ?? `${session.procedureId}-projekt-pisma.pdf`;
-    return new Response(bytes, {
+    return new Response(body.buffer, {
       status: 200,
       headers: {
         "cache-control": "private, no-store, max-age=0",

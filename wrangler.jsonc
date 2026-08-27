@@ -14,10 +14,21 @@
       "custom_domain": true
     }
   ],
+  "triggers": {
+    "crons": ["17 * * * *"]
+  },
+  "send_email": [
+    {
+      "name": "AUTH_EMAIL",
+      "allowed_sender_addresses": [
+        "no-reply@auth.azylgo.pl"
+      ]
+    }
+  ],
   "vars": {
     "AZYLGO_V118_ENABLED": "true",
     "AZYLGO_LIFE_TO_LAW_ENABLED": "true",
-    "AZYLGO_INTAKE_R1_ENABLED": "false",
+    "AZYLGO_INTAKE_R1_ENABLED": "true",
     "AZYLGO_ADMIN_UI_ENABLED": "false",
     "AZYLGO_REVIEW_UI_ENABLED": "false",
     "AZYLGO_POST_REVIEW_UNLOCK_ENABLED": "false",
@@ -30,6 +41,9 @@
   },
   "images": {
     "binding": "IMAGES"
+  },
+  "ai": {
+    "binding": "AI"
   },
   "observability": {
     "enabled": true,

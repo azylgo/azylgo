@@ -4,8 +4,8 @@ import { getDashboard, PortalActionError } from "./portal";
 import {
   ensureV118Schema,
   type V118ReviewItem,
-  type V118ReviewLevel,
 } from "./v118";
+import type { V118ReviewLevel } from "../lib/v118-case-reconstruction";
 import { ensureV127Schema } from "./v127-legal-workspace";
 
 type RuntimeEnv = CloudflareEnv & { DB?: D1Database };

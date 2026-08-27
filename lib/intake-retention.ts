@@ -1265,6 +1265,17 @@ async function reconcileOrphanedAccountDeletions(
   return completed;
 }
 
+export async function reconcileDueAccountDeletionLocks(input: {
+  bindings: IntakeRetentionBindings;
+  now?: Date;
+  maxItems?: number;
+}) {
+  const now = validDate(input.now ?? new Date());
+  const limit = boundedLimit(input.maxItems);
+  await ensureCurrentIntakeStorage(input.bindings.db);
+  return reconcileOrphanedAccountDeletions(input.bindings, now, limit);
+}
+
 export async function reconcileIntakeRetention(input: {
   bindings: IntakeRetentionBindings;
   now?: Date;

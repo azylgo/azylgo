@@ -22,18 +22,18 @@ test("normalizes required production SHAs and validates the exact health contrac
   assert.equal(normalizeExpectedBuildSha(undefined), undefined);
   assert.throws(() => normalizeExpectedBuildSha("abc123"), /full 40-character hexadecimal commit SHA/);
 
-  const exact = { status: "ok", service: "azylgo", release: "v1.27", buildSha };
-  assert.equal(isExactHealthBody(exact, { release: "v1.27", buildSha }), true);
-  assert.equal(isExactHealthBody({ ...exact, extra: true }, { release: "v1.27", buildSha }), false);
-  assert.equal(isExactHealthBody({ ...exact, buildSha: "b".repeat(40) }, { release: "v1.27", buildSha }), false);
-  assert.equal(isExactHealthBody({ ...exact, buildSha: "unknown" }, { release: "v1.27" }), true);
+  const exact = { status: "ok", service: "azylgo", release: "v1", buildSha };
+  assert.equal(isExactHealthBody(exact, { release: "v1", buildSha }), true);
+  assert.equal(isExactHealthBody({ ...exact, extra: true }, { release: "v1", buildSha }), false);
+  assert.equal(isExactHealthBody({ ...exact, buildSha: "b".repeat(40) }, { release: "v1", buildSha }), false);
+  assert.equal(isExactHealthBody({ ...exact, buildSha: "unknown" }, { release: "v1" }), true);
 });
 
-test("production domain scope is limited to the three approved hosts", () => {
-  assert.deepEqual(DEFAULT_HOSTNAMES, ["admin.azylgo.pl", "app.azylgo.pl", "azylgo.pl"]);
+test("default production domain scope is the canonical apex only", () => {
+  assert.deepEqual(DEFAULT_HOSTNAMES, ["azylgo.pl"]);
   assert.deepEqual(
-    normalizeHostnames(["azylgo.pl.", "app.azylgo.pl", "admin.azylgo.pl", "AZYLGO.PL"]),
-    ["azylgo.pl", "app.azylgo.pl", "admin.azylgo.pl"],
+    normalizeHostnames(["azylgo.pl.", "app.azylgo.pl", "www.azylgo.pl", "AZYLGO.PL"]),
+    ["azylgo.pl", "app.azylgo.pl", "www.azylgo.pl"],
   );
   assert.throws(() => normalizeHostnames(["localhost"]), /Invalid hostname/);
 });
@@ -57,13 +57,13 @@ test("custom-domain attachment uses an exact Worker service and zone", () => {
 
 test("regional-hostname bootstrap is pinned to the EU region", () => {
   assert.deepEqual(buildRegionalHostnameCreatePayload({
-    hostname: "admin.azylgo.pl",
+    hostname: "azylgo.pl",
   }), {
-    hostname: "admin.azylgo.pl",
+    hostname: "azylgo.pl",
     region_key: "eu",
   });
   assert.throws(() => buildRegionalHostnameCreatePayload({
-    hostname: "admin.azylgo.pl",
+    hostname: "azylgo.pl",
     regionKey: "!",
   }), /Invalid Cloudflare region key/);
 });
@@ -141,7 +141,9 @@ test("repair code uses Worker domains API and never mutates mail or raw DNS reco
   assert.doesNotMatch(source, /method: "(?:POST|PUT|PATCH|DELETE)"[^]*dns_records/);
   assert.match(source, /already attached to another Worker/);
   assert.match(source, /refusing to replace it automatically/);
-  assert.match(source, /untouched: \["MX", "TXT", "DKIM", "DMARC", "www\.azylgo\.pl"\]/);
+  assert.match(source, /"app\.azylgo\.pl"/);
+  assert.match(source, /"www\.azylgo\.pl"/);
+  assert.match(source, /aliasMutation: "scripts\/cutover-cloudflare-aliases\.mjs only"/);
   assert.match(source, /AZYLGO_EXPECTED_BUILD_SHA/);
   assert.match(source, /expectedBuildSha: buildSha \?\? null/);
   assert.match(source, /\/api\/portal\/intake=401/);

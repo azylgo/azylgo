@@ -1,6 +1,8 @@
+import { AZYLGO_RELEASE } from "../../lib/release";
+
 export const accessPl = {
   navigationLabel: "Dostęp",
-  version: "AzylGo v1.20 · Polski",
+  version: `AzylGo ${AZYLGO_RELEASE} · Polski`,
   backToAccount: "Wróć do gabinetu",
   signedIn: "Zalogowano jako",
   eyebrow: "DOSTĘP DO PROFILU",

@@ -13,6 +13,7 @@ import {
   type LifeToLawAnswers,
   type LifeToLawProcedureId,
 } from "../lib/life-to-law";
+import { getPostOnboardingState } from "../lib/post-onboarding-hierarchy";
 import { getIntakeR1State } from "./intake-r1";
 import { ensureAccount, portalDb, type PortalAccount } from "./portal";
 
@@ -32,6 +33,7 @@ export type LifeToLawAnswerSources = Readonly<Record<string, LifeToLawAnswerSour
 export type LifeToLawSession = Readonly<{
   id: string;
   version: number;
+  lastMutationId: string | null;
   procedureId: LifeToLawProcedureId;
   status: LifeToLawStatus;
   eventText: string;
@@ -46,6 +48,7 @@ export type LifeToLawState = Readonly<{ sessions: readonly LifeToLawSession[] }>
 type SessionRow = {
   id: string;
   version: number;
+  last_mutation_id: string | null;
   procedure_id: LifeToLawProcedureId;
   status: LifeToLawStatus;
   event_text: string;
@@ -54,6 +57,16 @@ type SessionRow = {
   current_question: number;
   created_at: string;
   updated_at: string;
+};
+
+type MutationRevisionRow = {
+  session_id: string;
+  version: number;
+  account_id: string;
+  mutation_id: string;
+  status: LifeToLawStatus;
+  answers_json: string;
+  current_question: number;
 };
 
 let preparedDatabase: D1Database | null = null;
@@ -168,6 +181,7 @@ async function ensureSchema(db: D1Database) {
       id TEXT PRIMARY KEY,
       account_id TEXT NOT NULL,
       version INTEGER NOT NULL DEFAULT 1 CHECK (version >= 1),
+      last_mutation_id TEXT,
       procedure_id TEXT NOT NULL CHECK (procedure_id IN ('IP-SOC-001','IP-DOC-001','IP-EDU-001','IP-EDU-002','IP-WORK-001','IP-PROC-001','IP-PROC-002','IP-PROC-003','IP-DATA-001','IP-DATA-002')),
       status TEXT NOT NULL CHECK (status IN ('questions','review','ready_to_sign','ready_to_send','sent','waiting','complete')),
       event_text TEXT NOT NULL,
@@ -186,11 +200,15 @@ async function ensureSchema(db: D1Database) {
       status TEXT NOT NULL,
       answers_json TEXT NOT NULL,
       answer_sources_json TEXT NOT NULL,
+      current_question INTEGER,
+      mutation_id TEXT,
       created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
       PRIMARY KEY (session_id, version),
       FOREIGN KEY (session_id) REFERENCES life_to_law_sessions(id) ON DELETE CASCADE,
       FOREIGN KEY (account_id) REFERENCES accounts(id) ON DELETE CASCADE
     )`),
+    db.prepare(`CREATE UNIQUE INDEX IF NOT EXISTS life_to_law_revision_mutation_unique
+      ON life_to_law_revisions(account_id, mutation_id) WHERE mutation_id IS NOT NULL`),
   ]).then(() => undefined).catch((error) => {
     if (preparedDatabase === db) {
       preparedDatabase = null;
@@ -209,6 +227,18 @@ async function selfAccount(user: PortalUser, preparedAccount?: PortalAccount) {
   return account;
 }
 
+async function requireCompletedOnboarding(user: PortalUser, account: PortalAccount) {
+  const intake = await getIntakeR1State(user, account);
+  if (intake.status !== "documents" || !getPostOnboardingState(intake.input)) {
+    throw new LifeToLawStorageError(
+      "ONBOARDING_REQUIRED",
+      "Complete and submit the location and protection-procedure questions first.",
+      409,
+    );
+  }
+  return intake;
+}
+
 async function decodeRow(row: SessionRow): Promise<LifeToLawSession> {
   if (!validProcedureId(row.procedure_id) || !validStatus(row.status)) {
     throw new LifeToLawStorageError("INVALID_STORED_STATE", "Stored workflow state is invalid.", 503);
@@ -222,6 +252,7 @@ async function decodeRow(row: SessionRow): Promise<LifeToLawSession> {
   return {
     id: row.id,
     version: row.version,
+    lastMutationId: row.last_mutation_id,
     procedureId: row.procedure_id,
     status: row.status,
     eventText,
@@ -233,14 +264,105 @@ async function decodeRow(row: SessionRow): Promise<LifeToLawSession> {
   };
 }
 
+const MUTATION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+function requireMutationId(value: string) {
+  if (!MUTATION_ID.test(value)) {
+    throw new LifeToLawStorageError("INVALID_MUTATION_ID", "mutationId must be a UUID.", 400);
+  }
+}
+
+function idempotencyConflict() {
+  return new LifeToLawStorageError(
+    "IDEMPOTENCY_CONFLICT",
+    "This Life-to-Law request identifier was already used.",
+    409,
+  );
+}
+
+function canonicalAnswers(value: LifeToLawAnswers) {
+  return JSON.stringify(
+    Object.entries(value).sort(([left], [right]) => left.localeCompare(right)),
+  );
+}
+
+async function readSessionRow(db: D1Database, accountId: string, sessionId: string) {
+  return db.prepare(`SELECT id, version, last_mutation_id, procedure_id, status, event_text,
+    answers_json, answer_sources_json, current_question, created_at, updated_at
+    FROM life_to_law_sessions WHERE id = ? AND account_id = ?`)
+    .bind(sessionId, accountId).first<SessionRow>();
+}
+
+async function existingMutation(db: D1Database, accountId: string, mutationId: string) {
+  return db.prepare(`SELECT session_id, version, account_id, mutation_id, status,
+    answers_json, current_question FROM life_to_law_revisions
+    WHERE account_id = ? AND mutation_id = ? LIMIT 1`)
+    .bind(accountId, mutationId).first<MutationRevisionRow>();
+}
+
+async function replayedStart(
+  db: D1Database,
+  accountId: string,
+  mutationId: string,
+  input: Readonly<{ procedureId: LifeToLawProcedureId; eventText: string }>,
+) {
+  const revision = await existingMutation(db, accountId, mutationId);
+  if (!revision) return null;
+  if (revision.version !== 1) throw idempotencyConflict();
+  const row = await readSessionRow(db, accountId, revision.session_id);
+  if (!row) throw new LifeToLawStorageError("INVALID_STORED_STATE", "Stored workflow state is invalid.", 503);
+  const session = await decodeRow(row);
+  if (session.procedureId !== input.procedureId || session.eventText !== input.eventText) {
+    throw idempotencyConflict();
+  }
+  return session;
+}
+
+async function replayedUpdate(
+  db: D1Database,
+  accountId: string,
+  mutationId: string,
+  input: Readonly<{
+    id: string;
+    expectedVersion: number;
+    status: LifeToLawStatus;
+    answers: LifeToLawAnswers;
+    currentQuestion: number;
+  }>,
+) {
+  const revision = await existingMutation(db, accountId, mutationId);
+  if (!revision) return null;
+  if (
+    revision.session_id !== input.id
+    || revision.version !== input.expectedVersion + 1
+    || revision.status !== input.status
+    || revision.current_question !== input.currentQuestion
+  ) {
+    throw idempotencyConflict();
+  }
+  const keyring = await loadIntakePiiKeyring();
+  const revisionAnswers = await decryptIntakePiiJson<LifeToLawAnswers>(
+    revision.answers_json,
+    answersContext(revision.session_id, revision.version),
+    keyring,
+  );
+  if (canonicalAnswers(revisionAnswers) !== canonicalAnswers(input.answers)) {
+    throw idempotencyConflict();
+  }
+  const row = await readSessionRow(db, accountId, revision.session_id);
+  if (!row) throw new LifeToLawStorageError("INVALID_STORED_STATE", "Stored workflow state is invalid.", 503);
+  return decodeRow(row);
+}
+
 export async function getLifeToLawState(
   user: PortalUser,
   preparedAccount?: PortalAccount,
 ): Promise<LifeToLawState> {
   const account = await selfAccount(user, preparedAccount);
+  await requireCompletedOnboarding(user, account);
   const db = portalDb();
   await ensureSchema(db);
-  const rows = await db.prepare(`SELECT id, version, procedure_id, status, event_text,
+  const rows = await db.prepare(`SELECT id, version, last_mutation_id, procedure_id, status, event_text,
     answers_json, answer_sources_json, current_question, created_at, updated_at
     FROM life_to_law_sessions WHERE account_id = ? ORDER BY updated_at DESC, id DESC`)
     .bind(account.id).all<SessionRow>();
@@ -249,37 +371,47 @@ export async function getLifeToLawState(
 
 export async function startLifeToLawSession(
   user: PortalUser,
-  input: Readonly<{ procedureId: LifeToLawProcedureId; eventText: string }>,
+  input: Readonly<{ mutationId: string; procedureId: LifeToLawProcedureId; eventText: string }>,
 ): Promise<LifeToLawSession> {
   if (!validProcedureId(input.procedureId) || !input.eventText.trim()) {
     throw new LifeToLawStorageError("INVALID_INPUT", "Procedure and event text are required.", 400);
   }
+  requireMutationId(input.mutationId);
   const account = await selfAccount(user);
+  const intake = await requireCompletedOnboarding(user, account);
   const db = portalDb();
   await ensureSchema(db);
+  const normalizedInput = { procedureId: input.procedureId, eventText: input.eventText.trim() };
+  const replay = await replayedStart(db, account.id, input.mutationId, normalizedInput);
+  if (replay) return replay;
   const id = crypto.randomUUID();
-  const intake = await getIntakeR1State(user, account);
   const seed = intakeSeed(input.procedureId, intake.input);
   const currentQuestion = firstUnansweredQuestion(input.procedureId, seed.answers);
   const keyring = await loadIntakePiiKeyring();
   const [eventText, answers, answerSources] = await Promise.all([
-    encryptIntakePiiText(input.eventText.trim(), eventContext(id), keyring),
+    encryptIntakePiiText(normalizedInput.eventText, eventContext(id), keyring),
     encryptIntakePiiJson(seed.answers, answersContext(id, 1), keyring),
     encryptIntakePiiJson(seed.sources, answerSourcesContext(id, 1), keyring),
   ]);
-  await db.batch([
-    db.prepare(`INSERT INTO life_to_law_sessions
-      (id, account_id, version, procedure_id, status, event_text, answers_json, answer_sources_json, current_question)
-      VALUES (?, ?, 1, ?, 'questions', ?, ?, ?, ?)`)
-      .bind(id, account.id, input.procedureId, eventText, answers, answerSources, currentQuestion),
-    db.prepare(`INSERT INTO life_to_law_revisions
-      (session_id, version, account_id, status, answers_json, answer_sources_json)
-      VALUES (?, 1, ?, 'questions', ?, ?)`)
-      .bind(id, account.id, answers, answerSources),
-  ]);
-  const row = await db.prepare(`SELECT id, version, procedure_id, status, event_text,
-    answers_json, answer_sources_json, current_question, created_at, updated_at
-    FROM life_to_law_sessions WHERE id = ? AND account_id = ?`).bind(id, account.id).first<SessionRow>();
+  try {
+    await db.batch([
+      db.prepare(`INSERT INTO life_to_law_sessions
+        (id, account_id, version, last_mutation_id, procedure_id, status, event_text,
+          answers_json, answer_sources_json, current_question)
+        VALUES (?, ?, 1, ?, ?, 'questions', ?, ?, ?, ?)`)
+        .bind(id, account.id, input.mutationId, normalizedInput.procedureId, eventText, answers, answerSources, currentQuestion),
+      db.prepare(`INSERT INTO life_to_law_revisions
+        (session_id, version, account_id, status, answers_json, answer_sources_json,
+          current_question, mutation_id)
+        VALUES (?, 1, ?, 'questions', ?, ?, ?, ?)`)
+        .bind(id, account.id, answers, answerSources, currentQuestion, input.mutationId),
+    ]);
+  } catch (error) {
+    const concurrentReplay = await replayedStart(db, account.id, input.mutationId, normalizedInput);
+    if (concurrentReplay) return concurrentReplay;
+    throw error;
+  }
+  const row = await readSessionRow(db, account.id, id);
   if (!row) throw new LifeToLawStorageError("CREATE_FAILED", "The workflow could not be created.", 503);
   return decodeRow(row);
 }
@@ -287,6 +419,7 @@ export async function startLifeToLawSession(
 export async function updateLifeToLawSession(
   user: PortalUser,
   input: Readonly<{
+    mutationId: string;
     id: string;
     expectedVersion: number;
     status: LifeToLawStatus;
@@ -297,13 +430,15 @@ export async function updateLifeToLawSession(
   if (!input.id || !Number.isInteger(input.expectedVersion) || input.expectedVersion < 1 || !validStatus(input.status) || !Number.isInteger(input.currentQuestion) || input.currentQuestion < 0) {
     throw new LifeToLawStorageError("INVALID_INPUT", "Workflow update is invalid.", 400);
   }
+  requireMutationId(input.mutationId);
   const account = await selfAccount(user);
+  await requireCompletedOnboarding(user, account);
   const db = portalDb();
   await ensureSchema(db);
+  const replay = await replayedUpdate(db, account.id, input.mutationId, input);
+  if (replay) return replay;
   const nextVersion = input.expectedVersion + 1;
-  const existingRow = await db.prepare(`SELECT id, version, procedure_id, status, event_text,
-    answers_json, answer_sources_json, current_question, created_at, updated_at
-    FROM life_to_law_sessions WHERE id = ? AND account_id = ?`).bind(input.id, account.id).first<SessionRow>();
+  const existingRow = await readSessionRow(db, account.id, input.id);
   if (!existingRow) throw new LifeToLawStorageError("NOT_FOUND", "Workflow not found.", 404);
   if (existingRow.version !== input.expectedVersion) throw new LifeToLawStorageError("VERSION_CONFLICT", "The workflow changed in another tab.", 409);
   const existing = await decodeRow(existingRow);
@@ -329,21 +464,46 @@ export async function updateLifeToLawSession(
     encryptIntakePiiJson(input.answers, answersContext(input.id, nextVersion), keyring),
     encryptIntakePiiJson(nextSources, answerSourcesContext(input.id, nextVersion), keyring),
   ]);
-  const result = await db.prepare(`UPDATE life_to_law_sessions SET
-    version = ?, status = ?, answers_json = ?, answer_sources_json = ?, current_question = ?, updated_at = CURRENT_TIMESTAMP
-    WHERE id = ? AND account_id = ? AND version = ?`)
-    .bind(nextVersion, input.status, answers, answerSources, input.currentQuestion, input.id, account.id, input.expectedVersion).run();
-  if ((result.meta.changes ?? 0) !== 1) {
+  let results: D1Result[];
+  try {
+    results = await db.batch([
+      db.prepare(`UPDATE life_to_law_sessions SET
+        version = ?, last_mutation_id = ?, status = ?, answers_json = ?,
+        answer_sources_json = ?, current_question = ?, updated_at = CURRENT_TIMESTAMP
+        WHERE id = ? AND account_id = ? AND version = ?`)
+        .bind(
+          nextVersion,
+          input.mutationId,
+          input.status,
+          answers,
+          answerSources,
+          input.currentQuestion,
+          input.id,
+          account.id,
+          input.expectedVersion,
+        ),
+      db.prepare(`INSERT INTO life_to_law_revisions
+        (session_id, version, account_id, status, answers_json, answer_sources_json,
+          current_question, mutation_id)
+        SELECT id, version, account_id, status, answers_json, answer_sources_json,
+          current_question, last_mutation_id
+        FROM life_to_law_sessions
+        WHERE id = ? AND account_id = ? AND version = ? AND last_mutation_id = ?`)
+        .bind(input.id, account.id, nextVersion, input.mutationId),
+    ]);
+  } catch (error) {
+    const concurrentReplay = await replayedUpdate(db, account.id, input.mutationId, input);
+    if (concurrentReplay) return concurrentReplay;
+    throw error;
+  }
+  if ((results[0]?.meta.changes ?? 0) !== 1) {
+    const concurrentReplay = await replayedUpdate(db, account.id, input.mutationId, input);
+    if (concurrentReplay) return concurrentReplay;
     const exists = await db.prepare("SELECT version FROM life_to_law_sessions WHERE id = ? AND account_id = ?")
       .bind(input.id, account.id).first<{ version: number }>();
     throw new LifeToLawStorageError(exists ? "VERSION_CONFLICT" : "NOT_FOUND", exists ? "The workflow changed in another tab." : "Workflow not found.", exists ? 409 : 404);
   }
-  await db.prepare(`INSERT INTO life_to_law_revisions
-    (session_id, version, account_id, status, answers_json, answer_sources_json) VALUES (?, ?, ?, ?, ?, ?)`)
-    .bind(input.id, nextVersion, account.id, input.status, answers, answerSources).run();
-  const row = await db.prepare(`SELECT id, version, procedure_id, status, event_text,
-    answers_json, answer_sources_json, current_question, created_at, updated_at
-    FROM life_to_law_sessions WHERE id = ? AND account_id = ?`).bind(input.id, account.id).first<SessionRow>();
+  const row = await readSessionRow(db, account.id, input.id);
   if (!row) throw new LifeToLawStorageError("NOT_FOUND", "Workflow not found.", 404);
   return decodeRow(row);
 }

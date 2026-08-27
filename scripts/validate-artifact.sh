@@ -3,61 +3,80 @@ set -euo pipefail
 
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
-if [[ "${SITES_ENV_READY:-}" != "1" ]]; then
-  exec "${script_dir}/sites-env.sh" -- "$0" "$@"
+if [[ "${AZYLGO_WORKER_ENV_READY:-}" != "1" ]]; then
+  exec bash "${script_dir}/worker-env.sh" -- "$0" "$@"
 fi
 
-worker="${SITES_PROJECT_ROOT}/dist/server/index.js"
-hosting="${SITES_PROJECT_ROOT}/dist/.openai/hosting.json"
-deploy_config="${SITES_PROJECT_ROOT}/dist/server/wrangler.json"
+worker="${AZYLGO_PROJECT_ROOT}/dist/server/index.js"
+deploy_config="${AZYLGO_PROJECT_ROOT}/dist/server/wrangler.json"
 
 [[ -f "${worker}" ]] || {
-  echo "Missing Sites Worker entry: dist/server/index.js" >&2
-  exit 66
-}
-[[ -f "${hosting}" ]] || {
-  echo "Missing packaged Sites manifest: dist/.openai/hosting.json" >&2
+  echo "Missing Cloudflare Worker entry: dist/server/index.js" >&2
   exit 66
 }
 
-node --experimental-loader "${script_dir}/cloudflare-test-loader.mjs" --input-type=module - "${worker}" "${hosting}" <<'NODE'
-import { readFile } from "node:fs/promises";
+node --experimental-loader "${script_dir}/cloudflare-test-loader.mjs" --input-type=module - "${worker}" <<'NODE'
 import { pathToFileURL } from "node:url";
 
-const [workerPath, hostingPath] = process.argv.slice(2);
-JSON.parse(await readFile(hostingPath, "utf8"));
+const [workerPath] = process.argv.slice(2);
 
 const workerUrl = pathToFileURL(workerPath);
-workerUrl.searchParams.set("sites-validation", `${process.pid}-${Date.now()}`);
+workerUrl.searchParams.set("worker-validation", `${process.pid}-${Date.now()}`);
 const worker = await import(workerUrl.href);
 if (!worker.default || typeof worker.default.fetch !== "function") {
   throw new Error("dist/server/index.js must have an ESM default export with fetch(request, env, ctx)");
 }
 NODE
 
-if [[ "${WORKERS_CI:-}" == "1" ]]; then
-  [[ -f "${deploy_config}" ]] || {
-    echo "Missing Workers deploy config: dist/server/wrangler.json" >&2
-    exit 66
-  }
+[[ -f "${deploy_config}" ]] || {
+  echo "Missing Workers deploy config: dist/server/wrangler.json" >&2
+  exit 66
+}
 
-  node --input-type=module - "${deploy_config}" <<'NODE'
+WORKERS_CI="${WORKERS_CI:-}" node --input-type=module - "${deploy_config}" <<'NODE'
 import { readFile } from "node:fs/promises";
 
 const [configPath] = process.argv.slice(2);
 const config = JSON.parse(await readFile(configPath, "utf8"));
 const database = config.d1_databases?.find((item) => item.binding === "DB");
 const bucket = config.r2_buckets?.find((item) => item.binding === "BUCKET");
+const emailBindings = Array.isArray(config.send_email) ? config.send_email : [];
+const email = emailBindings[0];
 
-if (!database || database.database_name !== "azylgo-portal" || database.database_id) {
-  throw new Error("Workers build must provision the account-owned azylgo-portal D1 binding");
+if (!database || !bucket) {
+  throw new Error("Worker artifact must contain the logical DB and BUCKET bindings");
 }
 
-if (!bucket || bucket.bucket_name !== "azylgo-documents") {
-  throw new Error("Workers build must use the account-owned azylgo-documents R2 binding");
+if (
+  emailBindings.length !== 1
+  || email?.name !== "AUTH_EMAIL"
+  || JSON.stringify(email.allowed_sender_addresses) !== JSON.stringify(["no-reply@auth.azylgo.pl"])
+  || Object.hasOwn(email, "destination_address")
+  || Object.hasOwn(email, "allowed_destination_addresses")
+) {
+  throw new Error("Worker artifact must restrict AUTH_EMAIL to the reviewed sending identity");
+}
+
+if (config.assets?.binding !== "ASSETS" || config.images?.binding !== "IMAGES") {
+  throw new Error("Worker artifact must contain the ASSETS and IMAGES bindings");
+}
+
+if (process.env.WORKERS_CI === "1") {
+  if (database.database_name !== "azylgo-portal" || database.database_id) {
+    throw new Error("Workers build must provision the account-owned azylgo-portal D1 binding");
+  }
+  if (bucket.bucket_name !== "azylgo-documents") {
+    throw new Error("Workers build must use the account-owned azylgo-documents R2 binding");
+  }
+  if (config.ai?.binding !== "AI") {
+    throw new Error("Workers build must contain the AI binding used by document analysis");
+  }
 }
 NODE
-fi
 
-echo "Validated Sites artifact: ESM Worker default.fetch and hosting manifest are present."
+if [[ "${WORKERS_CI:-}" == "1" ]]; then
+  echo "Validated production Cloudflare Worker artifact and exact draft bindings."
+else
+  echo "Validated local Cloudflare Worker artifact and logical binding names."
+fi
 

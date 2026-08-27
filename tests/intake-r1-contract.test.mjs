@@ -17,6 +17,7 @@ test("Intake R1 exposes stable UI types and one GET PUT POST endpoint", async ()
   assert.match(route, /export async function POST/);
   assert.match(route, /payload\.action === "summary"/);
   assert.match(route, /payload\.action === "submit"/);
+  assert.match(route, /payload\.action === "correct-situation"/);
 });
 
 test("route and storage reject unverified accounts and guests", async () => {
@@ -27,7 +28,7 @@ test("route and storage reject unverified accounts and guests", async () => {
   assert.match(route, /!user\.emailVerified/);
   assert.match(route, /EMAIL_NOT_VERIFIED/);
   assert.match(storage, /!user\.emailVerified/);
-  assert.match(storage, /account\.mode !== "self"/);
+  assert.match(storage, /!isIntakeR1SelfAccount\(account\)/);
   assert.doesNotMatch(route, /guest/i);
   assert.doesNotMatch(storage, /guest/i);
 });
@@ -58,9 +59,13 @@ test("D1 bootstrap is additive, versioned, and idempotent", async () => {
   assert.match(storage, /last_mutation_id/);
   assert.match(storage, /db\.batch/);
   assert.match(schema, /procedureStatus} IN \('yes','no','unknown'\)/);
-  assert.match(storage, /INTAKE_R1_RUNTIME_SCHEMA_VERSION = 3/);
+  assert.match(schema, /procedureStatusVersion: integer\("procedure_status_version"\)/);
+  assert.match(schema, /procedureStatusVersion} >= 1/);
+  assert.match(storage, /INTAKE_R1_RUNTIME_SCHEMA_VERSION = 4/);
   assert.match(storage, /version: 3,[\s\S]*ADD COLUMN procedure_status/);
-  assert.match(storage, /row\.procedure_status \?\? row\.protection_accepted/);
+  assert.match(storage, /version: 4,[\s\S]*ADD COLUMN procedure_status_version/);
+  assert.match(storage, /resolveVersionedProcedureStatus\(\{/);
+  assert.match(storage, /procedureStatusVersion: row\.procedure_status_version/);
   assert.match(storage, /legacyProtectionStorage/);
   assert.match(storage, /value === "unknown" \? null : value/);
   assert.match(storage, /protection_accepted = \?, procedure_status = \?/);
@@ -171,10 +176,46 @@ test("phone choice is inferred only after completion and Polish prefix is one-sh
 
 test("self account keeps the Life to Law capability and enforces onboarding first", async () => {
   const page = await read("../app/konto/page.tsx");
-  assert.match(page, /accountContext\.account\.mode === "self"/);
+  assert.match(page, /accountContext\.account\.roles\.length === 0\) redirect\("\/onboarding"\)/);
+  assert.match(page, /isIntakeR1SelfAccount\(accountContext\.account\)/);
   assert.match(page, /!isLifeToLawEnabled\(\)/);
   assert.match(page, /const intakeEnabled = isIntakeR1Enabled\(\)/);
   assert.match(page, /if \(intake\.status !== "documents"\) redirect\("\/onboarding"\)/);
-  assert.match(page, /v118Enabled && isReviewUiEnabled\(\)/);
+  assert.doesNotMatch(page, /isReviewUiEnabled|canOpenV118Review|\/konto\/review/);
   assert.match(page, /return <AccountUnavailable \/>/);
+});
+
+test("submitted situation correction is narrowly scoped, CAS-safe, and audited", async () => {
+  const [domain, storage, route, ui, page] = await Promise.all([
+    read("../lib/intake-r1.ts"),
+    read("../db/intake-r1.ts"),
+    read("../app/api/portal/intake/route.ts"),
+    read("../app/konto/sytuacja/IntakeR1SituationCorrection.tsx"),
+    read("../app/konto/sytuacja/page.tsx"),
+  ]);
+  assert.match(domain, /parseIntakeR1SituationCorrection/);
+  assert.match(domain, /Only the current location and protection procedure may be corrected here/);
+  assert.match(storage, /correctIntakeR1Situation/);
+  assert.match(storage, /status !== "documents"/);
+  assert.match(storage, /location = \?, protection_accepted = \?, procedure_status = \?/);
+  assert.doesNotMatch(
+    storage.slice(storage.indexOf("export async function correctIntakeR1Situation")),
+    /housing = \?|given_names = \?|family_name = \?|DELETE FROM intake_r1_citizenships/,
+  );
+  assert.match(storage, /kind: "situation_correction"/);
+  assert.match(storage, /FROM intake_r1_revisions WHERE mutation_id = \?/);
+  assert.match(storage, /decryptIntakePiiJson/);
+  assert.match(storage, /WHERE account_id = \? AND version = \? AND status = 'documents'/);
+  assert.match(route, /sameOrigin\(request\)/);
+  assert.match(route, /verifiedUser\(\)/);
+  assert.match(route, /boundedJson\(request\)/);
+  assert.match(ui, /action: "correct-situation"/);
+  assert.match(ui, /crypto\.randomUUID\(\)/);
+  assert.match(ui, /const \[baseline, setBaseline\]/);
+  assert.match(ui, /setBaseline\(\{/);
+  assert.doesNotMatch(ui, /setLocation\(payload\.input\.location\)/);
+  assert.match(ui, /router\.replace\("\/konto"\)/);
+  assert.match(page, /initialState\.status !== "documents"/);
+  assert.match(page, /hasUnverifiedSession/);
+  assert.match(page, /potwierdz-email\?returnTo=%2Fkonto%2Fsytuacja/);
 });

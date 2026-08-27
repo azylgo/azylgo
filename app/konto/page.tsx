@@ -4,18 +4,21 @@ import { redirect } from "next/navigation";
 import { resolveAuthPageLocale } from "../components/auth-page-locale";
 import { getMessages } from "../content";
 import { handoverPl } from "../content/handover-pl";
+import { intakeR1SituationMessages } from "../content/intake-r1-situation";
 import { v118NavigationPl } from "../content/v118-navigation-pl";
 import { getIntakeDocumentState } from "../../db/intake-documents";
 import { getIntakeR1State } from "../../db/intake-r1";
 import { getLifeToLawState } from "../../db/life-to-law";
-import { ensureAccount, getDashboard } from "../../db/portal";
-import { canOpenV118Review } from "../../db/v118-review-policy";
+import {
+  ensureAccount,
+  getDashboard,
+  isIntakeR1SelfAccount,
+} from "../../db/portal";
 import { getPortalUser } from "../../lib/portal-auth";
 import type { AzylGoLocale } from "../../lib/azylgo-locale";
 import { AZYLGO_RELEASE } from "../../lib/release";
-import { isIntakeR1Enabled, isReviewUiEnabled } from "../../lib/intake-r1-feature";
+import { isIntakeR1Enabled } from "../../lib/intake-r1-feature";
 import { isLifeToLawEnabled } from "../../lib/life-to-law-feature";
-import { isV118Enabled } from "../../lib/v118-feature";
 import AccountDashboard from "./AccountDashboard";
 import AccountLocaleSelect from "./AccountLocaleSelect";
 import AccountWorkspaceR2 from "./AccountWorkspaceR2";
@@ -31,13 +34,11 @@ const c = messages.account;
 function Header({
   showAccess = false,
   showHandover = false,
-  showReview = false,
   showReconstruction = false,
   showSituation = false,
 }: {
   showAccess?: boolean;
   showHandover?: boolean;
-  showReview?: boolean;
   showReconstruction?: boolean;
   showSituation?: boolean;
 }) {
@@ -49,7 +50,6 @@ function Header({
         {showReconstruction && <Link href="/konto/rekonstrukcja">Uzupełnij sytuację</Link>}
         {showAccess && <Link href="/konto/dostep">{v118NavigationPl.accessManagement}</Link>}
         {showHandover && <Link href="/konto#profile-handover">{handoverPl.helper.navigationLabel}</Link>}
-        {showReview && <Link href="/konto/review">Kontrola spraw</Link>}
         <span>AzylGo {AZYLGO_RELEASE}</span><span className="language-static">{c.languageShort}</span>
       </div>
     </header>
@@ -57,12 +57,15 @@ function Header({
 }
 
 function SelfHeader({ locale }: { locale: AzylGoLocale }) {
+  const situationCopy = intakeR1SituationMessages(locale);
   return (
     <header className="navigator-header">
       <Link href="/" className="navigator-brand" aria-label="AzylGo">
         <Image src="/azylgo-logo.svg" alt="AzylGo" width={131} height={38} priority />
       </Link>
       <div className={`navigator-header-meta ${selfChromeStyles.selfMeta}`}>
+        <Link href="/konto/sytuacja">{situationCopy.navigation}</Link>
+        {locale === "pl" && <Link href="/konto/dostep">{v118NavigationPl.accessManagement}</Link>}
         <span>AzylGo {AZYLGO_RELEASE}</span>
         <AccountLocaleSelect locale={locale} />
         <SelfAccountActions locale={locale} />
@@ -112,7 +115,9 @@ export default async function AccountPage() {
 
   if (!accountContext) return <AccountUnavailable />;
 
-  if (accountContext.account.mode === "self") {
+  if (accountContext.account.roles.length === 0) redirect("/onboarding");
+
+  if (isIntakeR1SelfAccount(accountContext.account)) {
     if (!user.emailVerified) return <AccountUnavailable />;
     let locale: AzylGoLocale;
     let intake: Awaited<ReturnType<typeof getIntakeR1State>>;
@@ -167,21 +172,11 @@ export default async function AccountPage() {
   }
   if (!dashboard) return <AccountUnavailable />;
 
-  const v118Enabled = isV118Enabled();
-  let showReview = false;
-  if (v118Enabled && isReviewUiEnabled()) {
-    try {
-      showReview = await canOpenV118Review(user);
-    } catch {
-      console.error(JSON.stringify({ event: "account.review_navigation_failed" }));
-    }
-  }
-
   const showHandover = dashboard.account.mode === "helper"
     && dashboard.profiles.some((profile) => profile.accessRole === "creator");
   return (
     <main className="account-page">
-      <Header showHandover={showHandover} showReview={showReview} />
+      <Header showHandover={showHandover} />
       <AccountDashboard initialDashboard={dashboard} />
       {showHandover && (
         <div id="profile-handover">

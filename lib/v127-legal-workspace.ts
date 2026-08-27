@@ -1,5 +1,6 @@
 import type { V118WorkspaceState } from "../db/v118";
 import type { V122LegalCoreState } from "./v122-legal-core";
+import { AZYLGO_RELEASE } from "./release";
 
 export const V127_DRAFT_KINDS = ["address_change"] as const;
 
@@ -43,7 +44,7 @@ export type V127LegalTask = {
 };
 
 export type V127LegalWorkspaceState = {
-  release: "v1.27";
+  release: typeof AZYLGO_RELEASE;
   tasks: V127LegalTask[];
   primaryTask: V127LegalTask;
   drafts: V127LegalDraft[];

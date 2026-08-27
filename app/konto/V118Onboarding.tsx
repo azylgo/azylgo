@@ -326,6 +326,10 @@ export default function V118Onboarding({ initialState }: { initialState: V118Wor
 
   const immediate = input.urgentFlags.some((flag) =>
     ["immediate_danger", "urgent_medical", "self_harm_risk", "violence_or_threat"].includes(flag));
+  const visibleUrgentLabels = input.urgentFlags.flatMap((flag) => {
+    const label = (messages.steps.urgent.options as Partial<Record<V118UrgentFlag, string>>)[flag];
+    return label ? [label] : [];
+  });
 
   if (!draftLoaded) {
     return (
@@ -509,7 +513,7 @@ export default function V118Onboarding({ initialState }: { initialState: V118Wor
           <>
             <h2>{messages.steps.summary.title}</h2><p>{messages.steps.summary.lead}</p>
             <dl className={styles.summaryList}>
-              <div><dt>{messages.steps.urgent.title}</dt><dd>{input.urgentFlags.length ? input.urgentFlags.map((flag) => messages.steps.urgent.options[flag]).join("; ") : messages.steps.urgent.none}</dd></div>
+              <div><dt>{messages.steps.urgent.title}</dt><dd>{visibleUrgentLabels.length ? visibleUrgentLabels.join("; ") : messages.steps.urgent.none}</dd></div>
               <div><dt>{messages.steps.location.title}</dt><dd>{optionTitle(messages.steps.location.options, input.location)}</dd></div>
               <div><dt>{messages.steps.application.title}</dt><dd>{optionTitle(messages.steps.application.options, input.applicationStatus)}</dd></div>
               {input.applicationStatus === "accepted" && <div><dt>{messages.steps.protectionStage.title}</dt><dd>{optionTitle(messages.steps.protectionStage.options, input.protectionStage)}</dd></div>}

@@ -1,6 +1,6 @@
 import { redirect } from "next/navigation";
 import AuthExperience from "../components/AuthExperience";
-import { resolveAuthPageLocale, safeAuthReturnTo } from "../components/auth-page-locale";
+import { resolveAuthPageLocale } from "../components/auth-page-locale";
 import { getPortalUser } from "../../lib/portal-auth";
 
 export const dynamic = "force-dynamic";
@@ -16,7 +16,7 @@ export default async function VerifyEmailPage({
   }>;
 }) {
   const params = await searchParams;
-  const returnTo = safeAuthReturnTo(params.returnTo);
+  const returnTo = "/onboarding";
   const language = await resolveAuthPageLocale(params.lang);
   const user = await getPortalUser();
   if (!params.error && user?.emailVerified) redirect(returnTo);

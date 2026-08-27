@@ -5,7 +5,7 @@ import {
   type V118Locale,
 } from "../lib/v118-locale";
 import {
-  addSelfServiceRole,
+  ensureAccount,
   getDashboard,
   PortalActionError,
 } from "./portal";
@@ -121,48 +121,138 @@ export async function configureV118Registration(
 ) {
   if (!isV118Locale(locale)) throw new PortalActionError("Nieprawidłowy język konta.", 400);
   const kind = profileKind(role, helperKind);
-  await addSelfServiceRole(user, role);
-  const dashboard = await getDashboard(user);
+  const { account } = await ensureAccount(user);
   const db = database();
   await ensureV118RegistrationSchema(db);
 
+  const selfServiceRoles = "'applicant', 'helper', 'volunteer', 'lawyer'";
+  const exactRolePredicate = `
+    EXISTS (
+      SELECT 1 FROM account_roles selected_role
+      WHERE selected_role.account_id = ?
+        AND selected_role.source = 'self'
+        AND selected_role.role = ?
+    )
+    AND NOT EXISTS (
+      SELECT 1 FROM account_roles conflicting_role
+      WHERE conflicting_role.account_id = ?
+        AND conflicting_role.source = 'self'
+        AND conflicting_role.role IN (${selfServiceRoles})
+        AND conflicting_role.role <> ?
+    )`;
+  const exactRoleBindings = [account.id, role, account.id, role] as const;
+  const exactConfigurationPredicate = kind
+    ? `EXISTS (
+        SELECT 1 FROM v118_representative_configurations selected_configuration
+        WHERE selected_configuration.account_id = ?
+          AND selected_configuration.profile_kind = ?
+      )`
+    : `NOT EXISTS (
+        SELECT 1 FROM v118_representative_configurations selected_configuration
+        WHERE selected_configuration.account_id = ?
+      )`;
+  const exactConfigurationBindings = kind
+    ? [account.id, kind] as const
+    : [account.id] as const;
+  const exactSelectionPredicate = `(${exactRolePredicate}) AND (${exactConfigurationPredicate})`;
+  const exactSelectionBindings = [
+    ...exactRoleBindings,
+    ...exactConfigurationBindings,
+  ] as const;
+
   const statements: D1PreparedStatement[] = [
     db.prepare(
-      `INSERT INTO v118_account_preferences (account_id, preferred_locale)
-       VALUES (?, ?)
-       ON CONFLICT(account_id) DO UPDATE SET
-         preferred_locale = excluded.preferred_locale,
-         updated_at = CURRENT_TIMESTAMP`,
-    ).bind(dashboard.account.id, locale),
+      `INSERT OR IGNORE INTO account_roles (id, account_id, role, source)
+       SELECT ?, ?, ?, 'self'
+       WHERE NOT EXISTS (
+         SELECT 1 FROM account_roles existing_role
+         WHERE existing_role.account_id = ?
+           AND existing_role.source = 'self'
+           AND existing_role.role IN (${selfServiceRoles})
+       )`,
+    ).bind(crypto.randomUUID(), account.id, role, account.id),
   ];
   if (kind) {
     statements.push(db.prepare(
       `INSERT INTO v118_representative_configurations
         (account_id, profile_kind, verification_status)
-       VALUES (?, ?, 'self_declared')
-       ON CONFLICT(account_id) DO UPDATE SET
-         profile_kind = excluded.profile_kind,
-         verification_status = CASE
-           WHEN v118_representative_configurations.verification_status = 'verified'
-             THEN 'verified'
-           WHEN v118_representative_configurations.verification_status = 'suspended'
-             THEN 'suspended'
-           ELSE 'self_declared'
-         END,
-         updated_at = CURRENT_TIMESTAMP`,
-    ).bind(dashboard.account.id, kind));
+       SELECT ?, ?, 'self_declared'
+       WHERE ${exactRolePredicate}
+       ON CONFLICT(account_id) DO NOTHING`,
+    ).bind(account.id, kind, ...exactRoleBindings));
   }
+  statements.push(db.prepare(
+    `INSERT INTO v118_account_preferences (account_id, preferred_locale)
+     SELECT ?, ?
+     WHERE ${exactSelectionPredicate}
+     ON CONFLICT(account_id) DO NOTHING`,
+  ).bind(account.id, locale, ...exactSelectionBindings));
+  statements.push(db.prepare(
+    `INSERT INTO audit_events
+      (id, profile_id, actor_account_id, action, target_id, metadata_json)
+     SELECT ?, NULL, ?, 'account.role_added', ?, ?
+     WHERE ${exactSelectionPredicate}
+       AND NOT EXISTS (
+         SELECT 1 FROM audit_events existing_audit
+         WHERE existing_audit.actor_account_id = ?
+           AND existing_audit.action = 'account.role_added'
+           AND existing_audit.target_id = ?
+       )`,
+  ).bind(
+    crypto.randomUUID(),
+    account.id,
+    account.id,
+    JSON.stringify({ role }),
+    ...exactSelectionBindings,
+    account.id,
+    account.id,
+  ));
   statements.push(db.prepare(
     `INSERT INTO v118_audit_events
       (id, account_id, profile_id, action, object_id, metadata_json)
-     VALUES (?, ?, NULL, 'v118.account_configured', ?, ?)`,
+     SELECT ?, ?, NULL, 'v118.account_configured', ?, ?
+     WHERE ${exactSelectionPredicate}
+       AND NOT EXISTS (
+         SELECT 1 FROM v118_audit_events existing_audit
+         WHERE existing_audit.account_id = ?
+           AND existing_audit.action = 'v118.account_configured'
+           AND existing_audit.object_id = ?
+       )`,
   ).bind(
     crypto.randomUUID(),
-    dashboard.account.id,
-    dashboard.account.id,
+    account.id,
+    account.id,
     JSON.stringify({ role, profileKind: kind, locale }),
+    ...exactSelectionBindings,
+    account.id,
+    account.id,
   ));
   await db.batch(statements);
+
+  const [selectedRoles, configuration] = await Promise.all([
+    db.prepare(
+      `SELECT role FROM account_roles
+       WHERE account_id = ?
+         AND source = 'self'
+         AND role IN (${selfServiceRoles})`,
+    ).bind(account.id).all<{ role: V118RegistrationRole | "volunteer" }>(),
+    db.prepare(
+      `SELECT profile_kind, verification_status
+       FROM v118_representative_configurations
+       WHERE account_id = ?`,
+    ).bind(account.id).first<{
+      profile_kind: V118RepresentativeKind;
+      verification_status: V118VerificationStatus;
+    }>(),
+  ]);
+  const exactRoleSelected = selectedRoles.results.length === 1
+    && selectedRoles.results[0]?.role === role;
+  const exactConfigurationSelected = kind
+    ? configuration?.profile_kind === kind
+    : configuration === null;
+  if (!exactRoleSelected || !exactConfigurationSelected) {
+    throw new PortalActionError("Sposób korzystania z konta został już wybrany.", 409);
+  }
   return getDashboard(user);
 }
 

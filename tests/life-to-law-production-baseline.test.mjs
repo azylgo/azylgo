@@ -1,16 +1,65 @@
 import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
 import { readFile } from "node:fs/promises";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 import test from "node:test";
 import { verifyLifeToLawBaseline } from "../scripts/verify-life-to-law-production-baseline.mjs";
 
-test("checked-in production config enables Life to Law while disabling Intake R1", async () => {
+const execFileAsync = promisify(execFile);
+
+test("checked-in v1 config enables onboarding intake with one restricted auth mail binding", async () => {
   const config = JSON.parse(await readFile(new URL("../wrangler.jsonc", import.meta.url), "utf8"));
   assert.equal(verifyLifeToLawBaseline(config, { sourceConfig: true }), true);
   assert.equal(config.vars.AZYLGO_LIFE_TO_LAW_ENABLED, "true");
-  assert.equal(config.vars.AZYLGO_INTAKE_R1_ENABLED, "false");
+  assert.equal(config.vars.AZYLGO_INTAKE_R1_ENABLED, "true");
   assert.equal(config.vars.AZYLGO_DOCUMENT_UPLOAD_MODE, "worker_proxy");
+  assert.deepEqual(config.send_email, [{
+    name: "AUTH_EMAIL",
+    allowed_sender_addresses: ["no-reply@auth.azylgo.pl"],
+  }]);
+  assert.deepEqual(config.ai, { binding: "AI" });
+  assert.deepEqual(config.triggers, { crons: ["17 * * * *"] });
   assert.equal(config.secrets_store_secrets, undefined);
   assert.deepEqual(config.routes.map((route) => route.pattern), ["azylgo.pl"]);
+  for (const forbidden of ["services", "queues", "durable_objects"]) {
+    assert.equal(config[forbidden], undefined);
+  }
+});
+
+test("canonical v1 baseline rejects legacy admin, review, processor and scheduler topology", async () => {
+  const config = JSON.parse(await readFile(new URL("../wrangler.jsonc", import.meta.url), "utf8"));
+  for (const name of [
+    "AZYLGO_ADMIN_UI_ENABLED",
+    "AZYLGO_REVIEW_UI_ENABLED",
+    "AZYLGO_POST_REVIEW_UNLOCK_ENABLED",
+  ]) {
+    assert.throws(
+      () => verifyLifeToLawBaseline({
+        ...config,
+        vars: { ...config.vars, [name]: "true" },
+      }, { sourceConfig: true }),
+      new RegExp(name + " must equal"),
+    );
+  }
+  assert.throws(
+    () => verifyLifeToLawBaseline({
+      ...config,
+      services: [{ binding: "INTAKE_PROCESSING_SERVICE", service: "legacy-processor" }],
+    }, { sourceConfig: true }),
+    /services is not allowed/,
+  );
+  for (const triggers of [
+    undefined,
+    { crons: ["0 * * * *"] },
+    { crons: ["17 * * * *", "0 * * * *"] },
+    { crons: ["17 * * * *"], extra: true },
+  ]) {
+    assert.throws(
+      () => verifyLifeToLawBaseline({ ...config, triggers }, { sourceConfig: true }),
+      /release-smoke cron/,
+    );
+  }
 });
 
 test("account routing uses an independent Life to Law gate", async () => {
@@ -65,4 +114,76 @@ test("generated Wrangler config accepts only the build-local entry point", async
     () => verifyLifeToLawBaseline({ ...generated, main: "../index.js" }, { sourceConfig: false }),
     /entry point is invalid/,
   );
+  assert.throws(
+    () => verifyLifeToLawBaseline({ ...generated, ai: undefined }, { sourceConfig: false }),
+    /exact Workers AI binding/,
+  );
+});
+
+test("baseline CLI recognizes the checked-in config on every host path separator", async () => {
+  const script = fileURLToPath(
+    new URL("../scripts/verify-life-to-law-production-baseline.mjs", import.meta.url),
+  );
+  const config = fileURLToPath(new URL("../wrangler.jsonc", import.meta.url));
+  const { stdout } = await execFileAsync(process.execPath, [script, "--config", config]);
+  assert.equal(JSON.parse(stdout).verified, true);
+});
+
+test("the auth-mail binding has one configuration source", async () => {
+  const viteConfig = await readFile(new URL("../vite.config.ts", import.meta.url), "utf8");
+  assert.doesNotMatch(viteConfig, /send_email|AUTH_EMAIL|no-reply@auth\.azylgo\.pl/);
+});
+
+test("durable v1 notes describe one canonical deployment and no stale Intake split", async () => {
+  const [baseline, handoff, sourceOfTruth, decisions, releaseContract] = await Promise.all([
+    readFile(new URL("../docs/working-life-to-law-production-baseline.md", import.meta.url), "utf8"),
+    readFile(new URL("../docs/HANDOFF.md", import.meta.url), "utf8"),
+    readFile(new URL("../docs/architecture/source-of-truth.md", import.meta.url), "utf8"),
+    readFile(new URL("../docs/product-decisions.md", import.meta.url), "utf8"),
+    readFile(new URL("../docs/releases/v1.md", import.meta.url), "utf8"),
+  ]);
+
+  assert.match(baseline, /one core-application production workflow/i);
+  assert.match(baseline, /Life → Law and Intake R1 are enabled together/);
+  assert.match(baseline, /live bounded GET-only public-auth probe/i);
+  assert.match(baseline, /actual Cloudflare Email Sending and Routing/i);
+  assert.match(baseline, /five-minute production signup/i);
+  assert.match(baseline, /\/api\/auth\/get-session/);
+  assert.match(baseline, /60-second late-write window/i);
+  assert.match(baseline, /exact\s+built artifact with ephemeral bindings remains deterministic defense in depth/i);
+  assert.match(sourceOfTruth, /sole core-application production release workflow/i);
+  assert.match(sourceOfTruth, /configure-poczta-sites-domain\.yml/);
+  assert.match(sourceOfTruth, /outside the v1 core\s+application release authority/i);
+  assert.match(sourceOfTruth, /bounded GET-only probe/);
+  assert.match(sourceOfTruth, /smoke\.auth\.azylgo\.pl/);
+  assert.match(sourceOfTruth, /client ID is tied by SHA-256/i);
+  assert.match(sourceOfTruth, /SameSite=None.*Secure.*HttpOnly/is);
+  assert.match(sourceOfTruth, /`17 \* \* \* \*` scheduled reconciler/i);
+  assert.match(sourceOfTruth, /protected root MX, SPF, DKIM, DMARC and Proton-verification records/i);
+  assert.match(sourceOfTruth, /SHA-256-derived\s+name, exact `azylgo` action, API source, priority and rule ID prove ownership/i);
+  assert.match(sourceOfTruth, /exact `308` aliases/);
+  assert.match(handoff, /After e-mail verification and before account-specific onboarding/);
+  assert.match(handoff, /provider UI, user consent,\s+a real authorization code, callback token exchange and account linking are not\s+invoked/i);
+  assert.match(handoff, /route removal, signed-identity expiry, a 60-second late-write barrier/i);
+  assert.match(releaseContract, /final complete-suite total and final integrated rerun\s+are pending/i);
+  assert.match(releaseContract, /HTTP `400 invalid_grant`/i);
+  assert.match(releaseContract, /client-ID SHA-256 digest binds that probe/i);
+  assert.match(releaseContract, /SameSite=None`, `Secure` and `HttpOnly/i);
+  assert.match(releaseContract, /exact temporary mail\s+rule is removed first/i);
+  assert.match(releaseContract, /foreign, future or ambiguous rules are\s+preserved/i);
+  assert.match(releaseContract, /exact-built-artifact flow as deterministic defense in depth/i);
+  assert.match(decisions, /Rejestracja i logowanie zbierają wyłącznie dane uwierzytelniające/);
+  assert.match(decisions, /`w procedurze`, `poza procedurą` albo `nie wiem`/);
+  assert.match(decisions, /przepływy v1 obsługują 13 zatwierdzonych/);
+  assert.doesNotMatch(decisions, /Pierwszy etap portalu powstaje wyłącznie po polsku/);
+  assert.match(decisions, /Publiczna strona nie uruchamia Navigatora/);
+  assert.match(decisions, /Navigator i wszystkie funkcje sprawy wymagają rejestracji\s+albo logowania/);
+  assert.doesNotMatch(decisions, /Publiczne rozpoznanie bez konta/);
+  assert.doesNotMatch(decisions, /Rejestracja i logowanie pojawiają się dopiero/);
+
+  for (const document of [baseline, handoff, sourceOfTruth]) {
+    assert.doesNotMatch(document, /without enabling unfinished Intake R1 infrastructure/i);
+    assert.doesNotMatch(document, /advanced Intake R1 deployment is preserved as a manual-only workflow/i);
+    assert.doesNotMatch(document, /Intake R1, admin, review and post-review unlock remain disabled/i);
+  }
 });
