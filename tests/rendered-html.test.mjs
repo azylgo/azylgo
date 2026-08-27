@@ -730,6 +730,8 @@ test("production release smoke captures verification and initializes the self wo
   globalThis.__AZYLGO_TEST_ENV__ = {
     ...bindings,
     BETTER_AUTH_SECRET: "azylgo-test-secret-2026-08-02-please-never-use-in-production-7f4a",
+    APPLE_CLIENT_ID: "com.azylgo.integration-test",
+    APPLE_CLIENT_SECRET: "apple-integration-test-secret",
     AUTH_EMAIL: {
       async send(message) {
         sentAuthEmails.push(message);
@@ -755,6 +757,86 @@ test("production release smoke captures verification and initializes the self wo
   };
   const ctx = { waitUntil() {}, passThroughOnException() {} };
   const appOrigin = "https://azylgo.pl";
+
+  const appleStart = await worker.fetch(new Request(
+    appOrigin + "/api/auth/sign-in/social",
+    {
+      method: "POST",
+      headers: {
+        "cf-connecting-ip": "198.51.100.22",
+        "content-type": "application/json",
+        host: "azylgo.pl",
+        origin: appOrigin,
+        "sec-fetch-site": "same-origin",
+      },
+      body: JSON.stringify({
+        provider: "apple",
+        callbackURL: "/onboarding",
+        newUserCallbackURL: "/onboarding",
+        errorCallbackURL: "/rejestracja?oauthError=1",
+        disableRedirect: true,
+        requestSignUp: true,
+      }),
+    },
+  ), runtimeEnv, ctx);
+  assert.equal(appleStart.status, 200, await appleStart.clone().text());
+  const appleStartCookieHeader = appleStart.headers.get("set-cookie") ?? "";
+  const appleStateCookie = appleStartCookieHeader.match(
+    /(__Secure-azylgo\.state=[^;,\s]+)/,
+  )?.[1];
+  assert.ok(appleStateCookie, "Expected Better Auth's __Secure- Apple state cookie");
+  assert.match(appleStartCookieHeader, /;\s*HttpOnly/i);
+  assert.match(appleStartCookieHeader, /;\s*Secure/i);
+  assert.match(appleStartCookieHeader, /;\s*SameSite=None/i);
+  const appleStartPayload = await appleStart.json();
+  const appleAuthorization = new URL(appleStartPayload.url);
+  assert.equal(appleAuthorization.origin, "https://appleid.apple.com");
+  const appleState = appleAuthorization.searchParams.get("state");
+  assert.ok(appleState && appleState.length >= 16);
+
+  const appleCallbackBody = new URLSearchParams({
+    code: "apple-callback-code",
+    state: appleState,
+  });
+  const appleCallback = await worker.fetch(new Request(
+    appOrigin + "/api/auth/callback/apple",
+    {
+      method: "POST",
+      headers: {
+        cookie: appleStateCookie,
+        "content-type": "application/x-www-form-urlencoded; charset=UTF-8",
+        host: "azylgo.pl",
+        origin: "https://appleid.apple.com",
+        "sec-fetch-site": "cross-site",
+      },
+      body: appleCallbackBody,
+    },
+  ), runtimeEnv, ctx);
+  assert.equal(appleCallback.status, 302);
+  const appleCallbackRedirect = new URL(appleCallback.headers.get("location") ?? "", appOrigin);
+  assert.equal(appleCallbackRedirect.origin, appOrigin);
+  assert.equal(appleCallbackRedirect.pathname, "/api/auth/callback/apple");
+  assert.equal(appleCallbackRedirect.searchParams.get("code"), "apple-callback-code");
+  assert.equal(appleCallbackRedirect.searchParams.get("state"), appleState);
+
+  for (const [path, headers] of [
+    ["/api/auth/callback/apple", { origin: "https://evil.example" }],
+    ["/api/auth/callback/google", { origin: "https://appleid.apple.com" }],
+  ]) {
+    const rejected = await worker.fetch(new Request(appOrigin + path, {
+      method: "POST",
+      headers: {
+        cookie: appleStateCookie,
+        "content-type": "application/x-www-form-urlencoded",
+        host: "azylgo.pl",
+        "sec-fetch-site": "cross-site",
+        ...headers,
+      },
+      body: new URLSearchParams({ code: "blocked", state: "blocked" }),
+    }), runtimeEnv, ctx);
+    assert.equal(rejected.status, 403);
+    assert.equal((await rejected.json()).code, "FORBIDDEN_ORIGIN");
+  }
 
   function sessionCookie(response) {
     const setCookie = response.headers.get("set-cookie") ?? "";

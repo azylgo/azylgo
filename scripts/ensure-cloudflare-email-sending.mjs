@@ -265,17 +265,21 @@ export function expectedSendingDnsInstalled(expectedRecords, actualRecords) {
 function readConfiguration(env) {
   const accountId = String(env?.CLOUDFLARE_ACCOUNT_ID || "").trim();
   const zoneId = String(env?.CLOUDFLARE_ZONE_ID || "").trim();
-  const token = String(env?.CLOUDFLARE_API_TOKEN || "").trim();
+  const emailToken = String(env?.CLOUDFLARE_API_TOKEN || "").trim();
+  const zoneToken = String(env?.CLOUDFLARE_ZONE_API_TOKEN || "").trim();
   if (
     !DOMAIN_ID_PATTERN.test(accountId)
     || !DOMAIN_ID_PATTERN.test(zoneId)
-    || !token
-    || token.length > 4_096
-    || /[\r\n]/.test(token)
+    || !emailToken
+    || emailToken.length > 4_096
+    || /[\r\n]/.test(emailToken)
+    || !zoneToken
+    || zoneToken.length > 4_096
+    || /[\r\n]/.test(zoneToken)
   ) {
     fail("CONFIGURATION_INVALID");
   }
-  return { accountId, zoneId, token };
+  return { accountId, zoneId, emailToken, zoneToken };
 }
 
 async function cloudflareRequest({ fetchImpl, token, path, operation, method = "GET", body }) {
@@ -370,14 +374,15 @@ export async function ensureCloudflareEmailSending({
   fetchImpl = globalThis.fetch,
 } = {}) {
   const config = readConfiguration(env);
-  const client = { fetchImpl, token: config.token, zoneId: config.zoneId };
+  const emailClient = { fetchImpl, token: config.emailToken, zoneId: config.zoneId };
+  const zoneClient = { fetchImpl, token: config.zoneToken, zoneId: config.zoneId };
   const collectionPath = `/zones/${encodeURIComponent(config.zoneId)}/email/sending/subdomains`;
 
-  const initialDnsRecords = await listAllZoneDnsRecords(client);
+  const initialDnsRecords = await listAllZoneDnsRecords(zoneClient);
   const rootMailBefore = checkedRootMailSnapshot(initialDnsRecords);
 
   const listed = await cloudflareRequest({
-    ...client,
+    ...emailClient,
     path: collectionPath,
     operation: "list-sending-subdomains",
   });
@@ -390,7 +395,7 @@ export async function ensureCloudflareEmailSending({
   let state = "existing";
   if (!previous || !previous.enabled) {
     const created = await cloudflareRequest({
-      ...client,
+      ...emailClient,
       path: collectionPath,
       operation: previous ? "reenable-sending-subdomain" : "create-sending-subdomain",
       method: "POST",
@@ -403,20 +408,20 @@ export async function ensureCloudflareEmailSending({
 
   const itemPath = `${collectionPath}/${encodeURIComponent(current.tag)}`;
   const requiredDns = await cloudflareRequest({
-    ...client,
+    ...emailClient,
     path: `${itemPath}/dns`,
     operation: "get-sending-dns",
   });
   const expectedDnsRecords = validateExpectedSendingDns(requiredDns.result);
 
-  const readyDnsRecords = await listAllZoneDnsRecords(client);
+  const readyDnsRecords = await listAllZoneDnsRecords(zoneClient);
   assertRootMailUnchanged(rootMailBefore, readyDnsRecords);
   if (!expectedSendingDnsInstalled(expectedDnsRecords, readyDnsRecords)) {
     fail("SENDING_DNS_NOT_READY");
   }
 
   await cloudflareRequest({
-    ...client,
+    ...emailClient,
     path: itemPath,
     operation: "apply-sending-policy",
     method: "PATCH",
@@ -426,7 +431,7 @@ export async function ensureCloudflareEmailSending({
   });
 
   const reread = await cloudflareRequest({
-    ...client,
+    ...emailClient,
     path: itemPath,
     operation: "verify-sending-policy",
   });
@@ -436,7 +441,7 @@ export async function ensureCloudflareEmailSending({
     fail("SUBDOMAIN_POLICY_NOT_APPLIED");
   }
 
-  const finalDnsRecords = await listAllZoneDnsRecords(client);
+  const finalDnsRecords = await listAllZoneDnsRecords(zoneClient);
   assertRootMailUnchanged(rootMailBefore, finalDnsRecords);
   if (!expectedSendingDnsInstalled(expectedDnsRecords, finalDnsRecords)) {
     fail("SENDING_DNS_NOT_READY");

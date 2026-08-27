@@ -1,13 +1,20 @@
 import assert from "node:assert/strict";
+import { EventEmitter } from "node:events";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 
 import {
-  REQUIRED_PROBE_NAMES,
+  DEPLOY_PROBE_NAMES,
+  EMAIL_SENDING_PROBE_NAMES,
+  ZONE_PROBE_NAMES,
+  runWithCloudflareCredential,
+  selectCloudflareCredentialBundle,
   selectCloudflareDeployCredential,
+  selectCloudflareZoneCredential,
 } from "../scripts/select-cloudflare-deploy-credential.mjs";
 
 const accountId = "1".repeat(32);
+const foreignAccountId = "9".repeat(32);
 const zoneId = "2".repeat(32);
 const databaseId = "8461e55b-993f-4800-b973-d34a3bf7979e";
 
@@ -18,24 +25,34 @@ function response(result, status = 200) {
   });
 }
 
-function successfulProbeResult(url) {
+function successfulProbeResult(url, { zoneAccountId = accountId } = {}) {
   if (url.pathname.endsWith("/zones")) {
-    return [{ id: zoneId, name: "azylgo.pl", status: "active" }];
+    return [{
+      id: zoneId,
+      name: "azylgo.pl",
+      status: "active",
+      account: { id: zoneAccountId },
+    }];
   }
   if (url.pathname.endsWith("/dns_records")) return [];
   if (url.pathname.endsWith("/email/sending/subdomains")) return [];
+  if (url.pathname.endsWith("/email/routing")) return { enabled: true };
+  if (url.pathname.endsWith("/email/routing/dns")) return { errors: [], record: [] };
+  if (url.pathname.endsWith("/email/routing/rules")) return [];
   if (url.pathname.endsWith("/settings")) return { bindings: [] };
   if (url.pathname.endsWith("/secrets")) return [];
   if (url.pathname.endsWith("/workers/domains")) return [];
   if (url.pathname.endsWith(`/d1/database/${databaseId}`)) {
     return { uuid: databaseId, name: "azylgo-portal" };
   }
+  if (url.pathname.endsWith("/r2/buckets/azylgo-documents")) {
+    return { name: "azylgo-documents", jurisdiction: "eu" };
+  }
   throw new Error(`Unexpected capability probe: ${url}`);
 }
 
-function selectionOptions(candidates, fetchImpl) {
+function commonOptions(fetchImpl) {
   return {
-    candidates,
     accountId,
     databaseId,
     databaseName: "azylgo-portal",
@@ -45,94 +62,312 @@ function selectionOptions(candidates, fetchImpl) {
   };
 }
 
-test("credential selection prefers admin only after every read-only capability probe passes", async () => {
+test("credential bundle composes independent deploy, Email Sending and zone roles", async () => {
   const requests = [];
   const fetchImpl = async (input, init) => {
     const url = new URL(input);
+    const token = init.headers.authorization.replace(/^Bearer /, "");
     requests.push({
-      authorization: init.headers.authorization,
+      token,
+      pathname: url.pathname,
       method: init.method,
       body: init.body,
-      pathname: url.pathname,
+      r2Jurisdiction: init.headers["cf-r2-jurisdiction"],
     });
+    if (token === "legacy-deploy-token" && url.pathname.includes("/dns_records")) {
+      return response(null, 403);
+    }
     return response(successfulProbeResult(url));
   };
-  const selected = await selectCloudflareDeployCredential(selectionOptions([
-    { name: "admin", token: "admin-secret-value" },
-    { name: "primary", token: "primary-secret-value" },
-  ], fetchImpl));
+  const selected = await selectCloudflareCredentialBundle({
+    deployCandidates: [{ name: "legacy", token: "legacy-deploy-token" }],
+    emailSendingCandidates: [{ name: "legacy", token: "legacy-deploy-token" }],
+    zoneCandidates: [{ name: "zone-security", token: "zone-security-token" }],
+    ...commonOptions(fetchImpl),
+  });
 
-  assert.equal(selected.candidateName, "admin");
-  assert.equal(selected.token, "admin-secret-value");
-  assert.equal(selected.zoneId, zoneId);
-  assert.deepEqual(selected.probes, REQUIRED_PROBE_NAMES);
-  assert.equal(requests.length, REQUIRED_PROBE_NAMES.length);
-  assert.ok(requests.every((request) => request.authorization === "Bearer admin-secret-value"));
+  assert.equal(selected.deploy.candidateName, "legacy");
+  assert.equal(selected.emailSending.candidateName, "legacy");
+  assert.equal(selected.zone.candidateName, "zone-security");
+  assert.deepEqual(selected.deploy.probes, DEPLOY_PROBE_NAMES);
+  assert.deepEqual(selected.emailSending.probes, EMAIL_SENDING_PROBE_NAMES);
+  assert.deepEqual(selected.zone.probes, ZONE_PROBE_NAMES);
+  assert.equal(selected.zone.zoneId, zoneId);
   assert.ok(requests.every((request) => request.method === "GET" && request.body === undefined));
+  assert.equal(requests.some((request) => (
+    request.token === "legacy-deploy-token" && request.pathname.includes("/dns_records")
+  )), false);
+  assert.equal(requests.filter((request) => (
+    request.token === "legacy-deploy-token"
+    && request.pathname.includes("/email/sending/subdomains")
+  )).length, 1);
+  assert.ok(requests.some((request) => (
+    request.token === "zone-security-token" && request.pathname.includes("/dns_records")
+  )));
+  const r2Request = requests.find((request) => request.pathname.includes("/r2/buckets/"));
+  assert.equal(r2Request?.r2Jurisdiction, "eu");
 });
 
-test("credential selection falls back after an incomplete candidate without probing later candidates unnecessarily", async () => {
+test("deploy selection falls back without requiring zone or Email Sending access", async () => {
   const requests = [];
   const fetchImpl = async (input, init) => {
     const url = new URL(input);
     const authorization = init.headers.authorization;
     requests.push({ authorization, pathname: url.pathname, method: init.method });
-    if (authorization === "Bearer admin-lacks-worker-secret-read" && url.pathname.endsWith("/secrets")) {
+    if (authorization === "Bearer primary-read-only" && url.pathname.endsWith("/secrets")) {
       return response(null, 403);
     }
     return response(successfulProbeResult(url));
   };
-  const selected = await selectCloudflareDeployCredential(selectionOptions([
-    { name: "admin", token: "admin-lacks-worker-secret-read" },
-    { name: "primary", token: "primary-complete-token" },
-    { name: "legacy", token: "legacy-unused-token" },
-  ], fetchImpl));
+  const selected = await selectCloudflareDeployCredential({
+    candidates: [
+      { name: "primary", token: "primary-read-only" },
+      { name: "legacy", token: "legacy-complete-token" },
+    ],
+    ...commonOptions(fetchImpl),
+  });
 
-  assert.equal(selected.candidateName, "primary");
-  assert.equal(selected.token, "primary-complete-token");
-  assert.ok(requests.some((request) => (
-    request.authorization === "Bearer admin-lacks-worker-secret-read"
-    && request.pathname.endsWith("/secrets")
-  )));
+  assert.equal(selected.candidateName, "legacy");
   assert.equal(
-    requests.filter((request) => request.authorization === "Bearer primary-complete-token").length,
-    REQUIRED_PROBE_NAMES.length,
+    requests.filter((request) => request.authorization === "Bearer legacy-complete-token").length,
+    DEPLOY_PROBE_NAMES.length,
   );
-  assert.equal(requests.some((request) => request.authorization === "Bearer legacy-unused-token"), false);
-  assert.ok(requests.every((request) => request.method === "GET"));
+  assert.equal(requests.some((request) => /zones|dns_records|email\//.test(request.pathname)), false);
 });
 
-test("credential selection fails closed and never exposes rejected token values", async () => {
-  const rejected = ["admin-sensitive-token", "primary-sensitive-token"];
-  const fetchImpl = async () => response(null, 403);
+test("deploy selection rejects an R2 bucket outside the exact EU jurisdiction", async () => {
+  const fetchImpl = async (input) => {
+    const url = new URL(input);
+    if (url.pathname.endsWith("/r2/buckets/azylgo-documents")) {
+      return response({ name: "azylgo-documents", jurisdiction: "default" });
+    }
+    return response(successfulProbeResult(url));
+  };
   await assert.rejects(
-    selectCloudflareDeployCredential(selectionOptions([
-      { name: "admin", token: rejected[0] },
-      { name: "primary", token: rejected[1] },
-    ], fetchImpl)),
+    selectCloudflareDeployCredential({
+      candidates: [{ name: "legacy", token: "legacy-deploy-token" }],
+      ...commonOptions(fetchImpl),
+    }),
+    /legacy:r2-bucket/,
+  );
+});
+
+test("zone selection rejects an exact-name zone owned by another account", async () => {
+  const fetchImpl = async (input) => response(successfulProbeResult(new URL(input), {
+    zoneAccountId: foreignAccountId,
+  }));
+  await assert.rejects(
+    selectCloudflareZoneCredential({
+      candidates: [{ name: "zone-security", token: "zone-security-token" }],
+      ...commonOptions(fetchImpl),
+    }),
+    /zone-security:active-zone/,
+  );
+});
+
+test("bundle fails closed for a missing role and never exposes rejected tokens", async () => {
+  const rejected = ["deploy-sensitive-token", "email-sensitive-token", "zone-sensitive-token"];
+  const fetchImpl = async (input, init) => {
+    const token = init.headers.authorization.replace(/^Bearer /, "");
+    if (token === rejected[2] && new URL(input).pathname.includes("/dns_records")) {
+      return response(null, 403);
+    }
+    return response(successfulProbeResult(new URL(input)));
+  };
+  await assert.rejects(
+    selectCloudflareCredentialBundle({
+      deployCandidates: [{ name: "legacy", token: rejected[0] }],
+      emailSendingCandidates: [{ name: "legacy", token: rejected[1] }],
+      zoneCandidates: [{ name: "zone-security", token: rejected[2] }],
+      ...commonOptions(fetchImpl),
+    }),
     (error) => {
-      assert.match(error.message, /No Cloudflare credential passed every required read-only capability probe/);
+      assert.match(error.message, /No Cloudflare zone credential/);
       for (const token of rejected) assert.doesNotMatch(error.message, new RegExp(token));
       return true;
     },
   );
 });
 
-test("production workflow probes one complete credential before any Email Sending or D1 mutation", async () => {
+function recordingSpawn(records) {
+  return (command, args, options) => {
+    records.push({ command, args, options });
+    const child = new EventEmitter();
+    queueMicrotask(() => child.emit("close", 0, null));
+    return child;
+  };
+}
+
+test("scoped runner passes only the selected management credential to each child", async () => {
+  const records = [];
+  const environment = {
+    CLOUDFLARE_API_TOKEN: "stale-generic-token",
+    CLOUDFLARE_DEPLOY_API_TOKEN: "deploy-role-token",
+    CLOUDFLARE_EMAIL_SENDING_API_TOKEN: "email-role-token",
+    CLOUDFLARE_ZONE_API_TOKEN: "zone-role-token",
+    ADMIN_TOKEN: "admin-candidate-token",
+    PRIMARY_TOKEN: "primary-candidate-token",
+    LEGACY_TOKEN: "legacy-candidate-token",
+    ZONE_SECURITY_TOKEN: "zone-candidate-token",
+    EMAIL_SENDING_TOKEN: "email-candidate-token",
+    AZYLGO_RELEASE_SMOKE_SECRET: "release-smoke-secret-value",
+    SAFE_VALUE: "preserved",
+  };
+  for (const role of [
+    "deploy",
+    "deploy-release-smoke",
+    "email-sending",
+    "zone",
+    "none",
+    "release-smoke",
+  ]) {
+    assert.equal(await runWithCloudflareCredential({
+      role,
+      command: "node",
+      args: ["--version"],
+      environment,
+      spawnImpl: recordingSpawn(records),
+    }), 0);
+  }
+
+  const [deploy, deploySmoke, email, zone, none, smoke] = records.map(
+    (record) => record.options.env,
+  );
+  assert.equal(deploy.CLOUDFLARE_API_TOKEN, "deploy-role-token");
+  assert.equal(deploy.AZYLGO_RELEASE_SMOKE_SECRET, undefined);
+  assert.equal(deploySmoke.CLOUDFLARE_API_TOKEN, "deploy-role-token");
+  assert.equal(deploySmoke.AZYLGO_RELEASE_SMOKE_SECRET, "release-smoke-secret-value");
+  assert.equal(email.CLOUDFLARE_API_TOKEN, "email-role-token");
+  assert.equal(email.CLOUDFLARE_ZONE_API_TOKEN, "zone-role-token");
+  assert.equal(email.AZYLGO_RELEASE_SMOKE_SECRET, undefined);
+  assert.equal(zone.CLOUDFLARE_API_TOKEN, "zone-role-token");
+  assert.equal(zone.AZYLGO_RELEASE_SMOKE_SECRET, undefined);
+  assert.equal(none.CLOUDFLARE_API_TOKEN, undefined);
+  assert.equal(none.AZYLGO_RELEASE_SMOKE_SECRET, undefined);
+  assert.equal(smoke.CLOUDFLARE_API_TOKEN, undefined);
+  assert.equal(smoke.AZYLGO_RELEASE_SMOKE_SECRET, "release-smoke-secret-value");
+  for (const child of [deploy, deploySmoke, email, zone, none, smoke]) {
+    assert.equal(child.CLOUDFLARE_DEPLOY_API_TOKEN, undefined);
+    assert.equal(child.CLOUDFLARE_EMAIL_SENDING_API_TOKEN, undefined);
+    assert.equal(child.ADMIN_TOKEN, undefined);
+    assert.equal(child.PRIMARY_TOKEN, undefined);
+    assert.equal(child.LEGACY_TOKEN, undefined);
+    assert.equal(child.ZONE_SECURITY_TOKEN, undefined);
+    assert.equal(child.EMAIL_SENDING_TOKEN, undefined);
+    assert.equal(child.SAFE_VALUE, "preserved");
+  }
+  assert.equal(deploy.CLOUDFLARE_ZONE_API_TOKEN, undefined);
+  assert.equal(zone.CLOUDFLARE_ZONE_API_TOKEN, undefined);
+});
+
+test("scoped runner rejects a multiline token before spawning", async () => {
+  let spawned = false;
+  await assert.rejects(
+    runWithCloudflareCredential({
+      role: "deploy",
+      command: "node",
+      environment: {
+        CLOUDFLARE_DEPLOY_API_TOKEN: "valid-token\nINJECTED=value",
+      },
+      spawnImpl: () => {
+        spawned = true;
+        return new EventEmitter();
+      },
+    }),
+    /selected Cloudflare deploy credential is unavailable/,
+  );
+  assert.equal(spawned, false);
+});
+
+test("credential selection rejects leading or trailing whitespace without normalization", async () => {
+  const fetchImpl = async () => {
+    throw new Error("fetch must not run");
+  };
+  for (const token of [" valid-token", "valid-token ", "\nvalid-token", "valid-token\r\n"]) {
+    await assert.rejects(
+      selectCloudflareDeployCredential({
+        candidates: [{ name: "legacy", token }],
+        ...commonOptions(fetchImpl),
+      }),
+      /configured-token-format/,
+    );
+  }
+});
+
+test("production workflow selects late, scopes every Cloudflare mutation and scrubs credentials", async () => {
   const workflow = await readFile(
     new URL("../.github/workflows/deploy-cloudflare-production.yml", import.meta.url),
     "utf8",
   );
-  const selector = workflow.indexOf("node scripts/select-cloudflare-deploy-credential.mjs");
+  const firstSelector = workflow.indexOf("node scripts/select-cloudflare-deploy-credential.mjs\n");
+  const tests = workflow.indexOf("npm run test:unit");
   const emailMutation = workflow.indexOf("node scripts/ensure-cloudflare-email-sending.mjs");
+  const smokeSecretGeneration = workflow.indexOf(
+    "Generate the runner-private release smoke signing secret",
+  );
+  const zoneMutation = workflow.indexOf(
+    "Prove Email Routing mutation authority before schema or Worker mutation",
+  );
+  const zoneCleanup = workflow.indexOf(
+    "Remove the Email Routing authority probe with bounded retries",
+  );
+  const workerSecretMutation = workflow.indexOf(
+    "Ensure auth secret, require OAuth pairs and preserve legacy mail rollback secrets",
+  );
   const d1Mutation = workflow.indexOf("wrangler d1 migrations apply");
-  assert.ok(selector >= 0 && selector < emailMutation && emailMutation < d1Mutation);
-  assert.ok(workflow.indexOf("node scripts/select-cloudflare-deploy-credential.mjs", selector + 1) > d1Mutation);
-  assert.doesNotMatch(workflow, /token="\$\{PRIMARY_TOKEN:-\}"|first present/i);
-  assert.match(workflow, /ADMIN_TOKEN: \$\{\{ secrets\.CLOUDFLARE_ADMIN_API_TOKEN \}\}/);
+  const workerMutation = workflow.indexOf("Deploy Worker with complete v1 bindings");
+  const aliasEvidence = workflow.indexOf("Require explicit public auth and onboarding smoke evidence");
+  const aliasSelector = workflow.indexOf("select-cloudflare-deploy-credential.mjs select zone");
+  const aliasMutation = workflow.indexOf("node scripts/cutover-cloudflare-aliases.mjs", aliasSelector);
+  const workerSecretStep = workflow.slice(
+    workerSecretMutation,
+    workflow.indexOf("Capture active Worker version for automatic code rollback", workerSecretMutation),
+  );
+  const listedSecretNames = workerSecretStep.indexOf("const names = new Set");
+  const smokeSecretValidation = workerSecretStep.indexOf(
+    "const releaseSmokeSecret = process.env.AZYLGO_RELEASE_SMOKE_SECRET",
+  );
+  const oauthPairValidation = workerSecretStep.indexOf(
+    "if (!socialProvidersConfigured.google || !socialProvidersConfigured.apple)",
+  );
+  const firstWorkerSecretMutation = workerSecretStep.indexOf("const putSecret = async");
+  assert.ok(tests < firstSelector && firstSelector < emailMutation && emailMutation < d1Mutation);
+  assert.ok(emailMutation < smokeSecretGeneration && smokeSecretGeneration < zoneMutation);
+  assert.ok(
+    zoneMutation < zoneCleanup
+      && zoneCleanup < workerSecretMutation
+      && workerSecretMutation < d1Mutation
+      && d1Mutation < workerMutation,
+  );
+  assert.ok(aliasEvidence < aliasSelector && aliasSelector < aliasMutation);
+  assert.ok(
+    listedSecretNames < smokeSecretValidation
+      && smokeSecretValidation < oauthPairValidation
+      && oauthPairValidation < firstWorkerSecretMutation,
+  );
+
+  assert.match(workflow, /ZONE_SECURITY_TOKEN: \$\{\{ secrets\.CLOUDFLARE_ZONE_SECURITY_API_TOKEN \}\}/);
+  assert.match(workflow, /EMAIL_SENDING_TOKEN: \$\{\{ secrets\.CLOUDFLARE_EMAIL_SENDING_API_TOKEN \}\}/);
+  assert.doesNotMatch(
+    workflow,
+    /secrets\.CLOUDFLARE_AUDIT_TOKEN|AUDIT_TOKEN:|CLOUDFLARE_ADMIN_API_TOKEN|ADMIN_TOKEN:/,
+  );
+  assert.match(workflow, /run email-sending --[\s\\]+node scripts\/ensure-cloudflare-email-sending\.mjs/);
+  assert.match(workflow, /run zone --[\s\\]+node scripts\/manage-cloudflare-release-smoke-route\.mjs prepare/);
+  assert.match(workflow, /for attempt in 1 2 3; do/);
+  assert.match(workflow, /run deploy-release-smoke --[\s\\]+node --input-type=module/);
+  assert.match(workflow, /run deploy --[\s\\]+npx --no-install wrangler d1 migrations apply/);
+  assert.match(workflow, /run deploy --[\s\\]+npx --no-install wrangler deploy/);
+  assert.match(workflow, /run none --[\s\\]+node scripts\/verify-production-public-auth-surface\.mjs/);
+  assert.match(workflow, /Scrub the scoped Cloudflare credential bundle/);
+  assert.match(workflow, /'CLOUDFLARE_DEPLOY_API_TOKEN='/);
+  assert.match(workflow, /'CLOUDFLARE_EMAIL_SENDING_API_TOKEN='/);
+  assert.match(workflow, /'CLOUDFLARE_ZONE_API_TOKEN='/);
+  assert.match(workflow, /'AZYLGO_RELEASE_SMOKE_SECRET='/);
+  assert.match(workflow, /'AZYLGO_RELEASE_SMOKE_RECIPIENT='/);
 });
 
-test("selector source contains all minimum probes and writes the token only to GitHub environment", async () => {
+test("selector probes the three roles and persists token values only through GitHub environment", async () => {
   const source = await readFile(
     new URL("../scripts/select-cloudflare-deploy-credential.mjs", import.meta.url),
     "utf8",
@@ -141,14 +376,24 @@ test("selector source contains all minimum probes and writes the token only to G
     "/zones?",
     "/dns_records?",
     "/email/sending/subdomains",
+    "/email/routing",
+    "/email/routing/dns?",
+    "/email/routing/rules",
     "/settings",
     "/secrets",
     "/workers/domains?",
     "/d1/database/",
+    "/r2/buckets/",
   ]) {
     assert.match(source, new RegExp(fragment.replace(/[/?]/g, "\\$&")));
   }
+  assert.match(source, /zone\?\.account\?\.id/);
   assert.match(source, /appendFile\(githubEnv/);
-  assert.match(source, /GitHub masks every secrets\.\* value/);
-  assert.doesNotMatch(source, /console\.(?:log|error)\([^\n]*selected\.token/);
+  assert.match(source, /Persist values only through GITHUB_ENV, never stdout\/artifacts/);
+  assert.match(
+    source,
+    /emailSendingCandidates:\s*\[\s*\{ name: "email-sending"[^\n]+\n\s*\{ name: "legacy"[^\n]+\n\s*\{ name: "primary"[^\n]+\n\s*\]/,
+  );
+  assert.doesNotMatch(source, /process\.env\.AUDIT_TOKEN/);
+  assert.doesNotMatch(source, /console\.(?:log|error)\([^\n]*selected\.(?:deploy|emailSending|zone)\.token/);
 });

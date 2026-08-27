@@ -152,8 +152,10 @@ test("durable v1 notes describe one canonical deployment and no stale Intake spl
   assert.match(baseline, /60-second late-write window/i);
   assert.match(baseline, /exact\s+built artifact with ephemeral bindings remains deterministic defense in depth/i);
   assert.match(sourceOfTruth, /sole core-application production release workflow/i);
-  assert.match(sourceOfTruth, /configure-poczta-sites-domain\.yml/);
-  assert.match(sourceOfTruth, /outside the v1 core\s+application release authority/i);
+  assert.match(sourceOfTruth, /sole active application production mutation path/i);
+  assert.match(sourceOfTruth, /poczta\.azylgo\.pl.*frozen/is);
+  assert.match(sourceOfTruth, /separately designed v1\.1 workflow/i);
+  assert.doesNotMatch(sourceOfTruth, /configure-poczta-sites-domain\.yml/);
   assert.match(sourceOfTruth, /bounded GET-only probe/);
   assert.match(sourceOfTruth, /smoke\.auth\.azylgo\.pl/);
   assert.match(sourceOfTruth, /client ID is tied by SHA-256/i);
@@ -165,7 +167,10 @@ test("durable v1 notes describe one canonical deployment and no stale Intake spl
   assert.match(handoff, /After e-mail verification and before account-specific onboarding/);
   assert.match(handoff, /provider UI, user consent,\s+a real authorization code, callback token exchange and account linking are not\s+invoked/i);
   assert.match(handoff, /route removal, signed-identity expiry, a 60-second late-write barrier/i);
-  assert.match(releaseContract, /final complete-suite total and final integrated rerun\s+are pending/i);
+  assert.match(
+    releaseContract,
+    /final integrated local run.*complete suite\s+reported `\d+` tests: `\d+` passed, `0` failed and `1` environment-only/is,
+  );
   assert.match(releaseContract, /HTTP `400 invalid_grant`/i);
   assert.match(releaseContract, /client-ID SHA-256 digest binds that probe/i);
   assert.match(releaseContract, /SameSite=None`, `Secure` and `HttpOnly/i);

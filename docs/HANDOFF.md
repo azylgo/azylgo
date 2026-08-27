@@ -45,8 +45,8 @@ handoff. The gates are implemented but remain awaiting their production run.
 
 The final integrated local checkpoint on `2026-08-27` passed release identity,
 TypeScript, ESLint with no errors, the production build, generated-Worker
-validation and strict Wrangler dry-run. The complete suite reported `494`
-tests: `493` passed, `0` failed and the single environment-only symlink test was
+validation and strict Wrangler dry-run. The complete suite reported `504`
+tests: `503` passed, `0` failed and the single environment-only symlink test was
 skipped because the Windows sandbox cannot create symlinks. This is local
 release evidence only; the production run must still be recorded below.
 
@@ -78,10 +78,10 @@ release evidence only; the production run must still be recorded below.
 - Do not create a second core-application production workflow. The only core
   release authority is
   `.github/workflows/deploy-cloudflare-production.yml` using `wrangler.jsonc`.
-- Preserve the separate `configure-poczta-sites-domain.yml` workflow for the
-  adjacent `poczta.azylgo.pl` mail proxy; it is not an AzylGo application
-  release path and must not mutate the core Worker, D1, R2 or root Proton Mail
-  records.
+- Keep the adjacent `poczta.azylgo.pl` mail proxy frozen during v1. Its unsafe
+  legacy workflow has been removed and must never be resurrected. Any future
+  Poczta change requires a separately designed v1.1 workflow with least privilege
+  that cannot mutate the core Worker, D1, R2 or root Proton Mail records.
 - Do not render a second UI on `app.azylgo.pl` or `www.azylgo.pl`; they are exact
   `308` aliases preserving path and query. `admin.azylgo.pl` stays unbound and
   the apex application exposes no `/admin` surface.

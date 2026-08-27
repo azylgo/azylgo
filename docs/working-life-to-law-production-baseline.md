@@ -40,6 +40,11 @@ a controlled action of that same release path after every auth, cleanup and
 exact-artifact gate passes for the deployed build SHA; it is not a second
 application deployment.
 
+The adjacent `poczta.azylgo.pl` surface is frozen throughout v1. Its unsafe
+legacy workflow has been removed; any future mutation requires a separately
+designed v1.1 workflow with least privilege and cannot be folded into or bypass the
+core application release authority.
+
 The release checkpoint must pass the full build, tests, lint, release/config
 verifiers and strict Wrangler dry run. Production evidence must include the
 previous Worker version, D1 backup/bookmark and migration result, exact deployed

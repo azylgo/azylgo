@@ -68,6 +68,7 @@ test("v1 has one production deploy workflow and no competing legacy path", async
     "deploy-cloudflare-production-temporary-non-eu.yml",
     "deploy-intake-r1-production.yml",
     "configure-app-sites-domain.yml",
+    "configure-poczta-sites-domain.yml",
     "repair-cloudflare-branded-domains.yml",
   ]) {
     await assert.rejects(
@@ -75,7 +76,6 @@ test("v1 has one production deploy workflow and no competing legacy path", async
       (error) => error?.code === "ENOENT",
     );
   }
-  await access(new URL("configure-poczta-sites-domain.yml", workflowDirectory), constants.F_OK);
   for (const obsoleteDirectPath of [
     "../scripts/deploy-cloudflare-direct.mjs",
     "../tests/cloudflare-direct-deploy.test.mjs",
@@ -122,7 +122,7 @@ test("manual production dispatch fails closed outside main before privileged wor
   const workflow = await readFile(workflowUrl, "utf8");
   const guard = workflow.indexOf("Reject non-main production dispatch");
   const checkout = workflow.indexOf("Check out main");
-  const credentials = workflow.indexOf("Probe capabilities and select one complete Cloudflare credential");
+  const credentials = workflow.indexOf("Probe capabilities and select the scoped Cloudflare credential bundle");
   const firstMutation = workflow.indexOf("Apply reviewed additive D1 migrations");
   const deploy = workflow.indexOf("Deploy Worker with complete v1 bindings");
 

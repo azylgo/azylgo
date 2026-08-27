@@ -1,6 +1,7 @@
 import { env } from "cloudflare:workers";
 import { betterAuth } from "better-auth";
 import { getMigrations } from "better-auth/db/migration";
+import { trustedAuthOrigins } from "./apple-oauth-callback";
 import { sendAuthEmail } from "./auth-email";
 import { unverifiedAccountDeletionPlugin } from "./unverified-account-deletion";
 import { verifiedAccountDeletionPlugin } from "./verified-account-deletion";
@@ -28,12 +29,6 @@ const AUTH_HOSTS = [
   "azylgo.pl",
   "localhost",
   "127.0.0.1",
-] as const;
-
-const TRUSTED_ORIGINS = [
-  "https://azylgo.pl",
-  "http://localhost:*",
-  "http://127.0.0.1:*",
 ] as const;
 
 function runtimeEnv(): AuthRuntimeEnv {
@@ -137,7 +132,7 @@ function createAuth(database: D1Database, secret: string) {
       allowedHosts: [...AUTH_HOSTS],
       protocol: "auto",
     },
-    trustedOrigins: [...TRUSTED_ORIGINS],
+    trustedOrigins: trustedAuthOrigins,
     socialProviders: {
       google: {
         clientId: runtime.GOOGLE_CLIENT_ID?.trim() ?? "",
@@ -213,6 +208,10 @@ function createAuth(database: D1Database, secret: string) {
       },
     },
     advanced: {
+      // Cloudflare Workers do not implicitly expose NODE_ENV=production.
+      // Force Better Auth's __Secure- cookie names and Secure attributes so
+      // the Apple form_post exception is bound to the cookie we actually set.
+      useSecureCookies: true,
       cookiePrefix: "azylgo",
       cookies: {
         state: {

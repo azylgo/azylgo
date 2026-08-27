@@ -200,7 +200,12 @@ test("Better Auth requires verification and configures reset and private mail de
   );
   assert.match(auth, /"\/sign-in\/social": \{ window: 60, max: 10 \}/);
   assert.match(auth, /const AUTH_HOSTS = \[\s*"azylgo\.pl",\s*"localhost",\s*"127\.0\.0\.1",\s*\] as const;/);
-  assert.match(auth, /const TRUSTED_ORIGINS = \[\s*"https:\/\/azylgo\.pl",\s*"http:\/\/localhost:\*",\s*"http:\/\/127\.0\.0\.1:\*",\s*\] as const;/);
+  assert.match(auth, /trustedOrigins: trustedAuthOrigins/);
+  assert.match(auth, /useSecureCookies: true/);
+  const appleCallback = await readFile(new URL("../lib/apple-oauth-callback.ts", import.meta.url), "utf8");
+  assert.match(appleCallback, /APPLE_OAUTH_ORIGIN = "https:\/\/appleid\.apple\.com"/);
+  assert.match(appleCallback, /isTrustedAppleOAuthFormPost/);
+  assert.match(appleCallback, /__Secure-azylgo\.state/);
   assert.doesNotMatch(auth, /(?:app|www|admin)\.azylgo\.pl/);
 });
 

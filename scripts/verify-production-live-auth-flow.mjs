@@ -635,11 +635,35 @@ export async function quiesceProductionLiveAuthSmoke({
   };
 }
 
-function runChild(command, args, maxBytes = 16_384) {
+const R2_CHILD_ENVIRONMENT_KEYS_TO_STRIP = Object.freeze([
+  "AZYLGO_RELEASE_SMOKE_SECRET",
+  "AZYLGO_RELEASE_SMOKE_RECIPIENT",
+  "CLOUDFLARE_DEPLOY_API_TOKEN",
+  "CLOUDFLARE_EMAIL_SENDING_API_TOKEN",
+  "CLOUDFLARE_ZONE_API_TOKEN",
+  "CLOUDFLARE_ADMIN_API_TOKEN",
+  "CLOUDFLARE_AUDIT_TOKEN",
+  "CLOUDFLARE_DEPLOY_TOKEN",
+  "CLOUDFLARE_ZONE_SECURITY_API_TOKEN",
+  "ADMIN_TOKEN",
+  "AUDIT_TOKEN",
+  "PRIMARY_TOKEN",
+  "LEGACY_TOKEN",
+  "ZONE_SECURITY_TOKEN",
+  "EMAIL_SENDING_TOKEN",
+]);
+
+export function r2ChildEnvironment(environment = process.env) {
+  const childEnvironment = { ...environment };
+  for (const name of R2_CHILD_ENVIRONMENT_KEYS_TO_STRIP) delete childEnvironment[name];
+  return childEnvironment;
+}
+
+function runChild(command, args, maxBytes = 16_384, environment = process.env) {
   return new Promise((resolvePromise, rejectPromise) => {
     const child = spawn(command, args, {
       cwd: process.cwd(),
-      env: process.env,
+      env: environment,
       windowsHide: true,
       stdio: ["ignore", "pipe", "pipe"],
     });
@@ -704,7 +728,7 @@ async function r2Command(action, objectPath, environment, file) {
   if (file && action === "get") args.push("--file", file);
   if (file && action === "put") args.push("--file", file);
   if (action === "delete") args.push("--force");
-  return runChild(npxCommand(), args);
+  return runChild(npxCommand(), args, 16_384, r2ChildEnvironment(environment));
 }
 
 export function r2ObjectIsMissing(result) {

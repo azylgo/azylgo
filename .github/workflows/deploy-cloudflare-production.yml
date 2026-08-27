@@ -64,22 +64,8 @@ jobs:
           mkdir -p "${evidence_dir}"
           cp release.json "${evidence_dir}/release.json"
 
-      - name: Probe capabilities and select one complete Cloudflare credential
-        env:
-          ADMIN_TOKEN: ${{ secrets.CLOUDFLARE_ADMIN_API_TOKEN }}
-          PRIMARY_TOKEN: ${{ secrets.CLOUDFLARE_DEPLOY_TOKEN }}
-          LEGACY_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-        run: node scripts/select-cloudflare-deploy-credential.mjs
-
       - name: Install locked dependencies
         run: npm ci --no-audit --no-fund
-
-      - name: Preflight Cloudflare Email Sending without changing Proton root mail
-        shell: bash
-        run: |
-          set -euo pipefail
-          node scripts/ensure-cloudflare-email-sending.mjs \
-            | tee "${RUNNER_TEMP}/azylgo-release-evidence/email-sending-preflight.json"
 
       - name: Verify exact v1 release identity
         shell: bash
@@ -122,11 +108,28 @@ jobs:
           npm run lint
           npm run test:unit
 
+      - name: Probe capabilities and select the scoped Cloudflare credential bundle
+        env:
+          PRIMARY_TOKEN: ${{ secrets.CLOUDFLARE_DEPLOY_TOKEN }}
+          LEGACY_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          ZONE_SECURITY_TOKEN: ${{ secrets.CLOUDFLARE_ZONE_SECURITY_API_TOKEN }}
+          EMAIL_SENDING_TOKEN: ${{ secrets.CLOUDFLARE_EMAIL_SENDING_API_TOKEN }}
+        run: node scripts/select-cloudflare-deploy-credential.mjs
+
+      - name: Preflight Cloudflare Email Sending without changing Proton root mail
+        shell: bash
+        run: |
+          set -euo pipefail
+          node scripts/select-cloudflare-deploy-credential.mjs run email-sending -- \
+            node scripts/ensure-cloudflare-email-sending.mjs \
+            | tee "${RUNNER_TEMP}/azylgo-release-evidence/email-sending-preflight.json"
+
       - name: Prepare exact production bindings
         shell: bash
         run: |
           set -euo pipefail
-          node --input-type=module <<'NODE'
+          node scripts/select-cloudflare-deploy-credential.mjs run deploy -- \
+            node --input-type=module <<'NODE'
           import { readFile, writeFile } from "node:fs/promises";
 
           const configPath = "dist/server/wrangler.json";
@@ -290,23 +293,108 @@ jobs:
           }];
           await writeFile(configPath, JSON.stringify(config, null, 2) + "\n", "utf8");
           NODE
-          node scripts/verify-life-to-law-production-baseline.mjs --config dist/server/wrangler.json
+          node scripts/select-cloudflare-deploy-credential.mjs run none -- \
+            node scripts/verify-life-to-law-production-baseline.mjs --config dist/server/wrangler.json
 
       - name: Preserve canonical aliases already attached to AzylGo
         shell: bash
         run: |
           set -euo pipefail
-          node scripts/cutover-cloudflare-aliases.mjs \
-            --preserve-config-routes dist/server/wrangler.json \
+          node scripts/select-cloudflare-deploy-credential.mjs run zone -- \
+            node scripts/cutover-cloudflare-aliases.mjs \
+              --preserve-config-routes dist/server/wrangler.json \
             | tee "${RUNNER_TEMP}/azylgo-release-evidence/preserved-canonical-routes.json"
+
+      - name: Generate the runner-private release smoke signing secret
+        shell: bash
+        run: |
+          set -euo pipefail
+          node scripts/select-cloudflare-deploy-credential.mjs run none -- \
+            node --input-type=module <<'NODE'
+          import { randomBytes } from "node:crypto";
+          import { appendFile } from "node:fs/promises";
+
+          const releaseSmokeSecret = randomBytes(32).toString("base64url");
+          console.log("::add-mask::" + releaseSmokeSecret);
+          await appendFile(
+            process.env.GITHUB_ENV,
+            "AZYLGO_RELEASE_SMOKE_SECRET=" + releaseSmokeSecret + "\n",
+            "utf8",
+          );
+          NODE
+
+      - name: Prepare an isolated Email Routing authority identity
+        id: zone_route_authority_identity
+        shell: bash
+        env:
+          AZYLGO_RELEASE_SMOKE_STATE_PATH: ${{ runner.temp }}/azylgo-release-private/zone-route-authority.json
+        run: |
+          set -euo pipefail
+          node scripts/select-cloudflare-deploy-credential.mjs run release-smoke -- \
+            node --experimental-loader ./scripts/cloudflare-test-loader.mjs \
+              scripts/verify-production-live-auth-flow.mjs prepare
+
+      - name: Prove Email Routing mutation authority before schema or Worker mutation
+        id: zone_route_authority
+        shell: bash
+        run: |
+          set -euo pipefail
+          node scripts/select-cloudflare-deploy-credential.mjs run zone -- \
+            node scripts/manage-cloudflare-release-smoke-route.mjs prepare \
+            | tee "${RUNNER_TEMP}/azylgo-release-evidence/zone-route-authority.json"
+
+      - name: Remove the Email Routing authority probe with bounded retries
+        id: zone_route_authority_cleanup
+        if: ${{ always() && steps.zone_route_authority_identity.outcome == 'success' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          cleanup_status=1
+          for attempt in 1 2 3; do
+            if node scripts/select-cloudflare-deploy-credential.mjs run zone -- \
+              node scripts/manage-cloudflare-release-smoke-route.mjs cleanup \
+              | tee "${RUNNER_TEMP}/azylgo-release-evidence/zone-route-authority-cleanup.json"; then
+              exit 0
+            else
+              cleanup_status=$?
+            fi
+            if (( attempt < 3 )); then
+              node scripts/select-cloudflare-deploy-credential.mjs run none -- \
+                node --input-type=module -e \
+                  'await new Promise((resolve) => setTimeout(resolve, Number(process.argv[1])))' \
+                  "$((attempt * 2000))"
+            fi
+          done
+          exit "${cleanup_status}"
+
+      - name: Retire the Email Routing authority identity
+        if: ${{ always() && steps.zone_route_authority_cleanup.outcome == 'success' }}
+        shell: bash
+        env:
+          AZYLGO_RELEASE_SMOKE_STATE_PATH: ${{ runner.temp }}/azylgo-release-private/zone-route-authority.json
+        run: |
+          set -euo pipefail
+          node scripts/select-cloudflare-deploy-credential.mjs run none -- \
+            node --input-type=module <<'NODE'
+          import { appendFile, rm } from "node:fs/promises";
+
+          await rm(process.env.AZYLGO_RELEASE_SMOKE_STATE_PATH, { force: true });
+          await appendFile(
+            process.env.GITHUB_ENV,
+            "AZYLGO_RELEASE_SMOKE_RECIPIENT=\n",
+            "utf8",
+          );
+          NODE
+          unset AZYLGO_RELEASE_SMOKE_RECIPIENT
 
       - name: Ensure auth secret, require OAuth pairs and preserve legacy mail rollback secrets
         shell: bash
         run: |
           set -euo pipefail
-          node --input-type=module <<'NODE'
+          node scripts/select-cloudflare-deploy-credential.mjs run deploy-release-smoke -- \
+            node --input-type=module <<'NODE'
           import { randomBytes } from "node:crypto";
-          import { appendFile, mkdir, writeFile } from "node:fs/promises";
+          import { mkdir, writeFile } from "node:fs/promises";
 
           const accountId = process.env.CLOUDFLARE_ACCOUNT_ID;
           const workerName = process.env.CLOUDFLARE_WORKER_NAME;
@@ -328,31 +416,10 @@ jobs:
           const names = new Set(
             (Array.isArray(payload.result) ? payload.result : []).map((item) => item?.name),
           );
-          const putSecret = async (name, text) => {
-            const create = await fetch(api, {
-              method: "PUT",
-              headers: { ...headers, "content-type": "application/json" },
-              body: JSON.stringify({ name, text, type: "secret_text" }),
-              signal: AbortSignal.timeout(60_000),
-            });
-            const created = await create.json();
-            if (!create.ok || created.success === false) {
-              throw new Error("Unable to create required Worker secret " + name + ".");
-            }
-            names.add(name);
-          };
-          if (!names.has("BETTER_AUTH_SECRET")) {
-            await putSecret("BETTER_AUTH_SECRET", randomBytes(32).toString("base64url"));
+          const releaseSmokeSecret = process.env.AZYLGO_RELEASE_SMOKE_SECRET;
+          if (!releaseSmokeSecret) {
+            throw new Error("The runner-private release smoke secret is unavailable.");
           }
-          const releaseSmokeSecret = randomBytes(32).toString("base64url");
-          console.log("::add-mask::" + releaseSmokeSecret);
-          await putSecret("AZYLGO_RELEASE_SMOKE_SECRET", releaseSmokeSecret);
-          await appendFile(
-            process.env.GITHUB_ENV,
-            "AZYLGO_RELEASE_SMOKE_SECRET=" + releaseSmokeSecret + "\n",
-            "utf8",
-          );
-
           const legacyRollbackSecrets = ["AUTH_EMAIL_FROM", "AUTH_EMAIL_FROM_NAME", "BREVO_API_KEY"];
           const socialProviderSecrets = {
             google: ["GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET"],
@@ -369,6 +436,24 @@ jobs:
           if (!socialProvidersConfigured.google || !socialProvidersConfigured.apple) {
             throw new Error("AzylGo v1 requires complete Google and Apple OAuth credential pairs.");
           }
+
+          const putSecret = async (name, text) => {
+            const create = await fetch(api, {
+              method: "PUT",
+              headers: { ...headers, "content-type": "application/json" },
+              body: JSON.stringify({ name, text, type: "secret_text" }),
+              signal: AbortSignal.timeout(60_000),
+            });
+            const created = await create.json();
+            if (!create.ok || created.success === false) {
+              throw new Error("Unable to create required Worker secret " + name + ".");
+            }
+            names.add(name);
+          };
+          if (!names.has("BETTER_AUTH_SECRET")) {
+            await putSecret("BETTER_AUTH_SECRET", randomBytes(32).toString("base64url"));
+          }
+          await putSecret("AZYLGO_RELEASE_SMOKE_SECRET", releaseSmokeSecret);
           const requiredSocialSecretNames = Object.values(socialProviderSecrets).flat();
           const evidence = {
             requiredSecretsPresent: [
@@ -396,11 +481,13 @@ jobs:
         run: |
           set -euo pipefail
           evidence_dir="${RUNNER_TEMP}/azylgo-release-evidence"
-          npx --no-install wrangler deployments list \
-            --name "${CLOUDFLARE_WORKER_NAME}" \
-            --config dist/server/wrangler.json \
+          node scripts/select-cloudflare-deploy-credential.mjs run deploy -- \
+            npx --no-install wrangler deployments list \
+              --name "${CLOUDFLARE_WORKER_NAME}" \
+              --config dist/server/wrangler.json \
             --json > "${evidence_dir}/worker-before.json"
-          node --input-type=module <<'NODE'
+          node scripts/select-cloudflare-deploy-credential.mjs run none -- \
+            node --input-type=module <<'NODE'
           import { appendFile, readFile } from "node:fs/promises";
 
           const path = process.env.RUNNER_TEMP + "/azylgo-release-evidence/worker-before.json";
@@ -434,10 +521,14 @@ jobs:
         env:
           AZYLGO_PREVIOUS_WORKER_VERSION_PRESENT: ${{ steps.previous_deployment.outputs.worker_present }}
           AZYLGO_ROLLBACK_BASELINE_EVIDENCE_PATH: ${{ runner.temp }}/azylgo-release-evidence/pre-deploy-apex-health.json
-        run: node scripts/verify-production-rollback-identity.mjs capture
+        run: >-
+          node scripts/select-cloudflare-deploy-credential.mjs run none --
+          node scripts/verify-production-rollback-identity.mjs capture
 
       - name: Verify strict Wrangler production dry run
-        run: npx --no-install wrangler deploy --config dist/server/wrangler.json --dry-run --strict
+        run: >-
+          node scripts/select-cloudflare-deploy-credential.mjs run deploy --
+          npx --no-install wrangler deploy --config dist/server/wrangler.json --dry-run --strict
 
       - name: Capture D1 Time Travel bookmark and pending migrations
         id: d1_preflight
@@ -445,17 +536,20 @@ jobs:
         run: |
           set -euo pipefail
           evidence_dir="${RUNNER_TEMP}/azylgo-release-evidence"
-          npx --no-install wrangler d1 time-travel info \
-            "${CLOUDFLARE_D1_DATABASE_NAME}" \
-            --config dist/server/wrangler.json \
+          node scripts/select-cloudflare-deploy-credential.mjs run deploy -- \
+            npx --no-install wrangler d1 time-travel info \
+              "${CLOUDFLARE_D1_DATABASE_NAME}" \
+              --config dist/server/wrangler.json \
             --json > "${evidence_dir}/d1-time-travel-before.json"
-          npx --no-install wrangler d1 migrations list \
-            "${CLOUDFLARE_D1_DATABASE_NAME}" \
-            --remote \
-            --config dist/server/wrangler.json \
+          node scripts/select-cloudflare-deploy-credential.mjs run deploy -- \
+            npx --no-install wrangler d1 migrations list \
+              "${CLOUDFLARE_D1_DATABASE_NAME}" \
+              --remote \
+              --config dist/server/wrangler.json \
             > "${evidence_dir}/d1-pending-migrations-before.txt"
           D1_PENDING_MIGRATIONS_PATH="${evidence_dir}/d1-pending-migrations-before.txt" \
-            node --input-type=module <<'NODE'
+            node scripts/select-cloudflare-deploy-credential.mjs run none -- \
+              node --input-type=module <<'NODE'
           // D1_PENDING_MIGRATION_GATE_START
           import { readFile } from "node:fs/promises";
 
@@ -521,7 +615,8 @@ jobs:
           }));
           // D1_PENDING_MIGRATION_GATE_END
           NODE
-          node --input-type=module <<'NODE'
+          node scripts/select-cloudflare-deploy-credential.mjs run none -- \
+            node --input-type=module <<'NODE'
           import { appendFile, readFile } from "node:fs/promises";
 
           const path = process.env.RUNNER_TEMP
@@ -545,10 +640,11 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          npx --no-install wrangler d1 migrations apply \
-            "${CLOUDFLARE_D1_DATABASE_NAME}" \
-            --remote \
-            --config dist/server/wrangler.json \
+          node scripts/select-cloudflare-deploy-credential.mjs run deploy -- \
+            npx --no-install wrangler d1 migrations apply \
+              "${CLOUDFLARE_D1_DATABASE_NAME}" \
+              --remote \
+              --config dist/server/wrangler.json \
             | tee "${RUNNER_TEMP}/azylgo-release-evidence/d1-migrations-apply.txt"
 
       - name: Deploy Worker with complete v1 bindings
@@ -556,11 +652,12 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          npx --no-install wrangler deploy \
-            --config dist/server/wrangler.json \
-            --strict \
-            --tag "${AZYLGO_PRODUCT_VERSION}" \
-            --message "AzylGo ${AZYLGO_PRODUCT_VERSION} package ${AZYLGO_PACKAGE_VERSION} schema ${AZYLGO_SCHEMA_VERSION} ${GITHUB_SHA}" \
+          node scripts/select-cloudflare-deploy-credential.mjs run deploy -- \
+            npx --no-install wrangler deploy \
+              --config dist/server/wrangler.json \
+              --strict \
+              --tag "${AZYLGO_PRODUCT_VERSION}" \
+              --message "AzylGo ${AZYLGO_PRODUCT_VERSION} package ${AZYLGO_PACKAGE_VERSION} schema ${AZYLGO_SCHEMA_VERSION} ${GITHUB_SHA}" \
             | tee "${RUNNER_TEMP}/azylgo-release-evidence/worker-deploy.txt"
 
       - name: Verify required send_email binding and apex production release
@@ -570,10 +667,13 @@ jobs:
           AZYLGO_EXPECTED_BUILD_SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
-          secrets_json="$(npx --no-install wrangler secret list \
-            --name "${CLOUDFLARE_WORKER_NAME}" \
-            --config dist/server/wrangler.json)"
-          SECRETS_JSON="${secrets_json}" node --input-type=module <<'NODE'
+          secrets_json="$(node scripts/select-cloudflare-deploy-credential.mjs run deploy -- \
+            npx --no-install wrangler secret list \
+              --name "${CLOUDFLARE_WORKER_NAME}" \
+              --config dist/server/wrangler.json)"
+          SECRETS_JSON="${secrets_json}" \
+            node scripts/select-cloudflare-deploy-credential.mjs run deploy -- \
+              node --input-type=module <<'NODE'
           import { readFile, writeFile } from "node:fs/promises";
 
           const items = JSON.parse(process.env.SECRETS_JSON || "[]");
@@ -688,7 +788,8 @@ jobs:
             "utf8",
           );
           NODE
-          node scripts/ensure-cloudflare-domains.mjs --verify-only \
+          node scripts/select-cloudflare-deploy-credential.mjs run zone -- \
+            node scripts/ensure-cloudflare-domains.mjs --verify-only \
             | tee "${RUNNER_TEMP}/azylgo-release-evidence/post-deploy-apex-health.json"
 
       - name: Verify the live public auth surface without mutation
@@ -699,7 +800,8 @@ jobs:
           AZYLGO_PUBLIC_AUTH_SMOKE_EVIDENCE_PATH: ${{ runner.temp }}/azylgo-release-evidence/public-auth-surface-smoke.json
         run: |
           set -euo pipefail
-          node scripts/verify-production-public-auth-surface.mjs \
+          node scripts/select-cloudflare-deploy-credential.mjs run none -- \
+            node scripts/verify-production-public-auth-surface.mjs \
             | tee "${RUNNER_TEMP}/azylgo-release-evidence/public-auth-surface-smoke.stdout.json"
           {
             echo "### Live public auth surface gate"
@@ -716,15 +818,17 @@ jobs:
           AZYLGO_RELEASE_SMOKE_STATE_PATH: ${{ runner.temp }}/azylgo-release-private/live-auth.json
         run: |
           set -euo pipefail
-          node --experimental-loader ./scripts/cloudflare-test-loader.mjs \
-            scripts/verify-production-live-auth-flow.mjs prepare
+          node scripts/select-cloudflare-deploy-credential.mjs run release-smoke -- \
+            node --experimental-loader ./scripts/cloudflare-test-loader.mjs \
+              scripts/verify-production-live-auth-flow.mjs prepare
 
       - name: Create the isolated Cloudflare release-smoke mail route
         id: live_auth_route
         shell: bash
         run: |
           set -euo pipefail
-          node scripts/manage-cloudflare-release-smoke-route.mjs prepare \
+          node scripts/select-cloudflare-deploy-credential.mjs run zone -- \
+            node scripts/manage-cloudflare-release-smoke-route.mjs prepare \
             | tee "${RUNNER_TEMP}/azylgo-release-evidence/live-auth-mail-route.json"
 
       - name: Verify live signup, Cloudflare mail, OAuth credentials and mandatory onboarding
@@ -735,8 +839,9 @@ jobs:
           AZYLGO_LIVE_AUTH_SMOKE_EVIDENCE_PATH: ${{ runner.temp }}/azylgo-release-evidence/live-auth-flow.json
         run: |
           set -euo pipefail
-          node --experimental-loader ./scripts/cloudflare-test-loader.mjs \
-            scripts/verify-production-live-auth-flow.mjs run \
+          node scripts/select-cloudflare-deploy-credential.mjs run deploy-release-smoke -- \
+            node --experimental-loader ./scripts/cloudflare-test-loader.mjs \
+              scripts/verify-production-live-auth-flow.mjs run \
             | tee "${RUNNER_TEMP}/azylgo-release-evidence/live-auth-flow.stdout.json"
 
       - name: Remove the temporary Cloudflare release-smoke mail route
@@ -745,7 +850,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          node scripts/manage-cloudflare-release-smoke-route.mjs cleanup \
+          node scripts/select-cloudflare-deploy-credential.mjs run zone -- \
+            node scripts/manage-cloudflare-release-smoke-route.mjs cleanup \
             | tee "${RUNNER_TEMP}/azylgo-release-evidence/live-auth-mail-route-cleanup.json"
 
       - name: Expire the signed identity and close the late-write window
@@ -757,8 +863,9 @@ jobs:
           AZYLGO_RELEASE_SMOKE_ROUTE_REMOVED: ${{ steps.live_auth_route_cleanup.outcome == 'success' }}
         run: |
           set -euo pipefail
-          node --experimental-loader ./scripts/cloudflare-test-loader.mjs \
-            scripts/verify-production-live-auth-flow.mjs quiesce \
+          node scripts/select-cloudflare-deploy-credential.mjs run release-smoke -- \
+            node --experimental-loader ./scripts/cloudflare-test-loader.mjs \
+              scripts/verify-production-live-auth-flow.mjs quiesce \
             | tee "${RUNNER_TEMP}/azylgo-release-evidence/live-auth-quiescence.json"
 
       - name: Remove all synthetic live auth state after quiescence
@@ -770,8 +877,9 @@ jobs:
           AZYLGO_LIVE_AUTH_CLEANUP_EVIDENCE_PATH: ${{ runner.temp }}/azylgo-release-evidence/live-auth-cleanup.json
         run: |
           set -euo pipefail
-          node --experimental-loader ./scripts/cloudflare-test-loader.mjs \
-            scripts/verify-production-live-auth-flow.mjs cleanup \
+          node scripts/select-cloudflare-deploy-credential.mjs run deploy-release-smoke -- \
+            node --experimental-loader ./scripts/cloudflare-test-loader.mjs \
+              scripts/verify-production-live-auth-flow.mjs cleanup \
             | tee "${RUNNER_TEMP}/azylgo-release-evidence/live-auth-cleanup.stdout.json"
 
       - name: Gate promotion on the exact-artifact auth and onboarding smoke
@@ -785,14 +893,16 @@ jobs:
           # e-mail transport, confirmation redirect and mandatory onboarding, then proves
           # exact cleanup. This exact-artifact run remains a deterministic defense in depth
           # for the complete post-onboarding workspace initialization path.
-          node \
-            --import ./tests/fixed-clock.mjs \
-            --experimental-loader ./scripts/cloudflare-test-loader.mjs \
-            --test \
-            --test-name-pattern="^production release smoke captures verification and initializes the self workspace$" \
-            tests/rendered-html.test.mjs \
+          node scripts/select-cloudflare-deploy-credential.mjs run none -- \
+            node \
+              --import ./tests/fixed-clock.mjs \
+              --experimental-loader ./scripts/cloudflare-test-loader.mjs \
+              --test \
+              --test-name-pattern="^production release smoke captures verification and initializes the self workspace$" \
+              tests/rendered-html.test.mjs \
             | tee "${RUNNER_TEMP}/azylgo-release-evidence/auth-onboarding-smoke.tap"
-          node --input-type=module <<'NODE'
+          node scripts/select-cloudflare-deploy-credential.mjs run none -- \
+            node --input-type=module <<'NODE'
           import { readFile } from "node:fs/promises";
 
           const path = process.env.AZYLGO_AUTH_SMOKE_EVIDENCE_PATH;
@@ -841,12 +951,13 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          npx --no-install wrangler rollback \
-            "${{ steps.previous_deployment.outputs.version_id }}" \
-            --name "${CLOUDFLARE_WORKER_NAME}" \
-            --config dist/server/wrangler.json \
-            --yes \
-            --message "Automated Worker-only rollback after failed AzylGo v1 verification for ${GITHUB_SHA}" \
+          node scripts/select-cloudflare-deploy-credential.mjs run deploy -- \
+            npx --no-install wrangler rollback \
+              "${{ steps.previous_deployment.outputs.version_id }}" \
+              --name "${CLOUDFLARE_WORKER_NAME}" \
+              --config dist/server/wrangler.json \
+              --yes \
+              --message "Automated Worker-only rollback after failed AzylGo v1 verification for ${GITHUB_SHA}" \
             | tee "${RUNNER_TEMP}/azylgo-release-evidence/worker-rollback.txt"
 
       - name: Verify rollback restored healthy apex Worker
@@ -857,7 +968,9 @@ jobs:
           AZYLGO_PREVIOUS_BUILD_SHA: ${{ steps.previous_build.outputs.build_sha }}
           AZYLGO_NEW_BUILD_SHA: ${{ github.sha }}
           AZYLGO_ROLLBACK_VERIFICATION_EVIDENCE_PATH: ${{ runner.temp }}/azylgo-release-evidence/post-rollback-health.json
-        run: node scripts/verify-production-rollback-identity.mjs verify
+        run: >-
+          node scripts/select-cloudflare-deploy-credential.mjs run none --
+          node scripts/verify-production-rollback-identity.mjs verify
 
       - name: Retry temporary mail-route removal after failed primary cleanup
         id: live_auth_route_recovery
@@ -865,7 +978,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          node scripts/manage-cloudflare-release-smoke-route.mjs cleanup \
+          node scripts/select-cloudflare-deploy-credential.mjs run zone -- \
+            node scripts/manage-cloudflare-release-smoke-route.mjs cleanup \
             | tee "${RUNNER_TEMP}/azylgo-release-evidence/live-auth-mail-route-recovery.json"
 
       - name: Re-establish the late-write barrier after failed primary cleanup
@@ -877,8 +991,9 @@ jobs:
           AZYLGO_RELEASE_SMOKE_ROUTE_REMOVED: ${{ steps.live_auth_route_recovery.outcome == 'success' }}
         run: |
           set -euo pipefail
-          node --experimental-loader ./scripts/cloudflare-test-loader.mjs \
-            scripts/verify-production-live-auth-flow.mjs quiesce \
+          node scripts/select-cloudflare-deploy-credential.mjs run release-smoke -- \
+            node --experimental-loader ./scripts/cloudflare-test-loader.mjs \
+              scripts/verify-production-live-auth-flow.mjs quiesce \
             | tee "${RUNNER_TEMP}/azylgo-release-evidence/live-auth-quiescence-recovery.json"
 
       - name: Prove scoped live-auth cleanup after rollback
@@ -889,9 +1004,31 @@ jobs:
           AZYLGO_RELEASE_SMOKE_STATE_PATH: ${{ runner.temp }}/azylgo-release-private/live-auth.json
         run: |
           set -euo pipefail
-          node --experimental-loader ./scripts/cloudflare-test-loader.mjs \
-            scripts/verify-production-live-auth-flow.mjs recover \
+          node scripts/select-cloudflare-deploy-credential.mjs run deploy-release-smoke -- \
+            node --experimental-loader ./scripts/cloudflare-test-loader.mjs \
+              scripts/verify-production-live-auth-flow.mjs recover \
             | tee "${RUNNER_TEMP}/azylgo-release-evidence/live-auth-recovery.stdout.json"
+
+      - name: Scrub the scoped Cloudflare credential bundle
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          printf '%s\n' \
+            'CLOUDFLARE_DEPLOY_API_TOKEN=' \
+            'CLOUDFLARE_EMAIL_SENDING_API_TOKEN=' \
+            'CLOUDFLARE_ZONE_API_TOKEN=' \
+            'CLOUDFLARE_ZONE_ID=' \
+            'AZYLGO_RELEASE_SMOKE_SECRET=' \
+            'AZYLGO_RELEASE_SMOKE_RECIPIENT=' \
+            >> "${GITHUB_ENV}"
+          unset \
+            CLOUDFLARE_DEPLOY_API_TOKEN \
+            CLOUDFLARE_EMAIL_SENDING_API_TOKEN \
+            CLOUDFLARE_ZONE_API_TOKEN \
+            CLOUDFLARE_ZONE_ID \
+            AZYLGO_RELEASE_SMOKE_SECRET \
+            AZYLGO_RELEASE_SMOKE_RECIPIENT
 
       - name: Upload v1 release evidence
         if: always()
@@ -958,13 +1095,6 @@ jobs:
 
       - name: Install locked release validators
         run: npm ci --no-audit --no-fund
-
-      - name: Probe capabilities and select one complete Cloudflare credential
-        env:
-          ADMIN_TOKEN: ${{ secrets.CLOUDFLARE_ADMIN_API_TOKEN }}
-          PRIMARY_TOKEN: ${{ secrets.CLOUDFLARE_DEPLOY_TOKEN }}
-          LEGACY_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-        run: node scripts/select-cloudflare-deploy-credential.mjs
 
       - name: Download the gated production release evidence
         uses: actions/download-artifact@v4
@@ -1075,14 +1205,33 @@ jobs:
           }));
           NODE
 
+      - name: Select the scoped Cloudflare zone credential for alias cutover
+        env:
+          PRIMARY_TOKEN: ${{ secrets.CLOUDFLARE_DEPLOY_TOKEN }}
+          LEGACY_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          ZONE_SECURITY_TOKEN: ${{ secrets.CLOUDFLARE_ZONE_SECURITY_API_TOKEN }}
+        run: node scripts/select-cloudflare-deploy-credential.mjs select zone
+
       - name: Cut over and verify exact canonical redirects
         shell: bash
         run: |
           set -euo pipefail
           evidence_dir="${RUNNER_TEMP}/azylgo-alias-cutover-evidence"
           mkdir -p "${evidence_dir}"
-          node scripts/cutover-cloudflare-aliases.mjs \
+          node scripts/select-cloudflare-deploy-credential.mjs run zone -- \
+            node scripts/cutover-cloudflare-aliases.mjs \
             | tee "${evidence_dir}/canonical-alias-cutover.json"
+
+      - name: Scrub the scoped Cloudflare zone credential
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          printf '%s\n' \
+            'CLOUDFLARE_ZONE_API_TOKEN=' \
+            'CLOUDFLARE_ZONE_ID=' \
+            >> "${GITHUB_ENV}"
+          unset CLOUDFLARE_ZONE_API_TOKEN CLOUDFLARE_ZONE_ID
 
       - name: Upload canonical-alias cutover evidence
         if: always()

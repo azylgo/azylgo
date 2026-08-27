@@ -42,6 +42,7 @@ The sole core-application production release workflow is
 configuration enables Life → Law and Intake R1, while admin, review and
 post-review unlock remain false. Historical or manually dispatched workflows
 are not alternate production authorities.
+This is also the sole active application production mutation path.
 
 The workflow's production promotion evidence is deliberately layered. A
 bounded GET-only probe checks the live apex public-auth surface without an
@@ -83,11 +84,11 @@ all of these artifacts for the same deployed build SHA.
   route-removal, quiescence, exact-cleanup and exact-artifact gates, and it must
   never be deployed over the Worker application.
 - The former `.openai/hosting.json` and Sites packaging plugin were removed from the canonical build. `wrangler.jsonc` is the only production deployment configuration.
-- `poczta.azylgo.pl` and its retained
-  `.github/workflows/configure-poczta-sites-domain.yml` workflow belong to the
-  adjacent mail-proxy surface. They are preserved but are outside the v1 core
-  application release authority; that workflow cannot deploy or reconfigure
-  the `azylgo` Worker, D1, R2 or root Proton Mail ownership.
+- `poczta.azylgo.pl` is an adjacent mail-proxy surface and remains frozen for
+  v1. Its unsafe legacy workflow was deleted and must never be resurrected.
+  Any future Poczta mutation requires a separately designed v1.1 workflow with
+  least privilege that cannot deploy or reconfigure the `azylgo` Worker, D1, R2
+  or root Proton Mail ownership.
 - The workspace-level Travel or `podroz` service is a separate product. It is not a second AzylGo core implementation, must not be merged into this repository as cleanup, and must not be deleted as obsolete AzylGo code.
 - Archived release notes and versioned modules remain historical evidence. They do not override the current `release.json` contract.
 

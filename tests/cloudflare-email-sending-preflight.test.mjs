@@ -16,7 +16,8 @@ import {
 
 const ACCOUNT_ID = "a".repeat(32);
 const ZONE_ID = "b".repeat(32);
-const TOKEN = "mock-email-sending-token";
+const EMAIL_TOKEN = "mock-email-sending-token";
+const ZONE_TOKEN = "mock-zone-dns-token";
 const SUBDOMAIN_TAG = "c".repeat(32);
 const SUBDOMAIN_COLLECTION = `/zones/${ZONE_ID}/email/sending/subdomains`;
 const SUBDOMAIN_ITEM = `${SUBDOMAIN_COLLECTION}/${SUBDOMAIN_TAG}`;
@@ -24,7 +25,8 @@ const SUBDOMAIN_ITEM = `${SUBDOMAIN_COLLECTION}/${SUBDOMAIN_TAG}`;
 const ENV = Object.freeze({
   CLOUDFLARE_ACCOUNT_ID: ACCOUNT_ID,
   CLOUDFLARE_ZONE_ID: ZONE_ID,
-  CLOUDFLARE_API_TOKEN: TOKEN,
+  CLOUDFLARE_API_TOKEN: EMAIL_TOKEN,
+  CLOUDFLARE_ZONE_API_TOKEN: ZONE_TOKEN,
 });
 
 const ROOT_MAIL_RECORDS = Object.freeze([
@@ -108,7 +110,8 @@ function createMockFetch(steps) {
     const apiPath = url.pathname.replace(/^\/client\/v4/, "");
     assert.equal(method, step.method || "GET");
     assert.equal(apiPath, step.path);
-    assert.equal(init.headers?.authorization, `Bearer ${TOKEN}`);
+    const expectedToken = apiPath.includes("/dns_records") ? ZONE_TOKEN : EMAIL_TOKEN;
+    assert.equal(init.headers?.authorization, `Bearer ${expectedToken}`);
     assert.equal(apiPath.includes("/email/routing"), false);
     if (step.dnsList) {
       assert.equal(url.searchParams.get("page"), "1");
@@ -180,6 +183,22 @@ function successfulSteps({ listed, created, verified, finalRecords } = {}) {
   );
   return steps;
 }
+
+test("Email Sending preflight requires a distinct zone credential for DNS verification", async () => {
+  await assert.rejects(
+    ensureCloudflareEmailSending({
+      env: {
+        CLOUDFLARE_ACCOUNT_ID: ACCOUNT_ID,
+        CLOUDFLARE_ZONE_ID: ZONE_ID,
+        CLOUDFLARE_API_TOKEN: EMAIL_TOKEN,
+      },
+      fetchImpl: async () => {
+        throw new Error("fetch must not run");
+      },
+    }),
+    (error) => error?.code === "CONFIGURATION_INVALID",
+  );
+});
 
 test("existing exact sending subdomain is reconciled idempotently", async () => {
   const mock = createMockFetch(successfulSteps());
@@ -265,7 +284,7 @@ test("permission failures are classified without exposing token or API details",
       status: 403,
       response: {
         success: false,
-        errors: [{ code: 9109, message: `Invalid API token ${TOKEN} for private@example.com` }],
+        errors: [{ code: 9109, message: `Invalid API token ${EMAIL_TOKEN} for private@example.com` }],
         messages: [],
       },
     },
@@ -277,7 +296,8 @@ test("permission failures are classified without exposing token or API details",
       assert.equal(error.code, "EMAIL_SENDING_PERMISSION_DENIED");
       assert.equal(error.status, 403);
       const rendered = JSON.stringify(safeErrorPayload(error));
-      assert.doesNotMatch(rendered, new RegExp(TOKEN));
+      assert.doesNotMatch(rendered, new RegExp(EMAIL_TOKEN));
+      assert.doesNotMatch(rendered, new RegExp(ZONE_TOKEN));
       assert.doesNotMatch(rendered, /private@example\.com/);
       assert.doesNotMatch(rendered, /9109/);
       return true;

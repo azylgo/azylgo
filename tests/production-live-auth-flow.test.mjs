@@ -18,6 +18,7 @@ import {
   assertSyntheticSession,
   cleanupProductionLiveAuthSmoke,
   normalizeRunnerIp,
+  r2ChildEnvironment,
   r2ObjectIsMissing,
   verifyProductionLiveAuthFlow,
 } from "../scripts/verify-production-live-auth-flow.mjs";
@@ -560,6 +561,42 @@ test("R2 absence accepts only Wrangler's exact missing-key signal", () => {
     "network endpoint does not exist",
   ]) {
     assert.equal(r2ObjectIsMissing({ code: 1, oversized: false, output }), false);
+  }
+});
+
+test("R2 Wrangler children receive only the generic deploy token and nonsecret config", () => {
+  const child = r2ChildEnvironment({
+    CLOUDFLARE_API_TOKEN: "generic-deploy-token",
+    CLOUDFLARE_ACCOUNT_ID: "1".repeat(32),
+    CLOUDFLARE_R2_BUCKET_NAME: "azylgo-documents",
+    CLOUDFLARE_DEPLOY_API_TOKEN: "selected-deploy-token",
+    CLOUDFLARE_EMAIL_SENDING_API_TOKEN: "selected-email-token",
+    CLOUDFLARE_ZONE_API_TOKEN: "selected-zone-token",
+    PRIMARY_TOKEN: "primary-candidate-token",
+    LEGACY_TOKEN: "legacy-candidate-token",
+    ZONE_SECURITY_TOKEN: "zone-candidate-token",
+    EMAIL_SENDING_TOKEN: "email-candidate-token",
+    AZYLGO_RELEASE_SMOKE_SECRET: "smoke-secret",
+    AZYLGO_RELEASE_SMOKE_RECIPIENT: "signed-recipient@smoke.auth.azylgo.pl",
+    RUNNER_TEMP: "/runner/private",
+  });
+
+  assert.equal(child.CLOUDFLARE_API_TOKEN, "generic-deploy-token");
+  assert.equal(child.CLOUDFLARE_ACCOUNT_ID, "1".repeat(32));
+  assert.equal(child.CLOUDFLARE_R2_BUCKET_NAME, "azylgo-documents");
+  assert.equal(child.RUNNER_TEMP, "/runner/private");
+  for (const name of [
+    "CLOUDFLARE_DEPLOY_API_TOKEN",
+    "CLOUDFLARE_EMAIL_SENDING_API_TOKEN",
+    "CLOUDFLARE_ZONE_API_TOKEN",
+    "PRIMARY_TOKEN",
+    "LEGACY_TOKEN",
+    "ZONE_SECURITY_TOKEN",
+    "EMAIL_SENDING_TOKEN",
+    "AZYLGO_RELEASE_SMOKE_SECRET",
+    "AZYLGO_RELEASE_SMOKE_RECIPIENT",
+  ]) {
+    assert.equal(child[name], undefined);
   }
 });
 

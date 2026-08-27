@@ -1,22 +1,50 @@
 #!/usr/bin/env node
 
+import { spawn } from "node:child_process";
 import { appendFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
 export const CLOUDFLARE_API_ROOT = "https://api.cloudflare.com/client/v4";
-export const REQUIRED_PROBE_NAMES = Object.freeze([
-  "active-zone",
-  "zone-dns",
-  "email-sending-collection",
+export const DEPLOY_PROBE_NAMES = Object.freeze([
   "worker-settings",
   "worker-secrets",
-  "worker-domains",
   "d1-database",
+  "r2-bucket",
+]);
+export const EMAIL_SENDING_PROBE_NAMES = Object.freeze([
+  "email-sending-collection",
+]);
+export const ZONE_PROBE_NAMES = Object.freeze([
+  "active-zone",
+  "zone-dns",
+  "email-routing-configuration",
+  "email-routing-dns",
+  "email-routing-rules",
+  "worker-domains",
+]);
+export const REQUIRED_PROBE_NAMES = Object.freeze([
+  ...new Set([...DEPLOY_PROBE_NAMES, ...EMAIL_SENDING_PROBE_NAMES, ...ZONE_PROBE_NAMES]),
 ]);
 
 const ACCOUNT_ID_PATTERN = /^[a-f0-9]{32}$/i;
 const DATABASE_ID_PATTERN = /^[a-f0-9-]{32,64}$/i;
+const ROLE_TOKEN_ENV = Object.freeze({
+  none: null,
+  "release-smoke": null,
+  deploy: "CLOUDFLARE_DEPLOY_API_TOKEN",
+  "deploy-release-smoke": "CLOUDFLARE_DEPLOY_API_TOKEN",
+  "email-sending": "CLOUDFLARE_EMAIL_SENDING_API_TOKEN",
+  zone: "CLOUDFLARE_ZONE_API_TOKEN",
+});
+const TOKEN_ENV_TO_STRIP = Object.freeze([
+  "ADMIN_TOKEN",
+  "AUDIT_TOKEN",
+  "PRIMARY_TOKEN",
+  "LEGACY_TOKEN",
+  "ZONE_SECURITY_TOKEN",
+  "EMAIL_SENDING_TOKEN",
+]);
 
 function requireConfiguration(value, pattern, label) {
   const candidate = String(value || "").trim();
@@ -32,162 +60,113 @@ function safeCandidateName(value) {
   return candidate;
 }
 
-function safeProbeError(candidateName, probeName, status) {
+function safeToken(value) {
+  const token = String(value || "");
+  if (
+    token !== token.trim()
+    || !/^[A-Za-z0-9._~+/=-]{8,4096}$/.test(token)
+    || /[\r\n\0]/.test(token)
+  ) {
+    throw new Error("Cloudflare credential token is invalid.");
+  }
+  return token;
+}
+
+function githubEnvironmentLine(name, value, { token = false } = {}) {
+  if (!/^[A-Z][A-Z0-9_]{0,63}$/.test(name)) {
+    throw new Error("GitHub environment variable name is invalid.");
+  }
+  const exactValue = token ? safeToken(value) : String(value || "");
+  if (!exactValue || /[\r\n\0]/.test(exactValue)) {
+    throw new Error("GitHub environment variable value is invalid.");
+  }
+  return `${name}=${exactValue}`;
+}
+
+function safeProbeError(candidateName, role, probeName, status) {
   const error = new Error(
-    `${candidateName} failed read-only Cloudflare capability probe ${probeName}`
+    `${candidateName} failed read-only Cloudflare ${role} capability probe ${probeName}`
       + `${Number.isInteger(status) ? ` (HTTP ${status})` : ""}.`,
   );
   error.candidateName = candidateName;
+  error.role = role;
   error.probeName = probeName;
   if (Number.isInteger(status)) error.status = status;
   return error;
 }
 
-async function probeJson({ fetchImpl, token, path, candidateName, probeName }) {
+function probeToken(candidateName, role, value) {
+  try {
+    return safeToken(value);
+  } catch {
+    throw safeProbeError(candidateName, role, "configured-token-format");
+  }
+}
+
+function safeExtraHeaders(headers) {
+  const result = {};
+  for (const [rawName, rawValue] of Object.entries(headers || {})) {
+    const name = String(rawName).trim().toLowerCase();
+    const value = String(rawValue);
+    if (
+      !/^[a-z0-9-]{1,64}$/.test(name)
+      || name === "authorization"
+      || name === "accept"
+      || !value
+      || value !== value.trim()
+      || /[\r\n\0]/.test(value)
+    ) {
+      throw new Error("Cloudflare capability probe header is invalid.");
+    }
+    result[name] = value;
+  }
+  return result;
+}
+
+async function probeJson({
+  fetchImpl,
+  token,
+  path,
+  candidateName,
+  role,
+  probeName,
+  extraHeaders,
+}) {
   let response;
   try {
     response = await fetchImpl(`${CLOUDFLARE_API_ROOT}${path}`, {
       method: "GET",
       headers: {
+        ...safeExtraHeaders(extraHeaders),
         accept: "application/json",
         authorization: `Bearer ${token}`,
       },
       signal: AbortSignal.timeout(30_000),
     });
   } catch {
-    throw safeProbeError(candidateName, probeName);
+    throw safeProbeError(candidateName, role, probeName);
   }
   let payload;
   try {
     payload = await response.json();
   } catch {
-    throw safeProbeError(candidateName, probeName, response.status);
+    throw safeProbeError(candidateName, role, probeName, response.status);
   }
   if (!response.ok || payload?.success !== true || !("result" in payload)) {
-    throw safeProbeError(candidateName, probeName, response.status);
+    throw safeProbeError(candidateName, role, probeName, response.status);
   }
   return payload.result;
 }
 
-export async function probeCloudflareCredential({
-  candidate,
+function exactConfiguration({
   accountId,
   databaseId,
   databaseName,
+  r2BucketName,
   workerName,
   zoneName,
-  fetchImpl = globalThis.fetch,
 }) {
-  const candidateName = safeCandidateName(candidate?.name);
-  const token = String(candidate?.token || "").trim();
-  if (!token) throw safeProbeError(candidateName, "configured-token");
-
-  const zoneQuery = new URLSearchParams({ name: zoneName, status: "active" });
-  const zones = await probeJson({
-    fetchImpl,
-    token,
-    candidateName,
-    probeName: "active-zone",
-    path: `/zones?${zoneQuery}`,
-  });
-  const exactZones = (Array.isArray(zones) ? zones : []).filter((zone) => (
-    String(zone?.name || "").trim().toLowerCase() === zoneName
-    && zone?.status === "active"
-  ));
-  if (exactZones.length !== 1 || !ACCOUNT_ID_PATTERN.test(String(exactZones[0]?.id || ""))) {
-    throw safeProbeError(candidateName, "active-zone");
-  }
-  const zoneId = String(exactZones[0].id);
-
-  const dnsQuery = new URLSearchParams({ name: zoneName });
-  const dnsRecords = await probeJson({
-    fetchImpl,
-    token,
-    candidateName,
-    probeName: "zone-dns",
-    path: `/zones/${encodeURIComponent(zoneId)}/dns_records?${dnsQuery}`,
-  });
-  if (!Array.isArray(dnsRecords)) throw safeProbeError(candidateName, "zone-dns");
-
-  const sendingSubdomains = await probeJson({
-    fetchImpl,
-    token,
-    candidateName,
-    probeName: "email-sending-collection",
-    path: `/zones/${encodeURIComponent(zoneId)}/email/sending/subdomains`,
-  });
-  if (!Array.isArray(sendingSubdomains)) {
-    throw safeProbeError(candidateName, "email-sending-collection");
-  }
-
-  const workerBase = `/accounts/${encodeURIComponent(accountId)}`
-    + `/workers/scripts/${encodeURIComponent(workerName)}`;
-  const settings = await probeJson({
-    fetchImpl,
-    token,
-    candidateName,
-    probeName: "worker-settings",
-    path: `${workerBase}/settings`,
-  });
-  if (!settings || typeof settings !== "object" || !Array.isArray(settings.bindings)) {
-    throw safeProbeError(candidateName, "worker-settings");
-  }
-
-  const secrets = await probeJson({
-    fetchImpl,
-    token,
-    candidateName,
-    probeName: "worker-secrets",
-    path: `${workerBase}/secrets`,
-  });
-  if (!Array.isArray(secrets)) throw safeProbeError(candidateName, "worker-secrets");
-
-  const domainQuery = new URLSearchParams({ hostname: zoneName });
-  const domains = await probeJson({
-    fetchImpl,
-    token,
-    candidateName,
-    probeName: "worker-domains",
-    path: `/accounts/${encodeURIComponent(accountId)}/workers/domains?${domainQuery}`,
-  });
-  if (!Array.isArray(domains)) throw safeProbeError(candidateName, "worker-domains");
-
-  const database = await probeJson({
-    fetchImpl,
-    token,
-    candidateName,
-    probeName: "d1-database",
-    path: `/accounts/${encodeURIComponent(accountId)}/d1/database/${encodeURIComponent(databaseId)}`,
-  });
-  if (
-    String(database?.uuid || "").trim().toLowerCase() !== databaseId.toLowerCase()
-    || String(database?.name || "").trim() !== databaseName
-  ) {
-    throw safeProbeError(candidateName, "d1-database");
-  }
-
-  return {
-    candidateName,
-    token,
-    zoneId,
-    probes: [...REQUIRED_PROBE_NAMES],
-  };
-}
-
-export async function selectCloudflareDeployCredential({
-  candidates,
-  accountId,
-  databaseId,
-  databaseName,
-  workerName = "azylgo",
-  zoneName = "azylgo.pl",
-  fetchImpl = globalThis.fetch,
-}) {
-  const exactAccountId = requireConfiguration(
-    accountId,
-    ACCOUNT_ID_PATTERN,
-    "CLOUDFLARE_ACCOUNT_ID",
-  );
+  const exactAccountId = requireConfiguration(accountId, ACCOUNT_ID_PATTERN, "CLOUDFLARE_ACCOUNT_ID");
   const exactDatabaseId = requireConfiguration(
     databaseId,
     DATABASE_ID_PATTERN,
@@ -199,31 +178,258 @@ export async function selectCloudflareDeployCredential({
   if (String(workerName || "").trim() !== "azylgo") {
     throw new Error("CLOUDFLARE_WORKER_NAME is invalid.");
   }
+  if (String(r2BucketName || "").trim() !== "azylgo-documents") {
+    throw new Error("CLOUDFLARE_R2_BUCKET_NAME is invalid.");
+  }
   if (String(zoneName || "").trim().toLowerCase() !== "azylgo.pl") {
     throw new Error("Cloudflare production zone name is invalid.");
   }
+  return {
+    accountId: exactAccountId,
+    databaseId: exactDatabaseId,
+    databaseName: "azylgo-portal",
+    r2BucketName: "azylgo-documents",
+    workerName: "azylgo",
+    zoneName: "azylgo.pl",
+  };
+}
 
+async function probeWorkerDomains({ fetchImpl, token, candidateName, role, accountId, zoneName }) {
+  const domainQuery = new URLSearchParams({ hostname: zoneName });
+  const domains = await probeJson({
+    fetchImpl,
+    token,
+    candidateName,
+    role,
+    probeName: "worker-domains",
+    path: `/accounts/${encodeURIComponent(accountId)}/workers/domains?${domainQuery}`,
+  });
+  if (!Array.isArray(domains)) throw safeProbeError(candidateName, role, "worker-domains");
+}
+
+export async function probeCloudflareDeployCredential({
+  candidate,
+  accountId,
+  databaseId,
+  databaseName,
+  r2BucketName,
+  workerName,
+  fetchImpl = globalThis.fetch,
+}) {
+  const role = "deploy";
+  const candidateName = safeCandidateName(candidate?.name);
+  const token = probeToken(candidateName, role, candidate?.token);
+
+  const workerBase = `/accounts/${encodeURIComponent(accountId)}`
+    + `/workers/scripts/${encodeURIComponent(workerName)}`;
+  const settings = await probeJson({
+    fetchImpl,
+    token,
+    candidateName,
+    role,
+    probeName: "worker-settings",
+    path: `${workerBase}/settings`,
+  });
+  if (!settings || typeof settings !== "object" || !Array.isArray(settings.bindings)) {
+    throw safeProbeError(candidateName, role, "worker-settings");
+  }
+
+  const secrets = await probeJson({
+    fetchImpl,
+    token,
+    candidateName,
+    role,
+    probeName: "worker-secrets",
+    path: `${workerBase}/secrets`,
+  });
+  if (!Array.isArray(secrets)) throw safeProbeError(candidateName, role, "worker-secrets");
+
+  const database = await probeJson({
+    fetchImpl,
+    token,
+    candidateName,
+    role,
+    probeName: "d1-database",
+    path: `/accounts/${encodeURIComponent(accountId)}/d1/database/${encodeURIComponent(databaseId)}`,
+  });
+  if (
+    String(database?.uuid || "").trim().toLowerCase() !== databaseId.toLowerCase()
+    || String(database?.name || "").trim() !== databaseName
+  ) {
+    throw safeProbeError(candidateName, role, "d1-database");
+  }
+  const bucket = await probeJson({
+    fetchImpl,
+    token,
+    candidateName,
+    role,
+    probeName: "r2-bucket",
+    path: `/accounts/${encodeURIComponent(accountId)}/r2/buckets/${encodeURIComponent(r2BucketName)}`,
+    extraHeaders: { "cf-r2-jurisdiction": "eu" },
+  });
+  if (
+    String(bucket?.name || "").trim() !== r2BucketName
+    || (
+      bucket?.jurisdiction != null
+      && String(bucket.jurisdiction).trim().toLowerCase() !== "eu"
+    )
+  ) {
+    throw safeProbeError(candidateName, role, "r2-bucket");
+  }
+  return { candidateName, token, probes: [...DEPLOY_PROBE_NAMES] };
+}
+
+async function probeActiveZone({
+  fetchImpl,
+  token,
+  candidateName,
+  role,
+  accountId,
+  zoneName,
+}) {
+  const zoneQuery = new URLSearchParams({ name: zoneName, status: "active" });
+  const zones = await probeJson({
+    fetchImpl,
+    token,
+    candidateName,
+    role,
+    probeName: "active-zone",
+    path: `/zones?${zoneQuery}`,
+  });
+  const exactZones = (Array.isArray(zones) ? zones : []).filter((zone) => (
+    String(zone?.name || "").trim().toLowerCase() === zoneName
+    && zone?.status === "active"
+    && String(zone?.account?.id || "").trim().toLowerCase() === accountId.toLowerCase()
+  ));
+  if (exactZones.length !== 1 || !ACCOUNT_ID_PATTERN.test(String(exactZones[0]?.id || ""))) {
+    throw safeProbeError(candidateName, role, "active-zone");
+  }
+  return String(exactZones[0].id);
+}
+
+export async function probeCloudflareEmailSendingCredential({
+  candidate,
+  zoneId,
+  fetchImpl = globalThis.fetch,
+}) {
+  const role = "email-sending";
+  const candidateName = safeCandidateName(candidate?.name);
+  const token = probeToken(candidateName, role, candidate?.token);
+  if (!ACCOUNT_ID_PATTERN.test(String(zoneId || ""))) {
+    throw safeProbeError(candidateName, role, "production-zone-id");
+  }
+  const sendingSubdomains = await probeJson({
+    fetchImpl,
+    token,
+    candidateName,
+    role,
+    probeName: "email-sending-collection",
+    path: `/zones/${encodeURIComponent(zoneId)}/email/sending/subdomains`,
+  });
+  if (!Array.isArray(sendingSubdomains)) {
+    throw safeProbeError(candidateName, role, "email-sending-collection");
+  }
+  return { candidateName, token, zoneId, probes: [...EMAIL_SENDING_PROBE_NAMES] };
+}
+
+export async function probeCloudflareZoneCredential({
+  candidate,
+  accountId,
+  zoneName,
+  fetchImpl = globalThis.fetch,
+}) {
+  const role = "zone";
+  const candidateName = safeCandidateName(candidate?.name);
+  const token = probeToken(candidateName, role, candidate?.token);
+  const zoneId = await probeActiveZone({
+    fetchImpl,
+    token,
+    candidateName,
+    role,
+    accountId,
+    zoneName,
+  });
+
+  const dnsQuery = new URLSearchParams({ name: zoneName });
+  const dnsRecords = await probeJson({
+    fetchImpl,
+    token,
+    candidateName,
+    role,
+    probeName: "zone-dns",
+    path: `/zones/${encodeURIComponent(zoneId)}/dns_records?${dnsQuery}`,
+  });
+  if (!Array.isArray(dnsRecords)) throw safeProbeError(candidateName, role, "zone-dns");
+
+  const routingSettings = await probeJson({
+    fetchImpl,
+    token,
+    candidateName,
+    role,
+    probeName: "email-routing-configuration",
+    path: `/zones/${encodeURIComponent(zoneId)}/email/routing`,
+  });
+  if (!routingSettings || typeof routingSettings !== "object") {
+    throw safeProbeError(candidateName, role, "email-routing-configuration");
+  }
+
+  const routingDnsQuery = new URLSearchParams({ subdomain: "smoke.auth.azylgo.pl" });
+  const routingDns = await probeJson({
+    fetchImpl,
+    token,
+    candidateName,
+    role,
+    probeName: "email-routing-dns",
+    path: `/zones/${encodeURIComponent(zoneId)}/email/routing/dns?${routingDnsQuery}`,
+  });
+  if (!routingDns || typeof routingDns !== "object") {
+    throw safeProbeError(candidateName, role, "email-routing-dns");
+  }
+
+  const routingRules = await probeJson({
+    fetchImpl,
+    token,
+    candidateName,
+    role,
+    probeName: "email-routing-rules",
+    path: `/zones/${encodeURIComponent(zoneId)}/email/routing/rules`,
+  });
+  if (!Array.isArray(routingRules)) {
+    throw safeProbeError(candidateName, role, "email-routing-rules");
+  }
+
+  await probeWorkerDomains({
+    fetchImpl,
+    token,
+    candidateName,
+    role,
+    accountId,
+    zoneName,
+  });
+  return { candidateName, token, zoneId, probes: [...ZONE_PROBE_NAMES] };
+}
+
+async function selectRoleCredential({ role, candidates, probe }) {
   const failures = [];
   const seenTokens = new Set();
   for (const rawCandidate of Array.isArray(candidates) ? candidates : []) {
     const candidateName = safeCandidateName(rawCandidate?.name);
-    const token = String(rawCandidate?.token || "").trim();
-    if (!token) {
+    const rawToken = String(rawCandidate?.token || "");
+    if (!rawToken) {
       failures.push({ candidateName, probeName: "configured-token" });
+      continue;
+    }
+    let token;
+    try {
+      token = safeToken(rawToken);
+    } catch {
+      failures.push({ candidateName, probeName: "configured-token-format" });
       continue;
     }
     if (seenTokens.has(token)) continue;
     seenTokens.add(token);
     try {
-      return await probeCloudflareCredential({
-        candidate: { name: candidateName, token },
-        accountId: exactAccountId,
-        databaseId: exactDatabaseId,
-        databaseName: "azylgo-portal",
-        workerName: "azylgo",
-        zoneName: "azylgo.pl",
-        fetchImpl,
-      });
+      return await probe({ candidate: { name: candidateName, token } });
     } catch (error) {
       failures.push({
         candidateName,
@@ -237,15 +443,242 @@ export async function selectCloudflareDeployCredential({
       + `${failure.status ? `:HTTP${failure.status}` : ""}`)
     .join(", ");
   throw new Error(
-    `No Cloudflare credential passed every required read-only capability probe${summary ? ` (${summary})` : ""}.`,
+    `No Cloudflare ${role} credential passed every required read-only capability probe`
+      + `${summary ? ` (${summary})` : ""}.`,
   );
 }
 
-export async function main() {
-  const selected = await selectCloudflareDeployCredential({
-    // Ordering is deliberate: admin is preferred only after it passes every probe.
+export async function selectCloudflareDeployCredential({
+  candidates,
+  accountId,
+  databaseId,
+  databaseName,
+  r2BucketName = "azylgo-documents",
+  workerName = "azylgo",
+  zoneName = "azylgo.pl",
+  fetchImpl = globalThis.fetch,
+}) {
+  const exact = exactConfiguration({
+    accountId,
+    databaseId,
+    databaseName,
+    r2BucketName,
+    workerName,
+    zoneName,
+  });
+  return selectRoleCredential({
+    role: "deploy",
+    candidates,
+    probe: ({ candidate }) => probeCloudflareDeployCredential({
+      candidate,
+      ...exact,
+      fetchImpl,
+    }),
+  });
+}
+
+export async function selectCloudflareEmailSendingCredential({
+  candidates,
+  accountId,
+  databaseId,
+  databaseName,
+  r2BucketName = "azylgo-documents",
+  workerName = "azylgo",
+  zoneName = "azylgo.pl",
+  zoneId,
+  fetchImpl = globalThis.fetch,
+}) {
+  const exact = exactConfiguration({
+    accountId,
+    databaseId,
+    databaseName,
+    r2BucketName,
+    workerName,
+    zoneName,
+  });
+  return selectRoleCredential({
+    role: "email-sending",
+    candidates,
+    probe: ({ candidate }) => probeCloudflareEmailSendingCredential({
+      candidate,
+      ...exact,
+      zoneId,
+      fetchImpl,
+    }),
+  });
+}
+
+export async function selectCloudflareZoneCredential({
+  candidates,
+  accountId,
+  databaseId,
+  databaseName,
+  r2BucketName = "azylgo-documents",
+  workerName = "azylgo",
+  zoneName = "azylgo.pl",
+  fetchImpl = globalThis.fetch,
+}) {
+  const exact = exactConfiguration({
+    accountId,
+    databaseId,
+    databaseName,
+    r2BucketName,
+    workerName,
+    zoneName,
+  });
+  return selectRoleCredential({
+    role: "zone",
+    candidates,
+    probe: ({ candidate }) => probeCloudflareZoneCredential({
+      candidate,
+      ...exact,
+      fetchImpl,
+    }),
+  });
+}
+
+export async function selectCloudflareCredentialBundle({
+  deployCandidates,
+  emailSendingCandidates,
+  zoneCandidates,
+  ...options
+}) {
+  const deploy = await selectCloudflareDeployCredential({
+    candidates: deployCandidates,
+    ...options,
+  });
+  const zone = await selectCloudflareZoneCredential({
+    candidates: zoneCandidates,
+    ...options,
+  });
+  const emailSending = await selectCloudflareEmailSendingCredential({
+    candidates: emailSendingCandidates,
+    zoneId: zone.zoneId,
+    ...options,
+  });
+  return { deploy, emailSending, zone };
+}
+
+export async function runWithCloudflareCredential({
+  role,
+  command,
+  args = [],
+  environment = process.env,
+  spawnImpl = spawn,
+}) {
+  if (!(role in ROLE_TOKEN_ENV)) throw new Error("Cloudflare credential role is invalid.");
+  const tokenEnvironmentName = ROLE_TOKEN_ENV[role];
+  let token = "";
+  if (tokenEnvironmentName) {
+    try {
+      token = safeToken(environment?.[tokenEnvironmentName]);
+    } catch {
+      throw new Error(`The selected Cloudflare ${role} credential is unavailable.`);
+    }
+  }
+  const zoneToken = role === "email-sending"
+    ? (() => {
+        try {
+          return safeToken(environment?.CLOUDFLARE_ZONE_API_TOKEN);
+        } catch {
+          return "";
+        }
+      })()
+    : "";
+  if (role === "email-sending" && !zoneToken) {
+    throw new Error("The selected Cloudflare zone credential is unavailable for DNS verification.");
+  }
+  const exactCommand = String(command || "").trim();
+  if (!exactCommand || exactCommand.includes("\0")) {
+    throw new Error("A scoped Cloudflare command is required.");
+  }
+
+  const childEnvironment = { ...environment };
+  delete childEnvironment.CLOUDFLARE_API_TOKEN;
+  delete childEnvironment.CLOUDFLARE_DEPLOY_API_TOKEN;
+  delete childEnvironment.CLOUDFLARE_EMAIL_SENDING_API_TOKEN;
+  delete childEnvironment.CLOUDFLARE_ZONE_API_TOKEN;
+  if (!role.endsWith("release-smoke")) delete childEnvironment.AZYLGO_RELEASE_SMOKE_SECRET;
+  for (const name of TOKEN_ENV_TO_STRIP) delete childEnvironment[name];
+  if (token) childEnvironment.CLOUDFLARE_API_TOKEN = token;
+  if (role === "email-sending") childEnvironment.CLOUDFLARE_ZONE_API_TOKEN = zoneToken;
+
+  const child = spawnImpl(exactCommand, args.map(String), {
+    env: childEnvironment,
+    stdio: "inherit",
+    windowsHide: true,
+  });
+  return new Promise((resolveRun, rejectRun) => {
+    child.once("error", () => rejectRun(new Error("Unable to start scoped Cloudflare command.")));
+    child.once("close", (code, signal) => {
+      if (signal) {
+        rejectRun(new Error("Scoped Cloudflare command was terminated by a signal."));
+        return;
+      }
+      resolveRun(Number.isInteger(code) ? code : 1);
+    });
+  });
+}
+
+async function selectAndPersistBundle() {
+  const sharedOptions = {
+    accountId: process.env.CLOUDFLARE_ACCOUNT_ID,
+    databaseId: process.env.CLOUDFLARE_D1_DATABASE_ID,
+    databaseName: process.env.CLOUDFLARE_D1_DATABASE_NAME,
+    r2BucketName: process.env.CLOUDFLARE_R2_BUCKET_NAME,
+    workerName: process.env.CLOUDFLARE_WORKER_NAME,
+    zoneName: "azylgo.pl",
+  };
+  const selected = await selectCloudflareCredentialBundle({
+    // Prefer role-specific credentials; broad credentials are only fallbacks.
+    deployCandidates: [
+      { name: "primary", token: process.env.PRIMARY_TOKEN },
+      { name: "legacy", token: process.env.LEGACY_TOKEN },
+    ],
+    emailSendingCandidates: [
+      { name: "email-sending", token: process.env.EMAIL_SENDING_TOKEN },
+      { name: "legacy", token: process.env.LEGACY_TOKEN },
+      { name: "primary", token: process.env.PRIMARY_TOKEN },
+    ],
+    zoneCandidates: [
+      { name: "zone-security", token: process.env.ZONE_SECURITY_TOKEN },
+      { name: "primary", token: process.env.PRIMARY_TOKEN },
+      { name: "legacy", token: process.env.LEGACY_TOKEN },
+    ],
+    ...sharedOptions,
+  });
+  const githubEnv = String(process.env.GITHUB_ENV || "").trim();
+  if (!githubEnv) throw new Error("GITHUB_ENV is required for safe credential handoff.");
+  // GitHub masks every secrets.* value. Persist values only through GITHUB_ENV, never stdout/artifacts.
+  await appendFile(githubEnv, [
+    githubEnvironmentLine("CLOUDFLARE_DEPLOY_API_TOKEN", selected.deploy.token, { token: true }),
+    githubEnvironmentLine("CLOUDFLARE_EMAIL_SENDING_API_TOKEN", selected.emailSending.token, { token: true }),
+    githubEnvironmentLine("CLOUDFLARE_ZONE_API_TOKEN", selected.zone.token, { token: true }),
+    githubEnvironmentLine("CLOUDFLARE_ZONE_ID", selected.zone.zoneId),
+    githubEnvironmentLine("CLOUDFLARE_DEPLOY_CREDENTIAL_SOURCE", selected.deploy.candidateName),
+    githubEnvironmentLine("CLOUDFLARE_EMAIL_SENDING_CREDENTIAL_SOURCE", selected.emailSending.candidateName),
+    githubEnvironmentLine("CLOUDFLARE_ZONE_CREDENTIAL_SOURCE", selected.zone.candidateName),
+    "",
+  ].join("\n"), "utf8");
+  console.log(JSON.stringify({
+    selectedCredentials: {
+      deploy: selected.deploy.candidateName,
+      emailSending: selected.emailSending.candidateName,
+      zone: selected.zone.candidateName,
+    },
+    capabilityProbes: {
+      deploy: selected.deploy.probes,
+      emailSending: selected.emailSending.probes,
+      zone: selected.zone.probes,
+    },
+    tokenExposed: false,
+  }));
+}
+
+async function selectAndPersistZoneCredential() {
+  const zone = await selectCloudflareZoneCredential({
     candidates: [
-      { name: "admin", token: process.env.ADMIN_TOKEN },
+      { name: "zone-security", token: process.env.ZONE_SECURITY_TOKEN },
       { name: "primary", token: process.env.PRIMARY_TOKEN },
       { name: "legacy", token: process.env.LEGACY_TOKEN },
     ],
@@ -257,18 +690,41 @@ export async function main() {
   });
   const githubEnv = String(process.env.GITHUB_ENV || "").trim();
   if (!githubEnv) throw new Error("GITHUB_ENV is required for safe credential handoff.");
-  // GitHub masks every secrets.* value. Write the chosen value only to GITHUB_ENV, never stdout.
   await appendFile(githubEnv, [
-    `CLOUDFLARE_API_TOKEN=${selected.token}`,
-    `CLOUDFLARE_ZONE_ID=${selected.zoneId}`,
-    `CLOUDFLARE_CREDENTIAL_SOURCE=${selected.candidateName}`,
+    githubEnvironmentLine("CLOUDFLARE_ZONE_API_TOKEN", zone.token, { token: true }),
+    githubEnvironmentLine("CLOUDFLARE_ZONE_ID", zone.zoneId),
+    githubEnvironmentLine("CLOUDFLARE_ZONE_CREDENTIAL_SOURCE", zone.candidateName),
     "",
   ].join("\n"), "utf8");
   console.log(JSON.stringify({
-    selectedCredential: selected.candidateName,
-    capabilityProbes: selected.probes,
+    selectedCredentials: { zone: zone.candidateName },
+    capabilityProbes: { zone: zone.probes },
     tokenExposed: false,
   }));
+}
+
+export async function main(args = process.argv.slice(2)) {
+  if (args[0] === "run") {
+    const separator = args.indexOf("--");
+    if (separator !== 2 || args.length < 4) {
+      throw new Error(
+        "Usage: select-cloudflare-deploy-credential.mjs run <none|release-smoke|deploy|deploy-release-smoke|email-sending|zone> -- <command> [...args]",
+      );
+    }
+    const exitCode = await runWithCloudflareCredential({
+      role: args[1],
+      command: args[3],
+      args: args.slice(4),
+    });
+    process.exitCode = exitCode;
+    return;
+  }
+  if (args.length === 2 && args[0] === "select" && args[1] === "zone") {
+    await selectAndPersistZoneCredential();
+    return;
+  }
+  if (args.length !== 0) throw new Error("Unknown Cloudflare credential selector command.");
+  await selectAndPersistBundle();
 }
 
 const invokedDirectly = process.argv[1]
