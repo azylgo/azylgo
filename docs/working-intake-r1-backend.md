@@ -16,13 +16,16 @@ self account.
 
 Steps:
 
-`location -> housing -> protection -> return_decision -> identity_method ->
-identity -> citizenship -> phone -> summary -> documents`
+`location -> protection -> housing (liberty only) -> return_decision ->
+identity_method -> identity -> citizenship -> phone -> summary -> documents`
 
 Rules:
 
 - housing exists only at liberty and has exactly three values;
-- protection-application acceptance is yes/no;
+- current international-protection procedure is yes/no/unknown and independent
+  of liberty/detention; the legacy `protectionAccepted` name stays wire-
+  compatible for v1, while additive `procedure_status` storage falls back to
+  the old yes/no `protection_accepted` column;
 - a return decision is yes/no/unknown;
 - detention uses manual names and birth date, with no housing or TZTC fields;
 - liberty supports manual, photo and no-TZTC identity paths;

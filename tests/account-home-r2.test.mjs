@@ -6,20 +6,23 @@ import { accountHomeR2LocaleRegistry } from "../app/content/account-home-r2.ts";
 
 const read = (path) => readFile(new URL(path, import.meta.url), "utf8");
 
-test("self account opens a stable account workspace instead of an intake gate", async () => {
-  const [page, workspace] = await Promise.all([
+test("self account opens the workspace only after the mandatory onboarding gate", async () => {
+  const [page, onboarding, workspace] = await Promise.all([
     read("../app/konto/page.tsx"),
+    read("../app/onboarding/page.tsx"),
     read("../app/konto/AccountWorkspaceR2.tsx"),
   ]);
   assert.match(page, /<AccountWorkspaceR2/);
-  assert.doesNotMatch(page, /<IntakeR1/);
+  assert.match(page, /if \(intake\.status !== "documents"\) redirect\("\/onboarding"\)/);
+  assert.match(onboarding, /<IntakeR1/);
+  assert.match(onboarding, /completionHref="\/konto"/);
   assert.match(workspace, /useState<View>\("home"\)/);
   assert.match(workspace, /view === "documents"/);
   assert.match(workspace, /submissionEnabled=\{intakeEnabled && intakeState\.status === "documents"\}/);
   assert.match(workspace, /submissionLockedMessage=\{intakeEnabled \? messages\.submissionLocked : messages\.documentsStoredOnly\}/);
 });
 
-test("documents belong to the account workspace before intake completion", async () => {
+test("documents belong to the account workspace after intake completion", async () => {
   const [intake, documents, workspace] = await Promise.all([
     read("../db/intake-r1.ts"),
     read("../db/intake-documents.ts"),

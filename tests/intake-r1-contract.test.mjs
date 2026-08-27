@@ -57,6 +57,14 @@ test("D1 bootstrap is additive, versioned, and idempotent", async () => {
   assert.match(storage, /INSERT OR IGNORE INTO intake_r1_schema_migrations/);
   assert.match(storage, /last_mutation_id/);
   assert.match(storage, /db\.batch/);
+  assert.match(schema, /procedureStatus} IN \('yes','no','unknown'\)/);
+  assert.match(storage, /INTAKE_R1_RUNTIME_SCHEMA_VERSION = 3/);
+  assert.match(storage, /version: 3,[\s\S]*ADD COLUMN procedure_status/);
+  assert.match(storage, /row\.procedure_status \?\? row\.protection_accepted/);
+  assert.match(storage, /legacyProtectionStorage/);
+  assert.match(storage, /value === "unknown" \? null : value/);
+  assert.match(storage, /protection_accepted = \?, procedure_status = \?/);
+  assert.doesNotMatch(storage, /PRAGMA foreign_keys = OFF|DROP TABLE intake_r1_drafts/);
 });
 
 test("draft writes use optimistic CAS and append a revision", async () => {
@@ -112,7 +120,8 @@ test("working documentation records the isolated boundary", async () => {
 test("location choice is persisted before the detention guard mounts", async () => {
   const ui = await read("../app/konto/IntakeR1.tsx");
   assert.match(ui, /async function updateLocation/);
-  assert.match(ui, /currentStep: "location"/);
+  assert.match(ui, /const nextStep: IntakeR1Step = "protection"/);
+  assert.match(ui, /currentStep: nextStep/);
   assert.match(ui, /expectedVersion: previousState.version/);
   assert.match(ui, /remoteState\?\.input\.location === "detention"/);
   assert.match(ui, /detentionGuardActive[\s\S]*input\.location === "detention"/);
@@ -160,11 +169,12 @@ test("phone choice is inferred only after completion and Polish prefix is one-sh
   assert.match(ui, /else \{\s*phonePrefilledRef\.current = true;\s*updateInput\(\{ phone: "\+48" \}\);/);
 });
 
-test("self account uses the Life to Law gate and keeps Intake as a separate capability", async () => {
+test("self account keeps the Life to Law capability and enforces onboarding first", async () => {
   const page = await read("../app/konto/page.tsx");
   assert.match(page, /accountContext\.account\.mode === "self"/);
   assert.match(page, /!isLifeToLawEnabled\(\)/);
   assert.match(page, /const intakeEnabled = isIntakeR1Enabled\(\)/);
+  assert.match(page, /if \(intake\.status !== "documents"\) redirect\("\/onboarding"\)/);
   assert.match(page, /v118Enabled && isReviewUiEnabled\(\)/);
   assert.match(page, /return <AccountUnavailable \/>/);
 });

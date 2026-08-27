@@ -1,5 +1,6 @@
 import Image from "next/image";
 import Link from "next/link";
+import { redirect } from "next/navigation";
 import { resolveAuthPageLocale } from "../components/auth-page-locale";
 import { getMessages } from "../content";
 import { handoverPl } from "../content/handover-pl";
@@ -112,23 +113,33 @@ export default async function AccountPage() {
   if (!accountContext) return <AccountUnavailable />;
 
   if (accountContext.account.mode === "self") {
-    if (!user.emailVerified || !isLifeToLawEnabled()) return <AccountUnavailable />;
-    const intakeEnabled = isIntakeR1Enabled();
+    if (!user.emailVerified) return <AccountUnavailable />;
     let locale: AzylGoLocale;
+    let intake: Awaited<ReturnType<typeof getIntakeR1State>>;
+    try {
+      [locale, intake] = await Promise.all([
+        resolveAuthPageLocale(undefined, user).then((result) => result.locale),
+        getIntakeR1State(user, accountContext.account),
+      ]);
+    } catch {
+      console.error(JSON.stringify({ event: "account.onboarding_gate_load_failed" }));
+      return <AccountUnavailable retry />;
+    }
+
+    if (intake.status !== "documents") redirect("/onboarding");
+    if (!isLifeToLawEnabled()) return <AccountUnavailable />;
+    const intakeEnabled = isIntakeR1Enabled();
+
     let initialWorkspace: {
-      intake: Awaited<ReturnType<typeof getIntakeR1State>>;
       documents: Awaited<ReturnType<typeof getIntakeDocumentState>>;
       lifeToLaw: Awaited<ReturnType<typeof getLifeToLawState>>;
     } | null = null;
     try {
-      const [resolvedLocale, intake, documents, lifeToLaw] = await Promise.all([
-        resolveAuthPageLocale(undefined, user).then((result) => result.locale),
-        getIntakeR1State(user, accountContext.account),
+      const [documents, lifeToLaw] = await Promise.all([
         getIntakeDocumentState(user, accountContext.account),
         getLifeToLawState(user, accountContext.account),
       ]);
-      locale = resolvedLocale;
-      initialWorkspace = { intake, documents, lifeToLaw };
+      initialWorkspace = { documents, lifeToLaw };
     } catch {
       console.error(JSON.stringify({ event: "account.workspace_load_failed" }));
       return <AccountUnavailable retry />;
@@ -139,7 +150,7 @@ export default async function AccountPage() {
         <SelfHeader locale={locale} />
         <AccountWorkspaceR2
           initialLocale={locale}
-          initialIntakeState={initialWorkspace.intake}
+          initialIntakeState={intake}
           initialDocumentState={initialWorkspace.documents}
           initialLifeToLawState={initialWorkspace.lifeToLaw}
           intakeEnabled={intakeEnabled}

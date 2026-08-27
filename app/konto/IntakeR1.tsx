@@ -36,8 +36,8 @@ const DETENTION_STEPS: IntakeR1Step[] = [
 ];
 const LIBERTY_STEPS: IntakeR1Step[] = [
   "location",
-  "housing",
   "protection",
+  "housing",
   "return_decision",
   "identity_method",
   "identity",
@@ -55,6 +55,7 @@ type ApiErrorPayload = {
 type IntakeR1Props = {
   initialState?: IntakeR1State | null;
   initialLocale?: AzylGoLocale;
+  completionHref?: string;
   documentsView?: ReactNode;
   onStateChange?: (state: IntakeR1State) => void;
   showDetentionGuard?: boolean;
@@ -124,6 +125,17 @@ function safeStep(step: IntakeR1Step, steps: IntakeR1Step[]) {
   if (steps.includes(step)) return step;
   if (step === "documents") return "summary";
   return steps[0] ?? "location";
+}
+
+function resumeStep(state: Pick<IntakeR1State, "currentStep" | "input">) {
+  const steps = stepsFor(state.input);
+  const storedStep = safeStep(state.currentStep, steps);
+  // Drafts created before the v1 sequence put housing before protection at
+  // liberty. Never let that old cursor skip the now-mandatory second axis.
+  if (state.input.location && !state.input.protectionAccepted && storedStep !== "location") {
+    return "protection";
+  }
+  return storedStep;
 }
 
 function inferNoPhone(state: IntakeR1State | null | undefined) {
@@ -353,6 +365,7 @@ function SummaryRow({
 export default function IntakeR1({
   initialState = null,
   initialLocale,
+  completionHref,
   documentsView,
   onStateChange,
   showDetentionGuard = true,
@@ -360,7 +373,9 @@ export default function IntakeR1({
   const [locale, setLocale] = useState<AzylGoLocale>(initialLocale ?? "en");
   const [remoteState, setRemoteState] = useState<IntakeR1State | null>(initialState);
   const [input, setInput] = useState<IntakeR1Input>(() => initialState?.input ?? emptyIntakeR1Input());
-  const [step, setStep] = useState<IntakeR1Step>(() => initialState?.currentStep ?? "location");
+  const [step, setStep] = useState<IntakeR1Step>(() => initialState
+    ? resumeStep(initialState)
+    : "location");
   const [issues, setIssues] = useState<IntakeR1ValidationIssue[]>([]);
   const [busy, setBusy] = useState(false);
   const [loaded, setLoaded] = useState(Boolean(initialState));
@@ -413,7 +428,7 @@ export default function IntakeR1({
         if (!active) return;
         setRemoteState(payload);
         setInput(payload.input);
-        setStep(safeStep(payload.currentStep, stepsFor(payload.input)));
+        setStep(resumeStep(payload));
         if (payload.input.phone) phonePrefilledRef.current = true;
         setNoPhone(inferNoPhone(payload));
         setError("");
@@ -450,7 +465,7 @@ export default function IntakeR1({
     setRemoteState(nextState);
     onStateChange?.(nextState);
     setInput(nextState.input);
-    if (moveToServerStep) setStep(safeStep(nextState.currentStep, stepsFor(nextState.input)));
+    if (moveToServerStep) setStep(resumeStep(nextState));
     if (nextState.input.phone) phonePrefilledRef.current = true;
     setNoPhone(inferNoPhone(nextState));
   }
@@ -476,7 +491,7 @@ export default function IntakeR1({
       applyRemoteState(newest);
       if (code === "INTAKE_INCOMPLETE") {
         setIssues(newest.validation.issues);
-        setStep(safeStep(newest.validation.nextStep, stepsFor(newest.input)));
+        setStep(resumeStep({ ...newest, currentStep: newest.validation.nextStep }));
       }
     }
     setError(localizedApiError(messages, code));
@@ -506,7 +521,7 @@ export default function IntakeR1({
       tztcExpiresAt: value === "detention" ? "" : input.tztcExpiresAt,
     });
 
-    const nextStep: IntakeR1Step = value === "detention" ? "protection" : "housing";
+    const nextStep: IntakeR1Step = "protection";
     setInput(nextInput);
     setIssues([]);
     setError("");
@@ -524,7 +539,7 @@ export default function IntakeR1({
         },
         body: JSON.stringify({
           expectedVersion: previousState.version,
-          currentStep: "location",
+          currentStep: nextStep,
           input: nextInput,
         }),
       });
@@ -653,6 +668,7 @@ export default function IntakeR1({
       }
       applyRemoteState(payload);
       setIssues([]);
+      if (completionHref) window.location.assign(completionHref);
     } catch {
       setError(messages.saveFailed);
       window.requestAnimationFrame(() => errorRef.current?.focus());
@@ -687,7 +703,7 @@ export default function IntakeR1({
       setStep(previousStep);
       return;
     }
-    setStep(safeStep(nextState.currentStep, stepsFor(nextState.input)));
+    setStep(resumeStep(nextState));
     setSaved("");
   }
 
@@ -718,7 +734,9 @@ export default function IntakeR1({
       : messages.housing.noStableHousing;
   const protectionValue = input.protectionAccepted === "yes"
     ? messages.protection.yes
-    : messages.protection.no;
+    : input.protectionAccepted === "no"
+      ? messages.protection.no
+      : messages.protection.unknown;
   const returnDecisionValue = input.returnDecision === "yes"
     ? messages.returnDecision.yes
     : input.returnDecision === "no"
@@ -919,6 +937,7 @@ export default function IntakeR1({
               choices={[
                 { value: "yes", title: messages.protection.yes },
                 { value: "no", title: messages.protection.no },
+                { value: "unknown", title: messages.protection.unknown },
               ]}
               onChange={(value) => updateInput({
                 protectionAccepted: value as IntakeR1Input["protectionAccepted"],

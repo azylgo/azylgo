@@ -68,6 +68,7 @@ const PRIVATE_PATH_PREFIXES = [
   "/api/auth/",
   "/api/portal",
   "/konto",
+  "/onboarding",
   "/navigator",
   "/sprawa",
 ] as const;

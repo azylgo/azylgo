@@ -8,14 +8,14 @@ export const INTAKE_R1_LOCATIONS = ["liberty", "detention"] as const;
 export const INTAKE_R1_HOUSING_VALUES = [
   "open_centre", "private_accommodation", "no_stable_housing",
 ] as const;
-export const INTAKE_R1_BINARY_ANSWERS = ["yes", "no"] as const;
+export const INTAKE_R1_PROTECTION_ANSWERS = ["yes", "no", "unknown"] as const;
 export const INTAKE_R1_RETURN_DECISIONS = ["yes", "no", "unknown"] as const;
 export const INTAKE_R1_IDENTITY_METHODS = ["manual", "photo", "no_tztc"] as const;
 
 export type IntakeR1Step = (typeof INTAKE_R1_STEPS)[number];
 export type IntakeR1Location = (typeof INTAKE_R1_LOCATIONS)[number];
 export type IntakeR1Housing = (typeof INTAKE_R1_HOUSING_VALUES)[number];
-export type IntakeR1BinaryAnswer = (typeof INTAKE_R1_BINARY_ANSWERS)[number];
+export type IntakeR1ProtectionAnswer = (typeof INTAKE_R1_PROTECTION_ANSWERS)[number];
 export type IntakeR1ReturnDecision = (typeof INTAKE_R1_RETURN_DECISIONS)[number];
 export type IntakeR1IdentityMethod = (typeof INTAKE_R1_IDENTITY_METHODS)[number];
 export type IntakeR1Status = "draft" | "documents";
@@ -23,7 +23,10 @@ export type IntakeR1Status = "draft" | "documents";
 export type IntakeR1Input = {
   location: IntakeR1Location | null;
   housing: IntakeR1Housing | null;
-  protectionAccepted: IntakeR1BinaryAnswer | null;
+  // Kept as `protectionAccepted` in the v1 wire contract so an
+  // in-flight pre-v1 client can still finish safely. The value now describes
+  // the independent current-procedure axis: yes / no / unknown.
+  protectionAccepted: IntakeR1ProtectionAnswer | null;
   returnDecision: IntakeR1ReturnDecision | null;
   identityMethod: IntakeR1IdentityMethod | null;
   givenNames: string;
@@ -164,7 +167,7 @@ export function parseIntakeR1Input(value: unknown): IntakeR1Input {
   return normalizeIntakeR1Input({
     location: nullableEnum(INTAKE_R1_LOCATIONS, input.location, "location"),
     housing: nullableEnum(INTAKE_R1_HOUSING_VALUES, input.housing, "housing"),
-    protectionAccepted: nullableEnum(INTAKE_R1_BINARY_ANSWERS, input.protectionAccepted, "protectionAccepted"),
+    protectionAccepted: nullableEnum(INTAKE_R1_PROTECTION_ANSWERS, input.protectionAccepted, "protectionAccepted"),
     returnDecision: nullableEnum(INTAKE_R1_RETURN_DECISIONS, input.returnDecision, "returnDecision"),
     identityMethod: nullableEnum(INTAKE_R1_IDENTITY_METHODS, input.identityMethod, "identityMethod"),
     givenNames: cleanText(input.givenNames, 160, "givenNames"),

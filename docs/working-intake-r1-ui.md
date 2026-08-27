@@ -8,7 +8,8 @@ An asylum seeker creates a verified account, answers only facts they can reliabl
 
 ## Entry and exit
 
-- Entry: verified applicant session at `/konto`; no guest path.
+- Entry: verified applicant session at the stable `/onboarding` route; no guest
+  path. An incomplete self account that requests `/konto` is redirected here.
 - Draft exit: answers are saved after each completed step and the user can safely return.
 - Submission exit: the account shows only the processing state and “add more documents”. Legal map, address tools, cases, OCR controls, reviewer and lawyer surfaces are not part of this release.
 - Detention exit: after 30 seconds without confirmed user activity the server session is revoked, local state is cleared, and the browser returns home with the language chooser forced open.
@@ -16,8 +17,9 @@ An asylum seeker creates a verified account, answers only facts they can reliabl
 ## Screen sequence
 
 1. Current situation: detention or at liberty.
-2. Housing (at liberty only): open centre, housed elsewhere, street/no stable place.
-3. International-protection application accepted: yes or no.
+2. Current international-protection procedure: yes, no, or unknown. This is
+   independent of liberty or detention.
+3. Housing (at liberty only): open centre, housed elsewhere, street/no stable place.
 4. Return decision: yes, no, or unknown.
 5. Identity method: detention is manual only; at liberty offers TZTC photo, manual entry, or no TZTC.
 6. Personal data: given names, family name, birth date; TZTC number/issue/expiry only when applicable. Photo extraction is always confirmed by the person.
@@ -40,7 +42,8 @@ An asylum seeker creates a verified account, answers only facts they can reliabl
 ## Content and trust
 
 - One question and one dominant action per screen.
-- Never offer impossible “unknown” options except for the return decision.
+- Offer “unknown” only for the international-protection procedure and return
+  decision. Never infer one axis from the other.
 - Never expose “run OCR”; processing starts under the hood after upload/submit.
 - Explain accepted formats, 128 MB per file, privacy boundary, and that a human may correct recognition.
 - Do not claim that a lawyer has seen the file. Reviewer and post-review product are outside this release.

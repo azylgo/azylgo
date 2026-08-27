@@ -1,0 +1,33 @@
+.header {
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.meta {
+  min-inline-size: 0;
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+
+@media (max-width: 520px) {
+  .header {
+    align-items: flex-start;
+  }
+
+  .brand img {
+    inline-size: 111px;
+    block-size: auto;
+  }
+
+  .meta {
+    inline-size: 100%;
+    justify-content: space-between;
+  }
+}
+
+@media (max-width: 380px) {
+  .header {
+    padding-inline: 12px;
+  }
+}

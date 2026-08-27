@@ -99,18 +99,23 @@ test("liberty manual and photo require number, issue date, and expiry", () => {
   }
 });
 
-test("protection has no unknown while return decision may be unknown", () => {
+test("procedure status supports unknown independently of liberty or detention", () => {
   assert.equal(
     parseIntakeR1Input(complete({ returnDecision: "unknown" })).returnDecision,
     "unknown",
   );
-  assert.throws(
-    () => parseIntakeR1Input({
-      ...complete(),
-      protectionAccepted: "unknown",
-    }),
-    (error) => error.code === "INVALID_INPUT",
-  );
+  for (const location of ["liberty", "detention"]) {
+    for (const protectionAccepted of ["yes", "no", "unknown"]) {
+      const input = parseIntakeR1Input(complete({ location, protectionAccepted }));
+      assert.equal(input.location, location);
+      assert.equal(input.protectionAccepted, protectionAccepted);
+      assert.equal(
+        validateIntakeR1(input, new Date("2026-08-08T12:00:00Z")).complete,
+        true,
+        `${location}:${protectionAccepted}`,
+      );
+    }
+  }
 });
 
 test("citizenships are unique and mutually exclusive with stateless", () => {

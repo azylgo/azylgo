@@ -4,7 +4,7 @@ import test from "node:test";
 
 const read = (path) => readFile(new URL(path, import.meta.url), "utf8");
 
-test("self account reuses one account context and loads independent workspace state in parallel", async () => {
+test("self account reuses one context, gates first, then loads workspace state in parallel", async () => {
   const [page, portal, intake, documents, lifeToLaw] = await Promise.all([
     read("../app/konto/page.tsx"),
     read("../db/portal.ts"),
@@ -14,8 +14,10 @@ test("self account reuses one account context and loads independent workspace st
   ]);
 
   assert.match(page, /accountContext = await ensureAccount\(user\)/);
-  assert.match(page, /const \[resolvedLocale, intake, documents, lifeToLaw\] = await Promise\.all/);
+  assert.match(page, /\[locale, intake\] = await Promise\.all/);
   assert.match(page, /getIntakeR1State\(user, accountContext\.account\)/);
+  assert.match(page, /if \(intake\.status !== "documents"\) redirect\("\/onboarding"\)/);
+  assert.match(page, /const \[documents, lifeToLaw\] = await Promise\.all/);
   assert.match(page, /getIntakeDocumentState\(user, accountContext\.account\)/);
   assert.match(page, /getLifeToLawState\(user, accountContext\.account\)/);
   assert.match(portal, /preparedAccount \?\? await ensureAccount\(user\)/);
@@ -23,6 +25,9 @@ test("self account reuses one account context and loads independent workspace st
   assert.match(intake, /preparedAccount \?\? \(await ensureAccount\(user\)\)\.account/);
   assert.match(documents, /assertIntakeWorkspace\(user, preparedAccount\)/);
   assert.doesNotMatch(lifeToLaw, /getDashboard/);
+  assert.ok(
+    page.indexOf('redirect("/onboarding")') < page.indexOf("getIntakeDocumentState(user, accountContext.account)"),
+  );
 });
 
 test("question screens paint the next step before awaiting the authoritative save", async () => {

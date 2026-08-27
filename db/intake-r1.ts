@@ -33,6 +33,7 @@ type DraftRow = {
   location: IntakeR1Input["location"];
   housing: IntakeR1Input["housing"];
   protection_accepted: IntakeR1Input["protectionAccepted"];
+  procedure_status: IntakeR1Input["protectionAccepted"];
   return_decision: IntakeR1Input["returnDecision"];
   identity_method: IntakeR1Input["identityMethod"];
   given_names: string;
@@ -52,6 +53,7 @@ type RevisionRow = { version: number; payload_json: string };
 type PiiMigrationRow = { envelope_version: string; key_id: string };
 
 type Migration = { version: number; statements: readonly string[] };
+const INTAKE_R1_RUNTIME_SCHEMA_VERSION = 3;
 const MIGRATIONS: readonly Migration[] = [{
   version: 1,
   statements: [
@@ -122,6 +124,14 @@ const MIGRATIONS: readonly Migration[] = [{
     )`,
     "CREATE INDEX IF NOT EXISTS intake_r1_pii_migration_key_idx ON intake_r1_pii_migrations(envelope_version, key_id)",
   ],
+}, {
+  version: 3,
+  statements: [
+    `ALTER TABLE intake_r1_drafts ADD COLUMN procedure_status TEXT
+      CHECK (procedure_status IS NULL OR procedure_status IN ('yes','no','unknown'))`,
+    `UPDATE intake_r1_drafts SET procedure_status = protection_accepted
+      WHERE procedure_status IS NULL AND protection_accepted IS NOT NULL`,
+  ],
 }];
 
 let activeIntakeR1Database: D1Database | null = null;
@@ -145,7 +155,7 @@ async function prepareIntakeR1Schema(db: D1Database) {
   try {
     const ready = await db.prepare(
       "SELECT version FROM intake_r1_schema_migrations WHERE version = ?",
-    ).bind(INTAKE_R1_SCHEMA_VERSION).first<{ version: number }>();
+    ).bind(INTAKE_R1_RUNTIME_SCHEMA_VERSION).first<{ version: number }>();
     if (ready) return;
   } catch {
     // A fresh database falls through to the idempotent bootstrap.
@@ -551,6 +561,10 @@ function legacyInput(payload: Record<string, unknown>) {
   return normalizeIntakeR1Input(input);
 }
 
+function legacyProtectionStorage(value: IntakeR1Input["protectionAccepted"]) {
+  return value === "unknown" ? null : value;
+}
+
 async function readLegacySeed(db: D1Database, accountId: string) {
   const exists = await db.prepare(
     "SELECT 1 AS present FROM sqlite_master WHERE type = 'table' AND name = 'v118_onboarding_drafts'",
@@ -602,16 +616,17 @@ async function ensureDraft(
   const statements: D1PreparedStatement[] = [
     db.prepare(`INSERT INTO intake_r1_drafts (
       id, account_id, schema_version, version, status, current_step,
-      location, housing, protection_accepted, return_decision, identity_method,
+      location, housing, protection_accepted, procedure_status, return_decision, identity_method,
       given_names, family_name, birth_date, tztc_number, tztc_issued_at,
       tztc_expires_at, stateless, phone_e164, legacy_imported, last_mutation_id
-    ) VALUES (?, ?, 1, 1, 'draft', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ) VALUES (?, ?, 1, 1, 'draft', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(account_id) DO NOTHING`).bind(
       id,
       accountId,
       currentStep,
       input.location,
       input.housing,
+      legacyProtectionStorage(input.protectionAccepted),
       input.protectionAccepted,
       input.returnDecision,
       input.identityMethod,
@@ -664,7 +679,7 @@ async function readState(
   keyring: IntakePiiKeyring,
 ): Promise<IntakeR1State> {
   const row = await db.prepare(`SELECT id, version, status, current_step,
-    location, housing, protection_accepted, return_decision, identity_method,
+    location, housing, protection_accepted, procedure_status, return_decision, identity_method,
     given_names, family_name, birth_date, tztc_number, tztc_issued_at,
     tztc_expires_at, stateless, phone_e164, legacy_imported, updated_at, submitted_at
     FROM intake_r1_drafts WHERE account_id = ?`
@@ -689,7 +704,7 @@ async function readState(
     input: normalizeIntakeR1Input({
       location: row.location,
       housing: row.housing,
-      protectionAccepted: row.protection_accepted,
+      protectionAccepted: row.procedure_status ?? row.protection_accepted,
       returnDecision: row.return_decision,
       identityMethod: row.identity_method,
       givenNames: pii.givenNames,
@@ -797,7 +812,7 @@ export async function saveIntakeR1Draft(
   );
   const statements: D1PreparedStatement[] = [
     db.prepare(`UPDATE intake_r1_drafts SET
-      location = ?, housing = ?, protection_accepted = ?, return_decision = ?,
+      location = ?, housing = ?, protection_accepted = ?, procedure_status = ?, return_decision = ?,
       identity_method = ?, given_names = ?, family_name = ?, birth_date = ?,
       tztc_number = ?, tztc_issued_at = ?, tztc_expires_at = ?, stateless = ?,
       phone_e164 = ?, current_step = ?, version = ?, last_mutation_id = ?,
@@ -806,6 +821,7 @@ export async function saveIntakeR1Draft(
     ).bind(
       input.location,
       input.housing,
+      legacyProtectionStorage(input.protectionAccepted),
       input.protectionAccepted,
       input.returnDecision,
       input.identityMethod,

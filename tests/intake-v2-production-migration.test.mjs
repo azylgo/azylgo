@@ -4,7 +4,8 @@ import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 
 const MIGRATION_NAME = "0020_intake_r1_v2.sql";
-const LATEST_MIGRATION_NAME = "0022_life_to_law.sql";
+const PROCEDURE_MIGRATION_NAME = "0023_intake_r1_procedure_unknown.sql";
+const LATEST_MIGRATION_NAME = PROCEDURE_MIGRATION_NAME;
 const drizzleDirectory = new URL("../drizzle/", import.meta.url);
 const read = (path) => readFile(new URL(path, import.meta.url), "utf8");
 
@@ -26,6 +27,16 @@ async function migratedDatabase() {
   db.exec("PRAGMA foreign_keys = ON");
   for (const name of names) await applyMigration(db, name);
   await applyMigration(db, MIGRATION_NAME);
+  return db;
+}
+
+async function databaseBeforeProcedureMigration() {
+  const names = (await readdir(drizzleDirectory))
+    .filter((name) => /^\d{4}_.+\.sql$/.test(name) && name !== PROCEDURE_MIGRATION_NAME)
+    .sort();
+  const db = new DatabaseSync(":memory:");
+  db.exec("PRAGMA foreign_keys = ON");
+  for (const name of names) await applyMigration(db, name);
   return db;
 }
 
@@ -111,7 +122,7 @@ test("0020 applies after the complete v1.27 chain and is idempotent", async (t) 
   assert.deepEqual(
     db.prepare("SELECT version FROM intake_r1_schema_migrations ORDER BY version")
       .all().map((row) => row.version),
-    [1, 2],
+    [1, 2, 3],
   );
   assert.equal(
     db.prepare("SELECT version FROM intake_document_schema_migrations").get().version,
@@ -123,6 +134,72 @@ test("0020 applies after the complete v1.27 chain and is idempotent", async (t) 
       .map((column) => column.name),
     ["answers_json", "answer_sources_json"],
   );
+});
+
+test("0023 preserves existing rows and backfills the additive procedure axis", async (t) => {
+  const db = await databaseBeforeProcedureMigration();
+  t.after(() => db.close());
+
+  db.exec(`
+    INSERT INTO accounts(id,email,display_name)
+      VALUES ('account-procedure','procedure@example.test','acct_procedure');
+    INSERT INTO intake_r1_drafts(
+      id,account_id,location,protection_accepted,last_mutation_id
+    ) VALUES (
+      'draft-procedure','account-procedure','liberty','yes','mutation-procedure'
+    );
+    INSERT INTO intake_r1_citizenships(draft_id,position,country_code)
+      VALUES ('draft-procedure',0,'AF');
+    INSERT INTO intake_r1_revisions(
+      draft_id,version,account_id,mutation_id,change_kind,status,current_step,payload_json
+    ) VALUES (
+      'draft-procedure',1,'account-procedure','revision-procedure',
+      'initialize','draft','protection','ag1.k1.iv.cipher.tag'
+    );
+    INSERT INTO intake_r1_pii_migrations(draft_id,envelope_version,key_id)
+      VALUES ('draft-procedure','ag1','k1');
+    INSERT INTO intake_document_cases(id,intake_id,account_id)
+      VALUES ('case-procedure','draft-procedure','account-procedure');
+    INSERT INTO intake_tztc_captures(
+      id,account_id,draft_id,declared_content_type,declared_size_bytes,object_key,
+      upload_nonce,owner_binding,client_request_id,last_mutation_id,
+      authorization_expires_at,reservation_expires_at
+    ) VALUES (
+      'capture-procedure','account-procedure','draft-procedure','image/jpeg',1024,
+      'opaque/capture-procedure','nonce-procedure','${"0".repeat(64)}',
+      'request-procedure','capture-mutation-procedure',
+      '2026-08-27T12:15:00.000Z','2026-08-27T12:16:00.000Z'
+    );
+  `);
+
+  await applyMigration(db, PROCEDURE_MIGRATION_NAME);
+  assert.equal(
+    db.prepare("SELECT procedure_status FROM intake_r1_drafts WHERE id = 'draft-procedure'")
+      .get().procedure_status,
+    "yes",
+  );
+  db.exec(`UPDATE intake_r1_drafts
+    SET protection_accepted = NULL, procedure_status = 'unknown'
+    WHERE id = 'draft-procedure'`);
+  assert.equal(
+    db.prepare("SELECT procedure_status FROM intake_r1_drafts WHERE id = 'draft-procedure'")
+      .get().procedure_status,
+    "unknown",
+  );
+  for (const table of [
+    "intake_r1_citizenships",
+    "intake_r1_revisions",
+    "intake_r1_pii_migrations",
+    "intake_document_cases",
+    "intake_tztc_captures",
+  ]) {
+    assert.equal(db.prepare(`SELECT COUNT(*) AS count FROM ${table}`).get().count, 1, table);
+  }
+  assert.throws(
+    () => db.exec("UPDATE intake_r1_drafts SET procedure_status = 'maybe' WHERE id = 'draft-procedure'"),
+    /CHECK constraint failed/,
+  );
+  assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(), []);
 });
 
 test("0020 enforces the V2 size, immutable-submit, encryption, and retention boundaries", async (t) => {
@@ -355,6 +432,11 @@ test("0020, runtime bootstrap, journal, and Drizzle registration remain aligned"
   ]);
 
   assert.match(journal, /"idx": 20[\s\S]*"tag": "0020_intake_r1_v2"/);
+  assert.match(journal, /"idx": 23[\s\S]*"tag": "0023_intake_r1_procedure_unknown"/);
+  const procedureMigration = await read("../drizzle/0023_intake_r1_procedure_unknown.sql");
+  assert.match(procedureMigration, /ALTER TABLE intake_r1_drafts ADD COLUMN procedure_status/);
+  assert.match(procedureMigration, /SET procedure_status = protection_accepted/);
+  assert.doesNotMatch(procedureMigration, /\b(?:DROP|RENAME|PRAGMA foreign_keys)\b/i);
   for (const path of [
     "intake-r1-schema",
     "intake-documents-schema",
