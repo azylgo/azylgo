@@ -11,9 +11,18 @@ test("the approved v1.18 flow is explicitly enabled in the deploy configuration"
   assert.equal(wrangler.assets.binding, "ASSETS");
 });
 
-test("release metadata activates the combined v1.27 legal MVP", async () => {
-  const source = await readFile(new URL("../lib/release.ts", import.meta.url), "utf8");
-  assert.match(source, /isV118Enabled/);
-  assert.match(source, /v118Enabled \? "v1\.27" : "v1\.17\.5"/);
-  assert.match(source, /v118Enabled \? "2026-08-08" : "2026-08-06"/);
+test("public release metadata is the unconditional v1 contract", async () => {
+  const [source, manifestSource] = await Promise.all([
+    readFile(new URL("../lib/release.ts", import.meta.url), "utf8"),
+    readFile(new URL("../release.json", import.meta.url), "utf8"),
+  ]);
+  const manifest = JSON.parse(manifestSource);
+
+  assert.equal(manifest.productVersion, "v1");
+  assert.equal(manifest.releaseDate, "2026-08-27");
+  assert.equal(manifest.schemaVersion, "0023");
+  assert.match(source, /AZYLGO_RELEASE = "v1"/);
+  assert.match(source, /AZYLGO_RELEASE_DATE = "2026-08-27"/);
+  assert.match(source, /AZYLGO_SCHEMA_VERSION = "0023"/);
+  assert.doesNotMatch(source, /isV118Enabled|v118Enabled/);
 });

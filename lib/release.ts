@@ -1,6 +1,5 @@
-import { isV118Enabled } from "./v118-feature";
-
-const v118Enabled = isV118Enabled();
-
-export const AZYLGO_RELEASE = v118Enabled ? "v1.27" : "v1.17.5";
-export const AZYLGO_RELEASE_DATE = v118Enabled ? "2026-08-08" : "2026-08-06";
+// These literals are intentionally compile-time safe for Worker and server bundles.
+// scripts/verify-release.mjs prevents them from drifting from release.json.
+export const AZYLGO_RELEASE = "v1";
+export const AZYLGO_RELEASE_DATE = "2026-08-27";
+export const AZYLGO_SCHEMA_VERSION = "0023";

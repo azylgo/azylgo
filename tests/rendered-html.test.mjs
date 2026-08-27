@@ -21,12 +21,12 @@ test("publishes a dependency-aware health check for pilot monitoring", async () 
   }, ctx);
   assert.equal(ready.status, 200);
   assert.equal(ready.headers.get("cache-control"), "no-store");
-  assert.equal(ready.headers.get("x-azylgo-release"), "v1.17.5");
+  assert.equal(ready.headers.get("x-azylgo-release"), "v1");
   assert.equal(ready.headers.get("x-azylgo-build-sha"), "a".repeat(40));
   assert.deepEqual(await ready.json(), {
     status: "ok",
     service: "azylgo",
-    release: "v1.17.5",
+    release: "v1",
     buildSha: "a".repeat(40),
   });
 
@@ -36,7 +36,7 @@ test("publishes a dependency-aware health check for pilot monitoring", async () 
   assert.deepEqual(await degraded.json(), {
     status: "degraded",
     service: "azylgo",
-    release: "v1.17.5",
+    release: "v1",
     buildSha: "unknown",
   });
 

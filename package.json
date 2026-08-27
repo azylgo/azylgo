@@ -1,6 +1,6 @@
 {
   "name": "azylgo-landing",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "private": true,
   "engines": {
     "node": ">=22.13.0"
@@ -14,9 +14,13 @@
     "typegen:cloudflare": "npm run build && wrangler types --env-interface CloudflareEnv .wrangler/cloudflare-env.d.ts",
     "whoami:cloudflare": "wrangler whoami",
     "start": "WRANGLER_LOG_PATH=.wrangler/wrangler.log vinext start",
-    "test": "npm run build && node --import ./tests/fixed-clock.mjs --experimental-loader ./scripts/cloudflare-test-loader.mjs --test tests/*.test.mjs",
+    "test": "npm run build && npm run test:unit",
+    "test:unit": "node --import ./tests/fixed-clock.mjs --experimental-loader ./scripts/cloudflare-test-loader.mjs --test tests/*.test.mjs",
     "validate:artifact": "bash scripts/validate-artifact.sh",
     "lint": "bash scripts/sites-env.sh -- eslint . --ignore-pattern dist --ignore-pattern .next",
+    "typecheck": "bash scripts/sites-env.sh -- tsc --noEmit",
+    "verify:release": "node scripts/verify-release.mjs",
+    "release:check": "npm run verify:release && npm run typecheck && npm run lint && npm test && npx --no-install wrangler deploy --dry-run --strict",
     "db:generate": "bash scripts/sites-env.sh -- drizzle-kit generate"
   },
   "dependencies": {

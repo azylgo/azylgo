@@ -5,7 +5,22 @@ immigration and international-protection matters in Poland. It runs on
 [vinext](https://github.com/cloudflare/vinext) and is deployable as a Cloudflare
 Worker with Static Assets.
 
-## Current Release
+## Current release: v1
+
+AzylGo is being integrated as one public `v1` release with package version
+`1.0.0`. The repository-root [`release.json`](release.json) is the
+machine-readable release identity, and `npm run verify:release` prevents it from
+drifting from package metadata, compile-time health metadata or the current D1
+migration journal. v1 remains a release candidate until the production handoff
+records the deployed Worker, migration and smoke-test evidence.
+
+Start release work with the [v1 release contract](docs/releases/v1.md), the
+[source-of-truth map](docs/architecture/source-of-truth.md) and the
+[next-chat handoff](docs/HANDOFF.md). Public corrections use `v1.1`, `v1.2` and
+so on; the versioned notes below preserve pre-GA implementation history and do
+not define the current public release number.
+
+## Pre-GA internal history
 
 `v1.20` adds a controlled handover for a person profile that was originally
 created by a helper. The helper selects the existing profile and the person's
