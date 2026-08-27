@@ -1,3 +1,4 @@
+import { redirect } from "next/navigation";
 import AuthExperience from "../components/AuthExperience";
 import { resolveAuthPageLocale, safeAuthReturnTo } from "../components/auth-page-locale";
 import { getPortalUser } from "../../lib/portal-auth";
@@ -18,7 +19,7 @@ export default async function VerifyEmailPage({
   const returnTo = safeAuthReturnTo(params.returnTo);
   const language = await resolveAuthPageLocale(params.lang);
   const user = await getPortalUser();
-  const verificationReady = params.verified === "1" && !params.error && Boolean(user?.emailVerified);
+  if (!params.error && user?.emailVerified) redirect(returnTo);
 
   return (
     <AuthExperience
@@ -28,7 +29,6 @@ export default async function VerifyEmailPage({
       initialPickerRequired={language.pickerRequired}
       detectDeviceLocale={language.detectDeviceLocale}
       persistInitialLocale={language.persistInitialLocale}
-      verificationReady={verificationReady}
     />
   );
 }

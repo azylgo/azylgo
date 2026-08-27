@@ -12,6 +12,7 @@ import {
   signAzylGoLocaleCookie,
   verifyAzylGoLocaleCookie,
 } from "../lib/azylgo-locale.ts";
+import { safeAuthReturnTo } from "../app/components/safe-auth-return-to.ts";
 
 const expectedLocales = [
   "pl", "en", "uk", "ru", "be", "fr", "ar",
@@ -38,7 +39,27 @@ test("auth has exactly 13 locale packs with stable-key parity", () => {
   const expectedKeys = leafKeys(authR1LocaleRegistry.en);
   for (const locale of AZYLGO_LOCALE_VALUES) {
     assert.deepEqual(leafKeys(authR1LocaleRegistry[locale]), expectedKeys, locale);
+    assert.ok(authR1LocaleRegistry[locale].form.showPassword);
+    assert.ok(authR1LocaleRegistry[locale].form.continueWithGoogle);
+    assert.ok(authR1LocaleRegistry[locale].form.verificationInboxTip);
+    if (locale !== "en") {
+      assert.notEqual(
+        authR1LocaleRegistry[locale].form.errors.generic,
+        authR1LocaleRegistry.en.form.errors.generic,
+        `${locale} errors fell back to English`,
+      );
+    }
   }
+});
+
+test("auth return destinations are same-origin routes and never reflect private query state", () => {
+  assert.equal(safeAuthReturnTo(undefined), "/konto");
+  assert.equal(safeAuthReturnTo(undefined, "/onboarding"), "/onboarding");
+  assert.equal(safeAuthReturnTo("/konto/sprawa?token=private#fragment"), "/konto/sprawa");
+  assert.equal(safeAuthReturnTo("https://evil.example/phish"), "/konto");
+  assert.equal(safeAuthReturnTo("//evil.example/phish", "/onboarding"), "/onboarding");
+  assert.equal(safeAuthReturnTo("javascript:alert(1)"), "/konto");
+  assert.equal(safeAuthReturnTo("/konto\\evil"), "/konto");
 });
 
 test("locale metadata has native and English labels, no flags, and correct RTL", () => {
@@ -93,6 +114,8 @@ test("the pre-auth locale cookie is signed and tamper evident", async () => {
 test("auth UI has no profile identity or role controls and handles all recovery states", async () => {
   const form = await readFile(new URL("../app/components/AuthForm.tsx", import.meta.url), "utf8");
   const experience = await readFile(new URL("../app/components/AuthExperience.tsx", import.meta.url), "utf8");
+  const deletion = await readFile(new URL("../app/components/UnverifiedAccountDeletion.tsx", import.meta.url), "utf8");
+  const styles = await readFile(new URL("../app/globals.css", import.meta.url), "utf8");
 
   assert.doesNotMatch(form, /givenNames|familyNames|registrationPath|helpingKind/);
   assert.match(form, /sign-up\/email/);
@@ -106,8 +129,33 @@ test("auth UI has no profile identity or role controls and handles all recovery 
   assert.match(form, /useRouter/);
   assert.match(form, /router\.replace\(returnTo\)/);
   assert.doesNotMatch(form, /window\.location\.replace/);
+  assert.doesNotMatch(form, /Gmail|mail\.google\.com/i);
+  assert.match(form, /name="email"/);
+  assert.match(form, /autoComplete="email"/);
+  assert.match(form, /autoCapitalize="none"/);
+  assert.match(form, /autoCorrect="off"/);
+  assert.match(form, /spellCheck=\{false\}/);
+  assert.match(form, /name="password"/);
+  assert.match(form, /name="password-confirmation"/);
+  assert.match(form, /"current-password" \| "new-password"/);
+  assert.match(form, /aria-controls=\{id\}/);
+  assert.match(form, /aria-pressed=\{visible\}/);
+  assert.match(form, /sign-in\/social/);
+  assert.match(form, /newUserCallbackURL: "\/onboarding"/);
+  assert.match(form, /errorCallbackURL: socialErrorCallback/);
+  assert.match(form, /disableRedirect: true/);
+  assert.match(form, /requestSignUp: true/);
+  assert.match(form, /accounts\.google\.com/);
+  assert.match(form, /appleid\.apple\.com/);
   assert.doesNotMatch(form, /fetch\("\/api\/portal\/intake"/);
   assert.doesNotMatch(form, /\/api\/portal\/onboarding/);
+
+  assert.match(deletion, /<details/);
+  assert.match(deletion, /autoComplete="current-password"/);
+  assert.match(deletion, /aria-pressed=\{passwordVisible\}/);
+  assert.match(styles, /@media \(max-width: 390px\)/);
+  assert.match(styles, /\.auth-social-button/);
+  assert.match(styles, /\.auth-verification-heading/);
 
   assert.match(experience, /AZYLGO_LOCALE_VALUES\.map/);
   assert.match(experience, /dir=\{meta\.direction\}/);
@@ -135,6 +183,14 @@ test("Better Auth requires verification and configures reset and private mail de
   );
   assert.match(auth, /textContent:[\s\S]*headers: \{/);
   assert.match(auth, /name: accountInternalName\(\)/);
+  assert.match(auth, /GOOGLE_CLIENT_ID/);
+  assert.match(auth, /GOOGLE_CLIENT_SECRET/);
+  assert.match(auth, /APPLE_CLIENT_ID/);
+  assert.match(auth, /APPLE_CLIENT_SECRET/);
+  assert.match(auth, /completeCredentialPair/);
+  assert.match(auth, /enabled: socialProviders\.google/);
+  assert.match(auth, /enabled: socialProviders\.apple/);
+  assert.match(auth, /"\/sign-in\/social": \{ window: 60, max: 10 \}/);
 });
 
 test("every auth page uses shared safe return and locale resolution", async () => {
@@ -155,4 +211,13 @@ test("every auth page uses shared safe return and locale resolution", async () =
   assert.match(route, /signAzylGoLocaleCookie/);
   assert.match(route, /httpOnly: true/);
   assert.match(route, /sameSite: "lax"/);
+
+  const registration = await readFile(new URL("../app/rejestracja/page.tsx", import.meta.url), "utf8");
+  const login = await readFile(new URL("../app/logowanie/page.tsx", import.meta.url), "utf8");
+  const verification = await readFile(new URL("../app/potwierdz-email/page.tsx", import.meta.url), "utf8");
+  assert.match(registration, /safeAuthReturnTo\(params\.returnTo, "\/onboarding"\)/);
+  assert.match(registration, /authSocialProviderAvailability\(\)/);
+  assert.match(login, /authSocialProviderAvailability\(\)/);
+  assert.match(verification, /user\?\.emailVerified\) redirect\(returnTo\)/);
+  assert.doesNotMatch(verification, /verificationReady/);
 });

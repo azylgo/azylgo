@@ -147,7 +147,7 @@ export default function LandingR1({
   const links = useMemo(() => ({
     home: landingR1Href("/", locale),
     signIn: landingR1Href("/logowanie", locale),
-    signUp: landingR1Href("/rejestracja", locale),
+    signUp: landingR1Href("/rejestracja", locale, "/onboarding"),
   }), [locale]);
 
   function applyDocumentLanguage(nextLocale: AzylGoLocale) {

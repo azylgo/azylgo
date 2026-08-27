@@ -66,14 +66,14 @@ export const landingR4LocaleRegistry: Record<AzylGoLocale, LandingR4Messages> = 
     "navigation": {
       "brandAria": "AzylGo — strona główna",
       "signIn": "Zaloguj się",
-      "register": "Zacznij",
+      "register": "Zarejestruj się",
       "languageLabel": "Wybierz język"
     },
     "hero": {
       "eyebrow": "NIEZALEŻNA POMOC W SPRAWACH OCHRONY I MIGRACJI",
       "title": "Powiedz, co się stało",
       "lead": "AzylGo pomaga zrozumieć pismo, sprawdzić ryzyko i zobaczyć następny krok.",
-      "primary": "Zacznij",
+      "primary": "Zarejestruj się",
       "signals": [
         "Pismo",
         "Termin",
@@ -138,7 +138,7 @@ export const landingR4LocaleRegistry: Record<AzylGoLocale, LandingR4Messages> = 
     },
     "finalCta": {
       "title": "Mniej chaosu. Jeden następny krok.",
-      "primary": "Zacznij"
+      "primary": "Zarejestruj się"
     },
     "footer": {
       "independence": "Niezależny projekt. Nie jesteśmy urzędem ani Strażą Graniczną.",
@@ -153,14 +153,14 @@ export const landingR4LocaleRegistry: Record<AzylGoLocale, LandingR4Messages> = 
     "navigation": {
       "brandAria": "AzylGo home page",
       "signIn": "Sign in",
-      "register": "Start",
+      "register": "Register",
       "languageLabel": "Choose language"
     },
     "hero": {
       "eyebrow": "INDEPENDENT HELP WITH PROTECTION AND MIGRATION MATTERS",
       "title": "Tell us what happened",
       "lead": "AzylGo helps you understand a letter, check the risk and see the next step.",
-      "primary": "Start",
+      "primary": "Register",
       "signals": [
         "Letter",
         "Deadline",
@@ -225,7 +225,7 @@ export const landingR4LocaleRegistry: Record<AzylGoLocale, LandingR4Messages> = 
     },
     "finalCta": {
       "title": "Less chaos. One next step.",
-      "primary": "Start"
+      "primary": "Register"
     },
     "footer": {
       "independence": "An independent project. We are not a government office or the Border Guard.",
@@ -240,14 +240,14 @@ export const landingR4LocaleRegistry: Record<AzylGoLocale, LandingR4Messages> = 
     "navigation": {
       "brandAria": "AzylGo — головна сторінка",
       "signIn": "Увійти",
-      "register": "Почати",
+      "register": "Зареєструватися",
       "languageLabel": "Вибрати мову"
     },
     "hero": {
       "eyebrow": "НЕЗАЛЕЖНА ДОПОМОГА У СПРАВАХ ЗАХИСТУ ТА МІГРАЦІЇ",
       "title": "Розкажіть, що сталося",
       "lead": "AzylGo допомагає зрозуміти лист, перевірити ризик і побачити наступний крок.",
-      "primary": "Почати",
+      "primary": "Зареєструватися",
       "signals": [
         "Лист",
         "Строк",
@@ -312,7 +312,7 @@ export const landingR4LocaleRegistry: Record<AzylGoLocale, LandingR4Messages> = 
     },
     "finalCta": {
       "title": "Менше хаосу. Один наступний крок.",
-      "primary": "Почати"
+      "primary": "Зареєструватися"
     },
     "footer": {
       "independence": "Незалежний проєкт. Ми не є державним органом або Прикордонною службою.",
@@ -327,14 +327,14 @@ export const landingR4LocaleRegistry: Record<AzylGoLocale, LandingR4Messages> = 
     "navigation": {
       "brandAria": "AzylGo — главная страница",
       "signIn": "Войти",
-      "register": "Начать",
+      "register": "Зарегистрироваться",
       "languageLabel": "Выбрать язык"
     },
     "hero": {
       "eyebrow": "НЕЗАВИСИМАЯ ПОМОЩЬ В ДЕЛАХ ЗАЩИТЫ И МИГРАЦИИ",
       "title": "Расскажите, что случилось",
       "lead": "AzylGo помогает понять письмо, проверить риск и увидеть следующий шаг.",
-      "primary": "Начать",
+      "primary": "Зарегистрироваться",
       "signals": [
         "Письмо",
         "Срок",
@@ -399,7 +399,7 @@ export const landingR4LocaleRegistry: Record<AzylGoLocale, LandingR4Messages> = 
     },
     "finalCta": {
       "title": "Меньше хаоса. Один следующий шаг.",
-      "primary": "Начать"
+      "primary": "Зарегистрироваться"
     },
     "footer": {
       "independence": "Независимый проект. Мы не являемся государственным органом или Пограничной службой.",
@@ -414,14 +414,14 @@ export const landingR4LocaleRegistry: Record<AzylGoLocale, LandingR4Messages> = 
     "navigation": {
       "brandAria": "AzylGo — галоўная старонка",
       "signIn": "Увайсці",
-      "register": "Пачаць",
+      "register": "Зарэгістравацца",
       "languageLabel": "Выбраць мову"
     },
     "hero": {
       "eyebrow": "НЕЗАЛЕЖНАЯ ДАПАМОГА Ў СПРАВАХ АБАРОНЫ І МІГРАЦЫІ",
       "title": "Раскажыце, што здарылася",
       "lead": "AzylGo дапамагае зразумець ліст, праверыць рызыку і ўбачыць наступны крок.",
-      "primary": "Пачаць",
+      "primary": "Зарэгістравацца",
       "signals": [
         "Ліст",
         "Тэрмін",
@@ -486,7 +486,7 @@ export const landingR4LocaleRegistry: Record<AzylGoLocale, LandingR4Messages> = 
     },
     "finalCta": {
       "title": "Менш хаосу. Адзін наступны крок.",
-      "primary": "Пачаць"
+      "primary": "Зарэгістравацца"
     },
     "footer": {
       "independence": "Незалежны праект. Мы не з’яўляемся дзяржаўным органам або Памежнай службай.",
@@ -501,14 +501,14 @@ export const landingR4LocaleRegistry: Record<AzylGoLocale, LandingR4Messages> = 
     "navigation": {
       "brandAria": "Accueil AzylGo",
       "signIn": "Se connecter",
-      "register": "Commencer",
+      "register": "S’inscrire",
       "languageLabel": "Choisir la langue"
     },
     "hero": {
       "eyebrow": "AIDE INDÉPENDANTE POUR LES DÉMARCHES DE PROTECTION ET DE MIGRATION",
       "title": "Dites-nous ce qui s’est passé",
       "lead": "AzylGo vous aide à comprendre un courrier, vérifier le risque et voir la prochaine étape.",
-      "primary": "Commencer",
+      "primary": "S’inscrire",
       "signals": [
         "Courrier",
         "Délai",
@@ -573,7 +573,7 @@ export const landingR4LocaleRegistry: Record<AzylGoLocale, LandingR4Messages> = 
     },
     "finalCta": {
       "title": "Moins de chaos. Une prochaine étape.",
-      "primary": "Commencer"
+      "primary": "S’inscrire"
     },
     "footer": {
       "independence": "Projet indépendant. Nous ne sommes ni une administration ni les gardes-frontières.",
@@ -588,14 +588,14 @@ export const landingR4LocaleRegistry: Record<AzylGoLocale, LandingR4Messages> = 
     "navigation": {
       "brandAria": "الصفحة الرئيسية لـ AzylGo",
       "signIn": "تسجيل الدخول",
-      "register": "ابدأ",
+      "register": "إنشاء حساب",
       "languageLabel": "اختر اللغة"
     },
     "hero": {
       "eyebrow": "مساعدة مستقلة في قضايا الحماية والهجرة",
       "title": "أخبرنا ماذا حدث",
       "lead": "يساعدك AzylGo على فهم الرسالة والتحقق من الخطر ومعرفة الخطوة التالية.",
-      "primary": "ابدأ",
+      "primary": "إنشاء حساب",
       "signals": [
         "رسالة",
         "موعد",
@@ -660,7 +660,7 @@ export const landingR4LocaleRegistry: Record<AzylGoLocale, LandingR4Messages> = 
     },
     "finalCta": {
       "title": "فوضى أقل. خطوة تالية واحدة.",
-      "primary": "ابدأ"
+      "primary": "إنشاء حساب"
     },
     "footer": {
       "independence": "مشروع مستقل. لسنا جهة حكومية ولا حرس الحدود.",
@@ -675,14 +675,14 @@ export const landingR4LocaleRegistry: Record<AzylGoLocale, LandingR4Messages> = 
     "navigation": {
       "brandAria": "صفحه اصلی AzylGo",
       "signIn": "ورود",
-      "register": "شروع",
+      "register": "ثبت‌نام",
       "languageLabel": "انتخاب زبان"
     },
     "hero": {
       "eyebrow": "کمک مستقل در موضوعات حمایت و مهاجرت",
       "title": "بگویید چه اتفاق افتاده است",
       "lead": "AzylGo کمک می‌کند نامه را بفهمید، خطر را بررسی کنید و گام بعدی را ببینید.",
-      "primary": "شروع",
+      "primary": "ثبت‌نام",
       "signals": [
         "نامه",
         "مهلت",
@@ -747,7 +747,7 @@ export const landingR4LocaleRegistry: Record<AzylGoLocale, LandingR4Messages> = 
     },
     "finalCta": {
       "title": "بی‌نظمی کمتر. یک گام بعدی.",
-      "primary": "شروع"
+      "primary": "ثبت‌نام"
     },
     "footer": {
       "independence": "پروژه مستقل. ما اداره دولتی یا گارد مرزی نیستیم.",
@@ -762,14 +762,14 @@ export const landingR4LocaleRegistry: Record<AzylGoLocale, LandingR4Messages> = 
     "navigation": {
       "brandAria": "صفحه اصلی AzylGo",
       "signIn": "ورود",
-      "register": "شروع",
+      "register": "ثبت‌نام",
       "languageLabel": "انتخاب زبان"
     },
     "hero": {
       "eyebrow": "کمک مستقل در موضوعات حمایت و مهاجرت",
       "title": "بگویید چه اتفاقی افتاده است",
       "lead": "AzylGo کمک می‌کند نامه را بفهمید، خطر را بررسی کنید و قدم بعدی را ببینید.",
-      "primary": "شروع",
+      "primary": "ثبت‌نام",
       "signals": [
         "نامه",
         "مهلت",
@@ -834,7 +834,7 @@ export const landingR4LocaleRegistry: Record<AzylGoLocale, LandingR4Messages> = 
     },
     "finalCta": {
       "title": "آشفتگی کمتر. یک قدم بعدی.",
-      "primary": "شروع"
+      "primary": "ثبت‌نام"
     },
     "footer": {
       "independence": "پروژه‌ای مستقل. ما نهاد دولتی یا مرزبانی نیستیم.",
@@ -849,14 +849,14 @@ export const landingR4LocaleRegistry: Record<AzylGoLocale, LandingR4Messages> = 
     "navigation": {
       "brandAria": "د AzylGo کورپاڼه",
       "signIn": "ننوتل",
-      "register": "پیل",
+      "register": "نوم‌لیکنه",
       "languageLabel": "ژبه وټاکئ"
     },
     "hero": {
       "eyebrow": "د ساتنې او کډوالۍ په چارو کې خپلواکه مرسته",
       "title": "ووایئ چې څه شوي دي",
       "lead": "AzylGo درسره مرسته کوي چې لیک درک کړئ، خطر وڅېړئ او بل ګام ووینئ.",
-      "primary": "پیل",
+      "primary": "نوم‌لیکنه",
       "signals": [
         "لیک",
         "مهلت",
@@ -921,7 +921,7 @@ export const landingR4LocaleRegistry: Record<AzylGoLocale, LandingR4Messages> = 
     },
     "finalCta": {
       "title": "لږ ګډوډي. یو بل ګام.",
-      "primary": "پیل"
+      "primary": "نوم‌لیکنه"
     },
     "footer": {
       "independence": "خپلواکه پروژه. موږ دولتي اداره یا سرحدي ساتونکي نه یو.",
@@ -936,14 +936,14 @@ export const landingR4LocaleRegistry: Record<AzylGoLocale, LandingR4Messages> = 
     "navigation": {
       "brandAria": "AzylGo کا مرکزی صفحہ",
       "signIn": "لاگ اِن",
-      "register": "شروع کریں",
+      "register": "رجسٹر کریں",
       "languageLabel": "زبان منتخب کریں"
     },
     "hero": {
       "eyebrow": "تحفظ اور ہجرت کے معاملات میں آزاد مدد",
       "title": "بتائیں کیا ہوا",
       "lead": "AzylGo خط سمجھنے، خطرہ جانچنے اور اگلا قدم دیکھنے میں مدد دیتا ہے۔",
-      "primary": "شروع کریں",
+      "primary": "رجسٹر کریں",
       "signals": [
         "خط",
         "آخری تاریخ",
@@ -1008,7 +1008,7 @@ export const landingR4LocaleRegistry: Record<AzylGoLocale, LandingR4Messages> = 
     },
     "finalCta": {
       "title": "کم الجھن۔ ایک اگلا قدم۔",
-      "primary": "شروع کریں"
+      "primary": "رجسٹر کریں"
     },
     "footer": {
       "independence": "آزاد منصوبہ۔ ہم سرکاری ادارہ یا بارڈر گارڈ نہیں ہیں۔",
@@ -1023,14 +1023,14 @@ export const landingR4LocaleRegistry: Record<AzylGoLocale, LandingR4Messages> = 
     "navigation": {
       "brandAria": "Bogga hore ee AzylGo",
       "signIn": "Gal",
-      "register": "Bilow",
+      "register": "Isdiiwaangeli",
       "languageLabel": "Dooro luqadda"
     },
     "hero": {
       "eyebrow": "CAAWIN MADAXBANNAAN OO ARRIMAHA ILAALINTA IYO SOCDAALKA AH",
       "title": "Noo sheeg waxa dhacay",
       "lead": "AzylGo wuxuu kaa caawiyaa inaad fahanto warqad, hubiso khatarta oo aad aragto tallaabada xigta.",
-      "primary": "Bilow",
+      "primary": "Isdiiwaangeli",
       "signals": [
         "Warqad",
         "Waqti kama dambays ah",
@@ -1095,7 +1095,7 @@ export const landingR4LocaleRegistry: Record<AzylGoLocale, LandingR4Messages> = 
     },
     "finalCta": {
       "title": "Jahawareer yar. Hal tallaabo oo xigta.",
-      "primary": "Bilow"
+      "primary": "Isdiiwaangeli"
     },
     "footer": {
       "independence": "Mashruuc madax-bannaan. Ma nihin hay’ad dowladeed ama Ilaalada Xadka.",
@@ -1110,14 +1110,14 @@ export const landingR4LocaleRegistry: Record<AzylGoLocale, LandingR4Messages> = 
     "navigation": {
       "brandAria": "የAzylGo መነሻ ገጽ",
       "signIn": "ግባ",
-      "register": "ጀምር",
+      "register": "ይመዝገቡ",
       "languageLabel": "ቋንቋ ምረጥ"
     },
     "hero": {
       "eyebrow": "በጥበቃና ፍልሰት ጉዳዮች ላይ ገለልተኛ እርዳታ",
       "title": "ምን እንደተፈጠረ ይንገሩን",
       "lead": "AzylGo ደብዳቤን እንዲረዱ፣ አደጋን እንዲያረጋግጡ እና ቀጣዩን እርምጃ እንዲያዩ ይረዳል።",
-      "primary": "ጀምር",
+      "primary": "ይመዝገቡ",
       "signals": [
         "ደብዳቤ",
         "የጊዜ ገደብ",
@@ -1182,7 +1182,7 @@ export const landingR4LocaleRegistry: Record<AzylGoLocale, LandingR4Messages> = 
     },
     "finalCta": {
       "title": "ያነሰ ውዥንብር። አንድ ቀጣይ እርምጃ።",
-      "primary": "ጀምር"
+      "primary": "ይመዝገቡ"
     },
     "footer": {
       "independence": "ገለልተኛ ፕሮጀክት። የመንግሥት ቢሮ ወይም የድንበር ጥበቃ አይደለንም።",

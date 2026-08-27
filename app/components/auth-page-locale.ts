@@ -11,6 +11,7 @@ import {
   resolveAuthPageLocaleSources,
   type AuthPageLocale,
 } from "./auth-page-locale-resolution";
+export { safeAuthReturnTo } from "./safe-auth-return-to";
 
 function cookieValue(header: string | null, name: string) {
   for (const item of (header ?? "").split(";")) {
@@ -23,11 +24,6 @@ function cookieValue(header: string | null, name: string) {
     }
   }
   return null;
-}
-
-export function safeAuthReturnTo(value: string | undefined) {
-  if (!value || !value.startsWith("/") || value.startsWith("//")) return "/konto";
-  return value.slice(0, 500);
 }
 
 export type { AuthPageLocale } from "./auth-page-locale-resolution";

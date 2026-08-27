@@ -18,6 +18,10 @@ type AuthRuntimeEnv = CloudflareEnv & {
   BREVO_API_KEY?: string;
   AUTH_EMAIL_FROM?: string;
   AUTH_EMAIL_FROM_NAME?: string;
+  GOOGLE_CLIENT_ID?: string;
+  GOOGLE_CLIENT_SECRET?: string;
+  APPLE_CLIENT_ID?: string;
+  APPLE_CLIENT_SECRET?: string;
 };
 
 const AUTH_HOSTS = [
@@ -48,6 +52,23 @@ export function authLocaleSigningSecret() {
 export function authRuntimeAvailable(): boolean {
   const runtime = runtimeEnv();
   return Boolean(runtime.DB && authLocaleSigningSecret());
+}
+
+export type AuthSocialProviderAvailability = {
+  google: boolean;
+  apple: boolean;
+};
+
+function completeCredentialPair(clientId?: string, clientSecret?: string) {
+  return Boolean(clientId?.trim() && clientSecret?.trim());
+}
+
+export function authSocialProviderAvailability(): AuthSocialProviderAvailability {
+  const runtime = runtimeEnv();
+  return {
+    google: completeCredentialPair(runtime.GOOGLE_CLIENT_ID, runtime.GOOGLE_CLIENT_SECRET),
+    apple: completeCredentialPair(runtime.APPLE_CLIENT_ID, runtime.APPLE_CLIENT_SECRET),
+  };
 }
 
 function accountInternalName() {
@@ -210,6 +231,9 @@ async function scheduleEmail(
 }
 
 function createAuth(database: D1Database, secret: string) {
+  const runtime = runtimeEnv();
+  const socialProviders = authSocialProviderAvailability();
+
   return betterAuth({
     appName: "AzylGo",
     database,
@@ -219,6 +243,18 @@ function createAuth(database: D1Database, secret: string) {
       protocol: "auto",
     },
     trustedOrigins: [...TRUSTED_ORIGINS],
+    socialProviders: {
+      google: {
+        clientId: runtime.GOOGLE_CLIENT_ID?.trim() ?? "",
+        clientSecret: runtime.GOOGLE_CLIENT_SECRET?.trim() ?? "",
+        enabled: socialProviders.google,
+      },
+      apple: {
+        clientId: runtime.APPLE_CLIENT_ID?.trim() ?? "",
+        clientSecret: runtime.APPLE_CLIENT_SECRET?.trim() ?? "",
+        enabled: socialProviders.apple,
+      },
+    },
     emailAndPassword: {
       enabled: true,
       disableSignUp: false,
@@ -272,6 +308,7 @@ function createAuth(database: D1Database, secret: string) {
       max: 60,
       customRules: {
         "/sign-in/email": { window: 60, max: 5 },
+        "/sign-in/social": { window: 60, max: 10 },
         "/sign-up/email": { window: 600, max: 5 },
         "/send-verification-email": { window: 900, max: 3 },
         "/request-password-reset": { window: 900, max: 3 },

@@ -7,7 +7,15 @@ import type { AzylGoLocale } from "../../lib/azylgo-locale";
 import type { AuthR1Messages, AuthR1Mode } from "../content/auth-r1";
 import UnverifiedAccountDeletion from "./UnverifiedAccountDeletion";
 
-type AuthRequestContext = "sign-in" | "sign-up" | "verification" | "forgot" | "reset";
+type AuthRequestContext = "sign-in" | "sign-up" | "social" | "verification" | "forgot" | "reset";
+
+export type AuthSocialProvider = "google" | "apple";
+export type AuthSocialProviderAvailability = Record<AuthSocialProvider, boolean>;
+
+const NO_SOCIAL_PROVIDERS: AuthSocialProviderAvailability = {
+  google: false,
+  apple: false,
+};
 
 class AuthRequestError extends Error {
   readonly code: string | null;
@@ -84,6 +92,9 @@ async function localizedError(
   if (context === "verification") {
     return { code, message: c.errors.verificationUnavailable };
   }
+  if (context === "social") {
+    return { code, message: c.errors.socialUnavailable };
+  }
   if (context === "forgot" || context === "reset") {
     return {
       code,
@@ -154,20 +165,133 @@ function accountPlaceholderName() {
   return "acct_client_" + id;
 }
 
+function socialRedirectUrl(provider: AuthSocialProvider, value: unknown) {
+  if (typeof value !== "string" || value.length > 4096) return null;
+  try {
+    const url = new URL(value);
+    const expectedHost = provider === "google" ? "accounts.google.com" : "appleid.apple.com";
+    return url.protocol === "https:" && url.hostname === expectedHost ? url : null;
+  } catch {
+    return null;
+  }
+}
+
+function SocialProviderIcon({ provider }: { provider: AuthSocialProvider }) {
+  if (provider === "google") {
+    return (
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <path fill="#4285F4" d="M21.6 12.23c0-.72-.06-1.25-.2-1.8H12v3.42h5.52a4.72 4.72 0 0 1-2.05 3.09l-.02.11 2.98 2.31.21.02c1.94-1.79 2.96-4.42 2.96-7.15Z" />
+        <path fill="#34A853" d="M12 22c2.7 0 4.97-.89 6.63-2.62l-3.16-2.44c-.85.58-2 1-3.47 1a6 6 0 0 1-5.67-4.14l-.1.01-3.1 2.4-.04.1A10 10 0 0 0 12 22Z" />
+        <path fill="#FBBC05" d="M6.33 13.8A6.2 6.2 0 0 1 6 12c0-.63.11-1.23.32-1.8v-.12L3.18 7.64l-.1.05A10 10 0 0 0 2 12c0 1.55.36 3.02 1.08 4.31l3.25-2.51Z" />
+        <path fill="#EA4335" d="M12 6.06c1.88 0 3.14.81 3.87 1.48l2.83-2.76A9.57 9.57 0 0 0 12 2a10 10 0 0 0-8.91 5.69l3.23 2.51A6.02 6.02 0 0 1 12 6.06Z" />
+      </svg>
+    );
+  }
+  return (
+    <svg viewBox="0 0 24 24" aria-hidden="true">
+      <path fill="currentColor" d="M17.05 12.54c.02 2.37 2.08 3.16 2.1 3.17-.02.06-.33 1.13-1.08 2.23-.65.95-1.32 1.9-2.38 1.92-1.03.02-1.37-.61-2.55-.61-1.19 0-1.56.59-2.54.63-1.02.04-1.8-1.03-2.45-1.97-1.33-1.92-2.35-5.43-.98-7.8a3.8 3.8 0 0 1 3.23-1.96c1-.02 1.94.67 2.55.67.61 0 1.76-.83 2.96-.71.5.02 1.92.2 2.83 1.53-.07.04-1.69.98-1.69 2.9Zm-1.93-5.7c.54-.66.91-1.58.81-2.5-.79.03-1.75.53-2.31 1.18-.5.58-.95 1.52-.83 2.42.88.07 1.78-.45 2.33-1.1Z" />
+    </svg>
+  );
+}
+
+function PasswordField({
+  id,
+  name,
+  label,
+  hint,
+  value,
+  visible,
+  busy,
+  autoComplete,
+  minLength,
+  showLabel,
+  hideLabel,
+  onChange,
+  onToggle,
+}: {
+  id: string;
+  name: string;
+  label: string;
+  hint?: string;
+  value: string;
+  visible: boolean;
+  busy: boolean;
+  autoComplete: "current-password" | "new-password";
+  minLength?: number;
+  showLabel: string;
+  hideLabel: string;
+  onChange: (value: string) => void;
+  onToggle: () => void;
+}) {
+  const hintId = hint ? `${id}-hint` : undefined;
+  return (
+    <div className="auth-field">
+      <label htmlFor={id}>{label}</label>
+      <div className="auth-password-control">
+        <input
+          id={id}
+          name={name}
+          required
+          type={visible ? "text" : "password"}
+          minLength={minLength}
+          maxLength={128}
+          autoComplete={autoComplete}
+          autoCapitalize="none"
+          autoCorrect="off"
+          spellCheck={false}
+          inputMode="text"
+          aria-describedby={hintId}
+          value={value}
+          disabled={busy}
+          onChange={(event) => onChange(event.target.value)}
+        />
+        <button
+          className="auth-password-toggle"
+          type="button"
+          aria-controls={id}
+          aria-pressed={visible}
+          title={visible ? hideLabel : showLabel}
+          disabled={busy}
+          onClick={onToggle}
+        >
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            {visible ? (
+              <>
+                <path d="M3 3l18 18" />
+                <path d="M10.6 10.7a2 2 0 0 0 2.7 2.7" />
+                <path d="M9.9 4.2A10.8 10.8 0 0 1 12 4c5.3 0 8.7 4.8 9.5 6.1a3.4 3.4 0 0 1 0 3.8 15.4 15.4 0 0 1-2.2 2.8M6.1 6.1A15.5 15.5 0 0 0 2.5 10a3.4 3.4 0 0 0 0 3.8C3.3 15.2 6.7 20 12 20c1.4 0 2.7-.3 3.8-.8" />
+              </>
+            ) : (
+              <>
+                <path d="M2.5 10.1a3.4 3.4 0 0 0 0 3.8C3.3 15.2 6.7 20 12 20s8.7-4.8 9.5-6.1a3.4 3.4 0 0 0 0-3.8C20.7 8.8 17.3 4 12 4S3.3 8.8 2.5 10.1Z" />
+                <circle cx="12" cy="12" r="3" />
+              </>
+            )}
+          </svg>
+          <span className="sr-only">{visible ? hideLabel : showLabel}</span>
+        </button>
+      </div>
+      {hint && <small id={hintId}>{hint}</small>}
+    </div>
+  );
+}
+
 export default function AuthForm({
   mode,
   returnTo = "/konto",
   locale,
   messages,
   resetToken,
-  verificationReady = false,
+  socialProviders = NO_SOCIAL_PROVIDERS,
+  initialSocialError = false,
 }: {
   mode: AuthR1Mode;
   returnTo?: string;
   locale: AzylGoLocale;
   messages: AuthR1Messages;
   resetToken?: string;
-  verificationReady?: boolean;
+  socialProviders?: AuthSocialProviderAvailability;
+  initialSocialError?: boolean;
 }) {
   const router = useRouter();
   const c = messages.form;
@@ -179,15 +303,16 @@ export default function AuthForm({
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [repeatPassword, setRepeatPassword] = useState("");
+  const [passwordVisible, setPasswordVisible] = useState(false);
+  const [repeatPasswordVisible, setRepeatPasswordVisible] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
+  const [error, setError] = useState(initialSocialError ? c.errors.socialUnavailable : "");
   const [verificationPending, setVerificationPending] = useState(false);
   const [resent, setResent] = useState(false);
   const [resetRequested, setResetRequested] = useState(false);
   const [resetDone, setResetDone] = useState(false);
-  const [verificationAttempt, setVerificationAttempt] = useState(0);
-  const verificationStarted = useRef(false);
   const errorRef = useRef<HTMLParagraphElement>(null);
+  const hasSocialProviders = socialProviders.google || socialProviders.apple;
 
   const signInHref = authHref("/logowanie", locale, returnTo);
   const signUpHref = authHref("/rejestracja", locale, returnTo);
@@ -199,29 +324,16 @@ export default function AuthForm({
     { verified: "1" },
   );
   const resetDestination = authHref("/reset-hasla", locale, returnTo);
+  const socialErrorCallback = authHref(
+    isSignUp ? "/rejestracja" : "/logowanie",
+    locale,
+    returnTo,
+    { oauthError: "1" },
+  );
 
   useEffect(() => {
     if (error) errorRef.current?.focus();
   }, [error]);
-
-  useEffect(() => {
-    if (mode !== "verify-email" || !verificationReady || verificationStarted.current) return;
-    verificationStarted.current = true;
-    setBusy(true);
-    setError("");
-
-    void (async () => {
-      try {
-        void persistAuthenticatedLocale(locale);
-        router.replace(returnTo);
-        router.refresh();
-      } catch {
-        verificationStarted.current = false;
-        setError(c.errors.accountConfigure);
-        setBusy(false);
-      }
-    })();
-  }, [c.errors.accountConfigure, locale, mode, returnTo, router, verificationAttempt, verificationReady]);
 
   function validateEmail() {
     const normalized = email.trim().toLowerCase();
@@ -254,6 +366,41 @@ export default function AuthForm({
       return false;
     }
     return true;
+  }
+
+  async function startSocialSignIn(provider: AuthSocialProvider) {
+    if (busy || !socialProviders[provider]) return;
+
+    setBusy(true);
+    setError("");
+    try {
+      const response = await authRequest("sign-in/social", {
+        provider,
+        callbackURL: isSignUp ? "/onboarding" : returnTo,
+        newUserCallbackURL: "/onboarding",
+        errorCallbackURL: socialErrorCallback,
+        disableRedirect: true,
+        ...(isSignUp ? { requestSignUp: true } : {}),
+      }, "social", c);
+
+      const declaredLength = Number(response.headers.get("content-length") ?? "0");
+      if (Number.isFinite(declaredLength) && declaredLength > 8192) {
+        throw new Error(c.errors.socialUnavailable);
+      }
+      const responseText = await response.text();
+      if (responseText.length > 8192) throw new Error(c.errors.socialUnavailable);
+      const payload = JSON.parse(responseText) as { url?: unknown };
+      const destination = socialRedirectUrl(provider, payload.url);
+      if (!destination) throw new Error(c.errors.socialUnavailable);
+
+      void persistAuthenticatedLocale(locale);
+      window.location.assign(destination.href);
+    } catch (requestError) {
+      setError(requestError instanceof AuthRequestError
+        ? requestError.message
+        : c.errors.socialUnavailable);
+      setBusy(false);
+    }
   }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -346,33 +493,13 @@ export default function AuthForm({
   }
 
   if (mode === "verify-email") {
-    if (!verificationReady) {
-      return (
-        <div className="auth-form">
-          <h2>{c.invalidLinkTitle}</h2>
-          <p>{c.invalidLinkLead}</p>
-          <Link className="button button-primary auth-submit" href={signInHref}>
-            {c.backToSignIn}<span aria-hidden="true">→</span>
-          </Link>
-        </div>
-      );
-    }
     return (
-      <div className="auth-form" aria-busy={busy}>
-        <h2>{c.verifiedTitle}</h2>
-        {error && <p className="auth-error" role="alert" tabIndex={-1} ref={errorRef}>{error}</p>}
-        {error && (
-          <button
-            className="button button-primary auth-submit"
-            type="button"
-            onClick={() => {
-              verificationStarted.current = false;
-              setVerificationAttempt((value) => value + 1);
-            }}
-          >
-            {c.retry}<span aria-hidden="true">→</span>
-          </button>
-        )}
+      <div className="auth-form">
+        <h2>{c.invalidLinkTitle}</h2>
+        <p>{c.invalidLinkLead}</p>
+        <Link className="button button-primary auth-submit" href={signInHref}>
+          {c.backToSignIn}<span aria-hidden="true">→</span>
+        </Link>
       </div>
     );
   }
@@ -391,18 +518,22 @@ export default function AuthForm({
 
   if (verificationPending) {
     return (
-      <div className="auth-form" aria-busy={busy}>
-        <h2>{c.verificationSentTitle}</h2>
-        <p>{c.verificationSentLead}</p>
-        {resent && <p role="status">{c.resent}</p>}
-        <a className="button button-secondary auth-submit" href="https://mail.google.com/mail/u/0/#inbox" target="_blank" rel="noreferrer">
-          Gmail
-          <span aria-hidden="true">&gt;</span>
-        </a>
-
+      <div className="auth-form auth-verification-pending" aria-busy={busy}>
+        <div className="auth-verification-heading">
+          <span className="auth-verification-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24"><path d="M3.5 6.5h17v12h-17z"/><path d="m4.5 7.5 7.5 6 7.5-6"/></svg>
+          </span>
+          <div>
+            <h2>{c.verificationSentTitle}</h2>
+            <p>{c.verificationSentLead}</p>
+          </div>
+        </div>
+        {email.trim() && <p className="auth-verification-address"><bdi>{email.trim()}</bdi></p>}
+        <p className="auth-verification-tip">{c.verificationInboxTip}</p>
+        {resent && <p className="auth-status" role="status">{c.resent}</p>}
         {error && <p className="auth-error" role="alert" tabIndex={-1} ref={errorRef}>{error}</p>}
-        <button className="button button-primary auth-submit" type="button" disabled={busy} onClick={resendVerification}>
-          {busy ? c.resending : c.resendVerification}<span aria-hidden="true">→</span>
+        <button className="button button-secondary auth-submit" type="button" disabled={busy} onClick={resendVerification}>
+          {busy ? c.resending : c.resendVerification}
         </button>
         <p className="auth-switch">
           <button
@@ -420,6 +551,8 @@ export default function AuthForm({
             locale={locale}
             email={email.trim().toLowerCase()}
             passwordLabel={c.password}
+            showPasswordLabel={c.showPassword}
+            hidePasswordLabel={c.hidePassword}
           />
         )}
       </div>
@@ -452,52 +585,82 @@ export default function AuthForm({
 
   return (
     <form className="auth-form" onSubmit={submit} noValidate aria-busy={busy}>
+      {(isSignUp || isSignIn) && hasSocialProviders && (
+        <>
+          <div className="auth-social-options">
+            {socialProviders.google && (
+              <button className="button button-secondary auth-social-button" type="button" disabled={busy} onClick={() => void startSocialSignIn("google")}>
+                <SocialProviderIcon provider="google" />
+                <span>{c.continueWithGoogle}</span>
+              </button>
+            )}
+            {socialProviders.apple && (
+              <button className="button button-secondary auth-social-button" type="button" disabled={busy} onClick={() => void startSocialSignIn("apple")}>
+                <SocialProviderIcon provider="apple" />
+                <span>{c.continueWithApple}</span>
+              </button>
+            )}
+          </div>
+          <p className="auth-separator"><span>{c.orUseEmail}</span></p>
+        </>
+      )}
+
       {!isReset && (
-        <label className="auth-field">
-          <span>{c.email}</span>
+        <div className="auth-field">
+          <label htmlFor="auth-email">{c.email}</label>
           <input
+            id="auth-email"
+            name="email"
             required
             type="email"
             maxLength={254}
             autoComplete="email"
+            autoCapitalize="none"
+            autoCorrect="off"
+            spellCheck={false}
             inputMode="email"
             aria-describedby="auth-email-hint"
             value={email}
+            disabled={busy}
             onChange={(event) => setEmail(event.target.value)}
           />
           <small id="auth-email-hint">{c.emailHint}</small>
-        </label>
+        </div>
       )}
 
       {(isSignIn || isSignUp || isReset) && (
-        <label className="auth-field">
-          <span>{c.password}</span>
-          <input
-            required
-            type="password"
-            minLength={isSignUp || isReset ? 12 : undefined}
-            maxLength={128}
-            autoComplete={isSignIn ? "current-password" : "new-password"}
-            value={password}
-            onChange={(event) => setPassword(event.target.value)}
-          />
-          {(isSignUp || isReset) && <small>{c.passwordHint}</small>}
-        </label>
+        <PasswordField
+          id="auth-password"
+          name="password"
+          label={c.password}
+          hint={isSignUp || isReset ? c.passwordHint : undefined}
+          value={password}
+          visible={passwordVisible}
+          busy={busy}
+          autoComplete={isSignIn ? "current-password" : "new-password"}
+          minLength={isSignUp || isReset ? 12 : undefined}
+          showLabel={c.showPassword}
+          hideLabel={c.hidePassword}
+          onChange={setPassword}
+          onToggle={() => setPasswordVisible((visible) => !visible)}
+        />
       )}
 
       {(isSignUp || isReset) && (
-        <label className="auth-field">
-          <span>{c.repeatPassword}</span>
-          <input
-            required
-            type="password"
-            minLength={12}
-            maxLength={128}
-            autoComplete="new-password"
-            value={repeatPassword}
-            onChange={(event) => setRepeatPassword(event.target.value)}
-          />
-        </label>
+        <PasswordField
+          id="auth-repeat-password"
+          name="password-confirmation"
+          label={c.repeatPassword}
+          value={repeatPassword}
+          visible={repeatPasswordVisible}
+          busy={busy}
+          autoComplete="new-password"
+          minLength={12}
+          showLabel={c.showPassword}
+          hideLabel={c.hidePassword}
+          onChange={setRepeatPassword}
+          onToggle={() => setRepeatPasswordVisible((visible) => !visible)}
+        />
       )}
 
       {isSignIn && (

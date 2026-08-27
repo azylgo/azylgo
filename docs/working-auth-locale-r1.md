@@ -8,10 +8,11 @@ The primary user is a person creating or returning to their own AzylGo account, 
 
 - Resolve one supported interface language before credentials are collected.
 - Create an account with e-mail, password and repeated password only.
+- Offer Google and Apple only when the server sees a complete client-ID/secret pair; otherwise show no inactive or misleading provider control.
 - Require ownership verification of the e-mail before protected work opens.
 - Let a returning user sign in or recover a forgotten password without revealing whether an account exists.
 
-The primary action is specific to the current screen: choose language, create account, verify e-mail, sign in, request a reset link or set a new password.
+The public primary action is registration (`/rejestracja`), with Polish copy exactly `Zarejestruj się` and a natural equivalent in every supported locale. Direct registration and all new-user OAuth/verification handoffs continue to `/onboarding`; returning completed users continue through `/konto`.
 
 ## Safety and trust boundaries
 
@@ -22,6 +23,9 @@ The primary action is specific to the current screen: choose language, create ac
 - Sign-up, verification resend and password-reset request use non-enumerating outcomes.
 - UI never displays raw API bodies, HTML/proxy errors or tokens. Credentials remain in the form after recoverable failure.
 - Verification/reset mail contains only the auth action and AzylGo identity, with no case information.
+- Return destinations are same-origin paths. Query strings and fragments are removed before verification/OAuth handoff so private state is not reflected into URLs.
+- The client receives provider availability booleans only. OAuth secrets remain server-side, and an incomplete credential pair disables that provider fail-closed.
+- The pending screen may display the entered address in page content, inside `bdi`; it never places the address in a URL.
 
 ## Locale contract
 
@@ -37,21 +41,24 @@ Changing language preserves entered auth fields, return destination and current 
 
 ## Screen patterns and states
 
-Reuse the existing transactional auth shell, fields, notice, button and selection-card patterns. No global style change is part of this slice.
+Reuse the existing transactional auth shell, fields, notice and button patterns. New styles remain scoped to auth controls and use existing color/type tokens.
 
 Required states:
 
 - language: resolving, supported, unsupported/choice required, save failure with query fallback;
-- registration: initial, validation error, submitting, verification pending, system/rate-limit error;
-- sign-in: initial, validation error, submitting, invalid credentials, unverified e-mail, system/rate-limit error;
-- verification: pending/resend, verified/continuing, invalid or expired;
+- registration: initial, available social providers, e-mail validation error, submitting, verification pending, system/rate-limit/OAuth error;
+- sign-in: initial, available social providers, validation error, submitting, invalid credentials, unverified e-mail, system/rate-limit/OAuth error;
+- verification pending: clear `check e-mail` hierarchy, entered address, Spam/Junk guidance, resend status/action and change-address action; no provider-specific inbox button;
+- unverified account deletion: collapsed neutral disclosure first, destructive confirmation only after the user opens it;
+- verification callback: verified sessions redirect on the server; an invalid, expired or already-used link receives a localized recovery state;
 - reset: request, generic sent confirmation, invalid/expired token, password validation, completed;
-- authenticated continuation: initialize the R1 intake draft through the authenticated intake endpoint, then use the safe return path; never create legacy onboarding.
+- authenticated continuation: new/incomplete self accounts enter `/onboarding`; completed accounts enter `/konto` and route guards remain the final authority.
 
 ## Mobile, keyboard and localization
 
 - One column at 360 px through existing auth responsive rules.
 - Native inputs, links, buttons, fieldsets and radios; no pointer-only interaction.
+- Every current/new/repeated password field keeps a password-manager-compatible name and autocomplete token, with a 44 px keyboard-operable reveal control, `aria-controls`/`aria-pressed`, and localized accessible text.
 - Errors receive focus; async status uses persistent text.
 - Long labels wrap; no fixed-height translated content.
 - `lang` and `dir` follow the selected locale on the auth root.
@@ -64,15 +71,14 @@ Required states:
 - Registration source contains no identity/role controls and sends an internal account name.
 - Verification/reset configuration and safe non-JSON error fallback.
 - Safe return destinations on every new auth route.
+- Query/fragment stripping and external/open-redirect rejection for auth return destinations.
+- Fail-closed Google/Apple availability, exact Better Auth social-flow fields and provider authorization-host validation.
+- No Gmail link in the pending state; password names/autocomplete/toggles and 360 px scoped styles are source-checked.
 - Focused auth/locale tests plus repository type/build checks when the local Node runtime is available.
 
-## Known integration boundary
+## Runtime and release boundary
 
-Current v1.18 onboarding persistence accepts seven legacy locales and combines Dari/Persian. This slice keeps those exports/API mappings intact. Full 13-locale persistence and rendering after `/konto` requires the separately owned onboarding/schema migration; the signed auth preference remains the source for the new R1 surfaces.
-
-## Release blockers outside this slice
-
-- No approved Privacy/Terms route, URL or legal copy exists in the repository. Registration therefore shows only a neutral storage notice and must not invent a policy, link or consent checkbox; approved notice and links are required before release.
-- The root layout still hard-codes Polish `html[lang/dir]`, and legacy public/portal surfaces do not yet consume all 13 locale packs. The auth root and client document are correct, but server-root and end-to-end locale continuity require the separately owned site/onboarding locale migration.
-- Production needs Brevo sender secrets, per-contact pixel consent enabled with an unknown-contact default of No, anonymous transactional tracking, explicit minimal custom transactional log/preview retention, a verified delivery domain (SPF/DKIM/DMARC), the agreed DPA/EU processing configuration and an operational mail-health gate.
-- All non-Polish/English user-facing and e-mail copy requires human language review before production.
+- This slice does not change the transactional e-mail transport or Cloudflare configuration.
+- Google appears only with `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`; Apple appears only with `APPLE_CLIENT_ID` and `APPLE_CLIENT_SECRET`. Missing or partial pairs are a safe hidden state, not a broken UI.
+- Production OAuth consoles must allow Better Auth callbacks on the canonical HTTPS origin before their secret pairs are enabled.
+- Non-Polish/English copy is complete enough to avoid an English failure-state fallback, but remains subject to the release language-review gate.

@@ -9,7 +9,7 @@ import {
   type AzylGoLocale,
 } from "../../lib/azylgo-locale";
 import { authR1Messages, type AuthR1Mode } from "../content/auth-r1";
-import AuthForm from "./AuthForm";
+import AuthForm, { type AuthSocialProviderAvailability } from "./AuthForm";
 import styles from "./AuthExperience.module.css";
 
 export default function AuthExperience({
@@ -20,7 +20,8 @@ export default function AuthExperience({
   detectDeviceLocale = false,
   persistInitialLocale = false,
   resetToken,
-  verificationReady = false,
+  socialProviders,
+  initialSocialError = false,
 }: {
   mode: AuthR1Mode;
   returnTo?: string;
@@ -29,7 +30,8 @@ export default function AuthExperience({
   detectDeviceLocale?: boolean;
   persistInitialLocale?: boolean;
   resetToken?: string;
-  verificationReady?: boolean;
+  socialProviders?: AuthSocialProviderAvailability;
+  initialSocialError?: boolean;
 }) {
   const [locale, setLocale] = useState<AzylGoLocale>(initialLocale);
   const [pickerRequired, setPickerRequired] = useState(initialPickerRequired);
@@ -122,7 +124,15 @@ export default function AuthExperience({
         <div className="auth-intro">
           <h1>{intro.title}</h1>
         </div>
-        <AuthForm mode={mode} returnTo={returnTo} locale={locale} messages={messages} resetToken={resetToken} verificationReady={verificationReady} />
+        <AuthForm
+          mode={mode}
+          returnTo={returnTo}
+          locale={locale}
+          messages={messages}
+          resetToken={resetToken}
+          socialProviders={socialProviders}
+          initialSocialError={initialSocialError}
+        />
       </section>
     </main>
   );

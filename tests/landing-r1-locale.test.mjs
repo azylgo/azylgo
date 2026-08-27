@@ -87,10 +87,25 @@ test("unsupported device preferences fall back to English and require a choice",
 
 test("auth links preserve the selected language and detention can force the picker", () => {
   assert.equal(landingR1Href("/rejestracja", "fa-AF"), "/rejestracja?lang=fa-AF");
+  assert.equal(
+    landingR1Href("/rejestracja", "pl", "/onboarding"),
+    "/rejestracja?lang=pl&returnTo=%2Fonboarding",
+  );
   assert.equal(landingR1Href("/logowanie", "uk"), "/logowanie?lang=uk");
   assert.equal(shouldForceLandingLanguagePicker("1"), true);
   assert.equal(shouldForceLandingLanguagePicker("0"), false);
   assert.equal(shouldForceLandingLanguagePicker(undefined), false);
+});
+
+test("landing primary calls to action register in every locale", () => {
+  assert.equal(landingR4LocaleRegistry.pl.navigation.register, "Zarejestruj się");
+  assert.equal(landingR4LocaleRegistry.pl.hero.primary, "Zarejestruj się");
+  assert.equal(landingR4LocaleRegistry.pl.finalCta.primary, "Zarejestruj się");
+  for (const locale of AZYLGO_LOCALE_VALUES) {
+    const copy = landingR4LocaleRegistry[locale];
+    assert.equal(copy.hero.primary, copy.navigation.register, locale);
+    assert.equal(copy.finalCta.primary, copy.navigation.register, locale);
+  }
 });
 
 test("landing handoff is wired to signed locale storage and document direction", () => {
@@ -101,6 +116,7 @@ test("landing handoff is wired to signed locale storage and document direction",
   assert.match(source, /fetch\("\/rejestracja\/locale"/);
   assert.match(source, /document\.documentElement\.dir/);
   assert.match(source, /AZYLGO_LOCALE_VALUES\.map/);
+  assert.match(source, /landingR1Href\("\/rejestracja", locale, "\/onboarding"\)/);
   assert.match(page, /forcePicker \|\| language\.pickerRequired/);
   assert.match(layout, /<html lang=\{locale\.htmlLang\} dir=\{locale\.direction\}/);
 });
