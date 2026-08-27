@@ -16,7 +16,8 @@ import {
 
 const ACCOUNT_ID = "a".repeat(32);
 const ZONE_ID = "b".repeat(32);
-const EMAIL_TOKEN = "mock-email-sending-token";
+const API_EMAIL = "cloudflare-owner@example.com";
+const GLOBAL_API_KEY = "mock-global-api-key";
 const ZONE_TOKEN = "mock-zone-dns-token";
 const SUBDOMAIN_TAG = "c".repeat(32);
 const SUBDOMAIN_COLLECTION = `/zones/${ZONE_ID}/email/sending/subdomains`;
@@ -25,7 +26,8 @@ const SUBDOMAIN_ITEM = `${SUBDOMAIN_COLLECTION}/${SUBDOMAIN_TAG}`;
 const ENV = Object.freeze({
   CLOUDFLARE_ACCOUNT_ID: ACCOUNT_ID,
   CLOUDFLARE_ZONE_ID: ZONE_ID,
-  CLOUDFLARE_API_TOKEN: EMAIL_TOKEN,
+  CLOUDFLARE_EMAIL: API_EMAIL,
+  CLOUDFLARE_API_KEY: GLOBAL_API_KEY,
   CLOUDFLARE_ZONE_API_TOKEN: ZONE_TOKEN,
 });
 
@@ -110,8 +112,15 @@ function createMockFetch(steps) {
     const apiPath = url.pathname.replace(/^\/client\/v4/, "");
     assert.equal(method, step.method || "GET");
     assert.equal(apiPath, step.path);
-    const expectedToken = apiPath.includes("/dns_records") ? ZONE_TOKEN : EMAIL_TOKEN;
-    assert.equal(init.headers?.authorization, `Bearer ${expectedToken}`);
+    if (apiPath.includes("/dns_records")) {
+      assert.equal(init.headers?.authorization, `Bearer ${ZONE_TOKEN}`);
+      assert.equal(init.headers?.["x-auth-email"], undefined);
+      assert.equal(init.headers?.["x-auth-key"], undefined);
+    } else {
+      assert.equal(init.headers?.authorization, undefined);
+      assert.equal(init.headers?.["x-auth-email"], API_EMAIL);
+      assert.equal(init.headers?.["x-auth-key"], GLOBAL_API_KEY);
+    }
     assert.equal(apiPath.includes("/email/routing"), false);
     if (step.dnsList) {
       assert.equal(url.searchParams.get("page"), "1");
@@ -190,7 +199,8 @@ test("Email Sending preflight requires a distinct zone credential for DNS verifi
       env: {
         CLOUDFLARE_ACCOUNT_ID: ACCOUNT_ID,
         CLOUDFLARE_ZONE_ID: ZONE_ID,
-        CLOUDFLARE_API_TOKEN: EMAIL_TOKEN,
+        CLOUDFLARE_EMAIL: API_EMAIL,
+        CLOUDFLARE_API_KEY: GLOBAL_API_KEY,
       },
       fetchImpl: async () => {
         throw new Error("fetch must not run");
@@ -198,6 +208,26 @@ test("Email Sending preflight requires a distinct zone credential for DNS verifi
     }),
     (error) => error?.code === "CONFIGURATION_INVALID",
   );
+});
+
+test("Email Sending preflight requires the complete Global API Key credential pair", async () => {
+  let fetchCalled = false;
+  await assert.rejects(
+    ensureCloudflareEmailSending({
+      env: {
+        CLOUDFLARE_ACCOUNT_ID: ACCOUNT_ID,
+        CLOUDFLARE_ZONE_ID: ZONE_ID,
+        CLOUDFLARE_EMAIL: API_EMAIL,
+        CLOUDFLARE_ZONE_API_TOKEN: ZONE_TOKEN,
+      },
+      fetchImpl: async () => {
+        fetchCalled = true;
+        throw new Error("fetch must not run");
+      },
+    }),
+    (error) => error?.code === "CONFIGURATION_INVALID",
+  );
+  assert.equal(fetchCalled, false);
 });
 
 test("existing exact sending subdomain is reconciled idempotently", async () => {
@@ -284,7 +314,10 @@ test("permission failures are classified without exposing token or API details",
       status: 403,
       response: {
         success: false,
-        errors: [{ code: 9109, message: `Invalid API token ${EMAIL_TOKEN} for private@example.com` }],
+        errors: [{
+          code: 9109,
+          message: `Invalid Global API Key ${GLOBAL_API_KEY} for ${API_EMAIL}`,
+        }],
         messages: [],
       },
     },
@@ -296,7 +329,8 @@ test("permission failures are classified without exposing token or API details",
       assert.equal(error.code, "EMAIL_SENDING_PERMISSION_DENIED");
       assert.equal(error.status, 403);
       const rendered = JSON.stringify(safeErrorPayload(error));
-      assert.doesNotMatch(rendered, new RegExp(EMAIL_TOKEN));
+      assert.doesNotMatch(rendered, new RegExp(GLOBAL_API_KEY));
+      assert.doesNotMatch(rendered, new RegExp(API_EMAIL.replace(".", "\\.")));
       assert.doesNotMatch(rendered, new RegExp(ZONE_TOKEN));
       assert.doesNotMatch(rendered, /private@example\.com/);
       assert.doesNotMatch(rendered, /9109/);
@@ -429,4 +463,6 @@ test("preflight source cannot mutate root DNS, delete resources, or enable Email
   assert.doesNotMatch(source, /\/email\/routing/);
   assert.doesNotMatch(source, /method:\s*"(?:PUT|DELETE)"/);
   assert.doesNotMatch(source, /CLOUDFLARE_API_TOKEN\s*=/);
+  assert.match(source, /"x-auth-email": authentication\.email/);
+  assert.match(source, /"x-auth-key": authentication\.globalApiKey/);
 });

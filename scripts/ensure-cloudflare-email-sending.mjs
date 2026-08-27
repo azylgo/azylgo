@@ -22,7 +22,7 @@ const SAFE_ERROR_MESSAGES = Object.freeze({
   DNS_RECORD_LIMIT_EXCEEDED: "The Cloudflare DNS record set exceeded the safe preflight limit.",
   EMAIL_SENDING_DISABLED: "Cloudflare Email Sending is disabled for the required subdomain.",
   EMAIL_SENDING_NOT_ENTITLED: "This Cloudflare account is not entitled to Email Sending.",
-  EMAIL_SENDING_PERMISSION_DENIED: "The Cloudflare token cannot manage Email Sending for this zone.",
+  EMAIL_SENDING_PERMISSION_DENIED: "The Cloudflare credentials cannot manage Email Sending for this zone.",
   EMAIL_SENDING_QUOTA_EXCEEDED: "The Cloudflare Email Sending quota or API rate limit was exceeded.",
   ROOT_MAIL_DNS_DRIFT: "The protected Proton Mail DNS records changed during preflight.",
   ROOT_MAIL_DNS_INCOMPLETE: "The protected Proton Mail DNS baseline is incomplete.",
@@ -265,24 +265,50 @@ export function expectedSendingDnsInstalled(expectedRecords, actualRecords) {
 function readConfiguration(env) {
   const accountId = String(env?.CLOUDFLARE_ACCOUNT_ID || "").trim();
   const zoneId = String(env?.CLOUDFLARE_ZONE_ID || "").trim();
-  const emailToken = String(env?.CLOUDFLARE_API_TOKEN || "").trim();
-  const zoneToken = String(env?.CLOUDFLARE_ZONE_API_TOKEN || "").trim();
+  const email = String(env?.CLOUDFLARE_EMAIL || "");
+  const globalApiKey = String(env?.CLOUDFLARE_API_KEY || "");
+  const zoneToken = String(env?.CLOUDFLARE_ZONE_API_TOKEN || "");
   if (
     !DOMAIN_ID_PATTERN.test(accountId)
     || !DOMAIN_ID_PATTERN.test(zoneId)
-    || !emailToken
-    || emailToken.length > 4_096
-    || /[\r\n]/.test(emailToken)
+    || email !== email.trim()
+    || email.length > 254
+    || !/^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+$/.test(email)
+    || /[\r\n\0]/.test(email)
+    || globalApiKey !== globalApiKey.trim()
+    || !/^[A-Za-z0-9._~+/=-]{8,4096}$/.test(globalApiKey)
+    || /[\r\n\0]/.test(globalApiKey)
     || !zoneToken
+    || zoneToken !== zoneToken.trim()
     || zoneToken.length > 4_096
-    || /[\r\n]/.test(zoneToken)
+    || /[\r\n\0]/.test(zoneToken)
   ) {
     fail("CONFIGURATION_INVALID");
   }
-  return { accountId, zoneId, emailToken, zoneToken };
+  return { accountId, zoneId, email, globalApiKey, zoneToken };
 }
 
-async function cloudflareRequest({ fetchImpl, token, path, operation, method = "GET", body }) {
+function authenticationHeaders(authentication) {
+  if (authentication?.kind === "global-api-key") {
+    return {
+      "x-auth-email": authentication.email,
+      "x-auth-key": authentication.globalApiKey,
+    };
+  }
+  if (authentication?.kind === "bearer") {
+    return { authorization: `Bearer ${authentication.token}` };
+  }
+  fail("CONFIGURATION_INVALID");
+}
+
+async function cloudflareRequest({
+  fetchImpl,
+  authentication,
+  path,
+  operation,
+  method = "GET",
+  body,
+}) {
   if (typeof fetchImpl !== "function") fail("CONFIGURATION_INVALID");
   let response;
   try {
@@ -290,7 +316,7 @@ async function cloudflareRequest({ fetchImpl, token, path, operation, method = "
       method,
       headers: {
         accept: "application/json",
-        authorization: `Bearer ${token}`,
+        ...authenticationHeaders(authentication),
         ...(body === undefined ? {} : { "content-type": "application/json" }),
       },
       body: body === undefined ? undefined : JSON.stringify(body),
@@ -374,8 +400,20 @@ export async function ensureCloudflareEmailSending({
   fetchImpl = globalThis.fetch,
 } = {}) {
   const config = readConfiguration(env);
-  const emailClient = { fetchImpl, token: config.emailToken, zoneId: config.zoneId };
-  const zoneClient = { fetchImpl, token: config.zoneToken, zoneId: config.zoneId };
+  const emailClient = {
+    fetchImpl,
+    authentication: {
+      kind: "global-api-key",
+      email: config.email,
+      globalApiKey: config.globalApiKey,
+    },
+    zoneId: config.zoneId,
+  };
+  const zoneClient = {
+    fetchImpl,
+    authentication: { kind: "bearer", token: config.zoneToken },
+    zoneId: config.zoneId,
+  };
   const collectionPath = `/zones/${encodeURIComponent(config.zoneId)}/email/sending/subdomains`;
 
   const initialDnsRecords = await listAllZoneDnsRecords(zoneClient);

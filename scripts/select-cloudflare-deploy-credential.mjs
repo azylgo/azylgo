@@ -41,16 +41,18 @@ const ROLE_TOKEN_ENV = Object.freeze({
   "release-smoke": null,
   deploy: "CLOUDFLARE_DEPLOY_API_TOKEN",
   "deploy-release-smoke": "CLOUDFLARE_DEPLOY_API_TOKEN",
-  "email-sending": "CLOUDFLARE_EMAIL_SENDING_API_TOKEN",
+  "email-sending": null,
   zone: "CLOUDFLARE_ZONE_API_TOKEN",
 });
-const TOKEN_ENV_TO_STRIP = Object.freeze([
+const CREDENTIAL_ENV_TO_STRIP = Object.freeze([
   "ADMIN_TOKEN",
   "AUDIT_TOKEN",
   "PRIMARY_TOKEN",
   "LEGACY_TOKEN",
   "ZONE_SECURITY_TOKEN",
   "EMAIL_SENDING_TOKEN",
+  "EMAIL_SENDING_API_EMAIL",
+  "EMAIL_SENDING_GLOBAL_API_KEY",
 ]);
 
 function requireConfiguration(value, pattern, label) {
@@ -77,6 +79,27 @@ function safeToken(value) {
     throw new Error("Cloudflare credential token is invalid.");
   }
   return token;
+}
+
+function safeEmail(value) {
+  const email = String(value || "");
+  if (
+    email !== email.trim()
+    || email.length > 254
+    || !/^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+$/.test(email)
+    || /[\r\n\0]/.test(email)
+  ) {
+    throw new Error("Cloudflare credential email is invalid.");
+  }
+  return email;
+}
+
+function safeGlobalApiKey(value) {
+  try {
+    return safeToken(value);
+  } catch {
+    throw new Error("Cloudflare Global API Key is invalid.");
+  }
 }
 
 function githubEnvironmentLine(name, value, { token = false } = {}) {
@@ -158,6 +181,50 @@ async function probeJson({
     payload = await response.json();
   } catch {
     throw safeProbeError(candidateName, role, probeName, response.status);
+  }
+  if (!response.ok || payload?.success !== true || !("result" in payload)) {
+    throw safeProbeError(candidateName, role, probeName, response.status);
+  }
+  return payload.result;
+}
+
+async function probeEmailSendingJson({
+  fetchImpl,
+  email,
+  globalApiKey,
+  path,
+  candidateName,
+  role,
+  probeName,
+}) {
+  let response;
+  try {
+    response = await fetchImpl(`${CLOUDFLARE_API_ROOT}${path}`, {
+      method: "GET",
+      headers: {
+        accept: "application/json",
+        "x-auth-email": email,
+        "x-auth-key": globalApiKey,
+      },
+      signal: AbortSignal.timeout(30_000),
+    });
+  } catch {
+    throw safeProbeError(candidateName, role, probeName);
+  }
+  let text;
+  try {
+    text = await response.text();
+  } catch {
+    throw safeProbeError(candidateName, role, probeName, response?.status);
+  }
+  if (text.length > 1024 * 1024) {
+    throw safeProbeError(candidateName, role, probeName, response?.status);
+  }
+  let payload;
+  try {
+    payload = text ? JSON.parse(text) : null;
+  } catch {
+    throw safeProbeError(candidateName, role, probeName, response?.status);
   }
   if (!response.ok || payload?.success !== true || !("result" in payload)) {
     throw safeProbeError(candidateName, role, probeName, response.status);
@@ -367,13 +434,21 @@ export async function probeCloudflareEmailSendingCredential({
 }) {
   const role = "email-sending";
   const candidateName = safeCandidateName(candidate?.name);
-  const token = probeToken(candidateName, role, candidate?.token);
+  let email;
+  let globalApiKey;
+  try {
+    email = safeEmail(candidate?.email);
+    globalApiKey = safeGlobalApiKey(candidate?.globalApiKey);
+  } catch {
+    throw safeProbeError(candidateName, role, "configured-credential-format");
+  }
   if (!ACCOUNT_ID_PATTERN.test(String(zoneId || ""))) {
     throw safeProbeError(candidateName, role, "production-zone-id");
   }
-  const sendingSubdomains = await probeJson({
+  const sendingSubdomains = await probeEmailSendingJson({
     fetchImpl,
-    token,
+    email,
+    globalApiKey,
     candidateName,
     role,
     probeName: "email-sending-collection",
@@ -382,7 +457,13 @@ export async function probeCloudflareEmailSendingCredential({
   if (!Array.isArray(sendingSubdomains)) {
     throw safeProbeError(candidateName, role, "email-sending-collection");
   }
-  return { candidateName, token, zoneId, probes: [...EMAIL_SENDING_PROBE_NAMES] };
+  return {
+    candidateName,
+    email,
+    globalApiKey,
+    zoneId,
+    probes: [...EMAIL_SENDING_PROBE_NAMES],
+  };
 }
 
 export async function probeCloudflareZoneCredential({
@@ -500,6 +581,49 @@ async function selectRoleCredential({ role, candidates, probe }) {
   );
 }
 
+async function selectEmailSendingCredential({ candidates, probe }) {
+  const failures = [];
+  const seenCredentials = new Set();
+  for (const rawCandidate of Array.isArray(candidates) ? candidates : []) {
+    const candidateName = safeCandidateName(rawCandidate?.name);
+    const rawEmail = String(rawCandidate?.email || "");
+    const rawGlobalApiKey = String(rawCandidate?.globalApiKey || "");
+    if (!rawEmail || !rawGlobalApiKey) {
+      failures.push({ candidateName, probeName: "configured-credential-pair" });
+      continue;
+    }
+    let email;
+    let globalApiKey;
+    try {
+      email = safeEmail(rawEmail);
+      globalApiKey = safeGlobalApiKey(rawGlobalApiKey);
+    } catch {
+      failures.push({ candidateName, probeName: "configured-credential-format" });
+      continue;
+    }
+    const identity = `${email}\0${globalApiKey}`;
+    if (seenCredentials.has(identity)) continue;
+    seenCredentials.add(identity);
+    try {
+      return await probe({ candidate: { name: candidateName, email, globalApiKey } });
+    } catch (error) {
+      failures.push({
+        candidateName,
+        probeName: String(error?.probeName || "unknown"),
+        ...(Number.isInteger(error?.status) ? { status: error.status } : {}),
+      });
+    }
+  }
+  const summary = failures
+    .map((failure) => `${failure.candidateName}:${failure.probeName}`
+      + `${failure.status ? `:HTTP${failure.status}` : ""}`)
+    .join(", ");
+  throw new Error(
+    "No Cloudflare email-sending credential passed every required read-only capability probe"
+      + `${summary ? ` (${summary})` : ""}.`,
+  );
+}
+
 export async function selectCloudflareDeployCredential({
   candidates,
   accountId,
@@ -548,8 +672,7 @@ export async function selectCloudflareEmailSendingCredential({
     workerName,
     zoneName,
   });
-  return selectRoleCredential({
-    role: "email-sending",
+  return selectEmailSendingCredential({
     candidates,
     probe: ({ candidate }) => probeCloudflareEmailSendingCredential({
       candidate,
@@ -665,6 +788,18 @@ export async function runWithCloudflareCredential({
       throw new Error(`The selected Cloudflare ${role} credential is unavailable.`);
     }
   }
+  let email = "";
+  let globalApiKey = "";
+  if (role === "email-sending") {
+    try {
+      email = safeEmail(environment?.CLOUDFLARE_EMAIL_SENDING_API_EMAIL);
+      globalApiKey = safeGlobalApiKey(
+        environment?.CLOUDFLARE_EMAIL_SENDING_GLOBAL_API_KEY,
+      );
+    } catch {
+      throw new Error("The selected Cloudflare email-sending credential pair is unavailable.");
+    }
+  }
   const zoneToken = role === "email-sending"
     ? (() => {
         try {
@@ -684,13 +819,21 @@ export async function runWithCloudflareCredential({
 
   const childEnvironment = { ...environment };
   delete childEnvironment.CLOUDFLARE_API_TOKEN;
+  delete childEnvironment.CLOUDFLARE_API_KEY;
+  delete childEnvironment.CLOUDFLARE_EMAIL;
   delete childEnvironment.CLOUDFLARE_DEPLOY_API_TOKEN;
   delete childEnvironment.CLOUDFLARE_EMAIL_SENDING_API_TOKEN;
+  delete childEnvironment.CLOUDFLARE_EMAIL_SENDING_API_EMAIL;
+  delete childEnvironment.CLOUDFLARE_EMAIL_SENDING_GLOBAL_API_KEY;
   delete childEnvironment.CLOUDFLARE_ZONE_API_TOKEN;
   if (!role.endsWith("release-smoke")) delete childEnvironment.AZYLGO_RELEASE_SMOKE_SECRET;
-  for (const name of TOKEN_ENV_TO_STRIP) delete childEnvironment[name];
+  for (const name of CREDENTIAL_ENV_TO_STRIP) delete childEnvironment[name];
   if (token) childEnvironment.CLOUDFLARE_API_TOKEN = token;
-  if (role === "email-sending") childEnvironment.CLOUDFLARE_ZONE_API_TOKEN = zoneToken;
+  if (role === "email-sending") {
+    childEnvironment.CLOUDFLARE_EMAIL = email;
+    childEnvironment.CLOUDFLARE_API_KEY = globalApiKey;
+    childEnvironment.CLOUDFLARE_ZONE_API_TOKEN = zoneToken;
+  }
 
   const child = spawnImpl(exactCommand, args.map(String), {
     env: childEnvironment,
@@ -719,15 +862,17 @@ async function selectAndPersistBundle() {
     zoneName: "azylgo.pl",
   };
   const selected = await selectCloudflareCredentialBundle({
-    // Prefer role-specific credentials; broad credentials are only fallbacks.
+    // Bearer-token roles may use their reviewed fallbacks. Email Sending accepts only its dedicated pair.
     deployCandidates: [
       { name: "primary", token: process.env.PRIMARY_TOKEN },
       { name: "legacy", token: process.env.LEGACY_TOKEN },
     ],
     emailSendingCandidates: [
-      { name: "email-sending", token: process.env.EMAIL_SENDING_TOKEN },
-      { name: "legacy", token: process.env.LEGACY_TOKEN },
-      { name: "primary", token: process.env.PRIMARY_TOKEN },
+      {
+        name: "email-sending",
+        email: process.env.EMAIL_SENDING_API_EMAIL,
+        globalApiKey: process.env.EMAIL_SENDING_GLOBAL_API_KEY,
+      },
     ],
     zoneIdentityCandidates: [
       { name: "primary", token: process.env.PRIMARY_TOKEN },
@@ -745,7 +890,15 @@ async function selectAndPersistBundle() {
   // GitHub masks every secrets.* value. Persist values only through GITHUB_ENV, never stdout/artifacts.
   await appendFile(githubEnv, [
     githubEnvironmentLine("CLOUDFLARE_DEPLOY_API_TOKEN", selected.deploy.token, { token: true }),
-    githubEnvironmentLine("CLOUDFLARE_EMAIL_SENDING_API_TOKEN", selected.emailSending.token, { token: true }),
+    githubEnvironmentLine(
+      "CLOUDFLARE_EMAIL_SENDING_API_EMAIL",
+      selected.emailSending.email,
+    ),
+    githubEnvironmentLine(
+      "CLOUDFLARE_EMAIL_SENDING_GLOBAL_API_KEY",
+      selected.emailSending.globalApiKey,
+      { token: true },
+    ),
     githubEnvironmentLine("CLOUDFLARE_ZONE_API_TOKEN", selected.zone.token, { token: true }),
     githubEnvironmentLine("CLOUDFLARE_ZONE_ID", selected.zone.zoneId),
     githubEnvironmentLine("CLOUDFLARE_DEPLOY_CREDENTIAL_SOURCE", selected.deploy.candidateName),

@@ -113,7 +113,8 @@ jobs:
           PRIMARY_TOKEN: ${{ secrets.CLOUDFLARE_DEPLOY_TOKEN }}
           LEGACY_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           ZONE_SECURITY_TOKEN: ${{ secrets.CLOUDFLARE_ZONE_SECURITY_API_TOKEN }}
-          EMAIL_SENDING_TOKEN: ${{ secrets.CLOUDFLARE_EMAIL_SENDING_API_TOKEN }}
+          EMAIL_SENDING_API_EMAIL: ${{ secrets.CLOUDFLARE_EMAIL_SENDING_API_EMAIL }}
+          EMAIL_SENDING_GLOBAL_API_KEY: ${{ secrets.CLOUDFLARE_EMAIL_SENDING_GLOBAL_API_KEY }}
         run: node scripts/select-cloudflare-deploy-credential.mjs
 
       - name: Preflight Cloudflare Email Sending without changing Proton root mail
@@ -1017,6 +1018,8 @@ jobs:
           printf '%s\n' \
             'CLOUDFLARE_DEPLOY_API_TOKEN=' \
             'CLOUDFLARE_EMAIL_SENDING_API_TOKEN=' \
+            'CLOUDFLARE_EMAIL_SENDING_API_EMAIL=' \
+            'CLOUDFLARE_EMAIL_SENDING_GLOBAL_API_KEY=' \
             'CLOUDFLARE_ZONE_API_TOKEN=' \
             'CLOUDFLARE_ZONE_ID=' \
             'AZYLGO_RELEASE_SMOKE_SECRET=' \
@@ -1025,6 +1028,8 @@ jobs:
           unset \
             CLOUDFLARE_DEPLOY_API_TOKEN \
             CLOUDFLARE_EMAIL_SENDING_API_TOKEN \
+            CLOUDFLARE_EMAIL_SENDING_API_EMAIL \
+            CLOUDFLARE_EMAIL_SENDING_GLOBAL_API_KEY \
             CLOUDFLARE_ZONE_API_TOKEN \
             CLOUDFLARE_ZONE_ID \
             AZYLGO_RELEASE_SMOKE_SECRET \
