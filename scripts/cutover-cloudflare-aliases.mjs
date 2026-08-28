@@ -24,6 +24,7 @@ export const REQUIRED_REDIRECT_HEADERS = Object.freeze({
 const BUILD_SHA_PATTERN = /^[a-f0-9]{40}$/;
 const CLOUDFLARE_ID_PATTERN = /^[a-f0-9]{32}$/i;
 const DOMAIN_ID_PATTERN = /^[a-f0-9-]{32,64}$/i;
+const WORKER_CUSTOM_DOMAIN_DNS_PENDING = "WORKER_CUSTOM_DOMAIN_DNS_PENDING";
 const DEFAULT_ATTEMPTS = 30;
 const DEFAULT_DELAY_MS = 2_000;
 
@@ -44,6 +45,56 @@ function unknownDnsSummary(dnsRecords) {
     .map((record) => `${String(record?.type || "?").toUpperCase()}:${normalizeCname(record?.content) || "?"}`)
     .join(", ")
     .slice(0, 500);
+}
+
+function workerCustomDomainDnsCoreMatches(record, alias) {
+  return (
+    normalizeHostname(record?.name) === alias
+    && String(record?.type || "").trim().toUpperCase() === "AAAA"
+    && String(record?.content || "").trim().toLowerCase() === "100::"
+    && record?.proxied === true
+  );
+}
+
+function workerDnsMetaMatchesDomain(record, domainId) {
+  const meta = record?.meta;
+  if (meta !== undefined && (typeof meta !== "object" || meta === null || Array.isArray(meta))) {
+    return false;
+  }
+  if (
+    meta?.origin_worker_id !== undefined
+    && String(meta.origin_worker_id).trim() !== domainId
+  ) {
+    return false;
+  }
+  return meta?.read_only === undefined || meta.read_only === true;
+}
+
+function isWorkerCustomDomainDnsRecord(record, alias, domainId) {
+  return (
+    workerCustomDomainDnsCoreMatches(record, alias)
+    && CLOUDFLARE_ID_PATTERN.test(String(record?.id || "").trim())
+    && workerDnsMetaMatchesDomain(record, domainId)
+  );
+}
+
+function isPendingWorkerCustomDomainDnsRecord(record, alias) {
+  const recordId = String(record?.id || "").trim();
+  const originWorkerId = String(record?.meta?.origin_worker_id || "").trim();
+  return (
+    workerCustomDomainDnsCoreMatches(record, alias)
+    && CLOUDFLARE_ID_PATTERN.test(recordId)
+    && DOMAIN_ID_PATTERN.test(originWorkerId)
+    && record?.meta?.read_only === true
+  );
+}
+
+function workerCustomDomainDnsPendingError(alias, dnsRecords) {
+  const error = new Error(
+    `${alias} has an unknown DNS record while its Worker custom-domain ownership is still propagating; refusing cutover (${unknownDnsSummary(dnsRecords)}).`,
+  );
+  error.code = WORKER_CUSTOM_DOMAIN_DNS_PENDING;
+  return error;
 }
 
 function retiredSitesCnameRestorePayload(record, alias) {
@@ -235,11 +286,6 @@ export function classifyAliasSnapshot({
     throw new Error(`Cloudflare returned duplicate Worker custom domains for ${alias}.`);
   }
   if (domains.length === 1) {
-    if (dnsRecords.length > 0) {
-      throw new Error(
-        `${alias} has an unknown DNS record alongside its Worker custom domain; refusing cutover (${unknownDnsSummary(dnsRecords)}).`,
-      );
-    }
     const domain = domains[0];
     if (
       normalizeHostname(domain?.hostname) !== alias
@@ -250,6 +296,18 @@ export function classifyAliasSnapshot({
     }
     const service = String(domain?.service || "").trim();
     const domainId = requireDomainId(domain?.id);
+    const hasExpectedWorkerDns = (
+      dnsRecords.length === 0
+      || (
+        dnsRecords.length === 1
+        && isWorkerCustomDomainDnsRecord(dnsRecords[0], alias, domainId)
+      )
+    );
+    if (!hasExpectedWorkerDns) {
+      throw new Error(
+        `${alias} has an unknown DNS record alongside its Worker custom domain; refusing cutover (${unknownDnsSummary(dnsRecords)}).`,
+      );
+    }
     if (service === CANONICAL_WORKER_NAME) {
       return { hostname: alias, state: "canonical_worker", service, domainId };
     }
@@ -261,6 +319,9 @@ export function classifyAliasSnapshot({
 
   if (dnsRecords.length === 0) {
     return { hostname: alias, state: "open" };
+  }
+  if (dnsRecords.length === 1 && isPendingWorkerCustomDomainDnsRecord(dnsRecords[0], alias)) {
+    throw workerCustomDomainDnsPendingError(alias, dnsRecords);
   }
   if (dnsRecords.length === 1) {
     const record = dnsRecords[0];
@@ -511,7 +572,10 @@ async function waitForCanonicalAlias({
       lastError = new Error(`${hostname} is not attached to ${CANONICAL_WORKER_NAME} yet.`);
     } catch (error) {
       lastError = error;
-      if (/unknown Worker service|unknown DNS record|duplicate Worker custom domains|ownership metadata/.test(String(error?.message || error))) {
+      if (
+        error?.code !== WORKER_CUSTOM_DOMAIN_DNS_PENDING
+        && /unknown Worker service|unknown DNS record|duplicate Worker custom domains|ownership metadata/.test(String(error?.message || error))
+      ) {
         throw error;
       }
     }

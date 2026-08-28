@@ -18,9 +18,11 @@ import {
 const accountId = "1".repeat(32);
 const zoneId = "2".repeat(32);
 const buildSha = "3".repeat(40);
-const appDomainId = "4".repeat(32);
-const wwwDomainId = "5".repeat(32);
+const appDomainId = "4".repeat(40);
+const wwwDomainId = "5".repeat(40);
 const sitesRecordId = "6".repeat(32);
+const appWorkerDnsRecordId = "7".repeat(32);
+const wwwWorkerDnsRecordId = "8".repeat(32);
 
 function domain(hostname, service, id = appDomainId) {
   return {
@@ -29,6 +31,26 @@ function domain(hostname, service, id = appDomainId) {
     service,
     zone_id: zoneId,
     zone_name: CANONICAL_HOSTNAME,
+  };
+}
+
+function workerCustomDomainDnsRecord(hostname, overrides = {}) {
+  const normalizedHostname = hostname.replace(/\.$/, "");
+  const domainId = (
+    normalizedHostname === "www.azylgo.pl" ? wwwDomainId : appDomainId
+  );
+  const recordId = (
+    normalizedHostname === "www.azylgo.pl" ? wwwWorkerDnsRecordId : appWorkerDnsRecordId
+  );
+  return {
+    id: recordId,
+    name: hostname,
+    type: "AAAA",
+    content: "100::",
+    proxied: true,
+    ttl: 1,
+    meta: { origin_worker_id: domainId, read_only: true },
+    ...overrides,
   };
 }
 
@@ -66,6 +88,7 @@ test("pure preflight recognizes only canonical, retired Worker, retired Sites CN
   assert.deepEqual(classifyAliasSnapshot({
     hostname: "app.azylgo.pl",
     domains: [domain("app.azylgo.pl", CANONICAL_WORKER_NAME)],
+    dnsRecords: [workerCustomDomainDnsRecord("app.azylgo.pl.")],
     zoneId,
   }), {
     hostname: "app.azylgo.pl",
@@ -76,8 +99,15 @@ test("pure preflight recognizes only canonical, retired Worker, retired Sites CN
   assert.equal(classifyAliasSnapshot({
     hostname: "app.azylgo.pl",
     domains: [domain("app.azylgo.pl", RETIRED_WORKER_SERVICES[0])],
+    dnsRecords: [workerCustomDomainDnsRecord("app.azylgo.pl")],
     zoneId,
   }).state, "retired_worker");
+  assert.equal(classifyAliasSnapshot({
+    hostname: "app.azylgo.pl",
+    domains: [domain("app.azylgo.pl", CANONICAL_WORKER_NAME)],
+    dnsRecords: [workerCustomDomainDnsRecord("app.azylgo.pl", { meta: undefined })],
+    zoneId,
+  }).state, "canonical_worker");
   assert.deepEqual(classifyAliasSnapshot({
     hostname: "www.azylgo.pl",
     dnsRecords: [retiredSitesRecord("www.azylgo.pl.", {
@@ -127,10 +157,56 @@ test("pure preflight fails closed on unknown Worker, DNS, duplicate ownership an
     }],
     zoneId,
   }), /unknown DNS record alongside its Worker custom domain/);
+  for (const dnsRecords of [
+    [{
+      id: appDomainId,
+      name: "app.azylgo.pl",
+      type: "A",
+      content: "192.0.2.1",
+      proxied: true,
+    }],
+    [workerCustomDomainDnsRecord("app.azylgo.pl", { proxied: false })],
+    [workerCustomDomainDnsRecord("app.azylgo.pl", { content: "2001:db8::1" })],
+    [workerCustomDomainDnsRecord("app.azylgo.pl", {
+      type: "CNAME",
+      content: "other.example",
+    })],
+    [workerCustomDomainDnsRecord("app.azylgo.pl", { id: "invalid-dns-record-id" })],
+    [workerCustomDomainDnsRecord("app.azylgo.pl", {
+      meta: { origin_worker_id: "8".repeat(32), read_only: true },
+    })],
+    [workerCustomDomainDnsRecord("app.azylgo.pl", {
+      meta: { origin_worker_id: appDomainId, read_only: false },
+    })],
+    [
+      workerCustomDomainDnsRecord("app.azylgo.pl"),
+      {
+        id: "8".repeat(32),
+        name: "app.azylgo.pl",
+        type: "TXT",
+        content: "unexpected-extra-record",
+      },
+    ],
+  ]) {
+    assert.throws(() => classifyAliasSnapshot({
+      hostname: "app.azylgo.pl",
+      domains: [domain("app.azylgo.pl", CANONICAL_WORKER_NAME)],
+      dnsRecords,
+      zoneId,
+    }), /unknown DNS record alongside its Worker custom domain/);
+  }
   for (const record of [
     { id: sitesRecordId, name: "www.azylgo.pl", type: "CNAME", content: "other.example" },
     { id: sitesRecordId, name: "www.azylgo.pl", type: "A", content: "192.0.2.1" },
     { id: sitesRecordId, name: "www.azylgo.pl", type: "TXT", content: "unknown" },
+    workerCustomDomainDnsRecord("www.azylgo.pl"),
+    {
+      id: wwwDomainId,
+      name: "www.azylgo.pl",
+      type: "AAAA",
+      content: "100::",
+      proxied: true,
+    },
   ]) {
     assert.throws(() => classifyAliasSnapshot({
       hostname: "www.azylgo.pl",
@@ -159,7 +235,9 @@ test("route discovery preserves only aliases already attached to the canonical W
       url.pathname.endsWith("/dns_records")
       && ["app.azylgo.pl", "www.azylgo.pl"].includes(url.searchParams.get("name"))
     ) {
-      return jsonResponse([]);
+      return jsonResponse(url.searchParams.get("name") === "app.azylgo.pl"
+        ? [workerCustomDomainDnsRecord("app.azylgo.pl")]
+        : []);
     }
     throw new Error(`Unexpected request: ${url}`);
   };
@@ -186,23 +264,31 @@ test("route discovery preserves only aliases already attached to the canonical W
   assert.ok(dnsRequests.every((request) => /name=(?:app|www)\.azylgo\.pl/.test(request)));
 });
 
-test("cutover preflights both aliases, removes only known targets and attaches both to azylgo", async () => {
+test("cutover retries a managed DNS-first propagation race while attaching both aliases", async () => {
   const domains = new Map([
     ["app.azylgo.pl", [domain("app.azylgo.pl", RETIRED_WORKER_SERVICES[0])]],
     ["www.azylgo.pl", []],
   ]);
   const records = new Map([
-    ["app.azylgo.pl", []],
+    ["app.azylgo.pl", [workerCustomDomainDnsRecord("app.azylgo.pl")]],
     ["www.azylgo.pl", [retiredSitesRecord()]],
   ]);
   const mutations = [];
+  let pendingAppDomain;
   let preflightCompleted = false;
+  let retries = 0;
   const fetchImpl = async (input, init = {}) => {
     const url = new URL(input);
     const method = init.method || "GET";
     const hostname = url.searchParams.get("hostname");
     const dnsName = url.searchParams.get("name");
     if (method === "GET" && url.pathname.endsWith("/workers/domains")) {
+      if (hostname === "app.azylgo.pl" && pendingAppDomain) {
+        const attached = pendingAppDomain;
+        pendingAppDomain = undefined;
+        domains.set(hostname, [attached]);
+        return jsonResponse([]);
+      }
       if (hostname === "www.azylgo.pl") preflightCompleted = true;
       return jsonResponse(domains.get(hostname) || []);
     }
@@ -213,6 +299,7 @@ test("cutover preflights both aliases, removes only known targets and attaches b
     if (method === "DELETE" && url.pathname.endsWith(`/workers/domains/${appDomainId}`)) {
       mutations.push(`detach:${appDomainId}`);
       domains.set("app.azylgo.pl", []);
+      records.set("app.azylgo.pl", []);
       return jsonResponse(null);
     }
     if (method === "DELETE" && url.pathname.endsWith(`/dns_records/${sitesRecordId}`)) {
@@ -229,7 +316,12 @@ test("cutover preflights both aliases, removes only known targets and attaches b
       });
       const id = body.hostname === "app.azylgo.pl" ? appDomainId : wwwDomainId;
       const attached = domain(body.hostname, CANONICAL_WORKER_NAME, id);
-      domains.set(body.hostname, [attached]);
+      records.set(body.hostname, [workerCustomDomainDnsRecord(body.hostname)]);
+      if (body.hostname === "app.azylgo.pl") {
+        pendingAppDomain = attached;
+      } else {
+        domains.set(body.hostname, [attached]);
+      }
       mutations.push(`attach:${body.hostname}`);
       return jsonResponse(attached);
     }
@@ -242,7 +334,7 @@ test("cutover preflights both aliases, removes only known targets and attaches b
     zoneId,
     expectedBuildSha: buildSha,
     fetchImpl,
-    sleepImpl: async () => {},
+    sleepImpl: async () => { retries += 1; },
     attempts: 2,
     delayMs: 0,
     verifyApex: async (options) => ({ ...options, status: "ok" }),
@@ -265,6 +357,7 @@ test("cutover preflights both aliases, removes only known targets and attaches b
     service: CANONICAL_WORKER_NAME,
   })));
   assert.equal(result.canonical.buildSha, buildSha);
+  assert.equal(retries, 1);
 });
 
 test("failed canonical attach restores the saved retired Worker before touching the next alias", async () => {
@@ -341,7 +434,7 @@ test("failed redirect verification restores the exact retired CNAME and preserve
     ["www.azylgo.pl", []],
   ]);
   const records = new Map([
-    ["app.azylgo.pl", []],
+    ["app.azylgo.pl", [workerCustomDomainDnsRecord("app.azylgo.pl")]],
     ["www.azylgo.pl", [originalCname]],
   ]);
   const mutations = [];
@@ -365,12 +458,14 @@ test("failed redirect verification restores the exact retired CNAME and preserve
       const body = JSON.parse(init.body);
       const attached = domain(body.hostname, body.service, wwwDomainId);
       domains.set(body.hostname, [attached]);
+      records.set(body.hostname, [workerCustomDomainDnsRecord(body.hostname)]);
       mutations.push(`attach:${body.hostname}:${body.service}`);
       return jsonResponse(attached);
     }
     if (method === "DELETE" && url.pathname.endsWith(`/workers/domains/${wwwDomainId}`)) {
       mutations.push("detach-created-canonical-www");
       domains.set("www.azylgo.pl", []);
+      records.set("www.azylgo.pl", []);
       return jsonResponse(null);
     }
     if (method === "POST" && url.pathname.endsWith("/dns_records")) {
