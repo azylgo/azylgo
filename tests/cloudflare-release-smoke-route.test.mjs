@@ -7,6 +7,7 @@ import {
   main,
   prepareCloudflareReleaseSmokeRoute,
   releaseSmokeRuleName,
+  rootRoutingDkimReady,
   routingSubdomainDnsReady,
   safeErrorPayload,
   snapshotProtectedRootMailDns,
@@ -57,13 +58,26 @@ const ROUTING_SUBDOMAIN_RECORDS = Object.freeze([
   { type: "MX", name: "smoke.auth.azylgo.pl", content: "route2.mx.cloudflare.net", priority: 34 },
   { type: "MX", name: "smoke.auth.azylgo.pl", content: "route3.mx.cloudflare.net", priority: 56 },
   { type: "TXT", name: "smoke.auth.azylgo.pl", content: "v=spf1 include:_spf.mx.cloudflare.net ~all" },
-  { type: "TXT", name: "cf2024-1._domainkey.smoke.auth.azylgo.pl", content: "v=DKIM1; k=rsa; p=PUBLICKEY" },
 ].map((record, index) => ({
   id: String.fromCharCode(97 + index).repeat(32),
   ttl: 1,
   proxied: false,
   ...record,
 })));
+
+const CLOUDFLARE_ROUTING_DKIM_RECORD = Object.freeze({
+  id: "f".repeat(32),
+  type: "TXT",
+  name: "cf2024-1._domainkey.azylgo.pl",
+  content: '"v=DKIM1; k=rsa; p=MIGfMA0GCSqGSIb3DQEBAQUAA4GNADCBiQKBgQDplOrMC5ETVl3r7v7KApgkQ1QmPk/5ADiFF4VqlSPkE1ZSQBOESTFAen9Oru/HpbNj3jUq1RPzdioIUxJUTkGGMHMX" "QWcQJlzSvRPB1c2k0sZ/WLi8S16TBd9aoXII6huGMiHsz48tkFnnFoNB+hVbFZoFVMJfSt6OhWT/y+cN+wIDAQAB"',
+  ttl: 1,
+  proxied: false,
+});
+
+const READY_ROUTING_DNS_RECORDS = Object.freeze([
+  ...ROUTING_SUBDOMAIN_RECORDS,
+  CLOUDFLARE_ROUTING_DKIM_RECORD,
+]);
 
 function routingRule({ id = RULE_ID, action = WORKER_NAME, enabled = true, name, recipient = RECIPIENT } = {}) {
   return {
@@ -179,7 +193,7 @@ function routingStatusStep(result = { errors: [], record: ROUTING_SUBDOMAIN_RECO
 
 test("prepare creates only the isolated routing subdomain and exact Worker rule", async () => {
   const rule = routingRule();
-  const readyDns = [...ROOT_MAIL_RECORDS, ...ROUTING_SUBDOMAIN_RECORDS];
+  const readyDns = [...ROOT_MAIL_RECORDS, ...READY_ROUTING_DNS_RECORDS];
   const expectedRuleBody = {
     name: releaseSmokeRuleName(RECIPIENT),
     enabled: true,
@@ -221,10 +235,9 @@ test("prepare creates only the isolated routing subdomain and exact Worker rule"
 
 test("prepare is idempotent when the exact subdomain and route already exist", async () => {
   const rule = routingRule();
-  const readyDns = [...ROOT_MAIL_RECORDS, ...ROUTING_SUBDOMAIN_RECORDS];
+  const readyDns = [...ROOT_MAIL_RECORDS, ...READY_ROUTING_DNS_RECORDS];
   const mock = createMockFetch([
     dnsStep(readyDns),
-    ensureRoutingSubdomainStep(),
     routingStatusStep(),
     dnsStep(readyDns),
     rulesStep([rule]),
@@ -234,9 +247,9 @@ test("prepare is idempotent when the exact subdomain and route already exist", a
 
   const result = await prepareCloudflareReleaseSmokeRoute({ env: ENV, fetchImpl: mock.fetchImpl });
 
-  assert.equal(result.subdomainState, "reconciled_existing");
+  assert.equal(result.subdomainState, "verified_existing");
   assert.equal(result.ruleState, "existing");
-  assert.equal(mock.calls.filter((call) => call.method === "POST" && call.path === ROUTING_DNS_PATH).length, 1);
+  assert.equal(mock.calls.filter((call) => call.method === "POST" && call.path === ROUTING_DNS_PATH).length, 0);
   assert.equal(mock.calls.some((call) => call.method !== "GET" && call.path === RULES_PATH), false);
   mock.assertDone();
 });
@@ -250,7 +263,7 @@ test("prepare scavenges only cryptographically named expired AzylGo rules", asyn
   });
   const futureOwned = routingRule({ id: RULE_ID_TWO, recipient: FUTURE_RECIPIENT });
   const current = routingRule();
-  const readyDns = [...ROOT_MAIL_RECORDS, ...ROUTING_SUBDOMAIN_RECORDS];
+  const readyDns = [...ROOT_MAIL_RECORDS, ...READY_ROUTING_DNS_RECORDS];
   const mock = createMockFetch([
     dnsStep(ROOT_MAIL_RECORDS),
     ensureRoutingSubdomainStep(),
@@ -301,10 +314,9 @@ test("prepare scavenges only cryptographically named expired AzylGo rules", asyn
 test("prepare reconciles a drifted owned rule without updating unrelated rules", async () => {
   const drifted = routingRule({ action: "wrong-worker", enabled: false });
   const fixed = routingRule();
-  const readyDns = [...ROOT_MAIL_RECORDS, ...ROUTING_SUBDOMAIN_RECORDS];
+  const readyDns = [...ROOT_MAIL_RECORDS, ...READY_ROUTING_DNS_RECORDS];
   const mock = createMockFetch([
     dnsStep(readyDns),
-    ensureRoutingSubdomainStep(),
     routingStatusStep(),
     dnsStep(readyDns),
     rulesStep([drifted]),
@@ -330,10 +342,9 @@ test("prepare reconciles a drifted owned rule without updating unrelated rules",
 
 test("prepare removes a newly created rule when final verification fails", async () => {
   const rule = routingRule();
-  const readyDns = [...ROOT_MAIL_RECORDS, ...ROUTING_SUBDOMAIN_RECORDS];
+  const readyDns = [...ROOT_MAIL_RECORDS, ...READY_ROUTING_DNS_RECORDS];
   const mock = createMockFetch([
     dnsStep(readyDns),
-    ensureRoutingSubdomainStep(),
     routingStatusStep(),
     dnsStep(readyDns),
     rulesStep([]),
@@ -361,7 +372,7 @@ test("prepare removes a newly created rule when final verification fails", async
 });
 
 test("cleanup removes every duplicate owned rule and re-verifies absence", async () => {
-  const readyDns = [...ROOT_MAIL_RECORDS, ...ROUTING_SUBDOMAIN_RECORDS];
+  const readyDns = [...ROOT_MAIL_RECORDS, ...READY_ROUTING_DNS_RECORDS];
   const duplicate = routingRule({ id: RULE_ID_TWO });
   const mock = createMockFetch([
     dnsStep(readyDns),
@@ -398,7 +409,7 @@ test("cleanup scavenges expired owned rules but preserves foreign and future rou
     name: "manual-expired-rule",
   });
   const futureOwned = routingRule({ id: RULE_ID_TWO, recipient: FUTURE_RECIPIENT });
-  const readyDns = [...ROOT_MAIL_RECORDS, ...ROUTING_SUBDOMAIN_RECORDS];
+  const readyDns = [...ROOT_MAIL_RECORDS, ...READY_ROUTING_DNS_RECORDS];
   const mock = createMockFetch([
     dnsStep(readyDns),
     rulesStep([current, expiredOwned, expiredForeign, futureOwned]),
@@ -436,7 +447,7 @@ test("expired-rule scavenging attempts every proven-owned rule and fails closed 
     recipient: EXPIRED_RECIPIENT,
     name: "manual-expired-rule",
   });
-  const readyDns = [...ROOT_MAIL_RECORDS, ...ROUTING_SUBDOMAIN_RECORDS];
+  const readyDns = [...ROOT_MAIL_RECORDS, ...READY_ROUTING_DNS_RECORDS];
   const mock = createMockFetch([
     dnsStep(readyDns),
     rulesStep([first, second, foreign]),
@@ -471,7 +482,7 @@ test("expired-rule scavenging attempts every proven-owned rule and fails closed 
 });
 
 test("cleanup attempts every owned duplicate even when one delete call fails", async () => {
-  const readyDns = [...ROOT_MAIL_RECORDS, ...ROUTING_SUBDOMAIN_RECORDS];
+  const readyDns = [...ROOT_MAIL_RECORDS, ...READY_ROUTING_DNS_RECORDS];
   const first = routingRule();
   const second = routingRule({ id: RULE_ID_TWO });
   const mock = createMockFetch([
@@ -497,7 +508,7 @@ test("cleanup attempts every owned duplicate even when one delete call fails", a
 });
 
 test("cleanup never deletes a foreign rule that happens to use the synthetic address", async () => {
-  const readyDns = [...ROOT_MAIL_RECORDS, ...ROUTING_SUBDOMAIN_RECORDS];
+  const readyDns = [...ROOT_MAIL_RECORDS, ...READY_ROUTING_DNS_RECORDS];
   const foreign = routingRule({ name: "unrelated-rule" });
   const inexactOwnedName = {
     ...routingRule(),
@@ -519,10 +530,9 @@ test("cleanup never deletes a foreign rule that happens to use the synthetic add
 });
 
 test("ready DNS cannot bypass a missing or misconfigured Email Routing registration", async () => {
-  const readyDns = [...ROOT_MAIL_RECORDS, ...ROUTING_SUBDOMAIN_RECORDS];
+  const readyDns = [...ROOT_MAIL_RECORDS, ...READY_ROUTING_DNS_RECORDS];
   const mock = createMockFetch([
     dnsStep(readyDns),
-    ensureRoutingSubdomainStep(),
     routingStatusStep({
       errors: [{
         code: "missing",
@@ -543,15 +553,15 @@ test("ready DNS cannot bypass a missing or misconfigured Email Routing registrat
     prepareCloudflareReleaseSmokeRoute({ env: ENV, fetchImpl: mock.fetchImpl }),
     (error) => error.code === "ROUTING_SUBDOMAIN_NOT_READY",
   );
-  assert.equal(mock.calls.filter((call) => call.method === "POST" && call.path === ROUTING_DNS_PATH).length, 1);
+  assert.equal(mock.calls.filter((call) => call.method === "POST" && call.path === ROUTING_DNS_PATH).length, 0);
   assert.equal(mock.calls.some((call) => call.method === "POST" && call.path === RULES_PATH), false);
   mock.assertDone();
 });
 
 test("a non-ready routing service state blocks rule creation before the DNS query", async () => {
-  const readyDns = [...ROOT_MAIL_RECORDS, ...ROUTING_SUBDOMAIN_RECORDS];
+  const readyDns = [...ROOT_MAIL_RECORDS, ...READY_ROUTING_DNS_RECORDS];
   const mock = createMockFetch([
-    dnsStep(readyDns),
+    dnsStep(ROOT_MAIL_RECORDS),
     ensureRoutingSubdomainStep({ status: "misconfigured" }),
     rulesStep([]),
     rulesStep([]),
@@ -567,8 +577,55 @@ test("a non-ready routing service state blocks rule creation before the DNS quer
   mock.assertDone();
 });
 
+test("zone-wide Cloudflare routing DKIM is mandatory after subdomain onboarding", async () => {
+  const dnsWithoutRootDkim = [...ROOT_MAIL_RECORDS, ...ROUTING_SUBDOMAIN_RECORDS];
+  const mock = createMockFetch([
+    dnsStep(ROOT_MAIL_RECORDS),
+    ensureRoutingSubdomainStep(),
+    routingStatusStep(),
+    dnsStep(dnsWithoutRootDkim),
+    rulesStep([]),
+    rulesStep([]),
+    dnsStep(dnsWithoutRootDkim),
+  ]);
+
+  await assert.rejects(
+    prepareCloudflareReleaseSmokeRoute({ env: ENV, fetchImpl: mock.fetchImpl }),
+    (error) => error.code === "ROUTING_SUBDOMAIN_NOT_READY",
+  );
+  assert.equal(mock.calls.some((call) => call.method === "POST" && call.path === RULES_PATH), false);
+  mock.assertDone();
+});
+
+test("arbitrary root DKIM drift remains protected while the exact Cloudflare selector is allowed", async () => {
+  const readyDns = [...ROOT_MAIL_RECORDS, ...READY_ROUTING_DNS_RECORDS];
+  const foreignRootDkim = {
+    id: "9".repeat(32),
+    type: "TXT",
+    name: "unexpected._domainkey.azylgo.pl",
+    content: "v=DKIM1; k=rsa; p=QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVo",
+    ttl: 1,
+    proxied: false,
+  };
+  const driftedDns = [...readyDns, foreignRootDkim];
+  const mock = createMockFetch([
+    dnsStep(readyDns),
+    routingStatusStep(),
+    dnsStep(driftedDns),
+    rulesStep([]),
+    rulesStep([]),
+    dnsStep(driftedDns),
+  ]);
+
+  await assert.rejects(
+    prepareCloudflareReleaseSmokeRoute({ env: ENV, fetchImpl: mock.fetchImpl }),
+    (error) => error.code === "ROOT_MAIL_DNS_DRIFT",
+  );
+  assert.equal(mock.calls.some((call) => call.method === "POST" && call.path === ROUTING_DNS_PATH), false);
+  mock.assertDone();
+});
 test("root Proton MX, SPF, DKIM and DMARC drift fails closed", async () => {
-  const readyDns = [...ROOT_MAIL_RECORDS, ...ROUTING_SUBDOMAIN_RECORDS];
+  const readyDns = [...ROOT_MAIL_RECORDS, ...READY_ROUTING_DNS_RECORDS];
   const changedRoot = ROOT_MAIL_RECORDS.map((record) =>
     record.type === "MX" && record.content.startsWith("mail.protonmail.ch")
       ? { ...record, priority: 5 }
@@ -577,10 +634,10 @@ test("root Proton MX, SPF, DKIM and DMARC drift fails closed", async () => {
     dnsStep(ROOT_MAIL_RECORDS),
     ensureRoutingSubdomainStep(),
     routingStatusStep(),
-    dnsStep([...changedRoot, ...ROUTING_SUBDOMAIN_RECORDS]),
+    dnsStep([...changedRoot, ...READY_ROUTING_DNS_RECORDS]),
     rulesStep([]),
     rulesStep([]),
-    dnsStep([...changedRoot, ...ROUTING_SUBDOMAIN_RECORDS]),
+    dnsStep([...changedRoot, ...READY_ROUTING_DNS_RECORDS]),
   ]);
 
   await assert.rejects(
@@ -604,10 +661,10 @@ test("TTL, proxy and exact content-representation drift each fail closed", async
       dnsStep(ROOT_MAIL_RECORDS),
       ensureRoutingSubdomainStep(),
       routingStatusStep(),
-      dnsStep([...changedRoot, ...ROUTING_SUBDOMAIN_RECORDS]),
+      dnsStep([...changedRoot, ...READY_ROUTING_DNS_RECORDS]),
       rulesStep([]),
       rulesStep([]),
-      dnsStep([...changedRoot, ...ROUTING_SUBDOMAIN_RECORDS]),
+      dnsStep([...changedRoot, ...READY_ROUTING_DNS_RECORDS]),
     ]);
 
     await assert.rejects(
@@ -696,6 +753,29 @@ test("DNS snapshots retain exact full records and the source has no root DNS wri
   assert.equal(routingSubdomainDnsReady(ROUTING_SUBDOMAIN_RECORDS), true);
   assert.equal(routingSubdomainDnsReady(ROUTING_SUBDOMAIN_RECORDS.slice(1)), false);
   assert.equal(routingSubdomainDnsReady(ROUTING_SUBDOMAIN_RECORDS.filter((record) => record.type !== "TXT")), false);
+  assert.equal(rootRoutingDkimReady(READY_ROUTING_DNS_RECORDS), true);
+  assert.equal(rootRoutingDkimReady(ROUTING_SUBDOMAIN_RECORDS), false);
+  assert.deepEqual(
+    before,
+    snapshotProtectedRootMailDns([...ROOT_MAIL_RECORDS, CLOUDFLARE_ROUTING_DKIM_RECORD]),
+  );
+  assert.equal(rootRoutingDkimReady([
+    ...READY_ROUTING_DNS_RECORDS,
+    { ...CLOUDFLARE_ROUTING_DKIM_RECORD, id: "8".repeat(32) },
+  ]), false);
+  for (const content of [
+    "v=DKIM1; k=rsa; p=",
+    "v=DKIM1; k=rsa; p=A",
+    "v=DKIM1; k=rsa; p=A=",
+    "v=DKIM1; k=rsa; p=not-base64!",
+    "v=DKIM1; k=rsa; p=QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVo=",
+    "k=rsa; p=QUJDREVGRw; v=DKIM1",
+    "v=DKIM1; p=QUJDREVGRw; p=SElKS0w",
+  ]) {
+    const malformed = READY_ROUTING_DNS_RECORDS.map((record) =>
+      record === CLOUDFLARE_ROUTING_DKIM_RECORD ? { ...record, content } : record);
+    assert.equal(rootRoutingDkimReady(malformed), false);
+  }
 
   const source = await readFile(new URL("../scripts/manage-cloudflare-release-smoke-route.mjs", import.meta.url), "utf8");
   assert.match(source, /body: \{ name: RELEASE_SMOKE_ROUTING_DOMAIN \}/);
