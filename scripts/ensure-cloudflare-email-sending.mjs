@@ -83,10 +83,50 @@ function cleanSubdomainTag(value) {
 
 function normalizeTxtContent(value) {
   const content = String(value || "").trim();
-  if (content.length >= 2 && content.startsWith('"') && content.endsWith('"')) {
-    return content.slice(1, -1).trim();
+  const legacyNormalized = content.length >= 2
+    && content.startsWith('"')
+    && content.endsWith('"')
+    ? content.slice(1, -1).trim()
+    : content;
+  if (!content.startsWith('"')) return legacyNormalized;
+
+  const chunks = [];
+  let index = 0;
+  while (index < content.length) {
+    if (content[index] !== '"') return legacyNormalized;
+    index += 1;
+
+    let chunk = "";
+    let closed = false;
+    while (index < content.length) {
+      const character = content[index];
+      if (character === "\\") {
+        if (index + 1 >= content.length) return legacyNormalized;
+        chunk += character + content[index + 1];
+        index += 2;
+      } else if (character === '"') {
+        index += 1;
+        closed = true;
+        break;
+      } else {
+        chunk += character;
+        index += 1;
+      }
+    }
+
+    if (!closed) return legacyNormalized;
+    chunks.push(chunk);
+    if (index === content.length) {
+      const normalized = chunks.join("").trim();
+      return normalized || content;
+    }
+
+    const separatorStart = index;
+    while (content[index] === " " || content[index] === "\t") index += 1;
+    if (index === separatorStart || content[index] !== '"') return legacyNormalized;
   }
-  return content;
+
+  return legacyNormalized;
 }
 
 function normalizeDnsContent(type, value) {

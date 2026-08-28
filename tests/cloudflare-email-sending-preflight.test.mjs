@@ -152,7 +152,7 @@ function dnsStep(records) {
   };
 }
 
-function successfulSteps({ listed, created, verified, finalRecords } = {}) {
+function successfulSteps({ listed, created, verified, readyRecords, finalRecords } = {}) {
   const privateRow = verified || sendingSubdomain();
   const allDnsRecords = [...ROOT_MAIL_RECORDS, ...EXPECTED_SENDING_DNS];
   const steps = [
@@ -175,7 +175,7 @@ function successfulSteps({ listed, created, verified, finalRecords } = {}) {
       path: `${SUBDOMAIN_ITEM}/dns`,
       response: envelope(EXPECTED_SENDING_DNS),
     },
-    dnsStep(allDnsRecords),
+    dnsStep(readyRecords || allDnsRecords),
     {
       method: "PATCH",
       path: SUBDOMAIN_ITEM,
@@ -449,6 +449,80 @@ test("DNS helpers preserve Proton records and compare semantic Cloudflare DNS", 
     () => validateExpectedSendingDns([{ type: "TXT", name: "azylgo.pl", content: "unsafe" }]),
     (error) => error.code === "SENDING_DNS_INVALID",
   );
+});
+
+test("TXT comparison joins only complete adjacent quoted character strings", () => {
+  const name = "cf2026._domainkey.auth.azylgo.pl";
+  const content = "v=DKIM1; k=rsa; p=" + "A".repeat(300);
+  const expected = [{ type: "TXT", name, content }];
+  const firstChunk = content.slice(0, 255);
+  const secondChunk = content.slice(255);
+  const chunked = '"' + firstChunk + '" "' + secondChunk + '"';
+
+  assert.equal(expectedSendingDnsInstalled(expected, [
+    { type: "TXT", name, content: chunked },
+  ]), true);
+  assert.equal(expectedSendingDnsInstalled(expected, [
+    { type: "TXT", name, content: '"' + firstChunk + '"\t"' + secondChunk + '"' },
+  ]), true);
+  assert.equal(expectedSendingDnsInstalled(expected, [
+    {
+      type: "TXT",
+      name,
+      content: '"' + firstChunk + '" "' + secondChunk.slice(0, -1) + 'B"',
+    },
+  ]), false);
+  assert.equal(expectedSendingDnsInstalled(expected, [
+    { type: "TXT", name, content: chunked },
+    { type: "TXT", name: "unused-empty.auth.azylgo.pl", content: '""' },
+    { type: "TXT", name: "unused-chunked.auth.azylgo.pl", content: '"" ""' },
+  ]), true);
+
+  for (const malformed of [
+    '"' + firstChunk + '""' + secondChunk + '"',
+    '"' + firstChunk + '" garbage "' + secondChunk + '"',
+    '"' + firstChunk + '" "' + secondChunk,
+    '"' + firstChunk + '"\n"' + secondChunk + '"',
+  ]) {
+    assert.equal(expectedSendingDnsInstalled(expected, [
+      { type: "TXT", name, content: malformed },
+    ]), false);
+  }
+});
+
+test("preflight accepts Cloudflare DNS with a chunked DKIM TXT value", async () => {
+  const dkimIndex = EXPECTED_SENDING_DNS.findIndex((record) =>
+    record.type === "TXT" && record.name.includes("._domainkey."));
+  assert.notEqual(dkimIndex, -1);
+  const longDkim = {
+    ...EXPECTED_SENDING_DNS[dkimIndex],
+    content: "v=DKIM1; k=rsa; p=" + "A".repeat(300),
+  };
+  const expectedDns = EXPECTED_SENDING_DNS.map((record, index) =>
+    index === dkimIndex ? longDkim : record);
+  const installedDns = [
+    ...ROOT_MAIL_RECORDS,
+    ...expectedDns.map((record, index) => index === dkimIndex ? {
+      ...record,
+      content: '"' + record.content.slice(0, 255) + '" "'
+        + record.content.slice(255) + '"',
+    } : record),
+  ];
+  const steps = successfulSteps({
+    readyRecords: installedDns,
+    finalRecords: installedDns,
+  });
+  const requirementsStep = steps.find((step) =>
+    step.path === `${SUBDOMAIN_ITEM}/dns`);
+  assert.ok(requirementsStep);
+  requirementsStep.response = envelope(expectedDns);
+  const mock = createMockFetch(steps);
+
+  const result = await ensureCloudflareEmailSending({ env: ENV, fetchImpl: mock.fetchImpl });
+
+  assert.equal(result.state, "existing");
+  assert.equal(mock.calls.some((call) => call.method === "PATCH"), true);
+  mock.assertDone();
 });
 
 test("preflight source cannot mutate root DNS, delete resources, or enable Email Routing", async () => {
