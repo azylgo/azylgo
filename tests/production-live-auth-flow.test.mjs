@@ -17,6 +17,7 @@ import {
   assertOAuthStateCookie,
   assertSyntheticSession,
   cleanupProductionLiveAuthSmoke,
+  normalizeD1RestQuery,
   normalizeRunnerIp,
   r2ChildEnvironment,
   r2ObjectIsMissing,
@@ -478,6 +479,8 @@ test("atomic cleanup removes exact minimal flow state, OAuth markers and restore
   assert.equal(captureDeleted, true);
   assert.equal(schemaInventoryUsed, true);
   assert.deepEqual(inventoryQuerySizes, [5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 4]);
+  const restBatch = normalizeD1RestQuery({ batch }).batch;
+  assert.equal(restBatch.every((entry) => entry.params.every((param) => typeof param === "string")), true);
   assert.equal(evidence.priorAccountState, "verified-onboarding");
   assert.equal(evidence.oauthStateRowsDeleted, 1);
   const firstDelete = batch.findIndex((entry) => /^\s*DELETE/i.test(entry.sql));
@@ -487,6 +490,9 @@ test("atomic cleanup removes exact minimal flow state, OAuth markers and restore
   assert.equal(preconditionGuards.every((entry) => entry.params.length <= 100), true);
   const portalGuard = preconditionGuards.find((entry) => entry.sql.includes("FROM accounts WHERE id = ?"));
   assert.match(portalGuard.sql, /display_name = \?/);
+  assert.ok(portalGuard.sql.includes("emailVerified = CAST(? AS INTEGER)"));
+  assert.ok(portalGuard.sql.includes('FROM "session" WHERE userId = ?) = CAST(? AS INTEGER)'));
+  assert.ok(preconditionGuards[0].sql.includes("= CAST(? AS INTEGER)"));
   assert.deepEqual(portalGuard.params.slice(-7), [
     portal,
     user.id,
@@ -507,6 +513,7 @@ test("atomic cleanup removes exact minimal flow state, OAuth markers and restore
   assert.match(representativeDelete.sql, /organization_name IS NULL/);
   assert.deepEqual(representativeDelete.params, [representative, portal]);
   const sqlOrder = batch.map((item) => item.sql).join("\n");
+  assert.ok(sqlOrder.includes("VALUES (?, ?, CAST(? AS INTEGER), CAST(? AS INTEGER))"));
   assert.ok(sqlOrder.indexOf("DELETE FROM representative_profiles") < sqlOrder.indexOf("DELETE FROM accounts"));
   assert.ok(sqlOrder.indexOf('DELETE FROM "account"') < sqlOrder.indexOf('DELETE FROM "user"'));
   assert.match(sqlOrder, /json_extract\(value, '\$\.azylgoReleaseSmoke'\)/);

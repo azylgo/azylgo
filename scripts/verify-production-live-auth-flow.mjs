@@ -890,6 +890,42 @@ async function preflightR2Cleanup(state, environment = process.env) {
   if (primaryFailure) throw primaryFailure;
 }
 
+function normalizeD1RestParameter(value) {
+  if (typeof value === "string") return value;
+  if (typeof value === "boolean") return value ? "1" : "0";
+  invariant(Number.isSafeInteger(value), "The D1 cleanup parameter is invalid.");
+  return String(value);
+}
+
+function normalizeD1RestStatement(statement) {
+  invariant(
+    statement && typeof statement === "object" && !Array.isArray(statement),
+    "The D1 cleanup statement is invalid.",
+  );
+  invariant(
+    typeof statement.sql === "string" && statement.sql.length > 0 && statement.sql.length <= 100_000,
+    "The D1 cleanup SQL is invalid.",
+  );
+  const params = statement.params ?? [];
+  invariant(
+    Array.isArray(params) && params.length <= 100,
+    "The D1 cleanup parameter list is invalid.",
+  );
+  return {
+    sql: statement.sql,
+    params: params.map(normalizeD1RestParameter),
+  };
+}
+
+export function normalizeD1RestQuery(body) {
+  invariant(body && typeof body === "object" && !Array.isArray(body), "The D1 cleanup request is invalid.");
+  if ("batch" in body) {
+    invariant(Array.isArray(body.batch) && body.batch.length > 0, "The D1 cleanup batch is invalid.");
+    return { batch: body.batch.map(normalizeD1RestStatement) };
+  }
+  return normalizeD1RestStatement(body);
+}
+
 function createD1Query(environment = process.env, fetchImpl = fetch) {
   const accountId = String(environment.CLOUDFLARE_ACCOUNT_ID || "").trim();
   const databaseId = String(environment.CLOUDFLARE_D1_DATABASE_ID || "").trim();
@@ -907,7 +943,7 @@ function createD1Query(environment = process.env, fetchImpl = fetch) {
         authorization: `Bearer ${token}`,
         "content-type": "application/json",
       },
-      body: JSON.stringify(body),
+      body: JSON.stringify(normalizeD1RestQuery(body)),
       signal: AbortSignal.timeout(60_000),
     });
     const payload = await boundedJson(response, 512_000);
@@ -1289,7 +1325,7 @@ function guardStatement(conditions, params, label) {
 function cleanupPreconditions(inspection, state) {
   const conditions = [
     `(SELECT COUNT(*) FROM "verification"
-      WHERE json_valid(value) AND json_extract(value, '$.azylgoReleaseSmoke') = ?) = ?`,
+      WHERE json_valid(value) AND json_extract(value, '$.azylgoReleaseSmoke') = ?) = CAST(? AS INTEGER)`,
   ];
   const params = [state.oauthMarker, inspection.oauthRows.length];
   if (!inspection.user) {
@@ -1304,16 +1340,18 @@ function cleanupPreconditions(inspection, state) {
   const { user, credential, portal, sessionCount } = inspection;
   conditions.push(
     `(SELECT COUNT(*) FROM "user" WHERE id = ? AND email = ? COLLATE NOCASE
-      AND name = ? AND emailVerified = ? AND createdAt = ?) = 1`,
+      AND name = ? AND emailVerified = CAST(? AS INTEGER)
+      AND ((typeof(createdAt) = 'integer' AND createdAt = CAST(? AS INTEGER))
+        OR (typeof(createdAt) = 'text' AND createdAt = ?))) = 1`,
     `(SELECT COUNT(*) FROM "account" WHERE id = ? AND userId = ?
       AND providerId = 'credential' AND accountId = ?) = 1`,
-    `(SELECT COUNT(*) FROM "session" WHERE userId = ?) = ?`,
+    `(SELECT COUNT(*) FROM "session" WHERE userId = ?) = CAST(? AS INTEGER)`,
     `(SELECT COUNT(*) FROM intake_account_deletion_locks WHERE auth_user_id = ?) = 0`,
     `(SELECT COUNT(*) FROM detention_session_leases WHERE auth_user_id = ?) = 0`,
     `(SELECT COUNT(*) FROM profile_email_access WHERE email = ? COLLATE NOCASE) = 0`,
   );
   params.push(
-    user.id, state.email, user.name, user.emailVerified, user.createdAt,
+    user.id, state.email, user.name, user.emailVerified, user.createdAt, user.createdAt,
     credential.id, user.id, credential.accountId,
     user.id, sessionCount,
     user.id, user.id, state.email,
@@ -1400,7 +1438,8 @@ function rateLimitRestoreStatements(state) {
     invariant(Number.isSafeInteger(Number(row.count)) && Number(row.count) >= 0, "The private rate-limit snapshot count is invalid.");
     invariant(Number.isSafeInteger(Number(row.lastRequest)) && Number(row.lastRequest) >= 0, "The private rate-limit snapshot time is invalid.");
     statements.push({
-      sql: `INSERT INTO "rateLimit" (id, "key", "count", "lastRequest") VALUES (?, ?, ?, ?)`,
+      sql: `INSERT INTO "rateLimit" (id, "key", "count", "lastRequest")
+        VALUES (?, ?, CAST(? AS INTEGER), CAST(? AS INTEGER))`,
       params: [row.id, row.key, Number(row.count), Number(row.lastRequest)],
     });
   }
@@ -1457,8 +1496,13 @@ async function deleteD1SmokeState(queryD1, inspection, state) {
       },
       {
         sql: `DELETE FROM "user" WHERE id = ? AND email = ? COLLATE NOCASE
-          AND name = ? AND emailVerified = ? AND createdAt = ?`,
-        params: [user.id, state.email, user.name, user.emailVerified, user.createdAt],
+          AND name = ? AND emailVerified = CAST(? AS INTEGER)
+          AND ((typeof(createdAt) = 'integer' AND createdAt = CAST(? AS INTEGER))
+            OR (typeof(createdAt) = 'text' AND createdAt = ?))`,
+        params: [
+          user.id, state.email, user.name, user.emailVerified,
+          user.createdAt, user.createdAt,
+        ],
       },
     );
   }
@@ -1508,6 +1552,7 @@ export async function cleanupProductionLiveAuthSmoke({
   }
 
   let d1Failure = null;
+  let d1FailurePhase = null;
   let inspection;
   let statements = 0;
   try {
@@ -1515,9 +1560,17 @@ export async function cleanupProductionLiveAuthSmoke({
     if (!state.rateLimitSnapshot) {
       invariant(!inspection.user && inspection.oauthRows.length === 0, "Synthetic D1 state exists without a private rate-limit snapshot.");
     }
-    statements = await deleteD1SmokeState(queryD1, inspection, state);
   } catch (error) {
     d1Failure = error;
+    d1FailurePhase = "inspection";
+  }
+  if (!d1Failure) {
+    try {
+      statements = await deleteD1SmokeState(queryD1, inspection, state);
+    } catch (error) {
+      d1Failure = error;
+      d1FailurePhase = "atomic batch";
+    }
   }
 
   if (r2Failure || d1Failure) {
@@ -1525,7 +1578,8 @@ export async function cleanupProductionLiveAuthSmoke({
       r2Failure ? "R2" : null,
       d1Failure ? "D1" : null,
     ].filter(Boolean).join(" and ");
-    throw new Error(`The live auth ${parts} cleanup failed.`);
+    const phase = d1Failure && !r2Failure ? ` during ${d1FailurePhase}` : "";
+    throw new Error(`The live auth ${parts} cleanup failed${phase}.`);
   }
   invariant(r2Deleted && inspection, "The live auth cleanup did not complete.");
   return {
