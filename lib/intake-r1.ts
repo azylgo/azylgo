@@ -166,6 +166,22 @@ export function emptyIntakeR1Input(): IntakeR1Input {
   };
 }
 
+export function intakeInputAfterRemoteSave(
+  currentInput: IntakeR1Input,
+  confirmedInput: IntakeR1Input,
+  preserveLocalInput: boolean,
+) {
+  return preserveLocalInput ? currentInput : confirmedInput;
+}
+
+export function intakeStepAfterFailedSave(
+  currentStep: IntakeR1Step,
+  attemptedStep: IntakeR1Step,
+  previousStep: IntakeR1Step,
+) {
+  return currentStep === attemptedStep ? previousStep : currentStep;
+}
+
 export function normalizeIntakeR1Input(value: IntakeR1Input): IntakeR1Input {
   const normalized: IntakeR1Input = {
     ...value,

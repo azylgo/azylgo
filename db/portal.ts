@@ -317,6 +317,14 @@ type AccountRow = {
   display_name: string;
 };
 
+type ExistingPortalAccountRow = {
+  id: string | null;
+  email: string | null;
+  display_name: string | null;
+  role: AccountRole | null;
+  deletion_locked: number;
+};
+
 type RepresentativeRow = {
   id: string;
   account_id: string;
@@ -973,6 +981,40 @@ export async function ensureAccount(user: PortalUser) {
       mode: accountMode(roles),
     },
     representative,
+  };
+}
+
+export async function findExistingPortalAccount(user: PortalUser) {
+  const rows = await portalDb().prepare(`SELECT
+      account.id, account.email, account.display_name, role.role,
+      CASE WHEN deletion_lock.auth_user_id IS NULL THEN 0 ELSE 1 END AS deletion_locked
+    FROM (SELECT ? AS auth_user_id) requested
+    LEFT JOIN intake_account_deletion_locks deletion_lock
+      ON deletion_lock.auth_user_id = requested.auth_user_id
+    LEFT JOIN accounts account
+      ON account.auth_user_id = requested.auth_user_id
+    LEFT JOIN account_roles role
+      ON role.account_id = account.id
+    ORDER BY role.created_at, role.role`
+  ).bind(user.authUserId).all<ExistingPortalAccountRow>();
+  const first = rows.results[0];
+  if (!first || first.deletion_locked) {
+    return { account: null, deletionLocked: Boolean(first?.deletion_locked) };
+  }
+  if (!first.id || !first.email || first.display_name === null) {
+    return { account: null, deletionLocked: false };
+  }
+  const roles = rows.results.flatMap((row) => row.role ? [row.role] : []);
+  return {
+    account: {
+      id: first.id,
+      email: first.email,
+      displayName: first.display_name,
+      emailVerified: user.emailVerified,
+      roles,
+      mode: accountMode(roles),
+    } satisfies PortalAccount,
+    deletionLocked: false,
   };
 }
 

@@ -7,6 +7,8 @@ import {
   INTAKE_R1_COUNTRY_CODES,
   INTAKE_R1_MAX_CITIZENSHIPS,
   emptyIntakeR1Input,
+  intakeInputAfterRemoteSave,
+  intakeStepAfterFailedSave,
   normalizeIntakeR1Input,
   validateIntakeR1,
   type IntakeR1Input,
@@ -377,7 +379,8 @@ export default function IntakeR1({
     ? resumeStep(initialState)
     : "location");
   const [issues, setIssues] = useState<IntakeR1ValidationIssue[]>([]);
-  const [busy, setBusy] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
   const [loaded, setLoaded] = useState(Boolean(initialState));
   const [error, setError] = useState("");
   const [saved, setSaved] = useState("");
@@ -461,13 +464,23 @@ export default function IntakeR1({
     window.requestAnimationFrame(() => headingRef.current?.focus());
   }, [activeStep, loaded, remoteState?.status]);
 
-  function applyRemoteState(nextState: IntakeR1State, moveToServerStep = true) {
+  function applyRemoteState(
+    nextState: IntakeR1State,
+    moveToServerStep = true,
+    preserveLocalInput = false,
+  ) {
     setRemoteState(nextState);
     onStateChange?.(nextState);
-    setInput(nextState.input);
+    setInput((current) => intakeInputAfterRemoteSave(
+      current,
+      nextState.input,
+      preserveLocalInput,
+    ));
     if (moveToServerStep) setStep(resumeStep(nextState));
-    if (nextState.input.phone) phonePrefilledRef.current = true;
-    setNoPhone(inferNoPhone(nextState));
+    if (!preserveLocalInput) {
+      if (nextState.input.phone) phonePrefilledRef.current = true;
+      setNoPhone(inferNoPhone(nextState));
+    }
   }
 
   async function showRequestError(payload: unknown) {
@@ -506,6 +519,20 @@ export default function IntakeR1({
     setSaved("");
   }
 
+  function restoreLocationAfterFailedSave(previousState: IntakeR1State) {
+    applyRemoteState(previousState, false, true);
+    setInput((current) => normalizeIntakeR1Input({
+      ...current,
+      location: previousState.input.location,
+      housing: previousState.input.housing,
+      identityMethod: previousState.input.identityMethod,
+      tztcNumber: previousState.input.tztcNumber,
+      tztcIssuedAt: previousState.input.tztcIssuedAt,
+      tztcExpiresAt: previousState.input.tztcExpiresAt,
+    }));
+    setStep("location");
+  }
+
   async function updateLocation(value: "liberty" | "detention") {
     if (!remoteState || remoteState.status === "documents" || locationSavingRef.current) return;
     const previousState = remoteState;
@@ -528,7 +555,7 @@ export default function IntakeR1({
     setSaved("");
     setStep(nextStep);
     window.requestAnimationFrame(() => headingRef.current?.focus());
-    setBusy(true);
+    setSaving(true);
     locationSavingRef.current = true;
     try {
       const response = await fetch(INTAKE_ENDPOINT, {
@@ -546,19 +573,18 @@ export default function IntakeR1({
       const payload = await readPayload(response);
       if (!response.ok || !isIntakeState(payload)) {
         const recovered = await showRequestError(payload);
-        if (!recovered) applyRemoteState(previousState, false);
-        setStep("location");
+        if (!recovered) restoreLocationAfterFailedSave(previousState);
+        else setStep("location");
         return;
       }
-      applyRemoteState(payload, false);
+      applyRemoteState(payload, false, true);
     } catch {
-      applyRemoteState(previousState, false);
-      setStep("location");
+      restoreLocationAfterFailedSave(previousState);
       setError(messages.saveFailed);
       window.requestAnimationFrame(() => errorRef.current?.focus());
     } finally {
       locationSavingRef.current = false;
-      setBusy(false);
+      setSaving(false);
     }
   }
 
@@ -580,7 +606,7 @@ export default function IntakeR1({
 
   async function saveDraft(nextStep: IntakeR1Step) {
     if (!remoteState) return null;
-    setBusy(true);
+    setSaving(true);
     setError("");
     setSaved("");
 
@@ -603,28 +629,8 @@ export default function IntakeR1({
         return null;
       }
 
-      let nextState = payload;
-      if (nextStep === "summary") {
-        const summaryResponse = await fetch(INTAKE_ENDPOINT, {
-          method: "POST",
-          headers: {
-            accept: "application/json",
-            "content-type": "application/json",
-          },
-          body: JSON.stringify({
-            action: "summary",
-            expectedVersion: nextState.version,
-          }),
-        });
-        const summaryPayload = await readPayload(summaryResponse);
-        if (!summaryResponse.ok || !isIntakeState(summaryPayload)) {
-          await showRequestError(summaryPayload);
-          return null;
-        }
-        nextState = summaryPayload;
-      }
-
-      applyRemoteState(nextState, false);
+      const nextState = payload;
+      applyRemoteState(nextState, false, true);
       setSaved(messages.saved);
       return nextState;
     } catch {
@@ -632,7 +638,7 @@ export default function IntakeR1({
       window.requestAnimationFrame(() => errorRef.current?.focus());
       return null;
     } finally {
-      setBusy(false);
+      setSaving(false);
     }
   }
 
@@ -646,7 +652,7 @@ export default function IntakeR1({
       return;
     }
 
-    setBusy(true);
+    setSubmitting(true);
     setError("");
     setSaved("");
     try {
@@ -673,11 +679,12 @@ export default function IntakeR1({
       setError(messages.saveFailed);
       window.requestAnimationFrame(() => errorRef.current?.focus());
     } finally {
-      setBusy(false);
+      setSubmitting(false);
     }
   }
 
   async function goNext() {
+    if (saving || submitting) return;
     if (activeStep === "summary") {
       await submitOnboarding();
       return;
@@ -700,16 +707,15 @@ export default function IntakeR1({
 
     const nextState = await saveDraft(nextStep);
     if (!nextState) {
-      setStep(previousStep);
+      setStep((current) => intakeStepAfterFailedSave(current, nextStep, previousStep));
       return;
     }
-    setStep(resumeStep(nextState));
     setSaved("");
   }
 
   function goBack() {
     const previous = steps[Math.max(0, stepIndex - 1)];
-    if (!previous || previous === activeStep || busy) return;
+    if (!previous || previous === activeStep || submitting) return;
     setIssues([]);
     setError("");
     setSaved("");
@@ -717,7 +723,7 @@ export default function IntakeR1({
   }
 
   function edit(stepToEdit: IntakeR1Step) {
-    if (busy) return;
+    if (submitting) return;
     setIssues([]);
     setError("");
     setSaved("");
@@ -848,7 +854,7 @@ export default function IntakeR1({
       <div
         className={styles.questionCard}
         ref={panelRef}
-        aria-busy={busy}
+        aria-busy={submitting}
       >
         {activeStep === "location" && (
           <>
@@ -864,7 +870,7 @@ export default function IntakeR1({
             <ChoiceCards
               name="location"
               value={input.location}
-              disabled={busy}
+              disabled={saving || submitting}
               labelledBy="intake-heading-location"
               describedBy={currentIssue("location") ? "intake-error-location" : undefined}
               choices={[
@@ -899,7 +905,7 @@ export default function IntakeR1({
             <ChoiceCards
               name="housing"
               value={input.housing}
-              disabled={busy}
+              disabled={submitting}
               labelledBy="intake-heading-housing"
               describedBy={currentIssue("housing") ? "intake-error-housing" : undefined}
               choices={[
@@ -929,7 +935,7 @@ export default function IntakeR1({
             <ChoiceCards
               name="protectionAccepted"
               value={input.protectionAccepted}
-              disabled={busy}
+              disabled={submitting}
               labelledBy="intake-heading-protection"
               describedBy={currentIssue("protectionAccepted")
                 ? "intake-error-protectionAccepted"
@@ -961,7 +967,7 @@ export default function IntakeR1({
             <ChoiceCards
               name="returnDecision"
               value={input.returnDecision}
-              disabled={busy}
+              disabled={submitting}
               labelledBy="intake-heading-return"
               describedBy={currentIssue("returnDecision")
                 ? "intake-error-returnDecision"
@@ -993,7 +999,7 @@ export default function IntakeR1({
             <ChoiceCards
               name="identityMethod"
               value={input.identityMethod}
-              disabled={busy}
+              disabled={submitting}
               labelledBy="intake-heading-identity-method"
               describedBy={currentIssue("identityMethod")
                 ? "intake-error-identityMethod"
@@ -1042,7 +1048,7 @@ export default function IntakeR1({
               <TztcPhotoCapture
                 locale={locale}
                 state={remoteState}
-                disabled={busy}
+                disabled={saving || submitting}
                 onState={(next) => applyRemoteState(next, false)}
               />
             ) : (
@@ -1053,7 +1059,7 @@ export default function IntakeR1({
                 type="text"
                 name="givenNames"
                 value={input.givenNames}
-                disabled={busy}
+                disabled={submitting}
                 autoComplete="given-name"
                 maxLength={160}
                 aria-invalid={Boolean(currentIssue("givenNames"))}
@@ -1071,7 +1077,7 @@ export default function IntakeR1({
                 type="text"
                 name="familyName"
                 value={input.familyName}
-                disabled={busy}
+                disabled={submitting}
                 autoComplete="family-name"
                 maxLength={160}
                 aria-invalid={Boolean(currentIssue("familyName"))}
@@ -1089,7 +1095,7 @@ export default function IntakeR1({
                 type="date"
                 name="birthDate"
                 value={input.birthDate}
-                disabled={busy}
+                disabled={submitting}
                 autoComplete="bday"
                 min="1900-01-01"
                 max={today}
@@ -1110,7 +1116,7 @@ export default function IntakeR1({
                     type="text"
                     name="tztcNumber"
                     value={input.tztcNumber}
-                    disabled={busy}
+                    disabled={submitting}
                     maxLength={80}
                     aria-invalid={Boolean(currentIssue("tztcNumber"))}
                     aria-describedby={currentIssue("tztcNumber")
@@ -1129,7 +1135,7 @@ export default function IntakeR1({
                         type="date"
                         name="tztcIssuedAt"
                         value={input.tztcIssuedAt}
-                        disabled={busy}
+                        disabled={submitting}
                         max={today}
                         aria-invalid={Boolean(currentIssue("tztcIssuedAt"))}
                         aria-describedby={currentIssue("tztcIssuedAt")
@@ -1147,7 +1153,7 @@ export default function IntakeR1({
                         type="date"
                         name="tztcExpiresAt"
                         value={input.tztcExpiresAt}
-                        disabled={busy}
+                        disabled={submitting}
                         aria-invalid={Boolean(currentIssue("tztcExpiresAt"))}
                         aria-describedby={currentIssue("tztcExpiresAt")
                           ? "intake-error-tztcExpiresAt"
@@ -1181,7 +1187,7 @@ export default function IntakeR1({
               locale={locale}
               messages={messages}
               issues={issues}
-              busy={busy}
+              busy={submitting}
               onChange={updateInput}
             />
           </>
@@ -1208,7 +1214,7 @@ export default function IntakeR1({
                     type="tel"
                     name="phone"
                     value={input.phone}
-                    disabled={busy}
+                    disabled={submitting}
                     autoComplete="tel"
                     inputMode="tel"
                     placeholder={messages.phone.placeholder}
@@ -1230,7 +1236,7 @@ export default function IntakeR1({
                 type="checkbox"
                 name="noPhone"
                 checked={noPhone}
-                disabled={busy}
+                disabled={submitting}
                 onChange={(event) => {
                   setNoPhone(event.target.checked);
                   if (event.target.checked) updateInput({ phone: "" });
@@ -1318,6 +1324,7 @@ export default function IntakeR1({
         )}
 
         <div className={localStyles.statusLine} aria-live="polite" aria-atomic="true">
+          {saving && !error && <p className={styles.savedMessage}>{messages.saving}</p>}
           {saved && !error && <p className={styles.savedMessage}>{saved}</p>}
         </div>
 
@@ -1326,7 +1333,7 @@ export default function IntakeR1({
             <button
               className={styles.secondaryButton}
               type="button"
-              disabled={busy}
+              disabled={submitting}
               onClick={goBack}
             >
               {messages.back}
@@ -1335,10 +1342,10 @@ export default function IntakeR1({
           <button
             className={styles.primaryButton}
             type="button"
-            disabled={busy}
+            disabled={saving || submitting}
             onClick={() => void goNext()}
           >
-            {busy
+            {saving || submitting
               ? messages.saving
               : activeStep === "summary" ? messages.summary.confirm : messages.next}
           </button>

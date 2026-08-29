@@ -5,11 +5,29 @@ import {
   INTAKE_R1_MAX_CITIZENSHIPS,
   buildIntakeR1State,
   emptyIntakeR1Input,
+  intakeInputAfterRemoteSave,
+  intakeStepAfterFailedSave,
   normalizeIntakeR1Input,
   parseIntakeR1Input,
   parseIntakeR1SituationCorrection,
   validateIntakeR1,
 } from "../lib/intake-r1.ts";
+
+test("a failed optimistic save preserves dirty input and does not rewind later navigation", () => {
+  const confirmed = complete({ givenNames: "Saved before request" });
+  const dirty = complete({ givenNames: "Typed while request was pending" });
+
+  assert.equal(intakeInputAfterRemoteSave(dirty, confirmed, true), dirty);
+  assert.equal(intakeInputAfterRemoteSave(dirty, confirmed, false), confirmed);
+  assert.equal(
+    intakeStepAfterFailedSave("identity", "protection", "location"),
+    "identity",
+  );
+  assert.equal(
+    intakeStepAfterFailedSave("protection", "protection", "location"),
+    "location",
+  );
+});
 
 function complete(overrides = {}) {
   return normalizeIntakeR1Input({

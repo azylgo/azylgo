@@ -24,10 +24,11 @@ import {
   type IntakeR1Status,
 } from "../lib/intake-r1";
 import {
-  ensureAccount,
+  findExistingPortalAccount,
   isIntakeR1SelfAccount,
   type PortalAccount,
 } from "./portal";
+import { ACCOUNT_DELETION_LOCKED_CODE } from "../lib/account-deletion-lock";
 import { synchronizeDetentionSession } from "./detention-session";
 import { resolveVersionedProcedureStatus } from "../lib/intake-procedure-compatibility";
 
@@ -56,9 +57,10 @@ type DraftRow = {
   updated_at: string;
   submitted_at: string | null;
 };
-type CitizenshipRow = { country_code: string };
+type StoredDraftRow = DraftRow & { country_code: string | null };
 type RevisionRow = { version: number; payload_json: string };
 type PiiMigrationRow = { envelope_version: string; key_id: string };
+type ReadyDraftRow = { id: string; envelope_version: string | null; key_id: string | null };
 
 type Migration = { version: number; statements: readonly string[] };
 const INTAKE_R1_RUNTIME_SCHEMA_VERSION = 4;
@@ -543,15 +545,24 @@ async function verifiedAccountId(user: PortalUser, preparedAccount?: PortalAccou
       403,
     );
   }
-  const account = preparedAccount ?? (await ensureAccount(user)).account;
-  if (!isIntakeR1SelfAccount(account)) {
+  const lookup = preparedAccount
+    ? { account: preparedAccount, deletionLocked: false }
+    : await findExistingPortalAccount(user);
+  if (lookup.deletionLocked) {
+    throw new IntakeR1StorageError(
+      ACCOUNT_DELETION_LOCKED_CODE,
+      "Account deletion is in progress.",
+      410,
+    );
+  }
+  if (!lookup.account || !isIntakeR1SelfAccount(lookup.account)) {
     throw new IntakeR1StorageError(
       "SELF_ACCOUNT_REQUIRED",
       "Choose the own-case account mode before using this intake.",
       403,
     );
   }
-  return account.id;
+  return lookup.account.id;
 }
 
 function legacyInput(payload: Record<string, unknown>) {
@@ -703,13 +714,19 @@ async function readStoredDraft(
   accountId: string,
   keyring: IntakePiiKeyring,
 ) {
-  const row = await db.prepare(`SELECT id, version, status, current_step,
-    location, housing, protection_accepted, procedure_status, procedure_status_version,
-    return_decision, identity_method,
-    given_names, family_name, birth_date, tztc_number, tztc_issued_at,
-    tztc_expires_at, stateless, phone_e164, legacy_imported, updated_at, submitted_at
-    FROM intake_r1_drafts WHERE account_id = ?`
-  ).bind(accountId).first<DraftRow>();
+  const stored = await db.prepare(`SELECT draft.id, draft.version, draft.status,
+      draft.current_step, draft.location, draft.housing, draft.protection_accepted,
+      draft.procedure_status, draft.procedure_status_version, draft.return_decision,
+      draft.identity_method, draft.given_names, draft.family_name, draft.birth_date,
+      draft.tztc_number, draft.tztc_issued_at, draft.tztc_expires_at, draft.stateless,
+      draft.phone_e164, draft.legacy_imported, draft.updated_at, draft.submitted_at,
+      citizenship.country_code
+    FROM intake_r1_drafts draft
+    LEFT JOIN intake_r1_citizenships citizenship ON citizenship.draft_id = draft.id
+    WHERE draft.account_id = ?
+    ORDER BY citizenship.position`
+  ).bind(accountId).all<StoredDraftRow>();
+  const row = stored.results[0];
   if (!row) {
     throw new IntakeR1StorageError(
       "DRAFT_NOT_FOUND",
@@ -717,12 +734,7 @@ async function readStoredDraft(
       404,
     );
   }
-  const [citizenships, pii] = await Promise.all([
-    db.prepare(`SELECT country_code FROM intake_r1_citizenships
-      WHERE draft_id = ? ORDER BY position`
-    ).bind(row.id).all<CitizenshipRow>(),
-    decryptDraftPii(row, keyring),
-  ]);
+  const pii = await decryptDraftPii(row, keyring);
   const input: IntakeR1Input = {
     location: row.location,
     housing: row.housing,
@@ -740,7 +752,7 @@ async function readStoredDraft(
     tztcNumber: pii.tztcNumber,
     tztcIssuedAt: pii.tztcIssuedAt,
     tztcExpiresAt: pii.tztcExpiresAt,
-    citizenships: citizenships.results.map((item) => item.country_code),
+    citizenships: stored.results.flatMap((item) => item.country_code ? [item.country_code] : []),
     stateless: Boolean(row.stateless),
     phone: pii.phone,
   };
@@ -773,8 +785,18 @@ async function context(user: PortalUser, preparedAccount?: PortalAccount) {
   const db = database();
   const keyring = await intakePiiKeyring();
   await ensureIntakeR1Schema(db);
-  const draftId = await ensureDraft(db, accountId, keyring);
-  await ensureIntakePiiAtRest(db, draftId, keyring);
+  const readyDraft = await db.prepare(`SELECT draft.id, migration.envelope_version, migration.key_id
+    FROM intake_r1_drafts draft
+    LEFT JOIN intake_r1_pii_migrations migration ON migration.draft_id = draft.id
+    WHERE draft.account_id = ?`
+  ).bind(accountId).first<ReadyDraftRow>();
+  const draftId = readyDraft?.id ?? await ensureDraft(db, accountId, keyring);
+  if (
+    readyDraft?.envelope_version !== PII_ENVELOPE_VERSION
+    || readyDraft.key_id !== keyring.currentId
+  ) {
+    await ensureIntakePiiAtRest(db, draftId, keyring);
+  }
   return { accountId, db, draftId, keyring };
 }
 
@@ -832,17 +854,6 @@ export async function saveIntakeR1Draft(
     );
   }
   const { accountId, db, draftId, keyring } = await context(user);
-  const current = await readState(db, accountId, keyring);
-  if (current.status === "documents") {
-    throw new IntakeR1StorageError(
-      "INTAKE_ALREADY_SUBMITTED",
-      "The onboarding is already complete.",
-      409,
-      current,
-    );
-  }
-  if (current.version !== command.expectedVersion) throw versionConflict(current);
-
   const input = normalizeIntakeR1Input(command.input);
   const targetVersion = command.expectedVersion + 1;
   const mutationId = crypto.randomUUID();
@@ -863,7 +874,11 @@ export async function saveIntakeR1Draft(
       tztc_number = ?, tztc_issued_at = ?, tztc_expires_at = ?, stateless = ?,
       phone_e164 = ?, current_step = ?, version = ?, last_mutation_id = ?,
       updated_at = CURRENT_TIMESTAMP
-      WHERE account_id = ? AND version = ? AND status = 'draft'`
+      WHERE account_id = ? AND version = ? AND status = 'draft'
+        AND NOT EXISTS (
+          SELECT 1 FROM intake_account_deletion_locks deletion_lock
+          WHERE deletion_lock.auth_user_id = ?
+        )`
     ).bind(
       input.location,
       input.housing,
@@ -885,6 +900,7 @@ export async function saveIntakeR1Draft(
       mutationId,
       accountId,
       command.expectedVersion,
+      user.authUserId,
     ),
     db.prepare(`DELETE FROM intake_r1_citizenships
       WHERE draft_id = (
@@ -906,7 +922,24 @@ export async function saveIntakeR1Draft(
 
   const results = await db.batch(statements);
   if (!results[0]?.meta.changes) {
-    throw versionConflict(await readState(db, accountId, keyring));
+    const lookup = await findExistingPortalAccount(user);
+    if (lookup.deletionLocked) {
+      throw new IntakeR1StorageError(
+        ACCOUNT_DELETION_LOCKED_CODE,
+        "Account deletion is in progress.",
+        410,
+      );
+    }
+    const current = await readState(db, accountId, keyring);
+    if (current.status === "documents") {
+      throw new IntakeR1StorageError(
+        "INTAKE_ALREADY_SUBMITTED",
+        "The onboarding is already complete.",
+        409,
+        current,
+      );
+    }
+    throw versionConflict(current);
   }
   return synchronizedState(user, db, accountId, keyring);
 }

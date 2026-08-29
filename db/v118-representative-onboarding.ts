@@ -253,7 +253,7 @@ export async function configureV118Registration(
   if (!exactRoleSelected || !exactConfigurationSelected) {
     throw new PortalActionError("Sposób korzystania z konta został już wybrany.", 409);
   }
-  return getDashboard(user);
+  return { configured: true, role, helperKind, locale };
 }
 
 export async function setV118PreferredLocale(user: PortalUser, locale: V118Locale) {

@@ -28,7 +28,7 @@ test("route and storage reject unverified accounts and guests", async () => {
   assert.match(route, /!user\.emailVerified/);
   assert.match(route, /EMAIL_NOT_VERIFIED/);
   assert.match(storage, /!user\.emailVerified/);
-  assert.match(storage, /!isIntakeR1SelfAccount\(account\)/);
+  assert.match(storage, /!lookup\.account \|\| !isIntakeR1SelfAccount\(lookup\.account\)/);
   assert.doesNotMatch(route, /guest/i);
   assert.doesNotMatch(storage, /guest/i);
 });
@@ -156,10 +156,10 @@ test("problem client prefers top-level codes and recovers safe conflict projecti
     ui,
     /if \(!newest && recoverable\)[\s\S]{0,260}fetch\(INTAKE_ENDPOINT,[\s\S]{0,180}credentials: "same-origin"/,
   );
-  assert.equal(ui.match(/await showRequestError\(/g)?.length, 4);
+  assert.equal(ui.match(/await showRequestError\(/g)?.length, 3);
   assert.match(
     ui,
-    /const recovered = await showRequestError\(payload\);\s*if \(!recovered\) applyRemoteState\(previousState, false\)/,
+    /const recovered = await showRequestError\(payload\);\s*if \(!recovered\) restoreLocationAfterFailedSave\(previousState\)/,
   );
 });
 

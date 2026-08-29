@@ -20,6 +20,7 @@ export const dynamic = "force-dynamic";
 const MAX_REQUEST_BYTES = 64_000;
 
 const INTAKE_PROBLEMS = {
+  ACCOUNT_DELETION_IN_PROGRESS: { status: 410, retryable: false },
   AUTH_REQUIRED: { status: 401, retryable: false },
   CROSS_ORIGIN_REJECTED: { status: 403, retryable: false },
   DATABASE_UNAVAILABLE: { status: 503, retryable: true },
@@ -54,6 +55,7 @@ const PROBLEM_TITLES: Readonly<Record<number, string>> = {
   403: "Request forbidden",
   404: "Resource not found",
   409: "State conflict",
+  410: "Resource unavailable",
   413: "Request too large",
   415: "Unsupported media type",
   422: "Request validation failed",

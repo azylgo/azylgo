@@ -17,7 +17,11 @@ type AccountDeletionLockRow = {
 
 type ChangeResult = { meta?: { changes?: number } };
 
-export async function ensureAccountDeletionLockSchema(db: D1Database) {
+let activeSchemaDatabase: D1Database | null = null;
+let activeSchemaBootstrap: Promise<void> | null = null;
+let knownTableDatabase: D1Database | null = null;
+
+async function prepareAccountDeletionLockSchema(db: D1Database) {
   await db.batch([
     db.prepare(`CREATE TABLE IF NOT EXISTS intake_account_deletion_locks (
       auth_user_id TEXT PRIMARY KEY,
@@ -46,14 +50,32 @@ export async function ensureAccountDeletionLockSchema(db: D1Database) {
       + "ON intake_account_deletion_locks(phase, purge_not_before)",
     ),
   ]);
+  knownTableDatabase = db;
+}
+
+export function ensureAccountDeletionLockSchema(db: D1Database) {
+  if (activeSchemaDatabase === db && activeSchemaBootstrap) return activeSchemaBootstrap;
+  activeSchemaDatabase = db;
+  const bootstrap = prepareAccountDeletionLockSchema(db);
+  activeSchemaBootstrap = bootstrap.catch((error) => {
+    if (activeSchemaDatabase === db) {
+      activeSchemaDatabase = null;
+      activeSchemaBootstrap = null;
+    }
+    throw error;
+  });
+  return activeSchemaBootstrap;
 }
 
 async function lockTableExists(db: D1Database) {
+  if (knownTableDatabase === db) return true;
   const row = await db.prepare(
     "SELECT name FROM sqlite_master WHERE type = 'table' "
     + "AND name = 'intake_account_deletion_locks'",
   ).first<TableNameRow>();
-  return Boolean(row);
+  const exists = Boolean(row);
+  if (exists) knownTableDatabase = db;
+  return exists;
 }
 
 export async function accountDeletionLocked(
