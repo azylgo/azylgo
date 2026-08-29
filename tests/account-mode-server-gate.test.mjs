@@ -27,7 +27,7 @@ test("the same pure server guard protects intake storage and the self workspace"
     readFile(new URL("../app/konto/page.tsx", import.meta.url), "utf8"),
   ]);
 
-  assert.match(storage, /!isIntakeR1SelfAccount\(account\)/);
+  assert.match(storage, /!lookup\.account \|\| !isIntakeR1SelfAccount\(lookup\.account\)/);
   assert.match(accountPage, /isIntakeR1SelfAccount\(accountContext\.account\)/);
   assert.match(
     accountPage,
