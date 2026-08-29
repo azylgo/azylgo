@@ -7,7 +7,6 @@ import {
 } from "../lib/release-smoke-protocol";
 
 const CANONICAL_ORIGIN = "https://azylgo.pl";
-const CANONICAL_ENVELOPE_SENDER = "no-reply@auth.azylgo.pl";
 const CANONICAL_VERIFICATION_CALLBACK = "/potwierdz-email?lang=pl&returnTo=%2Fonboarding&verified=1";
 const MAX_ROUTED_MESSAGE_BYTES = 512 * 1024;
 
@@ -21,13 +20,6 @@ type ReleaseSmokeEmailEnv = {
 
 function reject(message: ForwardableEmailMessage) {
   message.setReject("Release smoke message rejected.");
-}
-
-function validEnvelopeSender(value: string) {
-  return typeof value === "string"
-    && value.length <= 254
-    && !/[\r\n\u0000]/.test(value)
-    && value.trim().toLowerCase() === CANONICAL_ENVELOPE_SENDER;
 }
 
 function validateVerificationAction(value: string) {
@@ -197,7 +189,6 @@ export async function handleReleaseSmokeEmail(
     || !identityHeader
     || !actionHeader
     || !env.BUCKET
-    || !validEnvelopeSender(message.from)
     || !Number.isFinite(message.rawSize)
     || message.rawSize < 1
     || message.rawSize > MAX_ROUTED_MESSAGE_BYTES

@@ -48,7 +48,9 @@ async function identity() {
 function routedMessage(to, headers) {
   let rejected = null;
   return {
-    from: "no-reply@auth.azylgo.pl",
+    // Cloudflare owns the SMTP MAIL FROM / Return-Path. It is intentionally
+    // different from the structured visible sender configured by the app.
+    from: "opaque-bounce-envelope@cf-email.invalid",
     to,
     rawSize: 1_024,
     raw: new ReadableStream(),
@@ -227,7 +229,7 @@ test("AUTH_EMAIL adds encrypted smoke headers only to a signed verification reci
   assert.equal(deliveries.length, 2);
 });
 
-test("routed live smoke validates Google only and persists an encrypted transient capture", async () => {
+test("routed live smoke accepts the platform envelope, validates Google only, and persists an encrypted transient capture", async () => {
   const created = await identity();
   const actionUrl = verificationActionUrl();
   const headers = await releaseSmokeEmailHeaders({
@@ -261,6 +263,7 @@ test("routed live smoke validates Google only and persists an encrypted transien
     fetchImpl: validOAuthFetch(oauthCalls),
   });
 
+  assert.equal(message.from, "opaque-bounce-envelope@cf-email.invalid");
   assert.equal(message.rejected, null);
   assert.equal(oauthCalls.length, 1);
   assert.deepEqual(oauthCalls.map(({ url }) => url), ["https://oauth2.googleapis.com/token"]);
@@ -347,7 +350,7 @@ test("routed live smoke rejects invalid provider credentials and tampered captur
   assert.equal(puts.length, 0);
 });
 
-test("routed live smoke requires the exact sender and canonical verification callback", async () => {
+test("routed live smoke requires the canonical verification callback", async () => {
   const created = await identity();
   const env = {
     AZYLGO_BUILD_SHA: BUILD_SHA,
@@ -361,24 +364,6 @@ test("routed live smoke requires the exact sender and canonical verification cal
     providerCalls += 1;
     throw new Error("invalid routed mail must not probe providers");
   };
-
-  const validHeaders = await releaseSmokeEmailHeaders({
-    kind: "verification",
-    to: created.email,
-    actionUrl: verificationActionUrl(),
-    secret: SECRET,
-    buildSha: BUILD_SHA,
-    now: NOW,
-  });
-  for (const from of [
-    "attacker@example.org",
-    "no-reply@auth.azylgo.pl\r\nBcc: attacker@example.org",
-  ]) {
-    const message = routedMessage(created.email, validHeaders);
-    message.from = from;
-    await handleReleaseSmokeEmail(message, env, { now: NOW, fetchImpl });
-    assert.equal(message.rejected, "Release smoke message rejected.");
-  }
 
   const invalidActions = [];
   const extraActionParameter = new URL(verificationActionUrl());
