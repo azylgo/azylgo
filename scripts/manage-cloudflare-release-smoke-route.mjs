@@ -7,7 +7,6 @@ import { pathToFileURL } from "node:url";
 export const CLOUDFLARE_API_ROOT = "https://api.cloudflare.com/client/v4";
 export const ROOT_MAIL_DOMAIN = "azylgo.pl";
 export const RELEASE_SMOKE_ROUTING_DOMAIN = "smoke.auth.azylgo.pl";
-export const RELEASE_SMOKE_ROUTING_LABEL = "smoke.auth";
 export const RELEASE_SMOKE_WORKER_NAME = "azylgo";
 export const ROUTING_SUBDOMAIN_RETRY_EXIT_CODE = 75;
 
@@ -323,6 +322,29 @@ export function routingSubdomainDnsReady(records) {
 
 function expectedProtectedRootRoutingRecord(rawRecord) {
   if (!rawRecord || typeof rawRecord !== "object" || Array.isArray(rawRecord)) return false;
+  if (
+    typeof rawRecord.type !== "string"
+    || typeof rawRecord.name !== "string"
+    || typeof rawRecord.content !== "string"
+  ) return false;
+  if (
+    rawRecord.priority !== undefined
+    && rawRecord.priority !== null
+    && (
+      typeof rawRecord.priority !== "number"
+      || !Number.isInteger(rawRecord.priority)
+      || rawRecord.priority < 0
+      || rawRecord.priority > 65_535
+    )
+  ) return false;
+  if (
+    rawRecord.ttl !== undefined
+    && (
+      typeof rawRecord.ttl !== "number"
+      || !Number.isInteger(rawRecord.ttl)
+      || (rawRecord.ttl !== 1 && (rawRecord.ttl < 60 || rawRecord.ttl > 86_400))
+    )
+  ) return false;
   const record = normalizeDnsRecord(rawRecord);
   if (record.name !== ROOT_MAIL_DOMAIN) return false;
   if (record.type === "MX") {
@@ -339,6 +361,7 @@ export function protectedRootRoutingErrorsIssue(errors) {
   const seen = new Set();
   for (const error of errors) {
     if (!error || typeof error !== "object" || Array.isArray(error)) return "bad-entry";
+    if (error.code !== undefined && typeof error.code !== "string") return "bad-entry";
     if (!expectedProtectedRootRoutingRecord(error.missing)) {
       const record = normalizeDnsRecord(error.missing);
       if (record.name === RELEASE_SMOKE_ROUTING_DOMAIN) return "subdomain";
@@ -523,61 +546,62 @@ async function ensureRoutingSubdomain(client, initialDnsRecords) {
     }
   }
 
-  // The documented FQDN query can resolve to the apex for nested subdomains on
-  // some zones. Retry the fixed zone-relative label only when that first,
-  // otherwise-valid response contains no target-subdomain records at all.
-  const routingSubdomainQueries = [
-    RELEASE_SMOKE_ROUTING_DOMAIN,
-    RELEASE_SMOKE_ROUTING_LABEL,
-  ];
-  for (const [queryIndex, routingSubdomain] of routingSubdomainQueries.entries()) {
-    const query = new URLSearchParams({ subdomain: routingSubdomain });
-    const verified = await cloudflareRequest({
-      ...client,
-      path: `/zones/${encodeURIComponent(client.zoneId)}/email/routing/dns?${query}`,
-      operation: queryIndex === 0 ? "verify-routing-subdomain" : "verify-routing-subdomain-label",
-    });
-    const result = verified.result;
-    if (!result || typeof result !== "object" || Array.isArray(result)) {
-      fail("ROUTING_SUBDOMAIN_NOT_READY", {
-        operation: queryIndex === 0 ? "verify-routing-result-fqdn" : "verify-routing-result-label",
-      });
-    }
-    const recordIsAbsent = result.record === null || result.record === undefined;
-    if (!Array.isArray(result.record) && !(queryIndex === 0 && recordIsAbsent)) {
-      fail("ROUTING_SUBDOMAIN_NOT_READY", {
-        operation: queryIndex === 0 ? "verify-routing-result-fqdn" : "verify-routing-result-label",
-      });
-    }
-    const records = Array.isArray(result.record) ? result.record : [];
-    const errors = result?.errors == null ? [] : result.errors;
-    const hasMissing = result?.missing !== undefined && result?.missing !== null;
-    const recordsStayInScope = records.every((record) => {
-      const recordName = normalizeDnsName(record?.name);
-      return recordName === RELEASE_SMOKE_ROUTING_DOMAIN
-        || recordName.endsWith(`.${RELEASE_SMOKE_ROUTING_DOMAIN}`)
-        || recordName === CLOUDFLARE_ROUTING_DKIM_NAME
-        || expectedProtectedRootRoutingRecord(record);
-    });
-    const advisoryIssue = protectedRootRoutingErrorsIssue(errors);
-    if (advisoryIssue) {
-      fail("ROUTING_SUBDOMAIN_NOT_READY", { operation: `verify-advisories-${advisoryIssue}` });
-    }
-    if (hasMissing) {
-      fail("ROUTING_SUBDOMAIN_NOT_READY", { operation: "verify-routing-missing" });
-    }
-    if (!recordsStayInScope) {
-      fail("ROUTING_SUBDOMAIN_NOT_READY", { operation: "verify-routing-scope" });
-    }
-    const dnsIssue = routingSubdomainDnsIssue(records);
-    if (!dnsIssue) {
-      return hadReadyDns ? "verified_existing" : "created_or_reconciled";
-    }
-    if (dnsIssue !== "absent" || queryIndex !== 0) {
-      fail("ROUTING_SUBDOMAIN_NOT_READY", { operation: `verify-dns-${dnsIssue}` });
-    }
+  // This endpoint returns DNS records still needed for configuration, not the
+  // zone's installed records. Read the documented FQDN only; actual DNS is
+  // verified independently before and after the temporary rule is reconciled.
+  const query = new URLSearchParams({ subdomain: RELEASE_SMOKE_ROUTING_DOMAIN });
+  const verified = await cloudflareRequest({
+    ...client,
+    path: `/zones/${encodeURIComponent(client.zoneId)}/email/routing/dns?${query}`,
+    operation: "verify-routing-subdomain",
+  });
+  const result = verified.result;
+  if (!result || typeof result !== "object" || Array.isArray(result)) {
+    fail("ROUTING_SUBDOMAIN_NOT_READY", { operation: "verify-routing-result" });
   }
-  fail("ROUTING_SUBDOMAIN_NOT_READY", { operation: "verify-dns-absent" });
+  if (result.record !== null && result.record !== undefined && !Array.isArray(result.record)) {
+    fail("ROUTING_SUBDOMAIN_NOT_READY", { operation: "verify-routing-result" });
+  }
+  const records = Array.isArray(result.record) ? result.record : [];
+  const errors = result.errors == null ? [] : result.errors;
+  const hasMissing = result.missing !== undefined && result.missing !== null;
+  const recordsStayInScope = records.every((record) => {
+    const recordName = normalizeDnsName(record?.name);
+    return recordName === RELEASE_SMOKE_ROUTING_DOMAIN
+      || recordName.endsWith(`.${RELEASE_SMOKE_ROUTING_DOMAIN}`)
+      || expectedProtectedRootRoutingRecord(record);
+  });
+  const advisoryIssue = protectedRootRoutingErrorsIssue(errors);
+  if (advisoryIssue) {
+    fail("ROUTING_SUBDOMAIN_NOT_READY", { operation: `verify-advisories-${advisoryIssue}` });
+  }
+  if (hasMissing) {
+    fail("ROUTING_SUBDOMAIN_NOT_READY", { operation: "verify-routing-missing" });
+  }
+  if (!recordsStayInScope) {
+    fail("ROUTING_SUBDOMAIN_NOT_READY", { operation: "verify-routing-scope" });
+  }
+  const protectedRootRecommendationKeys = records
+    .filter(expectedProtectedRootRoutingRecord)
+    .map((record) => {
+      const normalized = normalizeDnsRecord(record);
+      return `${normalized.type}|${normalized.name}|${normalized.content}`;
+    });
+  if (
+    protectedRootRecommendationKeys.length > 4
+    || new Set(protectedRootRecommendationKeys).size !== protectedRootRecommendationKeys.length
+  ) {
+    fail("ROUTING_SUBDOMAIN_NOT_READY", { operation: "verify-routing-root-recommendations" });
+  }
+  const targetRecommendationsPresent = records.some((record) => {
+    const recordName = normalizeDnsName(record?.name);
+    return recordName === RELEASE_SMOKE_ROUTING_DOMAIN
+      || recordName.endsWith(`.${RELEASE_SMOKE_ROUTING_DOMAIN}`);
+  });
+  if (targetRecommendationsPresent) {
+    fail("ROUTING_SUBDOMAIN_NOT_READY", { operation: "verify-routing-subdomain-needed" });
+  }
+  return hadReadyDns ? "verified_existing" : "created_or_reconciled";
 }
 
 async function createRoutingRule(client, config) {
