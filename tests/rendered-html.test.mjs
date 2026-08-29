@@ -967,16 +967,16 @@ test("production release smoke captures verification and initializes the self wo
   if (signIn.status !== 200) {
     assert.fail("Sign-in failed: " + signIn.status + " " + await signIn.text());
   }
-  const cookie = sessionCookie(signIn);
-  const baseHeaders = { cookie, host: "azylgo.pl" };
+  let cookie = sessionCookie(signIn);
+  const baseHeaders = () => ({ cookie, host: "azylgo.pl" });
 
   const get = (path) => worker.fetch(new Request(appOrigin + path, {
-    headers: baseHeaders,
+    headers: baseHeaders(),
   }), runtimeEnv, ctx);
   const mutate = (path, method, body) => worker.fetch(new Request(appOrigin + path, {
     method,
     headers: {
-      ...baseHeaders,
+      ...baseHeaders(),
       "content-type": "application/json",
       origin: appOrigin,
       "sec-fetch-site": "same-origin",
@@ -1009,7 +1009,7 @@ test("production release smoke captures verification and initializes the self wo
   const crossOriginCorrection = await worker.fetch(new Request(appOrigin + "/api/portal/intake", {
     method: "POST",
     headers: {
-      ...baseHeaders,
+      ...baseHeaders(),
       "content-type": "application/json",
       origin: "https://evil.example",
       "sec-fetch-site": "cross-site",
@@ -1044,6 +1044,15 @@ test("production release smoke captures verification and initializes the self wo
   await DB.prepare(
     'UPDATE "user" SET "emailVerified" = 1 WHERE email = ?',
   ).bind(credentials.email).run();
+
+  const verifiedSignIn = await authPost("sign-in/email", {
+    email: credentials.email,
+    password: credentials.password,
+    rememberMe: true,
+    callbackURL: "/konto",
+  });
+  assert.equal(verifiedSignIn.status, 200, await verifiedSignIn.clone().text());
+  cookie = sessionCookie(verifiedSignIn);
 
   const unconfiguredAccountPage = await get("/konto");
   assert.equal(unconfiguredAccountPage.status, 307);
