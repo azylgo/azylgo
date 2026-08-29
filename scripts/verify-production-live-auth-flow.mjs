@@ -1054,7 +1054,12 @@ const D1_BOUND_PARAMETER_LIMIT = 100;
 async function portalAccountForeignKeys(queryD1) {
   const tableRows = await queryRows(queryD1, "PRAGMA table_list");
   const tableNames = tableRows
-    .filter((row) => row.schema === "main" && row.type === "table" && !String(row.name).startsWith("sqlite_"))
+    .filter((row) => (
+      row.schema === "main"
+        && row.type === "table"
+        && !/^sqlite_/i.test(String(row.name))
+        && String(row.name).toLowerCase() !== "_cf_kv"
+    ))
     .map((row) => String(row.name))
     .sort((left, right) => left.localeCompare(right));
   invariant(

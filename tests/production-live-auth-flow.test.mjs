@@ -400,12 +400,17 @@ test("atomic cleanup removes exact minimal flow state, OAuth markers and restore
   let batch;
   let captureDeleted = false;
   let schemaInventoryUsed = false;
+  const schemaPragmaTableNames = [];
   const inventoryQuerySizes = [];
   const queryD1 = async (body) => {
     if (body.batch) {
       if (body.batch.every((entry) => entry.sql.startsWith("PRAGMA foreign_key_list"))) {
         return body.batch.map((entry) => {
           const tableName = entry.sql.match(/\("([A-Za-z0-9_]+)"\)/)?.[1];
+          if (/^sqlite_/i.test(tableName || "") || tableName?.toLowerCase() === "_cf_kv") {
+            throw new Error("System-table PRAGMA must be filtered before D1 schema discovery");
+          }
+          schemaPragmaTableNames.push(tableName);
           return {
             success: true,
             results: foreignKeys
@@ -421,11 +426,18 @@ test("atomic cleanup removes exact minimal flow state, OAuth markers and restore
     const sql = body.sql.replace(/\s+/g, " ");
     if (sql === "PRAGMA table_list") {
       schemaInventoryUsed = true;
-      return [{ success: true, results: [...new Set(foreignKeys.map((entry) => entry.child_table))].map((name) => ({
-        schema: "main",
-        name,
-        type: "table",
-      })) }];
+      return [{ success: true, results: [
+        { schema: "main", name: "_cf_KV", type: "table" },
+        { schema: "main", name: "_cf_application_links", type: "table" },
+        { schema: "main", name: "d1_account_links", type: "table" },
+        { schema: "main", name: "d1_migrations", type: "table" },
+        { schema: "main", name: "sqlite_schema", type: "table" },
+        ...[...new Set(foreignKeys.map((entry) => entry.child_table))].map((name) => ({
+          schema: "main",
+          name,
+          type: "table",
+        })),
+      ] }];
     }
     if (/FROM sqlite_(?:schema|master)/i.test(sql)) throw new Error("not authorized: SQLITE_AUTH");
     if (sql.includes('FROM "user" WHERE email')) return [{ success: true, results: [user] }];
@@ -478,6 +490,11 @@ test("atomic cleanup removes exact minimal flow state, OAuth markers and restore
   });
   assert.equal(captureDeleted, true);
   assert.equal(schemaInventoryUsed, true);
+  assert.equal(schemaPragmaTableNames.length, 61);
+  assert.equal(schemaPragmaTableNames.includes("_cf_application_links"), true);
+  assert.equal(schemaPragmaTableNames.includes("d1_account_links"), true);
+  assert.equal(schemaPragmaTableNames.includes("d1_migrations"), true);
+  assert.equal(schemaPragmaTableNames.every((name) => !/^sqlite_/i.test(name) && name.toLowerCase() !== "_cf_kv"), true);
   assert.deepEqual(inventoryQuerySizes, [5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 4]);
   const restBatch = normalizeD1RestQuery({ batch }).batch;
   assert.equal(restBatch.every((entry) => entry.params.every((param) => typeof param === "string")), true);
@@ -520,6 +537,94 @@ test("atomic cleanup removes exact minimal flow state, OAuth markers and restore
   assert.match(sqlOrder, /DELETE FROM "rateLimit"/);
   assertProductionLiveAuthCleanupEvidence(evidence, { buildSha });
   assert.doesNotMatch(JSON.stringify(evidence), /@|g{16}|user-|portal-/i);
+});
+
+test("schema discovery fails closed on missing PRAGMA results before any D1 delete", async () => {
+  const now = new Date();
+  const state = await privateState(now);
+  state.quiescenceStartedAt = now.toISOString();
+  const cleanupNow = new Date(Date.parse(state.expiresAt) + 91_000);
+  state.quiescedAt = cleanupNow.toISOString();
+  state.temporaryMailRouteRemoved = true;
+
+  const user = {
+    id: "user-00000000-0000-4000-8000-000000000001",
+    name: "acct_00000000-0000-4000-8000-000000000001",
+    email: state.email,
+    emailVerified: 1,
+    createdAt: now.toISOString(),
+  };
+  const portal = "portal-00000000-0000-4000-8000-00000001";
+  const representative = "representative-000000000000000000000001";
+  let r2Deletes = 0;
+  let d1DeleteBatches = 0;
+  let incompleteSchemaBatchReturned = false;
+  const tableNames = Array.from({ length: 6 }, (_, index) => (
+    index === 0 ? "representative_profiles" : `synthetic_account_reference_${index}`
+  ));
+
+  const queryD1 = async (body) => {
+    if (body.batch) {
+      if (body.batch.some((entry) => /^\s*DELETE/i.test(entry.sql))) d1DeleteBatches += 1;
+      if (body.batch.every((entry) => entry.sql.startsWith("PRAGMA foreign_key_list"))) {
+        incompleteSchemaBatchReturned = true;
+        return body.batch.slice(0, -1).map(() => ({
+          success: true,
+          results: [{ table: "accounts", from: "account_id", to: "id" }],
+        }));
+      }
+      throw new Error("Unexpected D1 batch after incomplete schema discovery");
+    }
+    const sql = body.sql.replace(/\s+/g, " ");
+    if (sql === "PRAGMA table_list") {
+      return [{ success: true, results: tableNames.map((name) => ({ schema: "main", name, type: "table" })) }];
+    }
+    if (sql.includes('FROM "user" WHERE email')) return [{ success: true, results: [user] }];
+    if (sql.includes("SELECT id FROM accounts WHERE email")) return [{ success: true, results: [{ id: portal }] }];
+    if (sql.includes("json_extract(value, '$.azylgoReleaseSmoke')") && sql.includes("SELECT identifier")) {
+      return [{ success: true, results: [] }];
+    }
+    if (sql.includes('FROM "account" WHERE userId')) {
+      return [{ success: true, results: [{
+        id: "credential-000000000000000000000001",
+        accountId: user.id,
+        providerId: "credential",
+        userId: user.id,
+        has_password: 1,
+      }] }];
+    }
+    if (sql.includes('FROM "session" WHERE userId')) return [{ success: true, results: [{ count: 1 }] }];
+    if (sql.includes("AS deletion_locks")) {
+      return [{ success: true, results: [{ deletion_locks: 0, detention_leases: 0, email_access: 0 }] }];
+    }
+    if (sql.includes("SELECT id, auth_user_id")) {
+      return [{ success: true, results: [{
+        id: portal,
+        auth_user_id: user.id,
+        email: state.email,
+        display_name: state.email,
+      }] }];
+    }
+    if (sql.includes("FROM representative_profiles WHERE account_id")) {
+      return [{ success: true, results: [{ id: representative, account_id: portal, organization_name: null }] }];
+    }
+    if (sql.includes("FROM profile_access_grants")) return [{ success: true, results: [{ count: 0 }] }];
+    throw new Error(`Unexpected D1 query: ${sql}`);
+  };
+
+  await assert.rejects(
+    cleanupProductionLiveAuthSmoke({
+      state,
+      secret,
+      queryD1,
+      deleteCapture: async () => { r2Deletes += 1; },
+      now: cleanupNow,
+    }),
+    /D1 cleanup failed during inspection/,
+  );
+  assert.equal(incompleteSchemaBatchReturned, true);
+  assert.equal(r2Deletes, 1);
+  assert.equal(d1DeleteBatches, 0);
 });
 
 test("cleanup waits for signed-identity expiry before any R2 or D1 mutation", async () => {
