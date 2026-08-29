@@ -5,6 +5,7 @@ import test from "node:test";
 import {
   cleanupCloudflareReleaseSmokeRoute,
   main,
+  onlyExpectedProtectedRootRoutingErrors,
   prepareCloudflareReleaseSmokeRoute,
   releaseSmokeRouteExitCode,
   releaseSmokeRuleName,
@@ -67,6 +68,20 @@ const ROUTING_SUBDOMAIN_RECORDS = Object.freeze([
   proxied: false,
   ...record,
 })));
+
+const PROTECTED_ROOT_ROUTING_ADVISORY_RECORDS = Object.freeze([
+  { type: "MX", name: "azylgo.pl", content: "route1.mx.cloudflare.net.", priority: 32, ttl: 1 },
+  { type: "MX", name: "azylgo.pl", content: "route2.mx.cloudflare.net", priority: 38, ttl: 1 },
+  { type: "MX", name: "azylgo.pl", content: "route3.mx.cloudflare.net", priority: 94, ttl: 1 },
+  { type: "TXT", name: "azylgo.pl", content: "v=spf1 include:_spf.mx.cloudflare.net ~all", ttl: 1 },
+]);
+
+const PROTECTED_ROOT_ROUTING_ERRORS = Object.freeze(
+  PROTECTED_ROOT_ROUTING_ADVISORY_RECORDS.map((missing) => ({
+    code: "dns_record_missing",
+    missing,
+  })),
+);
 
 const CLOUDFLARE_ROUTING_DKIM_RECORD = Object.freeze({
   id: "f".repeat(32),
@@ -255,6 +270,77 @@ test("prepare is idempotent when the exact subdomain and route already exist", a
   assert.equal(mock.calls.filter((call) => call.method === "POST" && call.path === ROUTING_DNS_PATH).length, 0);
   assert.equal(mock.calls.some((call) => call.method !== "GET" && call.path === RULES_PATH), false);
   mock.assertDone();
+});
+
+test("ready subdomain tolerates only the expected Cloudflare apex advisories while Proton stays authoritative", async () => {
+  const rule = routingRule();
+  const readyDns = [...ROOT_MAIL_RECORDS, ...READY_ROUTING_DNS_RECORDS];
+  const mock = createMockFetch([
+    dnsStep(readyDns),
+    routingStatusStep({
+      errors: PROTECTED_ROOT_ROUTING_ERRORS,
+      record: [
+        ...ROUTING_SUBDOMAIN_RECORDS,
+        ...PROTECTED_ROOT_ROUTING_ADVISORY_RECORDS,
+      ],
+    }),
+    dnsStep(readyDns),
+    rulesStep([rule]),
+    rulesStep([rule]),
+    dnsStep(readyDns),
+  ]);
+
+  const result = await prepareCloudflareReleaseSmokeRoute({ env: ENV, fetchImpl: mock.fetchImpl });
+
+  assert.equal(result.subdomainState, "verified_existing");
+  assert.equal(result.ruleState, "existing");
+  assert.equal(result.rootMailDnsPreserved, true);
+  assert.equal(onlyExpectedProtectedRootRoutingErrors(PROTECTED_ROOT_ROUTING_ERRORS), true);
+  assert.equal(mock.calls.some((call) => call.method === "POST"), false);
+  mock.assertDone();
+});
+
+test("protected-root advisory allowlist rejects duplicates, foreign records and malformed errors", () => {
+  const [first] = PROTECTED_ROOT_ROUTING_ERRORS;
+  assert.equal(
+    onlyExpectedProtectedRootRoutingErrors([{
+      code: "missing",
+      missing: {
+        type: "MX",
+        name: "azylgo.pl",
+        content: "route1.mx.cloudflare.net",
+      },
+    }]),
+    true,
+  );
+  for (const errors of [
+    [...PROTECTED_ROOT_ROUTING_ERRORS, first],
+    [first, first],
+    [{ code: "missing", missing: ROUTING_SUBDOMAIN_RECORDS[0] }],
+    [{ code: "missing", missing: ROOT_MAIL_RECORDS[0] }],
+    [first, { code: "missing", missing: ROUTING_SUBDOMAIN_RECORDS[0] }],
+    [{
+      code: "missing",
+      missing: { type: "MX", name: "child.azylgo.pl", content: "route1.mx.cloudflare.net" },
+    }],
+    [{
+      code: "missing",
+      missing: { type: "MX", name: "azylgo.pl", content: "route4.mx.cloudflare.net" },
+    }],
+    [{
+      code: "missing",
+      missing: {
+        type: "TXT",
+        name: "azylgo.pl",
+        content: "v=spf1 include:_spf.mx.cloudflare.net include:_spf.protonmail.ch ~all",
+      },
+    }],
+    [{ code: "missing" }],
+    { code: "missing", missing: PROTECTED_ROOT_ROUTING_ADVISORY_RECORDS[0] },
+    null,
+  ]) {
+    assert.equal(onlyExpectedProtectedRootRoutingErrors(errors), false);
+  }
 });
 
 test("prepare scavenges only cryptographically named expired AzylGo rules", async () => {
@@ -561,6 +647,54 @@ test("ready DNS cannot bypass a missing or misconfigured Email Routing registrat
   mock.assertDone();
 });
 
+test("expected apex advisories cannot bypass an incomplete routing-subdomain record set", async () => {
+  const readyDns = [...ROOT_MAIL_RECORDS, ...READY_ROUTING_DNS_RECORDS];
+  const mock = createMockFetch([
+    dnsStep(readyDns),
+    routingStatusStep({
+      errors: PROTECTED_ROOT_ROUTING_ERRORS,
+      record: ROUTING_SUBDOMAIN_RECORDS.slice(1),
+    }),
+    rulesStep([]),
+    rulesStep([]),
+    dnsStep(readyDns),
+  ]);
+
+  await assert.rejects(
+    prepareCloudflareReleaseSmokeRoute({ env: ENV, fetchImpl: mock.fetchImpl }),
+    (error) => error.code === "ROUTING_SUBDOMAIN_NOT_READY"
+      && error.operation === "verify-routing-subdomain",
+  );
+  assert.equal(mock.calls.some((call) => call.method === "POST" && call.path === RULES_PATH), false);
+  mock.assertDone();
+});
+
+test("expected apex advisories cannot bypass a permissive routing-subdomain SPF", async () => {
+  const readyDns = [...ROOT_MAIL_RECORDS, ...READY_ROUTING_DNS_RECORDS];
+  const permissiveRecords = ROUTING_SUBDOMAIN_RECORDS.map((record) =>
+    record.type === "TXT"
+      ? { ...record, content: "v=spf1 include:_spf.mx.cloudflare.net +all" }
+      : record);
+  const mock = createMockFetch([
+    dnsStep(readyDns),
+    routingStatusStep({
+      errors: PROTECTED_ROOT_ROUTING_ERRORS,
+      record: permissiveRecords,
+    }),
+    rulesStep([]),
+    rulesStep([]),
+    dnsStep(readyDns),
+  ]);
+
+  await assert.rejects(
+    prepareCloudflareReleaseSmokeRoute({ env: ENV, fetchImpl: mock.fetchImpl }),
+    (error) => error.code === "ROUTING_SUBDOMAIN_NOT_READY"
+      && error.operation === "verify-routing-subdomain",
+  );
+  assert.equal(mock.calls.some((call) => call.method === "POST" && call.path === RULES_PATH), false);
+  mock.assertDone();
+});
+
 test("a non-ready routing service state blocks rule creation before the DNS query", async () => {
   const readyDns = [...ROOT_MAIL_RECORDS, ...READY_ROUTING_DNS_RECORDS];
   const mock = createMockFetch([
@@ -781,6 +915,16 @@ test("DNS snapshots retain exact full records and the source has no root DNS wri
     assert.notDeepEqual(before, snapshotProtectedRootMailDns(changed));
   }
   assert.equal(routingSubdomainDnsReady(ROUTING_SUBDOMAIN_RECORDS), true);
+  for (const content of [
+    "v=spf1 include:_spf.mx.cloudflare.net +all",
+    "v=spf1 include:_spf.mx.cloudflare.net -all",
+    "v=spf1 include:_spf.mx.cloudflare.net include:attacker.example ~all",
+    "v=spf1 include:_spf.mx.cloudflare.net ~all extra",
+  ]) {
+    const records = ROUTING_SUBDOMAIN_RECORDS.map((record) =>
+      record.type === "TXT" ? { ...record, content } : record);
+    assert.equal(routingSubdomainDnsReady(records), false, content);
+  }
   assert.equal(routingSubdomainDnsReady(ROUTING_SUBDOMAIN_RECORDS.slice(1)), false);
   assert.equal(routingSubdomainDnsReady(ROUTING_SUBDOMAIN_RECORDS.filter((record) => record.type !== "TXT")), false);
   assert.equal(rootRoutingDkimReady(READY_ROUTING_DNS_RECORDS), true);

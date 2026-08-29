@@ -11,6 +11,12 @@ export const RELEASE_SMOKE_WORKER_NAME = "azylgo";
 export const ROUTING_SUBDOMAIN_RETRY_EXIT_CODE = 75;
 
 const CLOUDFLARE_ROUTING_DKIM_NAME = `cf2024-1._domainkey.${ROOT_MAIL_DOMAIN}`;
+const CLOUDFLARE_ROUTING_MX_TARGETS = Object.freeze([
+  "route1.mx.cloudflare.net",
+  "route2.mx.cloudflare.net",
+  "route3.mx.cloudflare.net",
+]);
+const CLOUDFLARE_ROUTING_SPF = "v=spf1 include:_spf.mx.cloudflare.net ~all";
 
 const MAX_API_RESPONSE_BYTES = 1024 * 1024;
 const API_TIMEOUT_MS = 60_000;
@@ -297,14 +303,39 @@ export function routingSubdomainDnsReady(records) {
   const normalized = (Array.isArray(records) ? records : []).map(normalizeDnsRecord);
   const mailExchangers = normalized.filter((record) => record.type === "MX" && record.name === RELEASE_SMOKE_ROUTING_DOMAIN);
   const mailExchangerTargets = new Set(mailExchangers.map((record) => record.content));
-  const expectedMxTargets = ["route1.mx.cloudflare.net", "route2.mx.cloudflare.net", "route3.mx.cloudflare.net"];
-  const hasEveryCloudflareMx = mailExchangers.length === expectedMxTargets.length
-    && mailExchangerTargets.size === expectedMxTargets.length
-    && expectedMxTargets.every((target) => mailExchangerTargets.has(target));
+  const hasEveryCloudflareMx = mailExchangers.length === CLOUDFLARE_ROUTING_MX_TARGETS.length
+    && mailExchangerTargets.size === CLOUDFLARE_ROUTING_MX_TARGETS.length
+    && CLOUDFLARE_ROUTING_MX_TARGETS.every((target) => mailExchangerTargets.has(target));
   const spfRecords = normalized.filter((record) => record.type === "TXT" && record.name === RELEASE_SMOKE_ROUTING_DOMAIN && /^v=spf1(?:\s|$)/i.test(record.content));
   const hasSpf = spfRecords.length === 1
-    && /(?:^|\s)include:_spf\.mx\.cloudflare\.net(?:\s|$)/i.test(spfRecords[0].content);
+    && spfRecords[0].content === CLOUDFLARE_ROUTING_SPF;
   return hasEveryCloudflareMx && hasSpf;
+}
+
+function expectedProtectedRootRoutingRecord(rawRecord) {
+  if (!rawRecord || typeof rawRecord !== "object" || Array.isArray(rawRecord)) return false;
+  const record = normalizeDnsRecord(rawRecord);
+  if (record.name !== ROOT_MAIL_DOMAIN) return false;
+  if (record.type === "MX") {
+    return CLOUDFLARE_ROUTING_MX_TARGETS.includes(record.content);
+  }
+  return record.type === "TXT"
+    && record.priority === null
+    && record.content === CLOUDFLARE_ROUTING_SPF;
+}
+
+export function onlyExpectedProtectedRootRoutingErrors(errors) {
+  if (!Array.isArray(errors) || errors.length > 4) return false;
+  const seen = new Set();
+  for (const error of errors) {
+    if (!error || typeof error !== "object" || Array.isArray(error)) return false;
+    if (!expectedProtectedRootRoutingRecord(error.missing)) return false;
+    const record = normalizeDnsRecord(error.missing);
+    const key = `${record.type}|${record.name}|${record.content}`;
+    if (seen.has(key)) return false;
+    seen.add(key);
+  }
+  return true;
 }
 
 export function rootRoutingDkimReady(records) {
@@ -467,7 +498,9 @@ async function ensureRoutingSubdomain(client, initialDnsRecords) {
     const payload = await cloudflareRequest({ ...client, path: `/zones/${encodeURIComponent(client.zoneId)}/email/routing/dns`, operation: "ensure-routing-subdomain", method: "POST", body: { name: RELEASE_SMOKE_ROUTING_DOMAIN } });
     const name = normalizeDnsName(payload.result?.name);
     const status = String(payload.result?.status || "").trim().toLowerCase();
-    if (name !== RELEASE_SMOKE_ROUTING_DOMAIN || payload.result?.enabled !== true || status !== "ready") fail("ROUTING_SUBDOMAIN_NOT_READY");
+    if (name !== RELEASE_SMOKE_ROUTING_DOMAIN || payload.result?.enabled !== true || status !== "ready") {
+      fail("ROUTING_SUBDOMAIN_NOT_READY", { operation: "enable-routing-subdomain" });
+    }
   }
 
   const query = new URLSearchParams({ subdomain: RELEASE_SMOKE_ROUTING_DOMAIN });
@@ -478,23 +511,24 @@ async function ensureRoutingSubdomain(client, initialDnsRecords) {
   });
   const result = verified.result;
   const records = Array.isArray(result?.record) ? result.record : [];
-  const errors = Array.isArray(result?.errors) ? result.errors : [];
+  const errors = result?.errors === undefined ? [] : result.errors;
   const hasMissing = result?.missing !== undefined && result?.missing !== null;
   const recordsStayInScope = records.every((record) => {
     const recordName = normalizeDnsName(record?.name);
     return recordName === RELEASE_SMOKE_ROUTING_DOMAIN
       || recordName.endsWith(`.${RELEASE_SMOKE_ROUTING_DOMAIN}`)
-      || recordName === CLOUDFLARE_ROUTING_DKIM_NAME;
+      || recordName === CLOUDFLARE_ROUTING_DKIM_NAME
+      || expectedProtectedRootRoutingRecord(record);
   });
   if (
     !result
     || Array.isArray(result)
-    || errors.length !== 0
+    || !onlyExpectedProtectedRootRoutingErrors(errors)
     || hasMissing
     || !recordsStayInScope
     || !routingSubdomainDnsReady(records)
   ) {
-    fail("ROUTING_SUBDOMAIN_NOT_READY");
+    fail("ROUTING_SUBDOMAIN_NOT_READY", { operation: "verify-routing-subdomain" });
   }
   return hadReadyDns ? "verified_existing" : "created_or_reconciled";
 }
@@ -547,13 +581,17 @@ export async function prepareCloudflareReleaseSmokeRoute({
     const subdomainState = await ensureRoutingSubdomain(client, initialDnsRecords);
     const readyDnsRecords = await listAllZoneDnsRecords(client);
     assertRootMailUnchanged(rootMailBefore, readyDnsRecords);
-    if (!routingSubdomainDnsReady(readyDnsRecords) || !rootRoutingDkimReady(readyDnsRecords)) fail("ROUTING_SUBDOMAIN_NOT_READY");
+    if (!routingSubdomainDnsReady(readyDnsRecords) || !rootRoutingDkimReady(readyDnsRecords)) {
+      fail("ROUTING_SUBDOMAIN_NOT_READY", { operation: "verify-zone-routing-dns" });
+    }
     const scavenged = await scavengeExpiredOwnedRules(client, operationNow);
     const expiredRoutesDeleted = scavenged.routesDeleted;
     const ruleState = await reconcileRoutingRule(client, config, scavenged.rules);
     const finalDnsRecords = await listAllZoneDnsRecords(client);
     assertRootMailUnchanged(rootMailBefore, finalDnsRecords);
-    if (!routingSubdomainDnsReady(finalDnsRecords) || !rootRoutingDkimReady(finalDnsRecords)) fail("ROUTING_SUBDOMAIN_NOT_READY");
+    if (!routingSubdomainDnsReady(finalDnsRecords) || !rootRoutingDkimReady(finalDnsRecords)) {
+      fail("ROUTING_SUBDOMAIN_NOT_READY", { operation: "verify-final-routing-dns" });
+    }
     return {
       mode: "prepare", status: "ready", domain: RELEASE_SMOKE_ROUTING_DOMAIN, subdomainState, ruleState,
       expiredRoutesDeleted,
