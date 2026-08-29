@@ -1071,7 +1071,7 @@ async function portalContext(queryD1, user, state) {
   const account = oneRow(accounts, "The synthetic portal account");
   invariant(account.auth_user_id === user.id, "The synthetic portal user binding is invalid.");
   invariant(String(account.email).toLowerCase() === state.email.toLowerCase(), "The synthetic portal e-mail is invalid.");
-  invariant(account.display_name === user.name, "The synthetic portal name is invalid.");
+  invariant(account.display_name === state.email, "The synthetic portal name is invalid.");
   invariant(/^[A-Za-z0-9-]{20,64}$/.test(String(account.id)), "The synthetic portal ID is invalid.");
 
   const representatives = await queryRows(
@@ -1310,12 +1310,14 @@ function cleanupPreconditions(inspection, state) {
     params.push(user.id, state.email);
   } else {
     conditions.push(
-      `(SELECT COUNT(*) FROM accounts WHERE id = ? AND auth_user_id = ? AND email = ? COLLATE NOCASE) = 1`,
-      `(SELECT COUNT(*) FROM representative_profiles WHERE id = ? AND account_id = ?) = 1`,
+      `(SELECT COUNT(*) FROM accounts WHERE id = ? AND auth_user_id = ?
+        AND email = ? COLLATE NOCASE AND display_name = ?) = 1`,
+      `(SELECT COUNT(*) FROM representative_profiles
+        WHERE id = ? AND account_id = ? AND organization_name IS NULL) = 1`,
       `(SELECT COUNT(*) FROM profile_access_grants WHERE representative_id = ?) = 0`,
     );
     params.push(
-      portal.account.id, user.id, state.email,
+      portal.account.id, user.id, state.email, state.email,
       portal.representative.id, portal.account.id,
       portal.representative.id,
     );
@@ -1418,12 +1420,14 @@ async function deleteD1SmokeState(queryD1, inspection, state) {
     if (portal) {
       batch.push(
         {
-          sql: `DELETE FROM representative_profiles WHERE id = ? AND account_id = ?`,
+          sql: `DELETE FROM representative_profiles
+            WHERE id = ? AND account_id = ? AND organization_name IS NULL`,
           params: [portal.representative.id, portal.account.id],
         },
         {
-          sql: `DELETE FROM accounts WHERE id = ? AND auth_user_id = ? AND email = ? COLLATE NOCASE`,
-          params: [portal.account.id, user.id, state.email],
+          sql: `DELETE FROM accounts WHERE id = ? AND auth_user_id = ?
+            AND email = ? COLLATE NOCASE AND display_name = ?`,
+          params: [portal.account.id, user.id, state.email, state.email],
         },
       );
     }

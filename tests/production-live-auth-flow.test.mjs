@@ -446,7 +446,7 @@ test("atomic cleanup removes exact minimal flow state, OAuth markers and restore
     }
     if (sql.includes('FROM "session" WHERE userId')) return [{ success: true, results: [{ count: 1 }] }];
     if (sql.includes("AS deletion_locks")) return [{ success: true, results: [{ deletion_locks: 0, detention_leases: 0, email_access: 0 }] }];
-    if (sql.includes("SELECT id, auth_user_id")) return [{ success: true, results: [{ id: portal, auth_user_id: user.id, email: state.email, display_name: user.name }] }];
+    if (sql.includes("SELECT id, auth_user_id")) return [{ success: true, results: [{ id: portal, auth_user_id: user.id, email: state.email, display_name: state.email }] }];
     if (sql.includes("FROM representative_profiles WHERE account_id")) return [{ success: true, results: [{ id: representative, account_id: portal, organization_name: null }] }];
     if (sql.includes("FROM profile_access_grants")) return [{ success: true, results: [{ count: 0 }] }];
     if (sql.includes("AS reference")) return [{ success: true, results: foreignKeys.map((entry) => ({
@@ -473,9 +473,27 @@ test("atomic cleanup removes exact minimal flow state, OAuth markers and restore
   assert.ok(preconditionGuards.length > 1);
   assert.equal(preconditionGuards.every((entry) => entry.sql.includes("json_extract(CASE WHEN")), true);
   assert.equal(preconditionGuards.every((entry) => entry.params.length <= 100), true);
+  const portalGuard = preconditionGuards.find((entry) => entry.sql.includes("FROM accounts WHERE id = ?"));
+  assert.match(portalGuard.sql, /display_name = \?/);
+  assert.deepEqual(portalGuard.params.slice(-7), [
+    portal,
+    user.id,
+    state.email,
+    state.email,
+    representative,
+    portal,
+    representative,
+  ]);
+  assert.match(portalGuard.sql, /representative_profiles[\s\S]*organization_name IS NULL/);
   assert.equal(batch.at(-1).sql.includes("postcondition"), true);
   assert.match(batch.at(-1).sql, /FROM "verification" WHERE identifier = \?/);
   assert.ok(batch.at(-1).params.includes(state.oauthStates.google));
+  const portalDelete = batch.find((entry) => /^\s*DELETE FROM accounts/.test(entry.sql));
+  assert.match(portalDelete.sql, /display_name = \?/);
+  assert.deepEqual(portalDelete.params, [portal, user.id, state.email, state.email]);
+  const representativeDelete = batch.find((entry) => /^\s*DELETE FROM representative_profiles/.test(entry.sql));
+  assert.match(representativeDelete.sql, /organization_name IS NULL/);
+  assert.deepEqual(representativeDelete.params, [representative, portal]);
   const sqlOrder = batch.map((item) => item.sql).join("\n");
   assert.ok(sqlOrder.indexOf("DELETE FROM representative_profiles") < sqlOrder.indexOf("DELETE FROM accounts"));
   assert.ok(sqlOrder.indexOf('DELETE FROM "account"') < sqlOrder.indexOf('DELETE FROM "user"'));

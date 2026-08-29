@@ -199,7 +199,7 @@ async function insertCandidate(db, {
     const portalId = `portal-${nonce}`;
     const representativeId = `representative-${nonce}`;
     db.sqlite.prepare(`INSERT INTO accounts(id,auth_user_id,email,display_name)
-      VALUES (?,?,?,?)`).run(portalId, id, smoke.email, name);
+      VALUES (?,?,?,?)`).run(portalId, id, smoke.email, smoke.email);
     db.sqlite.prepare(`INSERT INTO representative_profiles
       (id,account_id,account_code,organization_name,code_rotated_at)
       VALUES (?,?,?,NULL,NULL)`).run(
@@ -373,6 +373,31 @@ test("stale release-smoke cleanup deletes only old captures and dispatches exact
   assert.equal(calls.scheduleVerified[0].emailVerified, true);
   assert.equal(db.sqlite.prepare('SELECT COUNT(*) AS count FROM "verification"').get().count, 0);
   assert.doesNotMatch(JSON.stringify(summary), /rs1-|@|11111111|22222222/);
+  db.close();
+});
+
+test("a stale portal display-name drift fails closed before any cleanup mutation", async () => {
+  const db = createDatabase();
+  const candidate = await insertCandidate(db, {
+    id: "34343434-3434-4343-8343-343434343434",
+    nonce: 34,
+    verified: true,
+  });
+  db.sqlite.prepare("UPDATE accounts SET display_name = ? WHERE id = ?").run(
+    candidate.name,
+    candidate.portalId,
+  );
+  const bucket = bucketWith([]);
+  const { calls, operations } = operationRecorder();
+
+  await assert.rejects(
+    reconcileStaleReleaseSmoke({ bindings: { db, bucket }, now: NOW, operations }),
+    assertCode("RECONCILE_SCOPE_UNSAFE"),
+  );
+  assert.deepEqual(bucket.deleted, []);
+  assert.equal(calls.finishDeletionLocks.length, 0);
+  assert.equal(calls.deleteUnverified.length, 0);
+  assert.equal(calls.scheduleVerified.length, 0);
   db.close();
 });
 

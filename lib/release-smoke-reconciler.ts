@@ -471,7 +471,7 @@ async function assertMinimalPortalShape(db: D1Database, candidate: Candidate, ve
   if (
     portalAccount.auth_user_id !== candidate.id
     || portalAccount.email.trim().toLowerCase() !== candidate.email
-    || portalAccount.display_name !== candidate.name
+    || portalAccount.display_name !== candidate.email
   ) {
     fail("RECONCILE_SCOPE_UNSAFE");
   }
