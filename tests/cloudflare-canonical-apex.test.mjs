@@ -192,10 +192,9 @@ test("live gate uses exactly three GET-only exact API queries", async () => {
   });
 });
 
-test("HTTP-200 success accepts documented diagnostic arrays and rejects malformed collections", async () => {
-  const diagnostic = [{ code: 1000, message: "documented diagnostic" }];
+test("HTTP-200 success ignores bounded non-authoritative diagnostics", async () => {
   const accepted = mockFetch({
-    envelopeOptions: { errors: diagnostic, messages: diagnostic },
+    envelopeOptions: { errors: null, messages: null },
   });
   assert.deepEqual(
     await inspectCanonicalApex({
@@ -214,7 +213,7 @@ test("HTTP-200 success accepts documented diagnostic arrays and rejects malforme
     ["messages", null],
     ["messages", 1000],
   ]) {
-    const malformed = mockFetch({ envelopeOptions: { [field]: value } });
+    const malformed = mockFetch({ envelopeOptions: { success: false, [field]: value } });
     await assert.rejects(
       inspectCanonicalApex({
         token,

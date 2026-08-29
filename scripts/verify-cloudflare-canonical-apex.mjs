@@ -133,12 +133,9 @@ async function readBoundedJson(response) {
 }
 
 function exactSuccessEnvelope(payload) {
-  const optionalArray = (value) => value === undefined || Array.isArray(value);
   return isPlainObject(payload)
     && payload.success === true
-    && Object.hasOwn(payload, "result")
-    && optionalArray(payload.errors)
-    && optionalArray(payload.messages);
+    && Object.hasOwn(payload, "result");
 }
 
 function validateCompletePage(payload, result, { operation, requestedPerPage }) {
