@@ -389,23 +389,27 @@ test("atomic cleanup removes exact minimal flow state, OAuth markers and restore
   });
   const foreignKeys = [
     { child_table: "representative_profiles", child_column: "account_id" },
-    ...Array.from({ length: 54 }, (_, index) => ({
+    ...Array.from({ length: 56 }, (_, index) => ({
       child_table: "synthetic_account_reference_" + String(index).padStart(2, "0"),
       child_column: "account_id",
     })),
+    { child_table: "synthetic_multi_reference", child_column: "primary_account_id" },
+    { child_table: "synthetic_multi_reference", child_column: "secondary_account_id" },
   ];
   let batch;
   let captureDeleted = false;
   let schemaInventoryUsed = false;
+  const inventoryQuerySizes = [];
   const queryD1 = async (body) => {
     if (body.batch) {
       if (body.batch.every((entry) => entry.sql.startsWith("PRAGMA foreign_key_list"))) {
         return body.batch.map((entry) => {
           const tableName = entry.sql.match(/\("([A-Za-z0-9_]+)"\)/)?.[1];
-          const reference = foreignKeys.find((item) => item.child_table === tableName);
           return {
             success: true,
-            results: reference ? [{ table: "accounts", from: reference.child_column, to: "id" }] : [],
+            results: foreignKeys
+              .filter((item) => item.child_table === tableName)
+              .map((item) => ({ table: "accounts", from: item.child_column, to: "id" })),
           };
         });
       }
@@ -416,9 +420,9 @@ test("atomic cleanup removes exact minimal flow state, OAuth markers and restore
     const sql = body.sql.replace(/\s+/g, " ");
     if (sql === "PRAGMA table_list") {
       schemaInventoryUsed = true;
-      return [{ success: true, results: foreignKeys.map((entry) => ({
+      return [{ success: true, results: [...new Set(foreignKeys.map((entry) => entry.child_table))].map((name) => ({
         schema: "main",
-        name: entry.child_table,
+        name,
         type: "table",
       })) }];
     }
@@ -449,10 +453,17 @@ test("atomic cleanup removes exact minimal flow state, OAuth markers and restore
     if (sql.includes("SELECT id, auth_user_id")) return [{ success: true, results: [{ id: portal, auth_user_id: user.id, email: state.email, display_name: state.email }] }];
     if (sql.includes("FROM representative_profiles WHERE account_id")) return [{ success: true, results: [{ id: representative, account_id: portal, organization_name: null }] }];
     if (sql.includes("FROM profile_access_grants")) return [{ success: true, results: [{ count: 0 }] }];
-    if (sql.includes("AS reference")) return [{ success: true, results: foreignKeys.map((entry) => ({
-      reference: entry.child_table + "." + entry.child_column,
-      count: entry.child_table === "representative_profiles" ? 1 : 0,
-    })) }];
+    if (sql.includes("AS reference")) {
+      const requestedReferences = [...sql.matchAll(/SELECT '([A-Za-z0-9_]+\.[A-Za-z0-9_]+)' AS reference/g)]
+        .map((match) => match[1]);
+      assert.ok(requestedReferences.length > 0 && requestedReferences.length <= 50);
+      assert.equal(body.params.length, requestedReferences.length);
+      inventoryQuerySizes.push(requestedReferences.length);
+      return [{ success: true, results: requestedReferences.map((reference) => ({
+        reference,
+        count: reference === "representative_profiles.account_id" ? 1 : 0,
+      })) }];
+    }
     if (sql.includes('FROM "rateLimit"')) return [{ success: true, results: state.rateLimitSnapshot.rows }];
     throw new Error(`Unexpected D1 query: ${sql}`);
   };
@@ -466,6 +477,7 @@ test("atomic cleanup removes exact minimal flow state, OAuth markers and restore
   });
   assert.equal(captureDeleted, true);
   assert.equal(schemaInventoryUsed, true);
+  assert.deepEqual(inventoryQuerySizes, [50, 9]);
   assert.equal(evidence.priorAccountState, "verified-onboarding");
   assert.equal(evidence.oauthStateRowsDeleted, 1);
   const firstDelete = batch.findIndex((entry) => /^\s*DELETE/i.test(entry.sql));

@@ -1090,15 +1090,27 @@ async function portalContext(queryD1, user, state) {
   invariant(count(accessCount, "The synthetic representative access count") === 0, "The synthetic account has representative access data.");
 
   const foreignKeys = await portalAccountForeignKeys(queryD1);
-  const inventorySql = foreignKeys.map((entry) => {
-    const table = sqlIdentifier(String(entry.child_table));
-    const column = sqlIdentifier(String(entry.child_column));
-    return `SELECT '${entry.child_table}.${entry.child_column}' AS reference, COUNT(*) AS count FROM ${table} WHERE ${column} = ?`;
-  }).join(" UNION ALL ");
-  const references = await queryRows(queryD1, inventorySql, foreignKeys.map(() => account.id));
-  for (const reference of references) {
-    const expected = reference.reference === "representative_profiles.account_id" ? 1 : 0;
-    invariant(count(reference, "The portal reference inventory") === expected, `The synthetic portal account has unexpected ${reference.reference} rows.`);
+  for (let offset = 0; offset < foreignKeys.length; offset += D1_SCHEMA_BATCH_SIZE) {
+    const chunk = foreignKeys.slice(offset, offset + D1_SCHEMA_BATCH_SIZE);
+    const expectedReferences = new Set(chunk.map((entry) => `${entry.child_table}.${entry.child_column}`));
+    const inventorySql = chunk.map((entry) => {
+      const table = sqlIdentifier(String(entry.child_table));
+      const column = sqlIdentifier(String(entry.child_column));
+      return `SELECT '${entry.child_table}.${entry.child_column}' AS reference, COUNT(*) AS count FROM ${table} WHERE ${column} = ?`;
+    }).join(" UNION ALL ");
+    const references = await queryRows(queryD1, inventorySql, chunk.map(() => account.id));
+    const returnedReferences = references.map((reference) => String(reference.reference));
+    invariant(
+      references.length === chunk.length
+        && new Set(returnedReferences).size === references.length
+        && returnedReferences.every((reference) => expectedReferences.has(reference)),
+      "The portal reference inventory is incomplete.",
+    );
+    for (const reference of references) {
+      const referenceName = String(reference.reference);
+      const expected = referenceName === "representative_profiles.account_id" ? 1 : 0;
+      invariant(count(reference, "The portal reference inventory") === expected, `The synthetic portal account has unexpected ${referenceName} rows.`);
+    }
   }
   return { account, representative, foreignKeys };
 }
