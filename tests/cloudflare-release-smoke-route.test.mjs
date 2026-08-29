@@ -13,6 +13,7 @@ import {
   ReleaseSmokeRouteError,
   ROUTING_SUBDOMAIN_RETRY_EXIT_CODE,
   rootRoutingDkimReady,
+  routingSubdomainDnsIssue,
   routingSubdomainDnsReady,
   safeErrorPayload,
   snapshotProtectedRootMailDns,
@@ -676,7 +677,7 @@ test("expected apex advisories cannot bypass an incomplete routing-subdomain rec
   await assert.rejects(
     prepareCloudflareReleaseSmokeRoute({ env: ENV, fetchImpl: mock.fetchImpl }),
     (error) => error.code === "ROUTING_SUBDOMAIN_NOT_READY"
-      && error.operation === "verify-routing-dns",
+      && error.operation === "verify-dns-mx-count",
   );
   assert.equal(mock.calls.some((call) => call.method === "POST" && call.path === RULES_PATH), false);
   mock.assertDone();
@@ -702,7 +703,7 @@ test("expected apex advisories cannot bypass a permissive routing-subdomain SPF"
   await assert.rejects(
     prepareCloudflareReleaseSmokeRoute({ env: ENV, fetchImpl: mock.fetchImpl }),
     (error) => error.code === "ROUTING_SUBDOMAIN_NOT_READY"
-      && error.operation === "verify-routing-dns",
+      && error.operation === "verify-dns-spf-content",
   );
   assert.equal(mock.calls.some((call) => call.method === "POST" && call.path === RULES_PATH), false);
   mock.assertDone();
@@ -928,6 +929,7 @@ test("DNS snapshots retain exact full records and the source has no root DNS wri
     assert.notDeepEqual(before, snapshotProtectedRootMailDns(changed));
   }
   assert.equal(routingSubdomainDnsReady(ROUTING_SUBDOMAIN_RECORDS), true);
+  assert.equal(routingSubdomainDnsIssue(ROUTING_SUBDOMAIN_RECORDS), null);
   for (const content of [
     "v=spf1 include:_spf.mx.cloudflare.net +all",
     "v=spf1 include:_spf.mx.cloudflare.net -all",
@@ -937,7 +939,10 @@ test("DNS snapshots retain exact full records and the source has no root DNS wri
     const records = ROUTING_SUBDOMAIN_RECORDS.map((record) =>
       record.type === "TXT" ? { ...record, content } : record);
     assert.equal(routingSubdomainDnsReady(records), false, content);
+    assert.equal(routingSubdomainDnsIssue(records), "spf-content", content);
   }
+  assert.equal(routingSubdomainDnsIssue([]), "absent");
+  assert.equal(routingSubdomainDnsIssue(ROUTING_SUBDOMAIN_RECORDS.slice(1)), "mx-count");
   assert.equal(routingSubdomainDnsReady(ROUTING_SUBDOMAIN_RECORDS.slice(1)), false);
   assert.equal(routingSubdomainDnsReady(ROUTING_SUBDOMAIN_RECORDS.filter((record) => record.type !== "TXT")), false);
   assert.equal(rootRoutingDkimReady(READY_ROUTING_DNS_RECORDS), true);

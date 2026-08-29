@@ -299,17 +299,25 @@ function assertRootMailUnchanged(before, records) {
   if (JSON.stringify(before) !== JSON.stringify(checkedRootMailSnapshot(records))) fail("ROOT_MAIL_DNS_DRIFT");
 }
 
-export function routingSubdomainDnsReady(records) {
+export function routingSubdomainDnsIssue(records) {
   const normalized = (Array.isArray(records) ? records : []).map(normalizeDnsRecord);
+  const subdomainRecords = normalized.filter((record) => record.name === RELEASE_SMOKE_ROUTING_DOMAIN);
+  if (subdomainRecords.length === 0) return "absent";
   const mailExchangers = normalized.filter((record) => record.type === "MX" && record.name === RELEASE_SMOKE_ROUTING_DOMAIN);
   const mailExchangerTargets = new Set(mailExchangers.map((record) => record.content));
-  const hasEveryCloudflareMx = mailExchangers.length === CLOUDFLARE_ROUTING_MX_TARGETS.length
-    && mailExchangerTargets.size === CLOUDFLARE_ROUTING_MX_TARGETS.length
-    && CLOUDFLARE_ROUTING_MX_TARGETS.every((target) => mailExchangerTargets.has(target));
+  if (mailExchangers.length !== CLOUDFLARE_ROUTING_MX_TARGETS.length) return "mx-count";
+  if (
+    mailExchangerTargets.size !== CLOUDFLARE_ROUTING_MX_TARGETS.length
+    || !CLOUDFLARE_ROUTING_MX_TARGETS.every((target) => mailExchangerTargets.has(target))
+  ) return "mx-targets";
   const spfRecords = normalized.filter((record) => record.type === "TXT" && record.name === RELEASE_SMOKE_ROUTING_DOMAIN && /^v=spf1(?:\s|$)/i.test(record.content));
-  const hasSpf = spfRecords.length === 1
-    && spfRecords[0].content === CLOUDFLARE_ROUTING_SPF;
-  return hasEveryCloudflareMx && hasSpf;
+  if (spfRecords.length !== 1) return "spf-count";
+  if (spfRecords[0].content !== CLOUDFLARE_ROUTING_SPF) return "spf-content";
+  return null;
+}
+
+export function routingSubdomainDnsReady(records) {
+  return routingSubdomainDnsIssue(records) === null;
 }
 
 function expectedProtectedRootRoutingRecord(rawRecord) {
@@ -544,8 +552,9 @@ async function ensureRoutingSubdomain(client, initialDnsRecords) {
   if (!recordsStayInScope) {
     fail("ROUTING_SUBDOMAIN_NOT_READY", { operation: "verify-routing-scope" });
   }
-  if (!routingSubdomainDnsReady(records)) {
-    fail("ROUTING_SUBDOMAIN_NOT_READY", { operation: "verify-routing-dns" });
+  const dnsIssue = routingSubdomainDnsIssue(records);
+  if (dnsIssue) {
+    fail("ROUTING_SUBDOMAIN_NOT_READY", { operation: `verify-dns-${dnsIssue}` });
   }
   return hadReadyDns ? "verified_existing" : "created_or_reconciled";
 }
