@@ -64,6 +64,7 @@ async function privateState(now = new Date()) {
     buildSha,
     now,
     nonce: new Uint8Array([1, 2, 3, 4, 5, 6, 7, 8]),
+    ttlSeconds: 5 * 60,
   });
   return {
     schemaVersion: 1,
@@ -98,6 +99,9 @@ test("live production flow uses real auth mutations but never follows provider n
     requests.push({ url, init, body: init.body ? JSON.parse(init.body) : null });
     if (url.pathname === "/api/auth/sign-up/email") {
       return json({ token: null, user: { email: state.email, emailVerified: false } });
+    }
+    if (url.pathname === "/api/auth/send-verification-email") {
+      return json({ status: true });
     }
     if (url.pathname === "/api/auth/verify-email") {
       return redirect(LIVE_AUTH_ORIGIN + LIVE_AUTH_CALLBACK, {
@@ -142,39 +146,46 @@ test("live production flow uses real auth mutations but never follows provider n
     throw new Error(`Unexpected request ${url.pathname}`);
   };
   const persisted = [];
+  const capturePhases = [];
   const evidence = await verifyProductionLiveAuthFlow({
     state,
     secret,
     now,
     fetchImpl,
-    readCapture: async () => ({
-      schemaVersion: 1,
-      kind: "azylgo-live-release-email-capture",
-      release: "v1",
-      buildSha,
-      identity: state.identity,
-      actionHeader,
-      receivedAt: now.toISOString(),
-      transport: "cloudflare-email-routing",
-      oauthCredentials: {
-        google: "valid-client-invalid-grant",
-      },
-      oauthClientIdSha256: {
-        google: createHash("sha256").update("google-client").digest("hex"),
-      },
-    }),
+    readCapture: async (_state, { phase }) => {
+      capturePhases.push(phase);
+      if (phase === "initial") return null;
+      return {
+        schemaVersion: 1,
+        kind: "azylgo-live-release-email-capture",
+        release: "v1",
+        buildSha,
+        identity: state.identity,
+        actionHeader,
+        receivedAt: now.toISOString(),
+        transport: "cloudflare-email-routing",
+        oauthCredentials: {
+          google: "valid-client-invalid-grant",
+        },
+        oauthClientIdSha256: {
+          google: createHash("sha256").update("google-client").digest("hex"),
+        },
+      };
+    },
     persistState: async (value) => persisted.push(structuredClone(value.oauthStates)),
   });
 
   assert.equal(evidence.kind, LIVE_AUTH_EVIDENCE_KIND);
   assert.deepEqual(evidence.checks, LIVE_AUTH_CHECKS);
   assert.equal(evidence.productionBoundary.providerNavigationFollowed, false);
+  assert.deepEqual(capturePhases, ["initial", "retry"]);
   assert.deepEqual(persisted, [
     {},
     { google: "g".repeat(32) },
   ]);
   assert.deepEqual(requests.map(({ url }) => url.pathname), [
     "/api/auth/sign-up/email",
+    "/api/auth/send-verification-email",
     "/api/auth/verify-email",
     "/api/auth/get-session",
     "/potwierdz-email",
@@ -185,6 +196,8 @@ test("live production flow uses real auth mutations but never follows provider n
     "/api/auth/sign-in/social",
   ]);
   assert.ok(requests.every(({ init }) => init.redirect === "manual"));
+  const resendRequest = requests.find(({ url }) => url.pathname === "/api/auth/send-verification-email");
+  assert.deepEqual(resendRequest.body, { email: state.email, callbackURL: LIVE_AUTH_CALLBACK });
   const verificationRequest = requests.find(({ url }) => url.pathname === "/api/auth/verify-email");
   assert.equal(verificationRequest.init.headers.origin, undefined);
   assert.equal(verificationRequest.init.headers["sec-fetch-site"], "cross-site");
@@ -204,6 +217,64 @@ test("live production flow uses real auth mutations but never follows provider n
     /not bound to the synthetic account/,
   );
   assert.doesNotMatch(JSON.stringify(evidence), /@|session-secret|t{16}/i);
+});
+
+test("live production flow refuses signup without the initial e-mail delivery window", async () => {
+  const now = new Date("2026-08-29T12:00:00.000Z");
+  const state = await privateState(now);
+  let fetchCalls = 0;
+
+  await assert.rejects(
+    verifyProductionLiveAuthFlow({
+      state,
+      secret,
+      now,
+      currentTime: () => new Date(Date.parse(state.expiresAt) - 119_999),
+      fetchImpl: async () => {
+        fetchCalls += 1;
+        throw new Error("Unexpected request");
+      },
+      readCapture: async () => {
+        throw new Error("Unexpected capture read");
+      },
+    }),
+    /insufficient time remaining for e-mail delivery/,
+  );
+  assert.equal(fetchCalls, 0);
+});
+
+test("live production flow refuses its one resend without the retry delivery window", async () => {
+  const now = new Date("2026-08-29T12:00:00.000Z");
+  const state = await privateState(now);
+  const clock = [
+    now,
+    new Date(Date.parse(state.expiresAt) - 44_999),
+  ];
+  const paths = [];
+
+  await assert.rejects(
+    verifyProductionLiveAuthFlow({
+      state,
+      secret,
+      now,
+      currentTime: () => clock.shift(),
+      fetchImpl: async (input) => {
+        const url = new URL(input);
+        paths.push(url.pathname);
+        if (url.pathname === "/api/auth/sign-up/email") {
+          return json({ token: null, user: { email: state.email, emailVerified: false } });
+        }
+        throw new Error(`Unexpected request ${url.pathname}`);
+      },
+      readCapture: async (_state, { phase }) => {
+        assert.equal(phase, "initial");
+        return null;
+      },
+    }),
+    /insufficient time remaining for e-mail delivery/,
+  );
+  assert.deepEqual(paths, ["/api/auth/sign-up/email"]);
+  assert.equal(clock.length, 0);
 });
 
 test("secret-bearing malformed verification and provider URLs fail with sanitized errors", async () => {
@@ -277,12 +348,13 @@ test("atomic cleanup removes exact minimal flow state, OAuth markers and restore
   state.oauthStates = { google: "g".repeat(32) };
   state.oauthStartedAt = { google: now.toISOString() };
   state.quiescenceStartedAt = now.toISOString();
-  const cleanupNow = new Date(Date.parse(state.expiresAt) + 61_000);
+  const cleanupNow = new Date(Date.parse(state.expiresAt) + 91_000);
   state.quiescedAt = cleanupNow.toISOString();
   state.temporaryMailRouteRemoved = true;
   state.rateLimitSnapshot = {
     keys: [
       "203.0.113.9|/sign-up/email",
+      "203.0.113.9|/send-verification-email",
       "203.0.113.9|/verify-email",
       "203.0.113.9|/get-session",
       "203.0.113.9|/sign-in/social",
@@ -436,12 +508,12 @@ test("cleanup waits for signed-identity expiry before any R2 or D1 mutation", as
 
   const shortened = structuredClone(state);
   shortened.expiresAt = new Date(now.getTime() + 60_000).toISOString();
-  shortened.quiescedAt = new Date(now.getTime() + 121_000).toISOString();
+  shortened.quiescedAt = new Date(now.getTime() + 151_000).toISOString();
   await assert.rejects(
     cleanupProductionLiveAuthSmoke({
       state: shortened,
       secret,
-      now: new Date(now.getTime() + 121_000),
+      now: new Date(now.getTime() + 151_000),
       deleteCapture: async () => { r2Mutations += 1; },
       queryD1: async () => { d1Mutations += 1; return []; },
     }),
@@ -449,6 +521,46 @@ test("cleanup waits for signed-identity expiry before any R2 or D1 mutation", as
   );
   assert.equal(r2Mutations, 0);
   assert.equal(d1Mutations, 0);
+});
+
+test("prepared-only cleanup succeeds before account and rate-limit mutation", async () => {
+  const now = new Date("2026-08-29T12:00:00.000Z");
+  const state = await privateState(now);
+  const cleanupNow = new Date(Date.parse(state.expiresAt) + 91_000);
+  state.quiescenceStartedAt = now.toISOString();
+  state.quiescedAt = cleanupNow.toISOString();
+  state.temporaryMailRouteRemoved = true;
+  let captureDeleted = false;
+  let cleanupBatch;
+
+  const queryD1 = async (body) => {
+    if (body.batch) {
+      cleanupBatch = body.batch;
+      return body.batch.map(() => ({ success: true, results: [] }));
+    }
+    const sql = body.sql.replace(/\s+/g, " ");
+    if (sql.includes('FROM "user" WHERE email')) return [{ success: true, results: [] }];
+    if (sql.includes("SELECT id FROM accounts WHERE email")) return [{ success: true, results: [] }];
+    if (sql.includes("json_extract(value, '$.azylgoReleaseSmoke')")) {
+      return [{ success: true, results: [] }];
+    }
+    throw new Error(`Unexpected D1 query: ${sql}`);
+  };
+
+  const evidence = await cleanupProductionLiveAuthSmoke({
+    state,
+    secret,
+    queryD1,
+    deleteCapture: async () => { captureDeleted = true; },
+    now: cleanupNow,
+  });
+
+  assert.equal(captureDeleted, true);
+  assert.ok(cleanupBatch.length >= 3);
+  assert.equal(evidence.priorAccountState, "absent");
+  assert.equal(evidence.oauthStateRowsDeleted, 0);
+  assert.equal(evidence.rateLimitStateRestored, true);
+  assertProductionLiveAuthCleanupEvidence(evidence, { buildSha });
 });
 
 test("partial OAuth response state is still removed from its exact marked provider intent", async () => {
@@ -459,6 +571,7 @@ test("partial OAuth response state is still removed from its exact marked provid
   state.rateLimitSnapshot = {
     keys: [
       "203.0.113.9|/sign-up/email",
+      "203.0.113.9|/send-verification-email",
       "203.0.113.9|/verify-email",
       "203.0.113.9|/get-session",
       "203.0.113.9|/sign-in/social",
@@ -466,7 +579,7 @@ test("partial OAuth response state is still removed from its exact marked provid
     rows: [],
   };
   state.quiescenceStartedAt = now.toISOString();
-  const cleanupNow = new Date(Date.parse(state.expiresAt) + 61_000);
+  const cleanupNow = new Date(Date.parse(state.expiresAt) + 91_000);
   state.quiescedAt = cleanupNow.toISOString();
   state.temporaryMailRouteRemoved = true;
   const oauthState = "g".repeat(32);
@@ -522,6 +635,7 @@ test("recovery rejects a malformed row at an exact recorded OAuth state", async 
   state.rateLimitSnapshot = {
     keys: [
       "203.0.113.9|/sign-up/email",
+      "203.0.113.9|/send-verification-email",
       "203.0.113.9|/verify-email",
       "203.0.113.9|/get-session",
       "203.0.113.9|/sign-in/social",
@@ -529,7 +643,7 @@ test("recovery rejects a malformed row at an exact recorded OAuth state", async 
     rows: [],
   };
   state.quiescenceStartedAt = now.toISOString();
-  const cleanupNow = new Date(Date.parse(state.expiresAt) + 61_000);
+  const cleanupNow = new Date(Date.parse(state.expiresAt) + 91_000);
   state.quiescedAt = cleanupNow.toISOString();
   state.temporaryMailRouteRemoved = true;
   let batchCalls = 0;

@@ -39,11 +39,27 @@ const MAX_HTML_BYTES = 1_500_000;
 const TIMEOUT_MS = 25_000;
 const RELEASE_SMOKE_TTL_SECONDS = 5 * 60;
 const LATE_WRITE_CLOCK_SKEW_MS = 60_000;
+const LATE_WRITE_HANDLER_DRAIN_MS = 30_000;
 const CHILD_TIMEOUT_MS = 60_000;
+const INITIAL_CAPTURE_ATTEMPTS = 15;
+const RETRIED_CAPTURE_ATTEMPTS = 45;
+const INITIAL_DELIVERY_WINDOW_MS = 120_000;
+const RETRY_DELIVERY_WINDOW_MS = 45_000;
 const REDIRECTS = new Set([301, 302, 303, 307, 308]);
 
 function invariant(condition, message) {
   if (!condition) throw new Error(message);
+}
+
+function assertIdentityDeliveryWindow(state, currentTime, minimumRemainingMs) {
+  const observedAt = currentTime();
+  const observedAtMs = observedAt instanceof Date ? observedAt.getTime() : Number.NaN;
+  const expiresAt = Date.parse(state?.expiresAt);
+  invariant(Number.isFinite(observedAtMs), "The live auth clock returned an invalid timestamp.");
+  invariant(
+    Number.isFinite(expiresAt) && expiresAt - observedAtMs >= minimumRemainingMs,
+    "The live auth identity has insufficient time remaining for e-mail delivery.",
+  );
 }
 
 function normalizeBuildSha(value) {
@@ -414,6 +430,7 @@ export async function verifyProductionLiveAuthFlow({
   fetchImpl = fetch,
   persistState = async () => {},
   now = new Date(),
+  currentTime = () => new Date(),
   timeoutMs = TIMEOUT_MS,
 }) {
   invariant(state?.schemaVersion === 1 && state?.kind === LIVE_AUTH_STATE_KIND, "The live auth private state is invalid.");
@@ -428,6 +445,8 @@ export async function verifyProductionLiveAuthFlow({
   invariant(typeof state.password === "string" && state.password.length >= 20 && state.password.length <= 128, "The live auth password state is invalid.");
   invariant(typeof readCapture === "function", "The live auth capture reader is unavailable.");
   invariant(typeof persistState === "function", "The live auth private state writer is unavailable.");
+  invariant(typeof currentTime === "function", "The live auth clock is unavailable.");
+  assertIdentityDeliveryWindow(state, currentTime, INITIAL_DELIVERY_WINDOW_MS);
 
   const signup = await liveFetch(fetchImpl, "/api/auth/sign-up/email", {
     method: "POST",
@@ -445,7 +464,25 @@ export async function verifyProductionLiveAuthFlow({
   invariant(signupPayload?.user?.emailVerified === false, "Live signup skipped e-mail verification.");
   invariant(signupPayload?.token == null, "Live signup unexpectedly returned a session token.");
 
-  const capture = await readCapture(state);
+  let capture = await readCapture(state, { phase: "initial" });
+  if (capture == null) {
+    assertIdentityDeliveryWindow(state, currentTime, RETRY_DELIVERY_WINDOW_MS);
+    const resend = await liveFetch(fetchImpl, "/api/auth/send-verification-email", {
+      method: "POST",
+      headers: headers({ json: true }),
+      body: JSON.stringify({
+        email: state.email,
+        callbackURL: LIVE_AUTH_CALLBACK,
+      }),
+    }, timeoutMs);
+    const resendPayload = await boundedJson(resend);
+    invariant(
+      resend.status === 200 && resendPayload?.status === true,
+      `Live verification e-mail retry returned HTTP ${resend.status}.`,
+    );
+    capture = await readCapture(state, { phase: "retry" });
+  }
+  invariant(capture != null, "The routed auth e-mail capture did not arrive before the deadline.");
   const captureValues = captureAction(capture, state);
   const actionUrl = await openReleaseSmokeAction({
     secret,
@@ -598,7 +635,7 @@ function lateWriteBarrierPassed(state, now = new Date()) {
     && Number.isFinite(nowMs)
     && quiescenceStartedAt >= Date.parse(state.createdAt) - 120_000
     && quiescedAt >= quiescenceStartedAt
-    && quiescedAt >= expiresAt + LATE_WRITE_CLOCK_SKEW_MS
+    && quiescedAt >= expiresAt + LATE_WRITE_CLOCK_SKEW_MS + LATE_WRITE_HANDLER_DRAIN_MS
     && nowMs >= quiescedAt;
 }
 
@@ -631,7 +668,7 @@ export async function quiesceProductionLiveAuthSmoke({
   state.temporaryMailRouteRemoved = routeRemoved;
   await persistPrivateState(state, privateState.path);
 
-  const target = Date.parse(state.expiresAt) + LATE_WRITE_CLOCK_SKEW_MS;
+  const target = Date.parse(state.expiresAt) + LATE_WRITE_CLOCK_SKEW_MS + LATE_WRITE_HANDLER_DRAIN_MS;
   invariant(Number.isFinite(target) && target - removedAt.getTime() <= (RELEASE_SMOKE_TTL_SECONDS * 1_000) + 120_000, "The live auth quiescence deadline is invalid.");
   while (currentTime().getTime() < target) {
     const remaining = target - currentTime().getTime();
@@ -650,6 +687,7 @@ export async function quiesceProductionLiveAuthSmoke({
     temporaryMailRouteRemoved: routeRemoved,
     signedIdentityExpired: true,
     lateWriteClockSkewElapsed: true,
+    inFlightHandlerDrainElapsed: true,
     sensitiveValuesRecorded: false,
   };
 }
@@ -787,9 +825,13 @@ async function getRemoteObject(objectKey, environment = process.env) {
 
 export async function readRemoteCaptureWithRetry(state, {
   environment = process.env,
-  attempts = 45,
+  attempts = RETRIED_CAPTURE_ATTEMPTS,
   delayMs = 2_000,
+  returnNullOnDeadline = false,
 } = {}) {
+  invariant(Number.isSafeInteger(attempts) && attempts >= 1 && attempts <= 120, "The release capture retry count is invalid.");
+  invariant(Number.isSafeInteger(delayMs) && delayMs >= 0 && delayMs <= 10_000, "The release capture retry delay is invalid.");
+  invariant(typeof returnNullOnDeadline === "boolean", "The release capture retry mode is invalid.");
   for (let attempt = 1; attempt <= attempts; attempt += 1) {
     const bytes = await getRemoteObject(state.evidenceKey, environment);
     if (bytes) {
@@ -801,6 +843,7 @@ export async function readRemoteCaptureWithRetry(state, {
     }
     if (attempt < attempts) await new Promise((resolvePromise) => setTimeout(resolvePromise, delayMs));
   }
+  if (returnNullOnDeadline) return null;
   throw new Error("The routed auth e-mail capture did not arrive before the deadline.");
 }
 
@@ -942,6 +985,7 @@ async function snapshotRateLimits(state, queryD1, fetchImpl = fetch) {
   const ip = await discoverRunnerIp(fetchImpl);
   const keys = [
     `${ip}|/sign-up/email`,
+    `${ip}|/send-verification-email`,
     `${ip}|/verify-email`,
     `${ip}|/get-session`,
     `${ip}|/sign-in/social`,
@@ -949,7 +993,7 @@ async function snapshotRateLimits(state, queryD1, fetchImpl = fetch) {
   const rows = await queryRows(
     queryD1,
     `SELECT id, "key", "count", "lastRequest" FROM "rateLimit"
-      WHERE "key" IN (?, ?, ?, ?) ORDER BY "key"`,
+      WHERE "key" IN (?, ?, ?, ?, ?) ORDER BY "key"`,
     keys,
   );
   invariant(rows.every((row) => keys.includes(row.key)), "The rate-limit snapshot returned an unrelated row.");
@@ -1322,8 +1366,8 @@ function rateLimitRestoreStatements(state) {
   const snapshot = state.rateLimitSnapshot;
   if (!snapshot) return [];
   invariant(
-    Array.isArray(snapshot.keys) && snapshot.keys.length === 4
-      && new Set(snapshot.keys).size === 4
+    Array.isArray(snapshot.keys) && snapshot.keys.length === 5
+      && new Set(snapshot.keys).size === 5
       && snapshot.keys.every((key) => typeof key === "string" && key.length <= 256),
     "The private rate-limit snapshot keys are invalid.",
   );
@@ -1332,7 +1376,7 @@ function rateLimitRestoreStatements(state) {
     "The private rate-limit snapshot rows are invalid.",
   );
   const statements = [{
-    sql: `DELETE FROM "rateLimit" WHERE "key" IN (?, ?, ?, ?)`,
+    sql: `DELETE FROM "rateLimit" WHERE "key" IN (?, ?, ?, ?, ?)`,
     params: snapshot.keys,
   }];
   for (const row of snapshot.rows) {
@@ -1352,7 +1396,7 @@ async function assertRateLimitRestored(queryD1, state) {
   const snapshot = state.rateLimitSnapshot;
   if (!snapshot) return;
   const current = await queryRows(queryD1, `SELECT id, "key", "count", "lastRequest"
-    FROM "rateLimit" WHERE "key" IN (?, ?, ?, ?) ORDER BY "key"`, snapshot.keys);
+    FROM "rateLimit" WHERE "key" IN (?, ?, ?, ?, ?) ORDER BY "key"`, snapshot.keys);
   const expected = [...snapshot.rows]
     .map((row) => ({ id: row.id, key: row.key, count: Number(row.count), lastRequest: Number(row.lastRequest) }))
     .sort((left, right) => left.key.localeCompare(right.key));
@@ -1477,7 +1521,8 @@ export async function cleanupProductionLiveAuthSmoke({
     oauthStateRowsDeleted: inspection.oauthRows.length,
     d1StatementsApplied: statements,
     transientR2CaptureDeleted: true,
-    rateLimitStateRestored: Boolean(state.rateLimitSnapshot),
+    rateLimitStateRestored: Boolean(state.rateLimitSnapshot)
+      || (!inspection.user && inspection.oauthRows.length === 0),
     syntheticAccountAbsent: true,
     lateWriteBarrierPassed: quiescencePassed,
     temporaryMailRouteRemoved: state.temporaryMailRouteRemoved === true,
@@ -1523,7 +1568,9 @@ async function cli() {
     const evidence = await verifyProductionLiveAuthFlow({
       state: privateState.state,
       secret: process.env.AZYLGO_RELEASE_SMOKE_SECRET,
-      readCapture: (state) => readRemoteCaptureWithRetry(state),
+      readCapture: (state, { phase } = {}) => readRemoteCaptureWithRetry(state, phase === "initial"
+        ? { attempts: INITIAL_CAPTURE_ATTEMPTS, returnNullOnDeadline: true }
+        : { attempts: RETRIED_CAPTURE_ATTEMPTS }),
       persistState: (state) => persistPrivateState(state, privateState.path),
     });
     privateState.state.flowPassed = true;

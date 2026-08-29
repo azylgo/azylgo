@@ -815,10 +815,24 @@ test("workflow uses one additive secrets file, confirms it and scrubs it on ever
   );
   const actualPostMutationStepNames = [...deployJobTail.matchAll(/^      - name: (.+)$/gm)]
     .map((match) => match[1]);
+  const postMutationStepsWithActivation = [
+    ...boundedPostMutationSteps.slice(0, 7),
+    "Require the Cloudflare mail route to remain stable through activation",
+    ...boundedPostMutationSteps.slice(7),
+  ];
+  const activationStepName = "Require the Cloudflare mail route to remain stable through activation";
+  const activationStepStart = workflow.indexOf("      - name: " + activationStepName);
+  const activationStepEnd = workflow.indexOf("\n      - name:", activationStepStart + 1);
+  assert.ok(activationStepStart >= 0, "missing bounded step " + activationStepName);
+  assert.match(
+    workflow.slice(activationStepStart, activationStepEnd < 0 ? undefined : activationStepEnd),
+    /timeout-minutes: 3/,
+    "missing three-minute timeout for " + activationStepName,
+  );
   const expectedPostMutationStepNames = [
-    ...boundedPostMutationSteps.slice(0, -2),
+    ...postMutationStepsWithActivation.slice(0, -2),
     "Scrub the scoped Cloudflare credential bundle",
-    ...boundedPostMutationSteps.slice(-2),
+    ...postMutationStepsWithActivation.slice(-2),
   ];
   assert.deepEqual(actualPostMutationStepNames, expectedPostMutationStepNames);
   const firstMutationLineStart = workflow.lastIndexOf("\n", firstProductionMutation) + 1;
@@ -835,6 +849,7 @@ test("workflow uses one additive secrets file, confirms it and scrubs it on ever
   const mutationHeadroomMinutes = 360 - (3_600 / 60);
   const maximumBoundedMinutes = (boundedPreWorkerSteps.length * 5)
     + (boundedPostMutationSteps.length * 10)
+    + 3
     + 5;
   assert.ok(maximumBoundedMinutes < mutationHeadroomMinutes);
 });

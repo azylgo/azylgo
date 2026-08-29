@@ -860,6 +860,41 @@ jobs:
             node scripts/manage-cloudflare-release-smoke-route.mjs prepare \
             | tee "${RUNNER_TEMP}/azylgo-release-evidence/live-auth-mail-route.json"
 
+      - name: Require the Cloudflare mail route to remain stable through activation
+        id: live_auth_route_activation
+        timeout-minutes: 3
+        shell: bash
+        run: |
+          set -euo pipefail
+          node scripts/select-cloudflare-deploy-credential.mjs run none -- \
+            node --input-type=module -e \
+              'await new Promise((resolve) => setTimeout(resolve, Number(process.argv[1])))' \
+              "45000"
+          node scripts/select-cloudflare-deploy-credential.mjs run zone -- \
+            node scripts/manage-cloudflare-release-smoke-route.mjs prepare \
+            | tee "${RUNNER_TEMP}/azylgo-release-evidence/live-auth-mail-route-activation.json"
+          node scripts/select-cloudflare-deploy-credential.mjs run none -- \
+            node --input-type=module <<'NODE'
+          import { readFile } from "node:fs/promises";
+
+          const path = `${process.env.RUNNER_TEMP}/azylgo-release-evidence/live-auth-mail-route-activation.json`;
+          const route = JSON.parse(await readFile(path, "utf8"));
+          if (
+            route?.ok !== true
+            || route?.mode !== "prepare"
+            || route?.status !== "ready"
+            || route?.domain !== "smoke.auth.azylgo.pl"
+            || route?.subdomainState !== "verified_existing"
+            || route?.ruleState !== "existing"
+            || route?.exactRecipientRouteVerified !== true
+            || route?.workerTargetVerified !== true
+            || route?.rootMailDnsPreserved !== true
+            || route?.piiRecorded !== false
+          ) {
+            throw new Error("The temporary Cloudflare mail route did not remain stable through activation.");
+          }
+          NODE
+
       - name: Verify live signup, Cloudflare mail, OAuth credentials and mandatory onboarding
         id: live_auth_flow
         timeout-minutes: 10
@@ -1207,6 +1242,7 @@ jobs:
             || liveAuthQuiescenceEvidence?.temporaryMailRouteRemoved !== true
             || liveAuthQuiescenceEvidence?.signedIdentityExpired !== true
             || liveAuthQuiescenceEvidence?.lateWriteClockSkewElapsed !== true
+            || liveAuthQuiescenceEvidence?.inFlightHandlerDrainElapsed !== true
             || liveAuthQuiescenceEvidence?.sensitiveValuesRecorded !== false
           ) {
             throw new Error("Alias cutover is blocked: the successful live auth flow was not cleaned exactly.");

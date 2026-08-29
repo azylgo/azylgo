@@ -908,6 +908,7 @@ test("production status and app/www cutover require explicit auth-onboarding smo
   const publicSmoke = workflow.indexOf("Verify the live public auth surface without mutation");
   const livePrepare = workflow.indexOf("Prepare an isolated live auth release identity");
   const liveRoute = workflow.indexOf("Create the isolated Cloudflare release-smoke mail route");
+  const liveRouteActivation = workflow.indexOf("Require the Cloudflare mail route to remain stable through activation");
   const liveFlow = workflow.indexOf("Verify live signup, Cloudflare mail, OAuth credentials and mandatory onboarding");
   const liveRouteCleanup = workflow.indexOf("Remove the temporary Cloudflare release-smoke mail route");
   const liveQuiescence = workflow.indexOf("Expire the signed identity and close the late-write window");
@@ -924,7 +925,7 @@ test("production status and app/www cutover require explicit auth-onboarding smo
 
   assert.ok(deploy >= 0 && liveBindings > deploy);
   assert.ok(publicSmoke > liveBindings && livePrepare > publicSmoke);
-  assert.ok(liveRoute > livePrepare && liveFlow > liveRoute);
+  assert.ok(liveRoute > livePrepare && liveRouteActivation > liveRoute && liveFlow > liveRouteActivation);
   assert.ok(liveRouteCleanup > liveFlow && liveQuiescence > liveRouteCleanup);
   assert.ok(liveCleanup > liveQuiescence && smoke > liveCleanup && rollback > smoke);
   assert.ok(evidenceUpload > rollback && apexStatus > evidenceUpload);
@@ -941,7 +942,13 @@ test("production status and app/www cutover require explicit auth-onboarding smo
   assert.match(workflow, /live-auth-flow\.json/);
   assert.match(workflow, /live-auth-cleanup\.json/);
   assert.match(workflow, /live-auth-quiescence\.json/);
+  assert.match(workflow, /inFlightHandlerDrainElapsed !== true/);
+  assert.match(workflow, /live-auth-mail-route-activation\.json/);
   assert.match(workflow, /live-auth-mail-route-cleanup\.json/);
+  assert.match(workflow.slice(liveRouteActivation, liveFlow), /"45000"/);
+  assert.match(workflow.slice(liveRouteActivation, liveFlow), /route\?\.subdomainState !== "verified_existing"/);
+  assert.match(workflow.slice(liveRouteActivation, liveFlow), /route\?\.ruleState !== "existing"/);
+  assert.match(workflow.slice(liveRouteActivation, liveFlow), /did not remain stable through activation/);
   assert.match(workflow, /priorAccountState !== "verified-onboarding"/);
   assert.match(workflow, /oauthStateRowsDeleted !== 1/);
   assert.doesNotMatch(workflow.slice(livePrepare, liveRoute), /tee .*live-auth-preparation/);
