@@ -160,7 +160,10 @@ test("local release gates inspect the generated Worker config and expose no seco
 });
 
 test("production workflow injects and verifies the restricted Cloudflare auth-mail binding", async () => {
-  const workflow = await readFile(workflowUrl, "utf8");
+  const [workflow, workerSecretHelper] = await Promise.all([
+    readFile(workflowUrl, "utf8"),
+    readFile(new URL("../scripts/ensure-cloudflare-worker-secrets.mjs", import.meta.url), "utf8"),
+  ]);
   const cleanup = workflow.indexOf('"send_email",');
   const injection = workflow.indexOf("config.send_email = [{");
   const postDeploy = workflow.indexOf('binding?.type === "send_email"');
@@ -172,23 +175,26 @@ test("production workflow injects and verifies the restricted Cloudflare auth-ma
   assert.match(workflow, /JSON\.stringify\(\["no-reply@auth\.azylgo\.pl"\]\)/);
   assert.match(workflow, /destination_address !== undefined/);
   assert.match(workflow, /allowed_destination_addresses !== undefined/);
-  assert.match(workflow, /legacyRollbackSecretsPreserved/);
-  assert.match(workflow, /legacyRollbackSecretsRequired: false/);
-  assert.match(workflow, /socialProvidersConfigured/);
-  assert.match(workflow, /incomplete " \+ provider \+ " OAuth credential pair/);
-  assert.match(workflow, /!socialProvidersConfigured\.google/);
+  assert.match(workerSecretHelper, /legacyRollbackSecretsPreserved/);
+  assert.match(workerSecretHelper, /legacyRollbackSecretsRequired: false/);
+  assert.match(workerSecretHelper, /socialProvidersConfigured/);
+  assert.match(
+    workerSecretHelper,
+    /incomplete " \+ provider \+ " OAuth credential pair/,
+  );
+  assert.match(workerSecretHelper, /!socialProvidersConfigured\.google/);
   for (const secretName of [
     "GOOGLE_CLIENT_ID",
     "GOOGLE_CLIENT_SECRET",
   ]) {
-    assert.match(workflow, new RegExp(`"${secretName}"`));
+    assert.match(workerSecretHelper, new RegExp(`"${secretName}"`));
   }
-  assert.match(workflow, /unsupportedSocialSecretNames = \["APPLE_CLIENT_ID", "APPLE_CLIENT_SECRET"\]/);
-  assert.match(workflow, /unsupportedSocialSecretsAbsent: unsupportedSocialSecretNames/);
-  assert.match(workflow, /Production contains unsupported Apple OAuth Worker secret/);
+  assert.match(workerSecretHelper, /"APPLE_CLIENT_ID",\s*"APPLE_CLIENT_SECRET",/);
+  assert.match(workerSecretHelper, /unsupportedSocialSecretsAbsent: \[\.\.\.UNSUPPORTED_SOCIAL_SECRETS\]/);
+  assert.match(workerSecretHelper, /Production contains unsupported Apple OAuth Worker secret/);
   assert.match(
-    workflow,
-    /requiredSecretsPresent:\s*\[\s*"BETTER_AUTH_SECRET",\s*"AZYLGO_RELEASE_SMOKE_SECRET",\s*\.\.\.requiredSocialSecretNames,?\s*\]/,
+    workerSecretHelper,
+    /const requiredSecretsPresent = \[\s*"BETTER_AUTH_SECRET",\s*"AZYLGO_RELEASE_SMOKE_SECRET",\s*\.\.\.requiredSocialSecretNames,?\s*\]/,
   );
   assert.match(workflow, /for \(const name of requiredSecretNames\)/);
   assert.match(workflow, /Production is missing required Worker secret/);

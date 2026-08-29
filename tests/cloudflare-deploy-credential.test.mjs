@@ -438,10 +438,16 @@ test("credential selection rejects leading or trailing whitespace without normal
 });
 
 test("production workflow selects late, scopes every Cloudflare mutation and scrubs credentials", async () => {
-  const workflow = await readFile(
-    new URL("../.github/workflows/deploy-cloudflare-production.yml", import.meta.url),
-    "utf8",
-  );
+  const [workflow, workerSecretHelper] = await Promise.all([
+    readFile(
+      new URL("../.github/workflows/deploy-cloudflare-production.yml", import.meta.url),
+      "utf8",
+    ),
+    readFile(
+      new URL("../scripts/ensure-cloudflare-worker-secrets.mjs", import.meta.url),
+      "utf8",
+    ),
+  ]);
   const firstSelector = workflow.indexOf("node scripts/select-cloudflare-deploy-credential.mjs\n");
   const tests = workflow.indexOf("npm run test:unit");
   const emailMutation = workflow.indexOf("node scripts/ensure-cloudflare-email-sending.mjs");
@@ -472,15 +478,6 @@ test("production workflow selects late, scopes every Cloudflare mutation and scr
     workerSecretMutation,
     workflow.indexOf("Capture active Worker version for automatic code rollback", workerSecretMutation),
   );
-  const listedSecretNames = workerSecretStep.indexOf("const names = new Set");
-  const smokeSecretValidation = workerSecretStep.indexOf(
-    "const releaseSmokeSecret = process.env.AZYLGO_RELEASE_SMOKE_SECRET",
-  );
-  const oauthPairValidation = workerSecretStep.indexOf(
-    "if (!socialProvidersConfigured.google)",
-  );
-  const firstWorkerSecretMutation = workerSecretStep.indexOf("const putSecret = async");
-  const unsupportedAppleValidation = workerSecretStep.indexOf("const unsupportedSocialSecretNames");
   assert.ok(tests < firstSelector && firstSelector < emailMutation && emailMutation < d1Mutation);
   assert.ok(emailMutation < smokeSecretGeneration && smokeSecretGeneration < zoneMutation);
   assert.ok(
@@ -490,15 +487,38 @@ test("production workflow selects late, scopes every Cloudflare mutation and scr
       && d1Mutation < workerMutation,
   );
   assert.ok(aliasEvidence < aliasSelector && aliasSelector < aliasMutation);
-  assert.ok(
-    listedSecretNames < smokeSecretValidation
-      && smokeSecretValidation < oauthPairValidation
-      && oauthPairValidation < unsupportedAppleValidation
-      && unsupportedAppleValidation < firstWorkerSecretMutation,
+  assert.equal(
+    workflow.match(/node scripts\/ensure-cloudflare-worker-secrets\.mjs/g)?.length,
+    1,
   );
-
-  assert.match(workerSecretStep, /unsupportedSocialSecretNames = \["APPLE_CLIENT_ID", "APPLE_CLIENT_SECRET"\]/);
-  assert.match(workerSecretStep, /Production contains unsupported Apple OAuth Worker secret/);
+  assert.doesNotMatch(
+    workflow,
+    /wrangler secrets?\s+(?:put|bulk|delete)|\+\s*["']\/secrets["']/i,
+  );
+  assert.equal(
+    workerSecretStep.match(/node scripts\/ensure-cloudflare-worker-secrets\.mjs/g)?.length,
+    1,
+  );
+  assert.doesNotMatch(
+    workerSecretStep,
+    /\bfetch\s*\(|\/workers\/scripts\/.*\/secrets|method:\s*["']PUT["']/,
+  );
+  assert.match(workerSecretHelper, /UNSUPPORTED_SOCIAL_SECRETS = Object\.freeze\(\[\s*"APPLE_CLIENT_ID",\s*"APPLE_CLIENT_SECRET",/);
+  assert.match(workerSecretHelper, /Production contains unsupported Apple OAuth Worker secret/);
+  assert.match(workerSecretHelper, /worker-secret-put/);
+  assert.match(workerSecretHelper, /isRetryableStatus/);
+  assert.match(workerSecretHelper, /worker-secret-confirmation/);
+  assert.match(workerSecretHelper, /if \(value !== "primary"\)/);
+  assert.match(workerSecretHelper, /requires the primary credential/);
+  assert.match(
+    workerSecretHelper,
+    /name: process\.env\.CLOUDFLARE_DEPLOY_CREDENTIAL_SOURCE,/,
+  );
+  assert.doesNotMatch(
+    workerSecretHelper,
+    /CLOUDFLARE_DEPLOY_CREDENTIAL_SOURCE\s*\|\||CLOUDFLARE_DEPLOY_CREDENTIAL_SOURCE\s*\?\?/,
+  );
+  assert.doesNotMatch(workerSecretHelper, /CLOUDFLARE_WORKER_SECRET_FALLBACK_API_TOKEN/);
   assert.match(workflow, /ZONE_SECURITY_TOKEN: \$\{\{ secrets\.CLOUDFLARE_ZONE_SECURITY_API_TOKEN \}\}/);
   assert.match(workflow, /EMAIL_SENDING_API_EMAIL: \$\{\{ secrets\.CLOUDFLARE_EMAIL_SENDING_API_EMAIL \}\}/);
   assert.match(workflow, /EMAIL_SENDING_GLOBAL_API_KEY: \$\{\{ secrets\.CLOUDFLARE_EMAIL_SENDING_GLOBAL_API_KEY \}\}/);
@@ -524,7 +544,7 @@ test("production workflow selects late, scopes every Cloudflare mutation and scr
     'if (( route_prepare_status != 75 )); then exit "${route_prepare_status}" fi fi',
   );
   assert.match(workflow, /for attempt in 1 2 3; do/);
-  assert.match(workflow, /run deploy-release-smoke --[\s\\]+node --input-type=module/);
+  assert.match(workflow, /run deploy-release-smoke --[\s\\]+node scripts\/ensure-cloudflare-worker-secrets\.mjs/);
   assert.match(workflow, /run deploy --[\s\\]+npx --no-install wrangler d1 migrations apply/);
   assert.match(workflow, /run deploy --[\s\\]+npx --no-install wrangler deploy/);
   assert.match(workflow, /run none --[\s\\]+node scripts\/verify-production-public-auth-surface\.mjs/);
