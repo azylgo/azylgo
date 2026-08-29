@@ -543,6 +543,8 @@ test("production Worker upload and rollback enforce the exact active-version con
   assert.doesNotMatch(workflow, /wrangler deployments list/);
 
   assert.equal(dryRunBlock.match(/wrangler deploy\b/g)?.length, 1);
+  assert.match(dryRunBlock, /--config dist\/server\/wrangler-deploy\.json/);
+  assert.doesNotMatch(dryRunBlock, /--config dist\/server\/wrangler\.json/);
   assert.match(dryRunBlock, /--dry-run/);
   assert.match(dryRunBlock, /--strict/);
 
@@ -553,8 +555,11 @@ test("production Worker upload and rollback enforce the exact active-version con
   const lateBaselineAssert = deployBlock.indexOf("cloudflare-active-deployment.mjs assert");
   const attempted = deployBlock.indexOf("'attempted=true'");
   const upload = deployBlock.indexOf("npx --no-install wrangler deploy", attempted);
+  const actualDeploy = deployBlock.slice(upload);
   assert.ok(lateStatus >= 0 && lateStatus < lateBaselineAssert);
   assert.ok(lateBaselineAssert < attempted && attempted < upload);
+  assert.match(actualDeploy, /--config dist\/server\/wrangler-deploy\.json/);
+  assert.doesNotMatch(actualDeploy, /--config dist\/server\/wrangler\.json/);
   assert.match(deployBlock, /AZYLGO_PREVIOUS_WORKER_VERSION_ID:/);
   assert.match(
     deployBlock,
@@ -677,7 +682,10 @@ test("production workflow uses the exact v1 release gates and status contract", 
   assert.match(workflow, /npm run typecheck/);
   assert.match(workflow, /npm run lint/);
   assert.match(workflow, /npm run test:unit/);
-  assert.match(workflow, /wrangler deploy --config dist\/server\/wrangler\.json --dry-run --strict/);
+  assert.match(
+    workflow,
+    /wrangler deploy --config dist\/server\/wrangler-deploy\.json --dry-run --strict/,
+  );
   assert.match(workflow, /--tag "\$\{AZYLGO_PRODUCT_VERSION\}"/);
   assert.match(workflow, /--arg context "azylgo\/production"/);
   assert.match(workflow, /node scripts\/ensure-cloudflare-email-sending\.mjs/);

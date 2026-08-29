@@ -751,7 +751,8 @@ test("workflow uses one additive secrets file, confirms it and scrubs it on ever
   const boundedPreWorkerSteps = [
     "Preflight Cloudflare Email Sending without changing Proton root mail",
     "Prepare exact production bindings",
-    "Preserve canonical aliases already attached to AzylGo",
+    "Prepare the route-free Worker upload config",
+    "Capture exact canonical apex ownership before mutation",
     "Generate the runner-private release smoke signing secret",
     "Prepare an isolated Email Routing authority identity",
     "Prove Email Routing mutation authority before schema or Worker mutation",
@@ -778,6 +779,7 @@ test("workflow uses one additive secrets file, confirms it and scrubs it on ever
   const boundedPostMutationSteps = [
     "Deploy Worker with complete v1 bindings",
     "Confirm atomically deployed Worker secrets",
+    "Verify exact canonical apex ownership after deploy",
     "Verify required send_email binding and apex production release",
     "Verify the live public auth surface without mutation",
     "Prepare an isolated live auth release identity",

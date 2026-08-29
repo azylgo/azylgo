@@ -550,7 +550,9 @@ test("the single production workflow makes alias cutover mandatory and isolates 
   assert.match(workflow, /push:\s+branches:\s+- main/);
   assert.match(workflow, /workflow_dispatch:/);
   assert.doesNotMatch(workflow, /inputs:\s+cutover_aliases|inputs\.cutover_aliases/);
-  assert.match(workflow, /--preserve-config-routes dist\/server\/wrangler\.json/);
+  assert.doesNotMatch(workflow, /--preserve-config-routes/);
+  assert.match(workflow, /node scripts\/prepare-cloudflare-route-free-config\.mjs/);
+  assert.match(workflow, /dist\/server\/wrangler-deploy\.json/);
   assert.match(workflow, /^  cutover_aliases:\s*$/m);
   assert.match(workflow, /needs: deploy/);
   assert.match(workflow, /node scripts\/cutover-cloudflare-aliases\.mjs/);

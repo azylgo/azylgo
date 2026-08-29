@@ -329,15 +329,26 @@ jobs:
           node scripts/select-cloudflare-deploy-credential.mjs run none -- \
             node scripts/verify-life-to-law-production-baseline.mjs --config dist/server/wrangler.json
 
-      - name: Preserve canonical aliases already attached to AzylGo
+      - name: Prepare the route-free Worker upload config
+        timeout-minutes: 5
+        shell: bash
+        run: |
+          set -euo pipefail
+          node scripts/select-cloudflare-deploy-credential.mjs run none -- \
+            node scripts/prepare-cloudflare-route-free-config.mjs \
+              dist/server/wrangler.json \
+              dist/server/wrangler-deploy.json \
+            | tee "${RUNNER_TEMP}/azylgo-release-evidence/route-free-worker-config.json"
+
+      - name: Capture exact canonical apex ownership before mutation
+        id: canonical_apex
         timeout-minutes: 5
         shell: bash
         run: |
           set -euo pipefail
           node scripts/select-cloudflare-deploy-credential.mjs run zone -- \
-            node scripts/cutover-cloudflare-aliases.mjs \
-              --preserve-config-routes dist/server/wrangler.json \
-            | tee "${RUNNER_TEMP}/azylgo-release-evidence/preserved-canonical-routes.json"
+            node scripts/verify-cloudflare-canonical-apex.mjs capture \
+              "${RUNNER_TEMP}/azylgo-release-evidence/canonical-apex-before.json"
 
       - name: Generate the runner-private release smoke signing secret
         timeout-minutes: 5
@@ -483,7 +494,7 @@ jobs:
         timeout-minutes: 5
         run: >-
           node scripts/select-cloudflare-deploy-credential.mjs run deploy --
-          npx --no-install wrangler deploy --config dist/server/wrangler.json --dry-run --strict
+          npx --no-install wrangler deploy --config dist/server/wrangler-deploy.json --dry-run --strict
 
       - name: Capture D1 Time Travel bookmark and pending migrations
         id: d1_preflight
@@ -645,7 +656,7 @@ jobs:
           printf '%s\n' 'attempted=true' >> "${GITHUB_OUTPUT}"
           node scripts/select-cloudflare-deploy-credential.mjs run deploy -- \
             npx --no-install wrangler deploy \
-              --config dist/server/wrangler.json \
+              --config dist/server/wrangler-deploy.json \
               --secrets-file "${secrets_file}" \
               --tag "${AZYLGO_PRODUCT_VERSION}" \
               --message "AzylGo ${AZYLGO_PRODUCT_VERSION} package ${AZYLGO_PACKAGE_VERSION} schema ${AZYLGO_SCHEMA_VERSION} ${GITHUB_SHA}" \
@@ -658,6 +669,17 @@ jobs:
           set -euo pipefail
           node scripts/select-cloudflare-deploy-credential.mjs run deploy -- \
             node scripts/ensure-cloudflare-worker-secrets.mjs confirm
+
+      - name: Verify exact canonical apex ownership after deploy
+        if: ${{ always() && steps.canonical_apex.outcome == 'success' && steps.deploy.outputs.attempted == 'true' }}
+        timeout-minutes: 10
+        shell: bash
+        run: |
+          set -euo pipefail
+          node scripts/select-cloudflare-deploy-credential.mjs run zone -- \
+            node scripts/verify-cloudflare-canonical-apex.mjs verify \
+              "${{ steps.canonical_apex.outputs.domain_id }}" \
+              "${RUNNER_TEMP}/azylgo-release-evidence/canonical-apex-after.json"
 
       - name: Verify required send_email binding and apex production release
         id: post_gates
