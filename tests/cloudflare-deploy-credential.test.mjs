@@ -454,6 +454,12 @@ test("production workflow selects late, scopes every Cloudflare mutation and scr
   const zoneCleanup = workflow.indexOf(
     "Remove the Email Routing authority probe with bounded retries",
   );
+  const zoneMutationStep = workflow.slice(zoneMutation, zoneCleanup);
+  const routePrepareStatusCapture = zoneMutationStep.indexOf("route_prepare_status=$?");
+  const nonRetryableRouteExit = zoneMutationStep.indexOf(
+    "if (( route_prepare_status != 75 )); then",
+  );
+  const routePrepareDelay = zoneMutationStep.indexOf("if (( attempt < 12 )); then");
   const workerSecretMutation = workflow.indexOf(
     "Ensure auth secret, require Google OAuth pair and preserve legacy mail rollback secrets",
   );
@@ -503,6 +509,20 @@ test("production workflow selects late, scopes every Cloudflare mutation and scr
   );
   assert.match(workflow, /run email-sending --[\s\\]+node scripts\/ensure-cloudflare-email-sending\.mjs/);
   assert.match(workflow, /run zone --[\s\\]+node scripts\/manage-cloudflare-release-smoke-route\.mjs prepare/);
+  assert.match(zoneMutationStep, /for \(\( attempt=1; attempt<=12; attempt\+\+ \)\); do/);
+  assert.match(zoneMutationStep, /if \(\( attempt < 12 \)\); then/);
+  assert.match(zoneMutationStep, /"5000"/);
+  assert.ok(
+    routePrepareStatusCapture >= 0
+      && routePrepareStatusCapture < nonRetryableRouteExit
+      && nonRetryableRouteExit < routePrepareDelay,
+  );
+  assert.equal(
+    zoneMutationStep.slice(nonRetryableRouteExit, routePrepareDelay)
+      .replace(/\s+/g, " ")
+      .trim(),
+    'if (( route_prepare_status != 75 )); then exit "${route_prepare_status}" fi fi',
+  );
   assert.match(workflow, /for attempt in 1 2 3; do/);
   assert.match(workflow, /run deploy-release-smoke --[\s\\]+node --input-type=module/);
   assert.match(workflow, /run deploy --[\s\\]+npx --no-install wrangler d1 migrations apply/);

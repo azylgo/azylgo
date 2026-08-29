@@ -6,7 +6,10 @@ import {
   cleanupCloudflareReleaseSmokeRoute,
   main,
   prepareCloudflareReleaseSmokeRoute,
+  releaseSmokeRouteExitCode,
   releaseSmokeRuleName,
+  ReleaseSmokeRouteError,
+  ROUTING_SUBDOMAIN_RETRY_EXIT_CODE,
   rootRoutingDkimReady,
   routingSubdomainDnsReady,
   safeErrorPayload,
@@ -706,6 +709,33 @@ test("errors and successful evidence never reveal recipient, token, rule ID or A
   );
   assert.equal(mock.calls.some((call) => call.method === "DELETE" && call.path.endsWith(RULE_ID)), true);
   mock.assertDone();
+});
+
+test("only routing-subdomain convergence receives the retryable process exit code", () => {
+  assert.equal(
+    releaseSmokeRouteExitCode(new ReleaseSmokeRouteError("ROUTING_SUBDOMAIN_NOT_READY")),
+    ROUTING_SUBDOMAIN_RETRY_EXIT_CODE,
+  );
+
+  for (const code of [
+    "CLOUDFLARE_API_ERROR",
+    "CLOUDFLARE_NETWORK_ERROR",
+    "CLOUDFLARE_PERMISSION_DENIED",
+    "CLOUDFLARE_RESPONSE_INVALID",
+    "CONFIGURATION_INVALID",
+    "ROOT_MAIL_DNS_DRIFT",
+    "ROOT_MAIL_DNS_INCOMPLETE",
+    "ROUTE_CLEANUP_INCOMPLETE",
+    "ROUTE_CONFLICT",
+    "ROUTE_PREPARE_CLEANUP_FAILED",
+    "ROUTE_RESPONSE_INVALID",
+    "ROUTE_SCAVENGE_INCOMPLETE",
+  ]) {
+    assert.equal(releaseSmokeRouteExitCode(new ReleaseSmokeRouteError(code)), 1, code);
+  }
+  assert.equal(releaseSmokeRouteExitCode(new ReleaseSmokeRouteError("UNKNOWN_CODE")), 1);
+  assert.equal(releaseSmokeRouteExitCode({ code: "ROUTING_SUBDOMAIN_NOT_READY" }), 1);
+  assert.equal(releaseSmokeRouteExitCode(new Error("ROUTING_SUBDOMAIN_NOT_READY")), 1);
 });
 
 test("configuration is fixed to a lowercase synthetic address and the azylgo Worker", async () => {

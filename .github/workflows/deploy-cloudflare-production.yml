@@ -340,9 +340,27 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          node scripts/select-cloudflare-deploy-credential.mjs run zone -- \
-            node scripts/manage-cloudflare-release-smoke-route.mjs prepare \
-            | tee "${RUNNER_TEMP}/azylgo-release-evidence/zone-route-authority.json"
+          route_prepare_status=1
+          for (( attempt=1; attempt<=12; attempt++ )); do
+            if node scripts/select-cloudflare-deploy-credential.mjs run zone -- \
+              node scripts/manage-cloudflare-release-smoke-route.mjs prepare \
+              | tee "${RUNNER_TEMP}/azylgo-release-evidence/zone-route-authority.json"; then
+              exit 0
+            else
+              route_prepare_status=$?
+              # EX_TEMPFAIL is reserved by the route helper for DNS/control-plane convergence only.
+              if (( route_prepare_status != 75 )); then
+                exit "${route_prepare_status}"
+              fi
+            fi
+            if (( attempt < 12 )); then
+              node scripts/select-cloudflare-deploy-credential.mjs run none -- \
+                node --input-type=module -e \
+                  'await new Promise((resolve) => setTimeout(resolve, Number(process.argv[1])))' \
+                  "5000"
+            fi
+          done
+          exit "${route_prepare_status}"
 
       - name: Remove the Email Routing authority probe with bounded retries
         id: zone_route_authority_cleanup

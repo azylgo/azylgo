@@ -8,6 +8,7 @@ export const CLOUDFLARE_API_ROOT = "https://api.cloudflare.com/client/v4";
 export const ROOT_MAIL_DOMAIN = "azylgo.pl";
 export const RELEASE_SMOKE_ROUTING_DOMAIN = "smoke.auth.azylgo.pl";
 export const RELEASE_SMOKE_WORKER_NAME = "azylgo";
+export const ROUTING_SUBDOMAIN_RETRY_EXIT_CODE = 75;
 
 const CLOUDFLARE_ROUTING_DKIM_NAME = `cf2024-1._domainkey.${ROOT_MAIL_DOMAIN}`;
 
@@ -654,6 +655,12 @@ export function safeErrorPayload(error) {
   };
 }
 
+export function releaseSmokeRouteExitCode(error) {
+  return asReleaseSmokeRouteError(error).code === "ROUTING_SUBDOMAIN_NOT_READY"
+    ? ROUTING_SUBDOMAIN_RETRY_EXIT_CODE
+    : 1;
+}
+
 export async function main(argv = process.argv.slice(2)) {
   if (argv.length !== 1 || !["prepare", "cleanup"].includes(argv[0])) fail("CONFIGURATION_INVALID");
   const result = argv[0] === "prepare" ? await prepareCloudflareReleaseSmokeRoute() : await cleanupCloudflareReleaseSmokeRoute();
@@ -664,6 +671,6 @@ const invokedDirectly = process.argv[1] && import.meta.url === pathToFileURL(res
 if (invokedDirectly) {
   main().catch((error) => {
     console.error(JSON.stringify(safeErrorPayload(error)));
-    process.exitCode = 1;
+    process.exitCode = releaseSmokeRouteExitCode(error);
   });
 }
