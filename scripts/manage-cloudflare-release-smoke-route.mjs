@@ -520,15 +520,20 @@ async function ensureRoutingSubdomain(client, initialDnsRecords) {
       || recordName === CLOUDFLARE_ROUTING_DKIM_NAME
       || expectedProtectedRootRoutingRecord(record);
   });
-  if (
-    !result
-    || Array.isArray(result)
-    || !onlyExpectedProtectedRootRoutingErrors(errors)
-    || hasMissing
-    || !recordsStayInScope
-    || !routingSubdomainDnsReady(records)
-  ) {
-    fail("ROUTING_SUBDOMAIN_NOT_READY", { operation: "verify-routing-subdomain" });
+  if (!result || Array.isArray(result)) {
+    fail("ROUTING_SUBDOMAIN_NOT_READY", { operation: "verify-routing-result" });
+  }
+  if (!onlyExpectedProtectedRootRoutingErrors(errors)) {
+    fail("ROUTING_SUBDOMAIN_NOT_READY", { operation: "verify-routing-advisories" });
+  }
+  if (hasMissing) {
+    fail("ROUTING_SUBDOMAIN_NOT_READY", { operation: "verify-routing-missing" });
+  }
+  if (!recordsStayInScope) {
+    fail("ROUTING_SUBDOMAIN_NOT_READY", { operation: "verify-routing-scope" });
+  }
+  if (!routingSubdomainDnsReady(records)) {
+    fail("ROUTING_SUBDOMAIN_NOT_READY", { operation: "verify-routing-dns" });
   }
   return hadReadyDns ? "verified_existing" : "created_or_reconciled";
 }

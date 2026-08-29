@@ -663,7 +663,7 @@ test("expected apex advisories cannot bypass an incomplete routing-subdomain rec
   await assert.rejects(
     prepareCloudflareReleaseSmokeRoute({ env: ENV, fetchImpl: mock.fetchImpl }),
     (error) => error.code === "ROUTING_SUBDOMAIN_NOT_READY"
-      && error.operation === "verify-routing-subdomain",
+      && error.operation === "verify-routing-dns",
   );
   assert.equal(mock.calls.some((call) => call.method === "POST" && call.path === RULES_PATH), false);
   mock.assertDone();
@@ -689,7 +689,7 @@ test("expected apex advisories cannot bypass a permissive routing-subdomain SPF"
   await assert.rejects(
     prepareCloudflareReleaseSmokeRoute({ env: ENV, fetchImpl: mock.fetchImpl }),
     (error) => error.code === "ROUTING_SUBDOMAIN_NOT_READY"
-      && error.operation === "verify-routing-subdomain",
+      && error.operation === "verify-routing-dns",
   );
   assert.equal(mock.calls.some((call) => call.method === "POST" && call.path === RULES_PATH), false);
   mock.assertDone();
