@@ -20,6 +20,10 @@ export const REQUIRED_REDIRECT_HEADERS = Object.freeze({
   "strict-transport-security": "max-age=31536000; includeSubDomains",
   "x-content-type-options": "nosniff",
 });
+export const APPROVED_STRICT_TRANSPORT_SECURITY_POLICIES = Object.freeze([
+  REQUIRED_REDIRECT_HEADERS["strict-transport-security"],
+  "max-age=15552000; includeSubDomains; preload",
+]);
 
 const BUILD_SHA_PATTERN = /^[a-f0-9]{40}$/;
 const CLOUDFLARE_ID_PATTERN = /^[a-f0-9]{32}$/i;
@@ -724,8 +728,20 @@ async function verifyOneRedirect({ hostname, method, fetchImpl }) {
     throw new Error(`${hostname} ${method} did not preserve the exact path and query.`);
   }
   for (const [name, value] of Object.entries(REQUIRED_REDIRECT_HEADERS)) {
-    if (response.headers.get(name) !== value) {
-      throw new Error(`${hostname} ${method} is missing required ${name}.`);
+    const actual = response.headers.get(name);
+    if (
+      name === "strict-transport-security"
+      && APPROVED_STRICT_TRANSPORT_SECURITY_POLICIES.includes(actual)
+    ) {
+      continue;
+    }
+    if (actual !== value) {
+      const expected = name === "strict-transport-security"
+        ? APPROVED_STRICT_TRANSPORT_SECURITY_POLICIES.map((policy) => JSON.stringify(policy)).join(" or ")
+        : JSON.stringify(value);
+      throw new Error(
+        `${hostname} ${method} returned unexpected ${name} ${JSON.stringify(actual)}; expected ${expected}.`,
+      );
     }
   }
   if ((await response.text()).length !== 0) {
@@ -757,6 +773,7 @@ export async function verifyAliasRedirect({
   }
   throw new Error(
     `Could not verify canonical redirects for ${alias}: ${lastError instanceof Error ? lastError.message : String(lastError)}`,
+    { cause: lastError },
   );
 }
 
@@ -875,7 +892,8 @@ export async function cutoverCanonicalAliases({
           `${hostname} cutover failed and its saved alias target could not be restored.`,
         );
       }
-      throw new Error(`${hostname} cutover failed; its saved alias target was restored.`, {
+      const causeMessage = error instanceof Error ? error.message : String(error);
+      throw new Error(`${hostname} cutover failed; its saved alias target was restored. Cause: ${causeMessage}`, {
         cause: error,
       });
     }

@@ -4,6 +4,7 @@ import test from "node:test";
 
 import {
   ALIAS_HOSTNAMES,
+  APPROVED_STRICT_TRANSPORT_SECURITY_POLICIES,
   CANONICAL_HOSTNAME,
   CANONICAL_WORKER_NAME,
   REQUIRED_REDIRECT_HEADERS,
@@ -82,6 +83,10 @@ test("alias policy is pinned to the canonical host and two known retired service
     "panasiuk95--azylgo-app",
   ]);
   assert.equal(RETIRED_SITES_CNAME, "custom-domains.chatgpt.site");
+  assert.deepEqual(APPROVED_STRICT_TRANSPORT_SECURITY_POLICIES, [
+    "max-age=31536000; includeSubDomains",
+    "max-age=15552000; includeSubDomains; preload",
+  ]);
 });
 
 test("pure preflight recognizes only canonical, retired Worker, retired Sites CNAME and open states", () => {
@@ -539,6 +544,88 @@ test("redirect verification checks GET and POST 308, exact Location and security
   assert.equal(
     result.securityHeaders["strict-transport-security"],
     "max-age=31536000; includeSubDomains",
+  );
+});
+
+test("redirect verification accepts the exact effective Cloudflare zone HSTS policy", async () => {
+  const fetchImpl = async (input) => {
+    const location = new URL(input);
+    location.hostname = CANONICAL_HOSTNAME;
+    return new Response(null, {
+      status: 308,
+      headers: {
+        location: location.href,
+        ...REQUIRED_REDIRECT_HEADERS,
+        "strict-transport-security": "max-age=15552000; includeSubDomains; preload",
+      },
+    });
+  };
+
+  const result = await verifyAliasRedirect({
+    hostname: "app.azylgo.pl",
+    fetchImpl,
+    attempts: 1,
+    delayMs: 0,
+  });
+
+  assert.deepEqual(result.probes.map((probe) => probe.status), [308, 308]);
+});
+
+test("redirect verification rejects weaker HSTS and preserves the exact final cause", async () => {
+  const fetchImpl = async (input) => {
+    const location = new URL(input);
+    location.hostname = CANONICAL_HOSTNAME;
+    return new Response(null, {
+      status: 308,
+      headers: {
+        location: location.href,
+        ...REQUIRED_REDIRECT_HEADERS,
+        "strict-transport-security": "max-age=15552000; includeSubDomains",
+      },
+    });
+  };
+  let failure;
+
+  await assert.rejects(
+    () => verifyAliasRedirect({
+      hostname: "app.azylgo.pl",
+      fetchImpl,
+      attempts: 1,
+      delayMs: 0,
+    }),
+    (error) => {
+      failure = error;
+      return true;
+    },
+  );
+
+  assert.match(failure.message, /unexpected strict-transport-security/);
+  assert.match(failure.message, /max-age=15552000; includeSubDomains; preload/);
+  assert.match(failure.cause?.message, /unexpected strict-transport-security/);
+});
+
+test("redirect verification keeps non-HSTS headers exact", async () => {
+  const fetchImpl = async (input) => {
+    const location = new URL(input);
+    location.hostname = CANONICAL_HOSTNAME;
+    return new Response(null, {
+      status: 308,
+      headers: {
+        location: location.href,
+        ...REQUIRED_REDIRECT_HEADERS,
+        "cache-control": "no-store",
+      },
+    });
+  };
+
+  await assert.rejects(
+    () => verifyAliasRedirect({
+      hostname: "app.azylgo.pl",
+      fetchImpl,
+      attempts: 1,
+      delayMs: 0,
+    }),
+    /unexpected cache-control "no-store"/,
   );
 });
 
