@@ -7,6 +7,7 @@ import {
   main,
   onlyExpectedProtectedRootRoutingErrors,
   prepareCloudflareReleaseSmokeRoute,
+  protectedRootRoutingErrorsIssue,
   releaseSmokeRouteExitCode,
   releaseSmokeRuleName,
   ReleaseSmokeRouteError,
@@ -341,6 +342,18 @@ test("protected-root advisory allowlist rejects duplicates, foreign records and 
   ]) {
     assert.equal(onlyExpectedProtectedRootRoutingErrors(errors), false);
   }
+  assert.equal(protectedRootRoutingErrorsIssue(null), "not-array");
+  assert.equal(protectedRootRoutingErrorsIssue([...PROTECTED_ROOT_ROUTING_ERRORS, first]), "too-many");
+  assert.equal(protectedRootRoutingErrorsIssue([first, first]), "duplicate");
+  assert.equal(
+    protectedRootRoutingErrorsIssue([{ code: "missing", missing: ROUTING_SUBDOMAIN_RECORDS[0] }]),
+    "subdomain",
+  );
+  assert.equal(
+    protectedRootRoutingErrorsIssue([{ code: "conflict", missing: ROOT_MAIL_RECORDS[0] }]),
+    "protected-root",
+  );
+  assert.equal(protectedRootRoutingErrorsIssue(PROTECTED_ROOT_ROUTING_ERRORS), null);
 });
 
 test("prepare scavenges only cryptographically named expired AzylGo rules", async () => {

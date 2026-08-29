@@ -324,18 +324,29 @@ function expectedProtectedRootRoutingRecord(rawRecord) {
     && record.content === CLOUDFLARE_ROUTING_SPF;
 }
 
-export function onlyExpectedProtectedRootRoutingErrors(errors) {
-  if (!Array.isArray(errors) || errors.length > 4) return false;
+export function protectedRootRoutingErrorsIssue(errors) {
+  if (!Array.isArray(errors)) return "not-array";
+  if (errors.length > 4) return "too-many";
   const seen = new Set();
   for (const error of errors) {
-    if (!error || typeof error !== "object" || Array.isArray(error)) return false;
-    if (!expectedProtectedRootRoutingRecord(error.missing)) return false;
+    if (!error || typeof error !== "object" || Array.isArray(error)) return "bad-entry";
+    if (!expectedProtectedRootRoutingRecord(error.missing)) {
+      const record = normalizeDnsRecord(error.missing);
+      if (record.name === RELEASE_SMOKE_ROUTING_DOMAIN) return "subdomain";
+      if (record.name === ROOT_MAIL_DOMAIN && protectedRootMailKind(record)) return "protected-root";
+      if (record.name === ROOT_MAIL_DOMAIN) return "root-other";
+      return "out-of-scope";
+    }
     const record = normalizeDnsRecord(error.missing);
     const key = `${record.type}|${record.name}|${record.content}`;
-    if (seen.has(key)) return false;
+    if (seen.has(key)) return "duplicate";
     seen.add(key);
   }
-  return true;
+  return null;
+}
+
+export function onlyExpectedProtectedRootRoutingErrors(errors) {
+  return protectedRootRoutingErrorsIssue(errors) === null;
 }
 
 export function rootRoutingDkimReady(records) {
@@ -523,8 +534,9 @@ async function ensureRoutingSubdomain(client, initialDnsRecords) {
   if (!result || Array.isArray(result)) {
     fail("ROUTING_SUBDOMAIN_NOT_READY", { operation: "verify-routing-result" });
   }
-  if (!onlyExpectedProtectedRootRoutingErrors(errors)) {
-    fail("ROUTING_SUBDOMAIN_NOT_READY", { operation: "verify-routing-advisories" });
+  const advisoryIssue = protectedRootRoutingErrorsIssue(errors);
+  if (advisoryIssue) {
+    fail("ROUTING_SUBDOMAIN_NOT_READY", { operation: `verify-advisories-${advisoryIssue}` });
   }
   if (hasMissing) {
     fail("ROUTING_SUBDOMAIN_NOT_READY", { operation: "verify-routing-missing" });
