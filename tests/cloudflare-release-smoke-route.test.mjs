@@ -224,7 +224,7 @@ test("prepare creates only the isolated routing subdomain and exact Worker rule"
   const mock = createMockFetch([
     dnsStep(ROOT_MAIL_RECORDS),
     ensureRoutingSubdomainStep(),
-    routingStatusStep(),
+    routingStatusStep({ errors: null, record: ROUTING_SUBDOMAIN_RECORDS }),
     dnsStep(readyDns),
     rulesStep([]),
     { method: "POST", path: RULES_PATH, body: expectedRuleBody, response: envelope(rule) },

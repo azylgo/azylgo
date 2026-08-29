@@ -522,7 +522,7 @@ async function ensureRoutingSubdomain(client, initialDnsRecords) {
   });
   const result = verified.result;
   const records = Array.isArray(result?.record) ? result.record : [];
-  const errors = result?.errors === undefined ? [] : result.errors;
+  const errors = result?.errors == null ? [] : result.errors;
   const hasMissing = result?.missing !== undefined && result?.missing !== null;
   const recordsStayInScope = records.every((record) => {
     const recordName = normalizeDnsName(record?.name);
