@@ -699,7 +699,7 @@ test("workflow uses one additive secrets file, confirms it and scrubs it on ever
   const trap = workflow.indexOf("trap 'rm -f", deployStep);
   const latePrepare = workflow.indexOf("ensure-cloudflare-worker-secrets.mjs prepare", deployStep);
   const attemptedMarker = workflow.indexOf("'attempted=true'", deployStep);
-  const deploy = workflow.indexOf("npx --no-install wrangler deploy", deployStep);
+  const deploy = workflow.indexOf("npx --no-install wrangler deploy \\", deployStep);
   const confirm = workflow.indexOf("ensure-cloudflare-worker-secrets.mjs confirm", deploy);
   const postGates = workflow.indexOf("Verify required send_email binding", confirm);
   const rollback = workflow.indexOf("Roll back Worker code", postGates);

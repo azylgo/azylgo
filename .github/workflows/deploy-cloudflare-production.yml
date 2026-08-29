@@ -460,38 +460,13 @@ jobs:
           set -euo pipefail
           evidence_dir="${RUNNER_TEMP}/azylgo-release-evidence"
           node scripts/select-cloudflare-deploy-credential.mjs run deploy -- \
-            npx --no-install wrangler deployments list \
+            npx --no-install wrangler deployments status \
               --name "${CLOUDFLARE_WORKER_NAME}" \
               --config dist/server/wrangler.json \
             --json > "${evidence_dir}/worker-before.json"
           node scripts/select-cloudflare-deploy-credential.mjs run none -- \
-            node --input-type=module <<'NODE'
-          import { appendFile, readFile } from "node:fs/promises";
-
-          const path = process.env.RUNNER_TEMP + "/azylgo-release-evidence/worker-before.json";
-          const deployments = JSON.parse(await readFile(path, "utf8"));
-          if (!Array.isArray(deployments)) {
-            throw new Error("Production Worker deployment history is invalid.");
-          }
-          let versionId = "";
-          let workerPresent = false;
-          if (deployments.length > 0) {
-            const versions = deployments[0]?.versions;
-            if (!Array.isArray(versions) || versions.length !== 1) {
-              throw new Error("Production must have one active Worker version before deployment.");
-            }
-            versionId = String(versions[0]?.version_id || "").trim();
-            if (!/^[a-f0-9-]{32,64}$/i.test(versionId)) {
-              throw new Error("The active Worker version ID is missing or invalid.");
-            }
-            workerPresent = true;
-          }
-          await appendFile(
-            process.env.GITHUB_OUTPUT,
-            `version_id=${versionId}\nworker_present=${workerPresent}\n`,
-            "utf8",
-          );
-          NODE
+            node scripts/cloudflare-active-deployment.mjs capture \
+              "${evidence_dir}/worker-before.json"
 
       - name: Capture current apex build identity for exact rollback
         id: previous_build
@@ -633,6 +608,8 @@ jobs:
         id: deploy
         timeout-minutes: 10
         shell: bash
+        env:
+          AZYLGO_PREVIOUS_WORKER_VERSION_ID: ${{ steps.previous_deployment.outputs.version_id }}
         run: |
           set -euo pipefail
           if \
@@ -651,14 +628,24 @@ jobs:
             exit 1
           fi
           secrets_file="${RUNNER_TEMP}/azylgo-release-private/worker-secrets.json"
+          evidence_dir="${RUNNER_TEMP}/azylgo-release-evidence"
           trap 'rm -f -- "${secrets_file}"' EXIT
           node scripts/select-cloudflare-deploy-credential.mjs run deploy-release-smoke -- \
             node scripts/ensure-cloudflare-worker-secrets.mjs prepare
+          node scripts/select-cloudflare-deploy-credential.mjs run deploy -- \
+            npx --no-install wrangler deployments status \
+              --name "${CLOUDFLARE_WORKER_NAME}" \
+              --config dist/server/wrangler.json \
+              --json > "${evidence_dir}/worker-before-deploy.json"
+          node scripts/select-cloudflare-deploy-credential.mjs run none -- \
+            node scripts/cloudflare-active-deployment.mjs assert \
+              "${evidence_dir}/worker-before-deploy.json" \
+              "${AZYLGO_PREVIOUS_WORKER_VERSION_ID}" \
+            | tee "${evidence_dir}/worker-before-deploy-assertion.json"
           printf '%s\n' 'attempted=true' >> "${GITHUB_OUTPUT}"
           node scripts/select-cloudflare-deploy-credential.mjs run deploy -- \
             npx --no-install wrangler deploy \
               --config dist/server/wrangler.json \
-              --strict \
               --secrets-file "${secrets_file}" \
               --tag "${AZYLGO_PRODUCT_VERSION}" \
               --message "AzylGo ${AZYLGO_PRODUCT_VERSION} package ${AZYLGO_PACKAGE_VERSION} schema ${AZYLGO_SCHEMA_VERSION} ${GITHUB_SHA}" \
@@ -975,16 +962,15 @@ jobs:
         if: ${{ (failure() || cancelled()) && steps.deploy.outputs.attempted == 'true' && steps.previous_deployment.outputs.version_id != '' && steps.previous_build.outputs.build_sha != '' }}
         timeout-minutes: 10
         shell: bash
+        env:
+          AZYLGO_PREVIOUS_WORKER_VERSION_ID: ${{ steps.previous_deployment.outputs.version_id }}
         run: |
           set -euo pipefail
+          evidence_dir="${RUNNER_TEMP}/azylgo-release-evidence"
           node scripts/select-cloudflare-deploy-credential.mjs run deploy -- \
-            npx --no-install wrangler rollback \
-              "${{ steps.previous_deployment.outputs.version_id }}" \
-              --name "${CLOUDFLARE_WORKER_NAME}" \
-              --config dist/server/wrangler.json \
-              --yes \
-              --message "Automated Worker-only rollback after failed AzylGo v1 verification for ${GITHUB_SHA}" \
-            | tee "${RUNNER_TEMP}/azylgo-release-evidence/worker-rollback.txt"
+            node scripts/cloudflare-active-deployment.mjs restore \
+              "${AZYLGO_PREVIOUS_WORKER_VERSION_ID}" \
+            | tee "${evidence_dir}/worker-rollback-restoration.json"
 
       - name: Verify rollback restored healthy apex Worker
         id: rollback_smoke

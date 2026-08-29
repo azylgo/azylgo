@@ -477,7 +477,7 @@ test("production workflow selects late, scopes every Cloudflare mutation and scr
   );
   const deployAttemptMarker = workflow.indexOf("'attempted=true'", workerMutation);
   const workerDeployCommand = workflow.indexOf(
-    "npx --no-install wrangler deploy",
+    "npx --no-install wrangler deploy \\",
     workerMutation,
   );
   const workerSecretConfirmation = workflow.indexOf(

@@ -6,10 +6,577 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 
+import {
+  assertExpectedActiveWorkerVersion,
+  assertOwnedWorkerVersion,
+  captureActiveWorkerVersion,
+  createWranglerRollbackOperations,
+  parseActiveWorkerVersion,
+  restoreActiveWorkerVersion,
+} from "../scripts/cloudflare-active-deployment.mjs";
+
 const workflowUrl = new URL(
   "../.github/workflows/deploy-cloudflare-production.yml",
   import.meta.url,
 );
+
+const BASELINE_VERSION_ID = "11111111-1111-4111-8111-111111111111";
+const CURRENT_RELEASE_VERSION_ID = "22222222-2222-4222-8222-222222222222";
+const FOREIGN_VERSION_ID = "33333333-3333-4333-8333-333333333333";
+const CURRENT_BUILD_SHA = "a".repeat(40);
+const CURRENT_RELEASE_TAG = "v1";
+const CURRENT_RELEASE_MESSAGE = `AzylGo v1 package 1.0.0 schema 0025 ${CURRENT_BUILD_SHA}`;
+
+function activeDeployment({ versionId = BASELINE_VERSION_ID, percentage = 100 } = {}) {
+  return { versions: [{ version_id: versionId, percentage }] };
+}
+
+function ownedWorkerVersion({
+  versionId = CURRENT_RELEASE_VERSION_ID,
+  buildSha = CURRENT_BUILD_SHA,
+  tag = CURRENT_RELEASE_TAG,
+  message = CURRENT_RELEASE_MESSAGE,
+  bindings,
+} = {}) {
+  return {
+    id: versionId,
+    annotations: { "workers/tag": tag, "workers/message": message },
+    resources: {
+      bindings: bindings ?? [
+        { name: "UNRELATED_BINDING", type: "plain_text", text: "preserved" },
+        { name: "AZYLGO_BUILD_SHA", type: "plain_text", text: buildSha },
+      ],
+    },
+  };
+}
+
+function extractNamedWorkflowStep(workflow, name) {
+  const normalized = workflow.replace(/\r\n?/g, "\n");
+  const marker = `      - name: ${name}\n`;
+  assert.equal(normalized.split(marker).length - 1, 1, `expected one step named ${name}`);
+  const start = normalized.indexOf(marker);
+  const nextStep = normalized.indexOf("\n      - name: ", start + marker.length);
+  const nextJob = normalized.indexOf("\n  cutover_aliases:", start + marker.length);
+  const boundaries = [nextStep, nextJob].filter((value) => value >= 0);
+  return normalized.slice(start, boundaries.length ? Math.min(...boundaries) : undefined);
+}
+
+test("active Worker baseline parser accepts only one exact 100% version", () => {
+  const parsed = parseActiveWorkerVersion(activeDeployment());
+  assert.deepEqual(parsed, { versionId: BASELINE_VERSION_ID, percentage: 100 });
+  assert.equal(Object.isFrozen(parsed), true);
+
+  const rejected = [
+    ["undefined deployment", undefined],
+    ["null deployment", null],
+    ["primitive deployment", true],
+    ["old list response", [activeDeployment()]],
+    ["missing versions", {}],
+    ["null versions", { versions: null }],
+    ["object versions", { versions: {} }],
+    ["empty versions", { versions: [] }],
+    ["null version", { versions: [null] }],
+    ["primitive version", { versions: [true] }],
+    ["array version", { versions: [[BASELINE_VERSION_ID, 100]] }],
+    ["split traffic", { versions: [
+      { version_id: BASELINE_VERSION_ID, percentage: 50 },
+      { version_id: FOREIGN_VERSION_ID, percentage: 50 },
+    ] }],
+    ["duplicate 100% entries", { versions: [
+      { version_id: BASELINE_VERSION_ID, percentage: 100 },
+      { version_id: BASELINE_VERSION_ID, percentage: 100 },
+    ] }],
+    ["missing percentage", { versions: [{ version_id: BASELINE_VERSION_ID }] }],
+    ["null percentage", activeDeployment({ percentage: null })],
+    ["string percentage", activeDeployment({ percentage: "100" })],
+    ["99 percent", activeDeployment({ percentage: 99 })],
+    ["zero percent", activeDeployment({ percentage: 0 })],
+    ["over 100 percent", activeDeployment({ percentage: 101 })],
+    ["non-finite percentage", activeDeployment({ percentage: Number.POSITIVE_INFINITY })],
+    ["missing version ID", { versions: [{ percentage: 100 }] }],
+    ["null version ID", activeDeployment({ versionId: null })],
+    ["numeric version ID", activeDeployment({ versionId: 1 })],
+    ["object-coerced version ID", activeDeployment({
+      versionId: { toString: () => BASELINE_VERSION_ID },
+    })],
+    ["malformed version ID", activeDeployment({ versionId: "not-a-version" })],
+    ["space-padded version ID", activeDeployment({ versionId: ` ${BASELINE_VERSION_ID}` })],
+    ["newline-padded version ID", activeDeployment({ versionId: `${BASELINE_VERSION_ID}\n` })],
+  ];
+  for (const [label, deployment] of rejected) {
+    assert.throws(() => parseActiveWorkerVersion(deployment), undefined, label);
+  }
+
+  assert.deepEqual(
+    assertExpectedActiveWorkerVersion(activeDeployment(), BASELINE_VERSION_ID),
+    parsed,
+  );
+  assert.throws(() => assertExpectedActiveWorkerVersion(
+    activeDeployment({ versionId: FOREIGN_VERSION_ID }), BASELINE_VERSION_ID,
+  ));
+  assert.throws(() => assertExpectedActiveWorkerVersion(
+    activeDeployment(), ` ${BASELINE_VERSION_ID}`,
+  ));
+});
+
+test("baseline capture writes GitHub output only after a valid parse", async () => {
+  const writes = [];
+  const captured = await captureActiveWorkerVersion({
+    statusPath: "worker-before.json",
+    githubOutputPath: "github-output.txt",
+    readFileImpl: async (path, encoding) => {
+      assert.equal(path, "worker-before.json");
+      assert.equal(encoding, "utf8");
+      return JSON.stringify(activeDeployment());
+    },
+    appendFileImpl: async (...args) => writes.push(args),
+  });
+  assert.deepEqual(captured, { versionId: BASELINE_VERSION_ID, percentage: 100 });
+  assert.deepEqual(writes, [[
+    "github-output.txt",
+    `version_id=${BASELINE_VERSION_ID}\nworker_present=true\n`,
+    "utf8",
+  ]]);
+
+  for (const [label, statusText] of [
+    ["invalid JSON", "{not-json"],
+    ["old list response", JSON.stringify([activeDeployment()])],
+    ["split traffic", JSON.stringify({ versions: [
+      { version_id: BASELINE_VERSION_ID, percentage: 50 },
+      { version_id: FOREIGN_VERSION_ID, percentage: 50 },
+    ] })],
+    ["string percentage", JSON.stringify(activeDeployment({ percentage: "100" }))],
+    ["unsafe ID", JSON.stringify(activeDeployment({ versionId: ` ${BASELINE_VERSION_ID}` }))],
+  ]) {
+    const rejectedWrites = [];
+    await assert.rejects(captureActiveWorkerVersion({
+      statusPath: "worker-before.json",
+      githubOutputPath: "github-output.txt",
+      readFileImpl: async () => statusText,
+      appendFileImpl: async (...args) => rejectedWrites.push(args),
+    }), undefined, label);
+    assert.deepEqual(rejectedWrites, [], `${label} must not publish outputs`);
+  }
+});
+
+test("Worker version ownership requires exact id, tag, message and one plain-text build binding", () => {
+  const expected = {
+    expectedVersionId: CURRENT_RELEASE_VERSION_ID,
+    expectedBuildSha: CURRENT_BUILD_SHA,
+    expectedTag: CURRENT_RELEASE_TAG,
+    expectedMessage: CURRENT_RELEASE_MESSAGE,
+  };
+  const exact = ownedWorkerVersion();
+  const ownership = assertOwnedWorkerVersion(exact, expected);
+  assert.deepEqual(ownership, {
+    versionId: CURRENT_RELEASE_VERSION_ID,
+    buildSha: CURRENT_BUILD_SHA,
+    tag: CURRENT_RELEASE_TAG,
+  });
+  assert.equal(Object.isFrozen(ownership), true);
+
+  const exactBuild = { name: "AZYLGO_BUILD_SHA", type: "plain_text", text: CURRENT_BUILD_SHA };
+  const rejected = [
+    ["null metadata", null],
+    ["array metadata", []],
+    ["missing metadata", {}],
+    ["foreign version ID", { ...exact, id: FOREIGN_VERSION_ID }],
+    ["missing annotations", { ...exact, annotations: undefined }],
+    ["foreign tag", ownedWorkerVersion({ tag: "foreign" })],
+    ["foreign message", ownedWorkerVersion({ message: `${CURRENT_RELEASE_MESSAGE}-foreign` })],
+    ["missing resources", { ...exact, resources: undefined }],
+    ["non-array bindings", { ...exact, resources: { bindings: {} } }],
+    ["missing build binding", ownedWorkerVersion({ bindings: [] })],
+    ["wrong build type", ownedWorkerVersion({ bindings: [
+      { ...exactBuild, type: "secret_text" },
+    ] })],
+    ["foreign build SHA", ownedWorkerVersion({ bindings: [
+      { ...exactBuild, text: "b".repeat(40) },
+    ] })],
+    ["duplicate exact build binding", ownedWorkerVersion({ bindings: [exactBuild, exactBuild] })],
+    ["duplicate mixed build binding", ownedWorkerVersion({ bindings: [
+      exactBuild, { ...exactBuild, type: "secret_text" },
+    ] })],
+  ];
+  for (const [label, version] of rejected) {
+    assert.throws(() => assertOwnedWorkerVersion(version, expected), undefined, label);
+  }
+
+  for (const [label, overrides] of [
+    ["unsafe expected ID", { expectedVersionId: ` ${CURRENT_RELEASE_VERSION_ID}` }],
+    ["invalid expected SHA", { expectedBuildSha: "A".repeat(40) }],
+    ["invalid expected tag", { expectedTag: "bad tag" }],
+    ["empty expected message", { expectedMessage: "" }],
+  ]) {
+    assert.throws(() => assertOwnedWorkerVersion(exact, { ...expected, ...overrides }), undefined, label);
+  }
+});
+
+function createRollbackHarness(statuses, {
+  authorizationAttempts = 6,
+  confirmationAttempts = 12,
+  requiredBaselineConfirmations = 3,
+  maxRollbackAttempts = 3,
+  rollbackResults = [],
+  versionForId = (versionId) => versionId === FOREIGN_VERSION_ID
+    ? ownedWorkerVersion({ versionId, tag: "foreign" })
+    : ownedWorkerVersion({ versionId }),
+} = {}) {
+  let statusIndex = 0;
+  const rollbackCalls = [];
+  const versionReads = [];
+  const delays = [];
+  const run = () => restoreActiveWorkerVersion({
+    baselineVersionId: BASELINE_VERSION_ID,
+    expectedBuildSha: CURRENT_BUILD_SHA,
+    expectedTag: CURRENT_RELEASE_TAG,
+    expectedMessage: CURRENT_RELEASE_MESSAGE,
+    authorizationAttempts,
+    confirmationAttempts,
+    requiredBaselineConfirmations,
+    maxRollbackAttempts,
+    authorizationDelayMs: 0,
+    confirmationDelayMs: 0,
+    readStatus: async () => {
+      assert.ok(statusIndex < statuses.length, "unexpected Worker status read");
+      const next = statuses[statusIndex];
+      statusIndex += 1;
+      if (next instanceof Error) throw next;
+      return typeof next === "string" ? activeDeployment({ versionId: next }) : next;
+    },
+    readVersion: async (versionId) => {
+      versionReads.push(versionId);
+      return versionForId(versionId);
+    },
+    rollback: async (versionId) => {
+      const callIndex = rollbackCalls.length;
+      rollbackCalls.push(versionId);
+      const outcome = rollbackResults[callIndex];
+      if (outcome instanceof Error) throw outcome;
+    },
+    sleepImpl: async (delay) => delays.push(delay),
+  });
+  return {
+    run,
+    rollbackCalls,
+    versionReads,
+    delays,
+    statusReads: () => statusIndex,
+  };
+}
+
+test("rollback state machine handles baseline-to-owned activation before one exact rollback", async () => {
+  const lateOwned = createRollbackHarness([
+    BASELINE_VERSION_ID,
+    CURRENT_RELEASE_VERSION_ID,
+    CURRENT_RELEASE_VERSION_ID,
+    BASELINE_VERSION_ID,
+    BASELINE_VERSION_ID,
+    BASELINE_VERSION_ID,
+  ]);
+  const result = await lateOwned.run();
+  assert.deepEqual(lateOwned.rollbackCalls, [BASELINE_VERSION_ID]);
+  assert.equal(result.rollbackCount, 1);
+  assert.equal(result.stableBaselineConfirmations, 3);
+  assert.equal(lateOwned.statusReads(), 6);
+
+  const ownedStable = createRollbackHarness([
+    CURRENT_RELEASE_VERSION_ID,
+    CURRENT_RELEASE_VERSION_ID,
+    BASELINE_VERSION_ID,
+    BASELINE_VERSION_ID,
+    BASELINE_VERSION_ID,
+  ]);
+  await ownedStable.run();
+  assert.deepEqual(ownedStable.rollbackCalls, [BASELINE_VERSION_ID]);
+  assert.deepEqual(ownedStable.versionReads, [
+    CURRENT_RELEASE_VERSION_ID,
+    CURRENT_RELEASE_VERSION_ID,
+  ]);
+});
+
+test("rollback state machine rejects foreign or churning state before mutation", async () => {
+  for (const [label, statuses, authorizationAttempts] of [
+    ["baseline to foreign", [BASELINE_VERSION_ID, FOREIGN_VERSION_ID], 6],
+    ["owned to foreign", [CURRENT_RELEASE_VERSION_ID, FOREIGN_VERSION_ID], 6],
+    ["authorized churn", [
+      BASELINE_VERSION_ID,
+      CURRENT_RELEASE_VERSION_ID,
+      BASELINE_VERSION_ID,
+      CURRENT_RELEASE_VERSION_ID,
+    ], 4],
+  ]) {
+    const harness = createRollbackHarness(statuses, { authorizationAttempts });
+    await assert.rejects(harness.run(), undefined, label);
+    assert.deepEqual(harness.rollbackCalls, [], `${label} must not mutate Cloudflare`);
+  }
+});
+
+test("rollback authorization retries transient read-only status failures", async () => {
+  const harness = createRollbackHarness([
+    new Error("transient authorization status failure"),
+    BASELINE_VERSION_ID,
+    BASELINE_VERSION_ID,
+    BASELINE_VERSION_ID,
+    BASELINE_VERSION_ID,
+    BASELINE_VERSION_ID,
+  ]);
+  const result = await harness.run();
+  assert.equal(result.authorizationAttemptsUsed, 3);
+  assert.deepEqual(harness.rollbackCalls, [BASELINE_VERSION_ID]);
+});
+
+test("rollback retries transient owned-version metadata reads without trusting foreign metadata", async () => {
+  let authorizationViews = 0;
+  const authorization = createRollbackHarness([
+    CURRENT_RELEASE_VERSION_ID,
+    CURRENT_RELEASE_VERSION_ID,
+    CURRENT_RELEASE_VERSION_ID,
+    BASELINE_VERSION_ID,
+    BASELINE_VERSION_ID,
+    BASELINE_VERSION_ID,
+  ], {
+    versionForId: (versionId) => {
+      authorizationViews += 1;
+      if (authorizationViews === 1) throw new Error("transient version view failure");
+      return ownedWorkerVersion({ versionId });
+    },
+  });
+  const authorizationResult = await authorization.run();
+  assert.equal(authorizationResult.authorizationAttemptsUsed, 3);
+  assert.deepEqual(authorization.rollbackCalls, [BASELINE_VERSION_ID]);
+
+  let confirmationViews = 0;
+  const confirmation = createRollbackHarness([
+    BASELINE_VERSION_ID,
+    BASELINE_VERSION_ID,
+    CURRENT_RELEASE_VERSION_ID,
+    CURRENT_RELEASE_VERSION_ID,
+    CURRENT_RELEASE_VERSION_ID,
+    BASELINE_VERSION_ID,
+    BASELINE_VERSION_ID,
+    BASELINE_VERSION_ID,
+  ], {
+    versionForId: (versionId) => {
+      confirmationViews += 1;
+      if (confirmationViews === 1) throw new Error("transient version view failure");
+      return ownedWorkerVersion({ versionId });
+    },
+  });
+  const confirmationResult = await confirmation.run();
+  assert.equal(confirmationResult.rollbackCount, 2);
+  assert.deepEqual(confirmation.rollbackCalls, [
+    BASELINE_VERSION_ID,
+    BASELINE_VERSION_ID,
+  ]);
+});
+test("ambiguous rollback responses are resolved from authoritative status", async () => {
+  const acceptedWithoutResponse = createRollbackHarness([
+    CURRENT_RELEASE_VERSION_ID,
+    CURRENT_RELEASE_VERSION_ID,
+    BASELINE_VERSION_ID,
+    BASELINE_VERSION_ID,
+    BASELINE_VERSION_ID,
+    BASELINE_VERSION_ID,
+  ], { rollbackResults: [new Error("response lost")] });
+  const acceptedResult = await acceptedWithoutResponse.run();
+  assert.equal(acceptedResult.rollbackCount, 2);
+  assert.equal(acceptedResult.successfulRollbackCount, 1);
+  assert.deepEqual(acceptedWithoutResponse.rollbackCalls, [
+    BASELINE_VERSION_ID,
+    BASELINE_VERSION_ID,
+  ]);
+
+  const rejectedWithoutResponse = createRollbackHarness([
+    CURRENT_RELEASE_VERSION_ID,
+    CURRENT_RELEASE_VERSION_ID,
+    CURRENT_RELEASE_VERSION_ID,
+    CURRENT_RELEASE_VERSION_ID,
+    BASELINE_VERSION_ID,
+    BASELINE_VERSION_ID,
+    BASELINE_VERSION_ID,
+  ], { rollbackResults: [new Error("request not accepted")] });
+  const retriedResult = await rejectedWithoutResponse.run();
+  assert.equal(retriedResult.rollbackCount, 2);
+  assert.deepEqual(rejectedWithoutResponse.rollbackCalls, [
+    BASELINE_VERSION_ID,
+    BASELINE_VERSION_ID,
+  ]);
+  assert.equal(retriedResult.successfulRollbackCount, 1);
+
+  const neverCompleted = createRollbackHarness([
+    BASELINE_VERSION_ID,
+    BASELINE_VERSION_ID,
+    BASELINE_VERSION_ID,
+    BASELINE_VERSION_ID,
+    BASELINE_VERSION_ID,
+    BASELINE_VERSION_ID,
+  ], {
+    confirmationAttempts: 4,
+    rollbackResults: [
+      new Error("local spawn failure"),
+      new Error("local spawn failure"),
+      new Error("local spawn failure"),
+    ],
+  });
+  await assert.rejects(neverCompleted.run(), /stable exact Worker baseline/);
+  assert.deepEqual(neverCompleted.rollbackCalls, [
+    BASELINE_VERSION_ID,
+    BASELINE_VERSION_ID,
+    BASELINE_VERSION_ID,
+  ]);
+});
+
+test("rollback confirmation tolerates transient and stale owned status but requires stable baseline", async () => {
+  const staleOwned = createRollbackHarness([
+    BASELINE_VERSION_ID,
+    BASELINE_VERSION_ID,
+    CURRENT_RELEASE_VERSION_ID,
+    BASELINE_VERSION_ID,
+    BASELINE_VERSION_ID,
+    BASELINE_VERSION_ID,
+  ]);
+  const staleResult = await staleOwned.run();
+  assert.equal(staleResult.rollbackCount, 1);
+  assert.deepEqual(staleOwned.rollbackCalls, [BASELINE_VERSION_ID]);
+
+  const transient = createRollbackHarness([
+    BASELINE_VERSION_ID,
+    BASELINE_VERSION_ID,
+    new Error("transient status failure"),
+    BASELINE_VERSION_ID,
+    BASELINE_VERSION_ID,
+    BASELINE_VERSION_ID,
+  ]);
+  const transientResult = await transient.run();
+  assert.equal(transientResult.rollbackCount, 1);
+  assert.equal(transientResult.confirmationAttemptsUsed, 4);
+
+  const latePersistentOwned = createRollbackHarness([
+    BASELINE_VERSION_ID,
+    BASELINE_VERSION_ID,
+    CURRENT_RELEASE_VERSION_ID,
+    CURRENT_RELEASE_VERSION_ID,
+    BASELINE_VERSION_ID,
+    BASELINE_VERSION_ID,
+    BASELINE_VERSION_ID,
+  ]);
+  const fencedResult = await latePersistentOwned.run();
+  assert.equal(fencedResult.rollbackCount, 2);
+  assert.deepEqual(latePersistentOwned.rollbackCalls, [
+    BASELINE_VERSION_ID,
+    BASELINE_VERSION_ID,
+  ]);
+
+  const neverBaseline = createRollbackHarness([
+    BASELINE_VERSION_ID,
+    BASELINE_VERSION_ID,
+    CURRENT_RELEASE_VERSION_ID,
+    CURRENT_RELEASE_VERSION_ID,
+    CURRENT_RELEASE_VERSION_ID,
+    CURRENT_RELEASE_VERSION_ID,
+  ], { confirmationAttempts: 4 });
+  await assert.rejects(neverBaseline.run(), /stable exact Worker baseline/);
+});
+
+test("Wrangler rollback operations use only bounded exact status, view and rollback commands", async () => {
+  const calls = [];
+  const outputs = [
+    JSON.stringify(activeDeployment()),
+    JSON.stringify(ownedWorkerVersion()),
+    "rollback complete",
+  ];
+  const operations = createWranglerRollbackOperations({
+    workerName: "azylgo",
+    configPath: "dist/server/wrangler.json",
+    rollbackMessage: `Automated rollback for ${CURRENT_BUILD_SHA}`,
+    runCommandImpl: async (args) => {
+      calls.push(args);
+      return outputs.shift();
+    },
+  });
+  assert.deepEqual(await operations.readStatus(), activeDeployment());
+  assert.deepEqual(
+    await operations.readVersion(CURRENT_RELEASE_VERSION_ID),
+    ownedWorkerVersion(),
+  );
+  await operations.rollback(BASELINE_VERSION_ID);
+  assert.deepEqual(calls, [
+    [
+      "deployments", "status",
+      "--name", "azylgo",
+      "--config", "dist/server/wrangler.json",
+      "--json",
+    ],
+    [
+      "versions", "view", CURRENT_RELEASE_VERSION_ID,
+      "--name", "azylgo",
+      "--config", "dist/server/wrangler.json",
+      "--json",
+    ],
+    [
+      "rollback", BASELINE_VERSION_ID,
+      "--name", "azylgo",
+      "--config", "dist/server/wrangler.json",
+      "--yes", "--message", `Automated rollback for ${CURRENT_BUILD_SHA}`,
+    ],
+  ]);
+});
+test("production Worker upload and rollback enforce the exact active-version contract", async () => {
+  const workflow = await readFile(workflowUrl, "utf8");
+  const captureBlock = extractNamedWorkflowStep(
+    workflow, "Capture active Worker version for automatic code rollback",
+  );
+  const dryRunBlock = extractNamedWorkflowStep(
+    workflow, "Verify strict Wrangler production dry run",
+  );
+  const deployBlock = extractNamedWorkflowStep(
+    workflow, "Deploy Worker with complete v1 bindings",
+  );
+  const rollbackBlock = extractNamedWorkflowStep(
+    workflow, "Roll back Worker code after failed deployment verification",
+  );
+
+  assert.match(captureBlock, /wrangler deployments status/);
+  assert.match(captureBlock, /--json > "\$\{evidence_dir\}\/worker-before\.json"/);
+  assert.match(captureBlock, /cloudflare-active-deployment\.mjs capture/);
+  assert.doesNotMatch(workflow, /wrangler deployments list/);
+
+  assert.equal(dryRunBlock.match(/wrangler deploy\b/g)?.length, 1);
+  assert.match(dryRunBlock, /--dry-run/);
+  assert.match(dryRunBlock, /--strict/);
+
+  assert.equal(deployBlock.match(/wrangler deploy\b/g)?.length, 1);
+  assert.match(deployBlock, /--secrets-file "\$\{secrets_file\}"/);
+  assert.doesNotMatch(deployBlock, /--dry-run|--strict/);
+  const lateStatus = deployBlock.indexOf("wrangler deployments status");
+  const lateBaselineAssert = deployBlock.indexOf("cloudflare-active-deployment.mjs assert");
+  const attempted = deployBlock.indexOf("'attempted=true'");
+  const upload = deployBlock.indexOf("npx --no-install wrangler deploy", attempted);
+  assert.ok(lateStatus >= 0 && lateStatus < lateBaselineAssert);
+  assert.ok(lateBaselineAssert < attempted && attempted < upload);
+  assert.match(deployBlock, /AZYLGO_PREVIOUS_WORKER_VERSION_ID:/);
+  assert.match(
+    deployBlock,
+    /cloudflare-active-deployment\.mjs assert[\s\\]+.*AZYLGO_PREVIOUS_WORKER_VERSION_ID/s,
+  );
+
+  assert.match(rollbackBlock, /AZYLGO_PREVIOUS_WORKER_VERSION_ID:/);
+  assert.match(
+    rollbackBlock,
+    /select-cloudflare-deploy-credential\.mjs run deploy --[\s\\]+node scripts\/cloudflare-active-deployment\.mjs restore/,
+  );
+  assert.match(
+    rollbackBlock,
+    /cloudflare-active-deployment\.mjs restore[\s\\]+.*AZYLGO_PREVIOUS_WORKER_VERSION_ID/s,
+  );
+  assert.match(rollbackBlock, /worker-rollback-restoration\.json/);
+  assert.doesNotMatch(
+    rollbackBlock,
+    /wrangler deployments status|wrangler versions view|wrangler rollback|worker-rollback-current-version/,
+  );
+  assert.match(rollbackBlock, /timeout-minutes: 10/);
+});
 
 function extractPendingMigrationGate(workflow) {
   const startMarker = "// D1_PENDING_MIGRATION_GATE_START";
@@ -311,7 +878,7 @@ test("D1 evidence precedes migration and Worker rollback is followed by an apex 
   assert.match(workflow, /actions\/upload-artifact@v4/);
   assert.match(workflow, /pre-deploy-apex-health\.json/);
   assert.match(workflow, /post-rollback-health\.json/);
-  assert.match(workflow, /wrangler rollback[\s\S]*--yes/);
+  assert.match(workflow, /cloudflare-active-deployment\.mjs restore/);
   assert.match(workflow, /node scripts\/verify-production-rollback-identity\.mjs capture/);
   assert.match(workflow, /node scripts\/verify-production-rollback-identity\.mjs verify/);
   assert.match(workflow, /AZYLGO_PREVIOUS_BUILD_SHA: \$\{\{ steps\.previous_build\.outputs\.build_sha \}\}/);
