@@ -309,6 +309,40 @@ test("an apex-only FQDN response retries the fixed zone-relative routing label",
   mock.assertDone();
 });
 
+test("an optional empty FQDN record field can use only the strict relative fallback", async () => {
+  const rule = routingRule();
+  const readyDns = [...ROOT_MAIL_RECORDS, ...READY_ROUTING_DNS_RECORDS];
+  for (const fqdnResult of [
+    { errors: null },
+    { errors: null, record: null },
+  ]) {
+    const mock = createMockFetch([
+      dnsStep(readyDns),
+      routingStatusStep(fqdnResult),
+      routingStatusStep(
+        { errors: null, record: ROUTING_SUBDOMAIN_RECORDS },
+        "smoke.auth",
+      ),
+      dnsStep(readyDns),
+      rulesStep([rule]),
+      rulesStep([rule]),
+      dnsStep(readyDns),
+    ]);
+
+    const result = await prepareCloudflareReleaseSmokeRoute({ env: ENV, fetchImpl: mock.fetchImpl });
+
+    assert.equal(result.subdomainState, "verified_existing");
+    assert.deepEqual(
+      mock.calls
+        .filter((call) => call.path === ROUTING_DNS_PATH)
+        .map((call) => call.subdomain),
+      ["smoke.auth.azylgo.pl", "smoke.auth"],
+    );
+    assert.equal(mock.calls.some((call) => call.method !== "GET" && call.path === ROUTING_DNS_PATH), false);
+    mock.assertDone();
+  }
+});
+
 test("the zone-relative fallback remains fail-closed on incomplete target DNS", async () => {
   const readyDns = [...ROOT_MAIL_RECORDS, ...READY_ROUTING_DNS_RECORDS];
   const mock = createMockFetch([
@@ -336,6 +370,38 @@ test("the zone-relative fallback remains fail-closed on incomplete target DNS", 
   mock.assertDone();
 });
 
+test("the zone-relative fallback requires an explicit DNS record array", async () => {
+  const readyDns = [...ROOT_MAIL_RECORDS, ...READY_ROUTING_DNS_RECORDS];
+  for (const malformedRelativeResult of [
+    { errors: null },
+    { errors: null, record: null },
+    { errors: null, record: {} },
+  ]) {
+    const mock = createMockFetch([
+      dnsStep(readyDns),
+      routingStatusStep({ errors: null, record: null }),
+      routingStatusStep(malformedRelativeResult, "smoke.auth"),
+      rulesStep([]),
+      rulesStep([]),
+      dnsStep(readyDns),
+    ]);
+
+    await assert.rejects(
+      prepareCloudflareReleaseSmokeRoute({ env: ENV, fetchImpl: mock.fetchImpl }),
+      (error) => error.code === "ROUTING_SUBDOMAIN_NOT_READY"
+        && error.operation === "verify-routing-result-label",
+    );
+    assert.deepEqual(
+      mock.calls
+        .filter((call) => call.path === ROUTING_DNS_PATH)
+        .map((call) => call.subdomain),
+      ["smoke.auth.azylgo.pl", "smoke.auth"],
+    );
+    assert.equal(mock.calls.some((call) => call.method === "POST"), false);
+    mock.assertDone();
+  }
+});
+
 test("malformed FQDN routing evidence cannot trigger the zone-relative fallback", async () => {
   const readyDns = [...ROOT_MAIL_RECORDS, ...READY_ROUTING_DNS_RECORDS];
   for (const malformedResult of [
@@ -343,9 +409,9 @@ test("malformed FQDN routing evidence cannot trigger the zone-relative fallback"
     true,
     "garbage",
     [],
-    { errors: null },
-    { errors: null, record: null },
     { errors: null, record: {} },
+    { errors: null, record: true },
+    { errors: null, record: "garbage" },
   ]) {
     const mock = createMockFetch([
       dnsStep(readyDns),
@@ -358,7 +424,7 @@ test("malformed FQDN routing evidence cannot trigger the zone-relative fallback"
     await assert.rejects(
       prepareCloudflareReleaseSmokeRoute({ env: ENV, fetchImpl: mock.fetchImpl }),
       (error) => error.code === "ROUTING_SUBDOMAIN_NOT_READY"
-        && error.operation === "verify-routing-result",
+        && error.operation === "verify-routing-result-fqdn",
     );
     assert.deepEqual(
       mock.calls

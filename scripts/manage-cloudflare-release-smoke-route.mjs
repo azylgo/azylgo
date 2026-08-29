@@ -538,10 +538,18 @@ async function ensureRoutingSubdomain(client, initialDnsRecords) {
       operation: queryIndex === 0 ? "verify-routing-subdomain" : "verify-routing-subdomain-label",
     });
     const result = verified.result;
-    if (!result || typeof result !== "object" || Array.isArray(result) || !Array.isArray(result.record)) {
-      fail("ROUTING_SUBDOMAIN_NOT_READY", { operation: "verify-routing-result" });
+    if (!result || typeof result !== "object" || Array.isArray(result)) {
+      fail("ROUTING_SUBDOMAIN_NOT_READY", {
+        operation: queryIndex === 0 ? "verify-routing-result-fqdn" : "verify-routing-result-label",
+      });
     }
-    const records = result.record;
+    const recordIsAbsent = result.record === null || result.record === undefined;
+    if (!Array.isArray(result.record) && !(queryIndex === 0 && recordIsAbsent)) {
+      fail("ROUTING_SUBDOMAIN_NOT_READY", {
+        operation: queryIndex === 0 ? "verify-routing-result-fqdn" : "verify-routing-result-label",
+      });
+    }
+    const records = Array.isArray(result.record) ? result.record : [];
     const errors = result?.errors == null ? [] : result.errors;
     const hasMissing = result?.missing !== undefined && result?.missing !== null;
     const recordsStayInScope = records.every((record) => {
