@@ -133,13 +133,12 @@ async function readBoundedJson(response) {
 }
 
 function exactSuccessEnvelope(payload) {
-  const exactEmptyArray = (value) => value === undefined
-    || (Array.isArray(value) && value.length === 0);
+  const optionalArray = (value) => value === undefined || Array.isArray(value);
   return isPlainObject(payload)
     && payload.success === true
     && Object.hasOwn(payload, "result")
-    && exactEmptyArray(payload.errors)
-    && exactEmptyArray(payload.messages);
+    && optionalArray(payload.errors)
+    && optionalArray(payload.messages);
 }
 
 function validateCompletePage(payload, result, { operation, requestedPerPage }) {

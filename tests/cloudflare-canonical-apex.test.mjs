@@ -79,8 +79,8 @@ function response(result, info, options = {}) {
   const status = options.status ?? 200;
   return new Response(JSON.stringify({
     success: options.success ?? status < 400,
-    errors: options.errors ?? [],
-    messages: [],
+    errors: Object.hasOwn(options, "errors") ? options.errors : [],
+    messages: Object.hasOwn(options, "messages") ? options.messages : [],
     result,
     ...(info ? { result_info: info } : {}),
   }), { status, headers: { "content-type": "application/json" } });
@@ -91,14 +91,21 @@ function mockFetch({
   domains = [domain()],
   dns = [mail(), managed()],
   domainInfo = workerDomainsResultInfo(domains),
+  envelopeOptions = {},
 } = {}) {
   const requests = [];
   const fetchImpl = async (input, options) => {
     const url = new URL(input);
     requests.push({ url, options });
-    if (url.pathname === "/client/v4/zones") return response(zones, resultInfo(zones, 50));
-    if (url.pathname.endsWith("/workers/domains")) return response(domains, domainInfo);
-    if (url.pathname.endsWith("/dns_records")) return response(dns, resultInfo(dns, 100));
+    if (url.pathname === "/client/v4/zones") {
+      return response(zones, resultInfo(zones, 50), envelopeOptions);
+    }
+    if (url.pathname.endsWith("/workers/domains")) {
+      return response(domains, domainInfo, envelopeOptions);
+    }
+    if (url.pathname.endsWith("/dns_records")) {
+      return response(dns, resultInfo(dns, 100), envelopeOptions);
+    }
     throw new Error("unexpected test URL");
   };
   return { fetchImpl, requests };
@@ -183,6 +190,42 @@ test("live gate uses exactly three GET-only exact API queries", async () => {
     page: "1",
     per_page: "100",
   });
+});
+
+test("HTTP-200 success accepts documented diagnostic arrays and rejects malformed collections", async () => {
+  const diagnostic = [{ code: 1000, message: "documented diagnostic" }];
+  const accepted = mockFetch({
+    envelopeOptions: { errors: diagnostic, messages: diagnostic },
+  });
+  assert.deepEqual(
+    await inspectCanonicalApex({
+      token,
+      accountId,
+      expectedZoneId: zoneId,
+      fetchImpl: accepted.fetchImpl,
+    }),
+    { domainId, dnsState: "managed-aaaa", dnsMeta: "compatible" },
+  );
+  assert.equal(accepted.requests.length, 3);
+
+  for (const [field, value] of [
+    ["errors", null],
+    ["errors", "diagnostic"],
+    ["messages", null],
+    ["messages", 1000],
+  ]) {
+    const malformed = mockFetch({ envelopeOptions: { [field]: value } });
+    await assert.rejects(
+      inspectCanonicalApex({
+        token,
+        accountId,
+        expectedZoneId: zoneId,
+        fetchImpl: malformed.fetchImpl,
+      }),
+      /canonical-zone-read failed \(HTTP 200\)/,
+    );
+    assert.equal(malformed.requests.length, 1);
+  }
 });
 
 test("pagination accepts unfiltered domain totals but rejects an ambiguous full page", async () => {
