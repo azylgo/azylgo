@@ -456,7 +456,7 @@ test("atomic cleanup removes exact minimal flow state, OAuth markers and restore
     if (sql.includes("AS reference")) {
       const requestedReferences = [...sql.matchAll(/SELECT '([A-Za-z0-9_]+\.[A-Za-z0-9_]+)' AS reference/g)]
         .map((match) => match[1]);
-      assert.ok(requestedReferences.length > 0 && requestedReferences.length <= 50);
+      assert.ok(requestedReferences.length > 0 && requestedReferences.length <= 5);
       assert.equal(body.params.length, requestedReferences.length);
       inventoryQuerySizes.push(requestedReferences.length);
       return [{ success: true, results: requestedReferences.map((reference) => ({
@@ -477,7 +477,7 @@ test("atomic cleanup removes exact minimal flow state, OAuth markers and restore
   });
   assert.equal(captureDeleted, true);
   assert.equal(schemaInventoryUsed, true);
-  assert.deepEqual(inventoryQuerySizes, [50, 9]);
+  assert.deepEqual(inventoryQuerySizes, [5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 4]);
   assert.equal(evidence.priorAccountState, "verified-onboarding");
   assert.equal(evidence.oauthStateRowsDeleted, 1);
   const firstDelete = batch.findIndex((entry) => /^\s*DELETE/i.test(entry.sql));

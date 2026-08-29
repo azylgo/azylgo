@@ -1012,6 +1012,7 @@ function sqlIdentifier(value) {
 }
 
 const D1_SCHEMA_BATCH_SIZE = 50;
+const D1_COMPOUND_SELECT_LIMIT = 5;
 const D1_BOUND_PARAMETER_LIMIT = 100;
 
 async function portalAccountForeignKeys(queryD1) {
@@ -1090,8 +1091,8 @@ async function portalContext(queryD1, user, state) {
   invariant(count(accessCount, "The synthetic representative access count") === 0, "The synthetic account has representative access data.");
 
   const foreignKeys = await portalAccountForeignKeys(queryD1);
-  for (let offset = 0; offset < foreignKeys.length; offset += D1_SCHEMA_BATCH_SIZE) {
-    const chunk = foreignKeys.slice(offset, offset + D1_SCHEMA_BATCH_SIZE);
+  for (let offset = 0; offset < foreignKeys.length; offset += D1_COMPOUND_SELECT_LIMIT) {
+    const chunk = foreignKeys.slice(offset, offset + D1_COMPOUND_SELECT_LIMIT);
     const expectedReferences = new Set(chunk.map((entry) => `${entry.child_table}.${entry.child_column}`));
     const inventorySql = chunk.map((entry) => {
       const table = sqlIdentifier(String(entry.child_table));
