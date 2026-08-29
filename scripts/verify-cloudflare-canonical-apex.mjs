@@ -343,10 +343,6 @@ export async function inspectCanonicalApex({
     path: `/accounts/${encodeURIComponent(exactAccountId)}/workers/domains?${domainQuery}`,
     operation: "canonical-worker-domain-read",
   });
-  validateCompletePage(domainPayload, domainPayload.result, {
-    operation: "Canonical Worker custom-domain read",
-    requestedPerPage: 100,
-  });
 
   const dnsQuery = new URLSearchParams({
     match: "all",

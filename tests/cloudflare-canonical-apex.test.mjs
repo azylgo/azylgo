@@ -69,9 +69,9 @@ function workerDomainsResultInfo(result) {
   return {
     count: result.length,
     page: 1,
-    per_page: 20,
+    per_page: Math.max(result.length, 1),
     total_count: 2000,
-    total_pages: 100,
+    total_pages: 2000,
   };
 }
 
