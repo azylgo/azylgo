@@ -1095,7 +1095,12 @@ test("production release smoke captures verification and initializes the self wo
     },
   );
   const configuredAccountPayload = await expectJson(configuredAccount, 200);
-  assert.deepEqual(configuredAccountPayload.account.roles, ["applicant"]);
+  assert.deepEqual(configuredAccountPayload, {
+    configured: true,
+    role: "applicant",
+    helperKind: "not_applicable",
+    locale: "pl",
+  });
 
   const initial = await expectJson(await get("/api/portal/intake"), 200);
   assert.equal(initial.schemaVersion, 1);

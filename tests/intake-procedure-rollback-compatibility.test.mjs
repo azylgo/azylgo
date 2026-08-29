@@ -55,6 +55,6 @@ test("runtime writes the procedure marker on every row-version change", async ()
   assert.ok(source.includes("procedure_status_version = ?, return_decision"));
   assert.ok(source.includes("current_step = 'documents', version = ?,\n      procedure_status_version = ?"));
   assert.ok(source.includes("procedure_status_version = ?,\n      version = ?, last_mutation_id"));
-  assert.ok(source.includes("procedure_status, procedure_status_version,\n    return_decision"));
+  assert.match(source, /procedure_status, procedure_status_version,\s*return_decision/);
   assert.match(source, /resolveVersionedProcedureStatus/);
 });
