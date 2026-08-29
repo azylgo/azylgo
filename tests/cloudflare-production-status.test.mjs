@@ -93,6 +93,10 @@ test("production workflow uses the exact v1 release gates and status contract", 
   assert.match(workflow, /^name: Deploy AzylGo production$/m);
   assert.match(workflow, /group: cloudflare-production/);
   assert.match(workflow, /cancel-in-progress: false/);
+  assert.match(
+    workflow,
+    /deploy:\n\s+name: Build, gate and deploy AzylGo v1\n\s+if: \$\{\{ always\(\) \}\}/,
+  );
   assert.match(workflow, /statuses: write/);
   assert.match(workflow, /AZYLGO_PRODUCT_VERSION: "v1"/);
   assert.match(workflow, /AZYLGO_PACKAGE_VERSION: "1\.0\.0"/);
@@ -182,8 +186,10 @@ test("production workflow injects and verifies the restricted Cloudflare auth-ma
     workerSecretHelper,
     /incomplete " \+ provider \+ " OAuth credential pair/,
   );
-  assert.match(workerSecretHelper, /!socialProvidersConfigured\.google/);
+  assert.match(workerSecretHelper, /requires a complete Google OAuth credential pair/);
   for (const secretName of [
+    "BETTER_AUTH_SECRET",
+    "AZYLGO_RELEASE_SMOKE_SECRET",
     "GOOGLE_CLIENT_ID",
     "GOOGLE_CLIENT_SECRET",
   ]) {
@@ -194,8 +200,12 @@ test("production workflow injects and verifies the restricted Cloudflare auth-ma
   assert.match(workerSecretHelper, /Production contains unsupported Apple OAuth Worker secret/);
   assert.match(
     workerSecretHelper,
-    /const requiredSecretsPresent = \[\s*"BETTER_AUTH_SECRET",\s*"AZYLGO_RELEASE_SMOKE_SECRET",\s*\.\.\.requiredSocialSecretNames,?\s*\]/,
+    /requiredSecretsPresent: \[\.\.\.REQUIRED_SECRET_NAMES\]/,
   );
+  assert.match(workflow, /--secrets-file "\$\{secrets_file\}"/);
+  assert.match(workflow, /ensure-cloudflare-worker-secrets\.mjs audit/);
+  assert.match(workflow, /ensure-cloudflare-worker-secrets\.mjs prepare/);
+  assert.match(workflow, /ensure-cloudflare-worker-secrets\.mjs confirm/);
   assert.match(workflow, /for \(const name of requiredSecretNames\)/);
   assert.match(workflow, /Production is missing required Worker secret/);
   assert.doesNotMatch(workflow, /wrangler secret delete|method:\s*"DELETE"/);
@@ -307,6 +317,8 @@ test("D1 evidence precedes migration and Worker rollback is followed by an apex 
   assert.match(workflow, /AZYLGO_PREVIOUS_BUILD_SHA: \$\{\{ steps\.previous_build\.outputs\.build_sha \}\}/);
   assert.match(workflow, /AZYLGO_NEW_BUILD_SHA: \$\{\{ github\.sha \}\}/);
   assert.match(workflow, /steps\.previous_build\.outputs\.build_sha != ''/);
+  assert.match(workflow, /\(failure\(\) \|\| cancelled\(\)\)/);
+  assert.match(workflow, /steps\.deploy\.outputs\.attempted == 'true'/);
   assert.doesNotMatch(workflow, /d1 time-travel restore/);
   assert.match(workflow, /Automatic D1 restore is forbidden/);
 });

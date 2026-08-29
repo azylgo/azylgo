@@ -466,30 +466,46 @@ test("production workflow selects late, scopes every Cloudflare mutation and scr
     "if (( route_prepare_status != 75 )); then",
   );
   const routePrepareDelay = zoneMutationStep.indexOf("if (( attempt < 12 )); then");
-  const workerSecretMutation = workflow.indexOf(
-    "Ensure auth secret, require Google OAuth pair and preserve legacy mail rollback secrets",
+  const workerSecretAudit = workflow.indexOf(
+    "Audit Worker secrets and require the Google OAuth pair",
   );
   const d1Mutation = workflow.indexOf("wrangler d1 migrations apply");
   const workerMutation = workflow.indexOf("Deploy Worker with complete v1 bindings");
+  const workerSecretPreparation = workflow.indexOf(
+    "node scripts/ensure-cloudflare-worker-secrets.mjs prepare",
+    workerMutation,
+  );
+  const deployAttemptMarker = workflow.indexOf("'attempted=true'", workerMutation);
+  const workerDeployCommand = workflow.indexOf(
+    "npx --no-install wrangler deploy",
+    workerMutation,
+  );
+  const workerSecretConfirmation = workflow.indexOf(
+    "Confirm atomically deployed Worker secrets",
+  );
   const aliasEvidence = workflow.indexOf("Require explicit public auth and onboarding smoke evidence");
   const aliasSelector = workflow.indexOf("select-cloudflare-deploy-credential.mjs select zone");
   const aliasMutation = workflow.indexOf("node scripts/cutover-cloudflare-aliases.mjs", aliasSelector);
   const workerSecretStep = workflow.slice(
-    workerSecretMutation,
-    workflow.indexOf("Capture active Worker version for automatic code rollback", workerSecretMutation),
+    workerSecretAudit,
+    workflow.indexOf("Capture active Worker version for automatic code rollback", workerSecretAudit),
   );
   assert.ok(tests < firstSelector && firstSelector < emailMutation && emailMutation < d1Mutation);
   assert.ok(emailMutation < smokeSecretGeneration && smokeSecretGeneration < zoneMutation);
   assert.ok(
     zoneMutation < zoneCleanup
-      && zoneCleanup < workerSecretMutation
-      && workerSecretMutation < d1Mutation
-      && d1Mutation < workerMutation,
+      && zoneCleanup < workerSecretAudit
+      && workerSecretAudit < d1Mutation
+      && d1Mutation < workerMutation
+      && workerMutation < workerSecretPreparation
+      && workerSecretPreparation < deployAttemptMarker
+      && deployAttemptMarker < workerDeployCommand
+      && workerDeployCommand < workerSecretConfirmation,
   );
   assert.ok(aliasEvidence < aliasSelector && aliasSelector < aliasMutation);
   assert.equal(
     workflow.match(/node scripts\/ensure-cloudflare-worker-secrets\.mjs/g)?.length,
-    1,
+    3,
   );
   assert.doesNotMatch(
     workflow,
@@ -505,9 +521,12 @@ test("production workflow selects late, scopes every Cloudflare mutation and scr
   );
   assert.match(workerSecretHelper, /UNSUPPORTED_SOCIAL_SECRETS = Object\.freeze\(\[\s*"APPLE_CLIENT_ID",\s*"APPLE_CLIENT_SECRET",/);
   assert.match(workerSecretHelper, /Production contains unsupported Apple OAuth Worker secret/);
-  assert.match(workerSecretHelper, /worker-secret-put/);
   assert.match(workerSecretHelper, /isRetryableStatus/);
   assert.match(workerSecretHelper, /worker-secret-confirmation/);
+  assert.doesNotMatch(workerSecretHelper, /method:\s*"PUT"|worker-secret-put/);
+  assert.match(workerSecretHelper, /writePrivateSecretsFile/);
+  assert.match(workerSecretHelper, /flag: "wx"/);
+  assert.match(workerSecretHelper, /mode: 0o600/);
   assert.match(workerSecretHelper, /if \(value !== "primary"\)/);
   assert.match(workerSecretHelper, /requires the primary credential/);
   assert.match(
@@ -544,9 +563,14 @@ test("production workflow selects late, scopes every Cloudflare mutation and scr
     'if (( route_prepare_status != 75 )); then exit "${route_prepare_status}" fi fi',
   );
   assert.match(workflow, /for attempt in 1 2 3; do/);
-  assert.match(workflow, /run deploy-release-smoke --[\s\\]+node scripts\/ensure-cloudflare-worker-secrets\.mjs/);
+  assert.match(workflow, /run deploy --[\s\\]+node scripts\/ensure-cloudflare-worker-secrets\.mjs audit/);
+  assert.match(workflow, /run deploy-release-smoke --[\s\\]+node scripts\/ensure-cloudflare-worker-secrets\.mjs prepare/);
   assert.match(workflow, /run deploy --[\s\\]+npx --no-install wrangler d1 migrations apply/);
   assert.match(workflow, /run deploy --[\s\\]+npx --no-install wrangler deploy/);
+  assert.match(workflow, /--secrets-file "\$\{secrets_file\}"/);
+  assert.match(workflow, /run deploy --[\s\\]+node scripts\/ensure-cloudflare-worker-secrets\.mjs confirm/);
+  assert.match(workflow, /\(failure\(\) \|\| cancelled\(\)\)/);
+  assert.match(workflow, /steps\.deploy\.outputs\.attempted == 'true'/);
   assert.match(workflow, /run none --[\s\\]+node scripts\/verify-production-public-auth-surface\.mjs/);
   assert.match(workflow, /Scrub the scoped Cloudflare credential bundle/);
   assert.match(workflow, /'CLOUDFLARE_DEPLOY_API_TOKEN='/);

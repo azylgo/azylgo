@@ -1,7 +1,12 @@
 import assert from "node:assert/strict";
+import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import test from "node:test";
 import {
-  ensureCloudflareWorkerSecrets,
+  auditCloudflareWorkerSecrets,
+  confirmCloudflareWorkerSecrets,
+  prepareCloudflareWorkerSecrets,
   safeCloudflareFailure,
 } from "../scripts/ensure-cloudflare-worker-secrets.mjs";
 
@@ -9,6 +14,7 @@ const accountId = "a".repeat(32);
 const workerName = "azylgo";
 const token = "scoped-deploy-token-value";
 const releaseSmokeSecret = "release-smoke-secret-" + "s".repeat(32);
+const secretsFilePath = "/runner/azylgo-release-private/worker-secrets.json";
 
 function json(value, status = 200) {
   return new Response(JSON.stringify(value), {
@@ -21,38 +27,39 @@ function success(result) {
   return { success: true, errors: [], messages: [], result };
 }
 
-const initialSecrets = Object.freeze([
+const baseSecrets = Object.freeze([
   { name: "BETTER_AUTH_SECRET", type: "secret_text" },
   { name: "GOOGLE_CLIENT_ID", type: "secret_text" },
   { name: "GOOGLE_CLIENT_SECRET", type: "secret_text" },
   { name: "BREVO_API_KEY", type: "secret_text" },
 ]);
 
-const initialSettingsBindings = Object.freeze([
+const baseSettings = Object.freeze([
   { name: "BETTER_AUTH_SECRET", type: "secret_text" },
   { name: "GOOGLE_CLIENT_ID", type: "secret_text" },
   { name: "GOOGLE_CLIENT_SECRET", type: "secret_text" },
 ]);
 
-function initialSettings(bindings = []) {
-  return success({ bindings: [...initialSettingsBindings, ...bindings] });
+function secretList(items = baseSecrets) {
+  return success([...items]);
 }
 
-function confirmedSecrets() {
-  return success([
-    ...initialSecrets,
+function settings(bindings = baseSettings) {
+  return success({ bindings: [...bindings] });
+}
+
+function deployedSecrets() {
+  return secretList([
+    ...baseSecrets,
     { name: "AZYLGO_RELEASE_SMOKE_SECRET", type: "secret_text" },
   ]);
 }
 
-function confirmedSettings(type = "secret_text", bindings = []) {
-  return success({
-    bindings: [
-      ...initialSettingsBindings,
-      { name: "AZYLGO_RELEASE_SMOKE_SECRET", type },
-      ...bindings,
-    ],
-  });
+function deployedSettings() {
+  return settings([
+    ...baseSettings,
+    { name: "AZYLGO_RELEASE_SMOKE_SECRET", type: "secret_text" },
+  ]);
 }
 
 function queueFetch(responses, calls) {
@@ -65,11 +72,26 @@ function queueFetch(responses, calls) {
   };
 }
 
-function options(fetchImpl, overrides = {}) {
+function prepareOptions(fetchImpl, writes, overrides = {}) {
   return {
     accountId,
     workerName,
     releaseSmokeSecret,
+    credential: { name: "primary", token },
+    secretsFilePath,
+    fetchImpl,
+    sleepImpl: async () => {},
+    writeSecretsFileImpl: async (filePath, content) => {
+      writes.push({ filePath, content });
+    },
+    ...overrides,
+  };
+}
+
+function confirmOptions(fetchImpl, overrides = {}) {
+  return {
+    accountId,
+    workerName,
     credential: { name: "primary", token },
     fetchImpl,
     sleepImpl: async () => {},
@@ -77,26 +99,438 @@ function options(fetchImpl, overrides = {}) {
   };
 }
 
-test("worker-secret gate audits OAuth first, writes one masked value and confirms exact bindings", async () => {
+test("early audit is read-only and records no sensitive values", async () => {
   const calls = [];
-  const evidence = await ensureCloudflareWorkerSecrets(options(queueFetch([
-    json(success(initialSecrets)),
-    json(initialSettings()),
-    json(success({ name: "AZYLGO_RELEASE_SMOKE_SECRET", type: "secret_text" })),
-    json(confirmedSecrets()),
-    json(confirmedSettings()),
+  const evidence = await auditCloudflareWorkerSecrets(confirmOptions(queueFetch([
+    json(secretList()),
+    json(settings()),
   ], calls)));
 
-  assert.equal(calls.length, 5);
-  assert.deepEqual(calls.map((call) => call.init.method), ["GET", "GET", "PUT", "GET", "GET"]);
+  assert.deepEqual(calls.map((call) => call.init.method), ["GET", "GET"]);
+  assert.equal(evidence.betterAuthSecretPresent, true);
+  assert.equal(evidence.releaseSmokeSecretPresent, false);
+  assert.deepEqual(evidence.socialProvidersConfigured, { google: true });
+  assert.equal(evidence.sensitiveValuesRecorded, false);
+  assert.doesNotMatch(JSON.stringify(evidence), new RegExp(token));
+});
+
+test("prepare audits both Cloudflare views and writes one runner-private additive payload", async () => {
+  const calls = [];
+  const writes = [];
+  const evidence = await prepareCloudflareWorkerSecrets(prepareOptions(
+    queueFetch([
+      json(secretList()),
+      json(settings()),
+    ], calls),
+    writes,
+  ));
+
+  assert.deepEqual(calls.map((call) => call.init.method), ["GET", "GET"]);
   assert.match(calls[0].url, /\/workers\/scripts\/azylgo\/secrets$/);
   assert.match(calls[1].url, /\/workers\/scripts\/azylgo\/settings$/);
   for (const call of calls) assert.equal(call.init.headers.authorization, `Bearer ${token}`);
-  assert.deepEqual(JSON.parse(calls[2].init.body), {
-    name: "AZYLGO_RELEASE_SMOKE_SECRET",
-    text: releaseSmokeSecret,
-    type: "secret_text",
+  assert.deepEqual(writes, [{
+    filePath: secretsFilePath,
+    content: JSON.stringify({ AZYLGO_RELEASE_SMOKE_SECRET: releaseSmokeSecret }, null, 2) + "\n",
+  }]);
+  assert.deepEqual(evidence.secretsPreparedForAtomicDeploy, ["AZYLGO_RELEASE_SMOKE_SECRET"]);
+  assert.equal(evidence.betterAuthSecretGenerated, false);
+  assert.deepEqual(evidence.socialProvidersConfigured, { google: true });
+  assert.deepEqual(evidence.legacyRollbackSecretsPreserved, ["BREVO_API_KEY"]);
+  assert.equal(evidence.workerSecretCredentialSource, "primary");
+  assert.equal(evidence.sensitiveValuesRecorded, false);
+  assert.doesNotMatch(JSON.stringify(evidence), new RegExp(releaseSmokeSecret));
+  assert.doesNotMatch(JSON.stringify(evidence), new RegExp(token));
+});
+
+test("prepare creates a missing Better Auth secret in the same atomic payload", async () => {
+  const calls = [];
+  const writes = [];
+  const generatedSecret = "b".repeat(43);
+  const secretsWithoutBetter = baseSecrets.filter((item) => item.name !== "BETTER_AUTH_SECRET");
+  const settingsWithoutBetter = baseSettings.filter((item) => item.name !== "BETTER_AUTH_SECRET");
+  let generations = 0;
+
+  const evidence = await prepareCloudflareWorkerSecrets(prepareOptions(
+    queueFetch([
+      json(secretList(secretsWithoutBetter)),
+      json(settings(settingsWithoutBetter)),
+    ], calls),
+    writes,
+    {
+      generateBetterAuthSecretImpl: () => {
+        generations += 1;
+        return generatedSecret;
+      },
+    },
+  ));
+
+  assert.equal(generations, 1);
+  assert.equal(writes.length, 1);
+  assert.deepEqual(JSON.parse(writes[0].content), {
+    BETTER_AUTH_SECRET: generatedSecret,
+    AZYLGO_RELEASE_SMOKE_SECRET: releaseSmokeSecret,
   });
+  assert.deepEqual(evidence.secretsPreparedForAtomicDeploy, [
+    "BETTER_AUTH_SECRET",
+    "AZYLGO_RELEASE_SMOKE_SECRET",
+  ]);
+  assert.equal(evidence.betterAuthSecretGenerated, true);
+  assert.doesNotMatch(JSON.stringify(evidence), new RegExp(generatedSecret));
+  assert.ok(calls.every((call) => call.init.method === "GET"));
+});
+
+test("late prepare re-audits drift and never overwrites a Better Auth secret added after audit", async () => {
+  const auditCalls = [];
+  const secretsWithoutBetter = baseSecrets.filter((item) => item.name !== "BETTER_AUTH_SECRET");
+  const settingsWithoutBetter = baseSettings.filter((item) => item.name !== "BETTER_AUTH_SECRET");
+  const auditEvidence = await auditCloudflareWorkerSecrets(confirmOptions(queueFetch([
+    json(secretList(secretsWithoutBetter)),
+    json(settings(settingsWithoutBetter)),
+  ], auditCalls)));
+  assert.equal(auditEvidence.betterAuthSecretPresent, false);
+
+  const prepareCalls = [];
+  const writes = [];
+  await prepareCloudflareWorkerSecrets(prepareOptions(queueFetch([
+    json(secretList()),
+    json(settings()),
+  ], prepareCalls), writes, {
+    generateBetterAuthSecretImpl: () => {
+      throw new Error("generator must not run after the fresh audit sees Better Auth");
+    },
+  }));
+
+  assert.deepEqual(JSON.parse(writes[0].content), {
+    AZYLGO_RELEASE_SMOKE_SECRET: releaseSmokeSecret,
+  });
+  assert.deepEqual(auditCalls.map((call) => call.init.method), ["GET", "GET"]);
+  assert.deepEqual(prepareCalls.map((call) => call.init.method), ["GET", "GET"]);
+});
+
+test("default writer is exclusive, private on POSIX and never overwrites a prepared payload", async () => {
+  const temporaryRoot = await mkdtemp(join(tmpdir(), "azylgo-worker-secrets-"));
+  const filePath = join(temporaryRoot, "private", "worker-secrets.json");
+  try {
+    const firstCalls = [];
+    await prepareCloudflareWorkerSecrets({
+      ...prepareOptions(queueFetch([
+        json(secretList()),
+        json(settings()),
+      ], firstCalls), []),
+      secretsFilePath: filePath,
+      writeSecretsFileImpl: undefined,
+    });
+    const original = await readFile(filePath, "utf8");
+    assert.deepEqual(JSON.parse(original), {
+      AZYLGO_RELEASE_SMOKE_SECRET: releaseSmokeSecret,
+    });
+    if (process.platform !== "win32") {
+      assert.equal((await stat(filePath)).mode & 0o777, 0o600);
+      assert.equal((await stat(join(temporaryRoot, "private"))).mode & 0o777, 0o700);
+    }
+
+    const secondCalls = [];
+    await assert.rejects(
+      prepareCloudflareWorkerSecrets({
+        ...prepareOptions(queueFetch([
+          json(secretList()),
+          json(settings()),
+        ], secondCalls), [], {
+          releaseSmokeSecret: "replacement-secret-" + "r".repeat(32),
+        }),
+        secretsFilePath: filePath,
+        writeSecretsFileImpl: undefined,
+      }),
+      (error) => error?.code === "EEXIST",
+    );
+    assert.equal(await readFile(filePath, "utf8"), original);
+  } finally {
+    await rm(temporaryRoot, { recursive: true, force: true });
+  }
+});
+
+test("prepare rotates an existing release-smoke secret without replacing stable secrets", async () => {
+  const calls = [];
+  const writes = [];
+  const alreadyDeployedSecrets = [
+    ...baseSecrets,
+    { name: "AZYLGO_RELEASE_SMOKE_SECRET", type: "secret_text" },
+  ];
+  const alreadyDeployedSettings = [
+    ...baseSettings,
+    { name: "AZYLGO_RELEASE_SMOKE_SECRET", type: "secret_text" },
+  ];
+  await prepareCloudflareWorkerSecrets(prepareOptions(queueFetch([
+    json(secretList(alreadyDeployedSecrets)),
+    json(settings(alreadyDeployedSettings)),
+  ], calls), writes));
+
+  assert.deepEqual(JSON.parse(writes[0].content), {
+    AZYLGO_RELEASE_SMOKE_SECRET: releaseSmokeSecret,
+  });
+  assert.ok(calls.every((call) => call.init.method === "GET"));
+});
+
+test("preflight rejects cross-view, OAuth, type and duplicate hazards before file creation", async (t) => {
+  const scenarios = [
+    {
+      name: "incomplete Google pair",
+      responses: [
+        secretList(baseSecrets.filter((item) => item.name !== "GOOGLE_CLIENT_SECRET")),
+        settings(),
+      ],
+      error: /incomplete google OAuth credential pair/,
+    },
+    {
+      name: "missing Google pair",
+      responses: [
+        secretList(baseSecrets.filter((item) => !item.name.startsWith("GOOGLE_"))),
+        settings(baseSettings.filter((item) => !item.name.startsWith("GOOGLE_"))),
+      ],
+      error: /requires a complete Google OAuth credential pair/,
+    },
+    {
+      name: "Apple secret",
+      responses: [
+        secretList([...baseSecrets, { name: "APPLE_CLIENT_ID", type: "secret_text" }]),
+        settings(),
+      ],
+      error: /unsupported Apple OAuth Worker secret APPLE_CLIENT_ID/,
+    },
+    {
+      name: "Apple settings collision",
+      responses: [
+        secretList(),
+        settings([...baseSettings, { name: "APPLE_CLIENT_SECRET", type: "plain_text" }]),
+      ],
+      error: /unsupported Apple OAuth Worker secret APPLE_CLIENT_SECRET/,
+    },
+    {
+      name: "wrong Google type",
+      responses: [
+        secretList(),
+        settings(baseSettings.map((item) => (
+          item.name === "GOOGLE_CLIENT_ID" ? { ...item, type: "plain_text" } : item
+        ))),
+      ],
+      error: /invalid GOOGLE_CLIENT_ID binding/,
+    },
+    {
+      name: "Better cross-view mismatch",
+      responses: [
+        secretList(),
+        settings(baseSettings.filter((item) => item.name !== "BETTER_AUTH_SECRET")),
+      ],
+      error: /inconsistent BETTER_AUTH_SECRET binding/,
+    },
+    {
+      name: "release cross-view mismatch",
+      responses: [
+        secretList([...baseSecrets, {
+          name: "AZYLGO_RELEASE_SMOKE_SECRET",
+          type: "secret_text",
+        }]),
+        settings(),
+      ],
+      error: /inconsistent AZYLGO_RELEASE_SMOKE_SECRET binding/,
+    },
+    {
+      name: "secret-key collision",
+      responses: [
+        secretList([...baseSecrets, {
+          name: "AZYLGO_RELEASE_SMOKE_SECRET",
+          type: "secret_key",
+        }]),
+        settings(),
+      ],
+      error: /invalid AZYLGO_RELEASE_SMOKE_SECRET binding/,
+    },
+    {
+      name: "duplicate secret list",
+      responses: [secretList([...baseSecrets, baseSecrets[0]])],
+      error: /invalid Worker secret list/,
+    },
+    {
+      name: "duplicate restricted setting",
+      responses: [
+        secretList(),
+        settings([...baseSettings, baseSettings[1]]),
+      ],
+      error: /duplicate restricted Worker binding/,
+    },
+  ];
+
+  for (const scenario of scenarios) {
+    await t.test(scenario.name, async () => {
+      const calls = [];
+      const writes = [];
+      await assert.rejects(
+        prepareCloudflareWorkerSecrets(prepareOptions(
+          queueFetch(scenario.responses.map((payload) => json(payload)), calls),
+          writes,
+        )),
+        scenario.error,
+      );
+      assert.equal(writes.length, 0);
+      assert.ok(calls.every((call) => call.init.method === "GET"));
+    });
+  }
+});
+
+test("preflight GET retries are bounded and never mutate Cloudflare", async () => {
+  const calls = [];
+  const writes = [];
+  const delays = [];
+  await prepareCloudflareWorkerSecrets(prepareOptions(queueFetch([
+    new Error("temporary network failure"),
+    json({ success: false, errors: [{ code: 10001 }] }, 502),
+    json(secretList()),
+    json(settings()),
+  ], calls), writes, {
+    sleepImpl: async (delayMs) => delays.push(delayMs),
+  }));
+
+  assert.deepEqual(delays, [500, 1_500]);
+  assert.equal(writes.length, 1);
+  assert.ok(calls.every((call) => call.init.method === "GET"));
+});
+
+test("authorization errors expose only safe status and numeric Cloudflare codes", async () => {
+  const calls = [];
+  const writes = [];
+  const privateMessage = "private-" + token + "-" + releaseSmokeSecret;
+  await assert.rejects(
+    prepareCloudflareWorkerSecrets(prepareOptions(queueFetch([
+      json({
+        success: false,
+        errors: [
+          { code: 10000, message: privateMessage },
+          { code: 10000, message: "duplicate" },
+          { code: "unsafe", message: "ignored" },
+        ],
+      }, 403),
+    ], calls), writes)),
+    (error) => {
+      assert.equal(
+        error.message,
+        "worker-secret-preflight-secrets failed using primary (HTTP 403; Cloudflare codes 10000).",
+      );
+      assert.doesNotMatch(error.message, new RegExp(token));
+      assert.doesNotMatch(error.message, new RegExp(releaseSmokeSecret));
+      assert.doesNotMatch(error.message, /private-|unsafe/);
+      return true;
+    },
+  );
+  assert.equal(calls.length, 1);
+  assert.equal(writes.length, 0);
+});
+
+test("malformed and oversized Cloudflare responses fail closed without secret output", async (t) => {
+  await t.test("malformed nominal success", async () => {
+    const calls = [];
+    const writes = [];
+    await assert.rejects(
+      prepareCloudflareWorkerSecrets(prepareOptions(queueFetch([
+        json({ success: true, errors: [], messages: [{ code: 1 }], result: baseSecrets }),
+      ], calls), writes)),
+      /worker-secret-preflight-secrets failed using primary \(HTTP 200/,
+    );
+    assert.equal(writes.length, 0);
+  });
+
+  await t.test("oversized retry response", async () => {
+    const calls = [];
+    const writes = [];
+    const oversized = `{"success":false,"private":"${"x".repeat(70 * 1024)}"}`;
+    await assert.rejects(
+      prepareCloudflareWorkerSecrets(prepareOptions(queueFetch([
+        new Response(oversized, { status: 502 }),
+        new Response(oversized, { status: 502 }),
+        new Response(oversized, { status: 502 }),
+      ], calls), writes)),
+      (error) => {
+        assert.equal(
+          error.message,
+          "worker-secret-preflight-secrets failed using primary (HTTP 502).",
+        );
+        assert.doesNotMatch(error.message, /private|xxxxx/);
+        return true;
+      },
+    );
+    assert.equal(calls.length, 3);
+    assert.equal(writes.length, 0);
+  });
+});
+
+test("prepare validates credentials, path and secret material before external work", async (t) => {
+  for (const scenario of [
+    {
+      name: "legacy credential",
+      override: { credential: { name: "legacy", token } },
+      error: /requires the primary credential/,
+    },
+    {
+      name: "normalized lookalike",
+      override: { credential: { name: " Primary ", token } },
+      error: /requires the primary credential/,
+    },
+    {
+      name: "invalid token",
+      override: { credential: { name: "primary", token: " token " } },
+      error: /credential is invalid/,
+    },
+    {
+      name: "invalid release secret",
+      override: { releaseSmokeSecret: "short" },
+      error: /release smoke secret is invalid/,
+    },
+    {
+      name: "invalid private path",
+      override: { secretsFilePath: " /tmp/worker-secrets.json" },
+      error: /secrets file path is invalid/,
+    },
+  ]) {
+    await t.test(scenario.name, async () => {
+      const calls = [];
+      const writes = [];
+      await assert.rejects(
+        prepareCloudflareWorkerSecrets(prepareOptions(async (...args) => {
+          calls.push(args);
+          throw new Error("fetch must not run");
+        }, writes, scenario.override)),
+        scenario.error,
+      );
+      assert.equal(calls.length, 0);
+      assert.equal(writes.length, 0);
+    });
+  }
+});
+
+test("an invalid generated Better Auth secret is never written", async () => {
+  const calls = [];
+  const writes = [];
+  const secretsWithoutBetter = baseSecrets.filter((item) => item.name !== "BETTER_AUTH_SECRET");
+  const settingsWithoutBetter = baseSettings.filter((item) => item.name !== "BETTER_AUTH_SECRET");
+  await assert.rejects(
+    prepareCloudflareWorkerSecrets(prepareOptions(queueFetch([
+      json(secretList(secretsWithoutBetter)),
+      json(settings(settingsWithoutBetter)),
+    ], calls), writes, {
+      generateBetterAuthSecretImpl: () => "short",
+    })),
+    /generated Better Auth secret is invalid/,
+  );
+  assert.equal(writes.length, 0);
+});
+
+test("confirmation proves all exact secret_text bindings in both Cloudflare views", async () => {
+  const calls = [];
+  const evidence = await confirmCloudflareWorkerSecrets(confirmOptions(queueFetch([
+    json(deployedSecrets()),
+    json(deployedSettings()),
+  ], calls)));
+
   assert.deepEqual(evidence.requiredSecretsPresent, [
     "BETTER_AUTH_SECRET",
     "AZYLGO_RELEASE_SMOKE_SECRET",
@@ -111,720 +545,305 @@ test("worker-secret gate audits OAuth first, writes one masked value and confirm
   assert.deepEqual(evidence.legacyRollbackSecretsPreserved, ["BREVO_API_KEY"]);
   assert.equal(evidence.workerSecretCredentialSource, "primary");
   assert.equal(evidence.sensitiveValuesRecorded, false);
-  assert.doesNotMatch(JSON.stringify(evidence), new RegExp(releaseSmokeSecret));
-  assert.doesNotMatch(JSON.stringify(evidence), new RegExp(token));
+  assert.deepEqual(calls.map((call) => call.init.method), ["GET", "GET"]);
 });
 
-test("worker-secret PUT retries only bounded transient responses", async () => {
-  const calls = [];
-  const delays = [];
-  const evidence = await ensureCloudflareWorkerSecrets(options(queueFetch([
-    json(success(initialSecrets)),
-    json(initialSettings()),
-    json({ success: false, errors: [{ code: 10001, message: "temporary" }] }, 500),
-    json({ success: false, errors: [{ code: 1015, message: "rate" }] }, 429),
-    json(success({ name: "AZYLGO_RELEASE_SMOKE_SECRET", type: "secret_text" })),
-    json(confirmedSecrets()),
-    json(confirmedSettings()),
-  ], calls), {
-    sleepImpl: async (delayMs) => delays.push(delayMs),
-  }));
-
-  assert.equal(evidence.workerSecretCredentialSource, "primary");
-  assert.deepEqual(delays, [500, 1_500]);
-  assert.equal(calls.filter((call) => call.init.method === "PUT").length, 3);
-});
-
-test("authorization rejection fails immediately with only safe status and numeric codes", async () => {
-  const calls = [];
-  const privateMessage = `do not print ${token} ${releaseSmokeSecret}`;
-  await assert.rejects(
-    ensureCloudflareWorkerSecrets(options(queueFetch([
-      json(success(initialSecrets)),
-      json(initialSettings()),
-      json({
-        success: false,
-        errors: [
-          { code: 10000, message: privateMessage },
-          { code: 10000, message: "duplicate" },
-          { code: "unsafe-code", message: "ignored" },
-        ],
-      }, 403),
-    ], calls))),
-    (error) => {
-      assert.equal(
-        error.message,
-        "worker-secret-put failed using primary (HTTP 403; Cloudflare codes 10000).",
-      );
-      assert.doesNotMatch(error.message, new RegExp(token));
-      assert.doesNotMatch(error.message, new RegExp(releaseSmokeSecret));
-      assert.doesNotMatch(error.message, /do not print|unsafe-code/);
-      return true;
-    },
-  );
-  assert.equal(calls.filter((call) => call.init.method === "PUT").length, 1);
-});
-
-test("malformed 2xx secret response fails closed without retry", async () => {
-  const calls = [];
-  await assert.rejects(
-    ensureCloudflareWorkerSecrets(options(queueFetch([
-      json(success(initialSecrets)),
-      json(initialSettings()),
-      json(success({ name: "AZYLGO_RELEASE_SMOKE_SECRET", type: "plain_text" })),
-    ], calls))),
-    /worker-secret-put failed using primary \(HTTP 200\)/,
-  );
-  assert.equal(calls.filter((call) => call.init.method === "PUT").length, 1);
-});
-
-test("a nominal success with malformed or non-empty envelope diagnostics fails closed", async (t) => {
-  for (const payload of [
-    { success: true, errors: { code: 1000 }, messages: [], result: initialSecrets },
-    { success: true, errors: [], messages: [{ code: 1000 }], result: initialSecrets },
-  ]) {
-    await t.test(JSON.stringify(payload.errors), async () => {
-      const calls = [];
-      await assert.rejects(
-        ensureCloudflareWorkerSecrets(options(queueFetch([json(payload)], calls))),
-        /worker-secret-audit failed using primary \(HTTP 200/,
-      );
-      assert.equal(calls.length, 1);
-    });
-  }
-});
-
-test("oversized Cloudflare responses are rejected without parsing or echoing them", async () => {
-  const calls = [];
-  const oversized = `{"success":false,"private":"${"x".repeat(70 * 1024)}"}`;
-  await assert.rejects(
-    ensureCloudflareWorkerSecrets(options(queueFetch([
-      new Response(oversized, { status: 502 }),
-      new Response(oversized, { status: 502 }),
-      new Response(oversized, { status: 502 }),
-    ], calls))),
-    (error) => {
-      assert.equal(error.message, "worker-secret-audit failed using primary (HTTP 502)." );
-      assert.doesNotMatch(error.message, /private|xxxxx/);
-      return true;
-    },
-  );
-  assert.equal(calls.length, 3);
-});
-
-test("network failures retry three times and never expose secret material", async () => {
-  const calls = [];
-  const delays = [];
-  await assert.rejects(
-    ensureCloudflareWorkerSecrets(options(queueFetch([
-      json(success(initialSecrets)),
-      json(initialSettings()),
-      new Error(`network ${token}`),
-      new Error(`network ${releaseSmokeSecret}`),
-      new Error("network"),
-    ], calls), {
-      sleepImpl: async (delayMs) => delays.push(delayMs),
-    })),
-    (error) => {
-      assert.equal(error.message, "worker-secret-put failed using primary (network error)." );
-      assert.doesNotMatch(error.message, new RegExp(token));
-      assert.doesNotMatch(error.message, new RegExp(releaseSmokeSecret));
-      return true;
-    },
-  );
-  assert.deepEqual(delays, [500, 1_500]);
-  assert.equal(calls.filter((call) => call.init.method === "PUT").length, 3);
-});
-
-test("same-name plain binding and duplicate secret state fail before mutation", async (t) => {
-  await t.test("plain-text settings collision", async () => {
-    const calls = [];
-    await assert.rejects(
-      ensureCloudflareWorkerSecrets(options(queueFetch([
-        json(success(initialSecrets)),
-        json(initialSettings([{
-          name: "AZYLGO_RELEASE_SMOKE_SECRET",
-          type: "plain_text",
-          text: "forbidden",
-        }])),
-      ], calls))),
-      /invalid AZYLGO_RELEASE_SMOKE_SECRET binding/,
-    );
-    assert.equal(calls.some((call) => call.init.method === "PUT"), false);
-  });
-
-  await t.test("duplicate secret list", async () => {
-    const calls = [];
-    await assert.rejects(
-      ensureCloudflareWorkerSecrets(options(queueFetch([
-        json(success([...initialSecrets, initialSecrets[0]])),
-      ], calls))),
-      /invalid Worker secret list/,
-    );
-    assert.equal(calls.some((call) => call.init.method === "PUT"), false);
-  });
-});
-
-test("Google and Apple invariants are checked before settings or mutation", async (t) => {
-  await t.test("incomplete Google pair", async () => {
-    const calls = [];
-    await assert.rejects(
-      ensureCloudflareWorkerSecrets(options(queueFetch([
-        json(success(initialSecrets.filter((item) => item.name !== "GOOGLE_CLIENT_SECRET"))),
-      ], calls))),
-      /incomplete google OAuth credential pair/,
-    );
-    assert.equal(calls.length, 1);
-  });
-
-  await t.test("unsupported Apple secret", async () => {
-    const calls = [];
-    await assert.rejects(
-      ensureCloudflareWorkerSecrets(options(queueFetch([
-        json(success([
-          ...initialSecrets,
-          { name: "APPLE_CLIENT_ID", type: "secret_text" },
-        ])),
-      ], calls))),
-      /unsupported Apple OAuth Worker secret APPLE_CLIENT_ID/,
-    );
-    assert.equal(calls.length, 1);
-  });
-
-  await t.test("wrong Better Auth secret type", async () => {
-    const calls = [];
-    await assert.rejects(
-      ensureCloudflareWorkerSecrets(options(queueFetch([
-        json(success(initialSecrets.map((item) => (
-          item.name === "BETTER_AUTH_SECRET" ? { ...item, type: "secret_key" } : item
-        )))),
-      ], calls))),
-      /invalid BETTER_AUTH_SECRET binding/,
-    );
-    assert.equal(calls.length, 1);
-  });
-});
-
-test("post-write confirmation requires one exact secret_text binding", async () => {
-  const calls = [];
-  await assert.rejects(
-    ensureCloudflareWorkerSecrets(options(queueFetch([
-      json(success(initialSecrets)),
-      json(initialSettings()),
-      json(success({ name: "AZYLGO_RELEASE_SMOKE_SECRET", type: "secret_text" })),
-      json(success([
-        ...initialSecrets,
-        { name: "AZYLGO_RELEASE_SMOKE_SECRET", type: "secret_key" },
-      ])),
-      json(confirmedSettings()),
-    ], calls))),
-    /invalid AZYLGO_RELEASE_SMOKE_SECRET binding/,
-  );
-});
-
-test("worker-secret mutation accepts only an explicit primary credential", async (t) => {
+test("confirmation polls bounded stale cross-views after the atomic deploy", async (t) => {
   for (const scenario of [
     {
-      name: "legacy",
-      credential: { name: "legacy", token },
-      error: /requires the primary credential/,
+      name: "secret list is stale",
+      staleSecrets: secretList(),
+      staleSettings: deployedSettings(),
     },
     {
-      name: "missing source",
-      credential: { token },
-      error: /requires the primary credential/,
-    },
-    {
-      name: "normalized lookalike",
-      credential: { name: " Primary ", token },
-      error: /requires the primary credential/,
-    },
-  ]) {
-    await t.test(scenario.name, async () => {
-      const calls = [];
-      const fetchImpl = async (...args) => {
-        calls.push(args);
-        throw new Error("fetch must not run");
-      };
-      await assert.rejects(
-        ensureCloudflareWorkerSecrets(options(fetchImpl, {
-          credential: scenario.credential,
-        })),
-        scenario.error,
-      );
-      assert.equal(calls.length, 0);
-    });
-  }
-});
-
-test("successful PUT accepts an omitted or null optional result and proves final state by GET", async (t) => {
-  for (const scenario of [
-    {
-      name: "omitted result",
-      payload: { success: true, errors: [], messages: [] },
-    },
-    {
-      name: "null result",
-      payload: success(null),
-    },
-  ]) {
-    await t.test(scenario.name, async () => {
-      const calls = [];
-      const evidence = await ensureCloudflareWorkerSecrets(options(queueFetch([
-        json(success(initialSecrets)),
-        json(initialSettings()),
-        json(scenario.payload),
-        json(confirmedSecrets()),
-        json(confirmedSettings()),
-      ], calls)));
-      assert.equal(evidence.workerSecretCredentialSource, "primary");
-      assert.equal(calls.filter((call) => call.init.method === "PUT").length, 1);
-    });
-  }
-});
-
-test("PUT retries bounded Cloudflare concurrent-modification responses", async () => {
-  const calls = [];
-  const delays = [];
-  const evidence = await ensureCloudflareWorkerSecrets(options(queueFetch([
-    json(success(initialSecrets)),
-    json(initialSettings()),
-    json({ success: false, errors: [{ code: 10035 }] }, 409),
-    json({ success: false, errors: [{ code: 10035 }] }, 400),
-    json({ success: true, errors: [], messages: [] }),
-    json(confirmedSecrets()),
-    json(confirmedSettings()),
-  ], calls), {
-    sleepImpl: async (delayMs) => delays.push(delayMs),
-  }));
-
-  assert.equal(evidence.workerSecretCredentialSource, "primary");
-  assert.deepEqual(delays, [500, 1_500]);
-  assert.equal(calls.filter((call) => call.init.method === "PUT").length, 3);
-});
-
-test("transient audit and confirmation GET failures retry without another PUT", async (t) => {
-  await t.test("initial audit GET", async () => {
-    const calls = [];
-    const delays = [];
-    await ensureCloudflareWorkerSecrets(options(queueFetch([
-      new Error("temporary"),
-      json({ success: false, errors: [{ code: 10001 }] }, 502),
-      json(success(initialSecrets)),
-      json(initialSettings()),
-      json({ success: true, errors: [], messages: [] }),
-      json(confirmedSecrets()),
-      json(confirmedSettings()),
-    ], calls), {
-      sleepImpl: async (delayMs) => delays.push(delayMs),
-    }));
-    assert.deepEqual(delays, [500, 1_500]);
-    assert.equal(calls.filter((call) => call.init.method === "PUT").length, 1);
-  });
-
-  await t.test("confirmation GET", async () => {
-    const calls = [];
-    const delays = [];
-    await ensureCloudflareWorkerSecrets(options(queueFetch([
-      json(success(initialSecrets)),
-      json(initialSettings()),
-      json({ success: true, errors: [], messages: [] }),
-      new Error("temporary"),
-      json(confirmedSecrets()),
-      json(confirmedSettings()),
-    ], calls), {
-      sleepImpl: async (delayMs) => delays.push(delayMs),
-    }));
-    assert.deepEqual(delays, [500]);
-    assert.equal(calls.filter((call) => call.init.method === "PUT").length, 1);
-  });
-});
-
-test("post-write confirmation polls stale secret and settings views without repeating PUT", async (t) => {
-  for (const scenario of [
-    {
-      name: "secret list converges",
-      staleSecrets: success(initialSecrets),
-      staleSettings: confirmedSettings(),
-    },
-    {
-      name: "settings converge",
-      staleSecrets: confirmedSecrets(),
-      staleSettings: initialSettings(),
+      name: "settings are stale",
+      staleSecrets: deployedSecrets(),
+      staleSettings: settings(),
     },
   ]) {
     await t.test(scenario.name, async () => {
       const calls = [];
       const delays = [];
-      await ensureCloudflareWorkerSecrets(options(queueFetch([
-        json(success(initialSecrets)),
-        json(initialSettings()),
-        json({ success: true, errors: [], messages: [] }),
+      await confirmCloudflareWorkerSecrets(confirmOptions(queueFetch([
         json(scenario.staleSecrets),
         json(scenario.staleSettings),
-        json(confirmedSecrets()),
-        json(confirmedSettings()),
+        json(deployedSecrets()),
+        json(deployedSettings()),
       ], calls), {
         sleepImpl: async (delayMs) => delays.push(delayMs),
       }));
       assert.deepEqual(delays, [500]);
-      assert.equal(calls.filter((call) => call.init.method === "PUT").length, 1);
+      assert.ok(calls.every((call) => call.init.method === "GET"));
     });
   }
 });
 
-test("persistent stale confirmation fails after a bounded poll and never repeats PUT", async () => {
+test("persistent stale confirmation fails after four read-only attempts", async () => {
   const calls = [];
   const delays = [];
-  const responses = [
-    json(success(initialSecrets)),
-    json(initialSettings()),
-    json({ success: true, errors: [], messages: [] }),
-  ];
+  const responses = [];
   for (let attempt = 0; attempt < 4; attempt += 1) {
-    responses.push(json(success(initialSecrets)), json(initialSettings()));
+    responses.push(json(secretList()), json(settings()));
   }
   await assert.rejects(
-    ensureCloudflareWorkerSecrets(options(queueFetch(responses, calls), {
+    confirmCloudflareWorkerSecrets(confirmOptions(queueFetch(responses, calls), {
       sleepImpl: async (delayMs) => delays.push(delayMs),
     })),
-    /did not converge after the accepted update/,
+    /did not converge after the atomic deploy/,
   );
   assert.deepEqual(delays, [500, 1_000, 2_000]);
-  assert.equal(calls.filter((call) => call.init.method === "PUT").length, 1);
+  assert.equal(calls.length, 8);
+  assert.ok(calls.every((call) => call.init.method === "GET"));
 });
 
-test("missing Better Auth secret is created first with one value reused across retry", async () => {
-  const calls = [];
-  const delays = [];
-  const withoutBetterSecrets = initialSecrets.filter(
-    (item) => item.name !== "BETTER_AUTH_SECRET",
-  );
-  const withoutBetterSettings = initialSettingsBindings.filter(
-    (item) => item.name !== "BETTER_AUTH_SECRET",
-  );
-  const afterBetterSecrets = success([
-    ...withoutBetterSecrets,
-    { name: "BETTER_AUTH_SECRET", type: "secret_text" },
-  ]);
-  const afterBetterSettings = success({
-    bindings: [
-      ...withoutBetterSettings,
-      { name: "BETTER_AUTH_SECRET", type: "secret_text" },
-    ],
-  });
-  const evidence = await ensureCloudflareWorkerSecrets(options(queueFetch([
-    json(success(withoutBetterSecrets)),
-    json(success({ bindings: withoutBetterSettings })),
-    json({ success: false, errors: [{ code: 10001 }] }, 500),
-    json({ success: true, errors: [], messages: [] }),
-    json(afterBetterSecrets),
-    json(afterBetterSettings),
-    json(success(null)),
-    json(confirmedSecrets()),
-    json(confirmedSettings()),
-  ], calls), {
-    sleepImpl: async (delayMs) => delays.push(delayMs),
-  }));
-
-  const putBodies = calls
-    .filter((call) => call.init.method === "PUT")
-    .map((call) => JSON.parse(call.init.body));
-  assert.deepEqual(putBodies.map((body) => body.name), [
-    "BETTER_AUTH_SECRET",
-    "BETTER_AUTH_SECRET",
-    "AZYLGO_RELEASE_SMOKE_SECRET",
-  ]);
-  assert.equal(putBodies[0].text, putBodies[1].text);
-  assert.notEqual(putBodies[0].text, releaseSmokeSecret);
-  assert.deepEqual(delays, [500]);
-  assert.doesNotMatch(JSON.stringify(evidence), new RegExp(putBodies[0].text));
-  assert.doesNotMatch(JSON.stringify(evidence), new RegExp(releaseSmokeSecret));
-  assert.doesNotMatch(JSON.stringify(evidence), new RegExp(token));
-});
-
-test("restricted settings collisions fail closed before or after mutation", async (t) => {
-  await t.test("Apple plain-text setting before mutation", async () => {
-    const calls = [];
-    await assert.rejects(
-      ensureCloudflareWorkerSecrets(options(queueFetch([
-        json(success(initialSecrets)),
-        json(initialSettings([
-          { name: "APPLE_CLIENT_ID", type: "plain_text" },
-        ])),
-      ], calls))),
-      /unsupported Apple OAuth Worker secret APPLE_CLIENT_ID/,
-    );
-    assert.equal(calls.filter((call) => call.init.method === "PUT").length, 0);
-  });
-
-  await t.test("missing Better secret with plain-text setting before mutation", async () => {
-    const calls = [];
-    const withoutBetterSecrets = initialSecrets.filter(
-      (item) => item.name !== "BETTER_AUTH_SECRET",
-    );
-    const settings = [
-      ...initialSettingsBindings.filter((item) => item.name !== "BETTER_AUTH_SECRET"),
-      { name: "BETTER_AUTH_SECRET", type: "plain_text" },
-    ];
-    await assert.rejects(
-      ensureCloudflareWorkerSecrets(options(queueFetch([
-        json(success(withoutBetterSecrets)),
-        json(success({ bindings: settings })),
-      ], calls))),
-      /invalid BETTER_AUTH_SECRET binding/,
-    );
-    assert.equal(calls.filter((call) => call.init.method === "PUT").length, 0);
-  });
-
-  await t.test("release secret_key in secret list before mutation", async () => {
-    const calls = [];
-    await assert.rejects(
-      ensureCloudflareWorkerSecrets(options(queueFetch([
-        json(success([
-          ...initialSecrets,
+test("confirmation rejects non-stale hazards immediately without polling", async (t) => {
+  for (const scenario of [
+    {
+      name: "wrong release type",
+      responses: [
+        secretList([
+          ...baseSecrets,
           { name: "AZYLGO_RELEASE_SMOKE_SECRET", type: "secret_key" },
-        ])),
-      ], calls))),
-      /invalid AZYLGO_RELEASE_SMOKE_SECRET binding/,
-    );
-    assert.equal(calls.filter((call) => call.init.method === "PUT").length, 0);
-  });
-
-  await t.test("Apple plain-text setting after mutation", async () => {
-    const calls = [];
-    await assert.rejects(
-      ensureCloudflareWorkerSecrets(options(queueFetch([
-        json(success(initialSecrets)),
-        json(initialSettings()),
-        json({ success: true, errors: [], messages: [] }),
-        json(confirmedSecrets()),
-        json(confirmedSettings("secret_text", [
+        ]),
+        deployedSettings(),
+      ],
+      error: /invalid AZYLGO_RELEASE_SMOKE_SECRET binding/,
+    },
+    {
+      name: "Apple collision",
+      responses: [
+        deployedSecrets(),
+        settings([
+          ...baseSettings,
+          { name: "AZYLGO_RELEASE_SMOKE_SECRET", type: "secret_text" },
           { name: "APPLE_CLIENT_SECRET", type: "plain_text" },
-        ])),
-      ], calls))),
-      /unsupported Apple OAuth Worker secret APPLE_CLIENT_SECRET/,
-    );
-    assert.equal(calls.filter((call) => call.init.method === "PUT").length, 1);
-  });
-
-  await t.test("Better plain-text setting after mutation", async () => {
-    const calls = [];
-    const postSettings = success({
-      bindings: [
-        { name: "BETTER_AUTH_SECRET", type: "plain_text" },
-        { name: "GOOGLE_CLIENT_ID", type: "secret_text" },
-        { name: "GOOGLE_CLIENT_SECRET", type: "secret_text" },
-        { name: "AZYLGO_RELEASE_SMOKE_SECRET", type: "secret_text" },
+        ]),
       ],
-    });
-    await assert.rejects(
-      ensureCloudflareWorkerSecrets(options(queueFetch([
-        json(success(initialSecrets)),
-        json(initialSettings()),
-        json({ success: true, errors: [], messages: [] }),
-        json(confirmedSecrets()),
-        json(postSettings),
-      ], calls))),
-      /invalid BETTER_AUTH_SECRET binding/,
-    );
-    assert.equal(calls.filter((call) => call.init.method === "PUT").length, 1);
-  });
-});
-
-test("initial settings enforce duplicate, Google-pair and cross-view invariants before PUT", async (t) => {
-  const scenarios = [
-    {
-      name: "duplicate restricted binding",
-      settings: success({
-        bindings: [
-          ...initialSettingsBindings,
-          { name: "GOOGLE_CLIENT_ID", type: "secret_text" },
-        ],
-      }),
-      error: /duplicate restricted Worker binding/,
+      error: /unsupported Apple OAuth Worker secret APPLE_CLIENT_SECRET/,
     },
-    {
-      name: "incomplete Google pair in settings",
-      settings: success({
-        bindings: [
-          { name: "BETTER_AUTH_SECRET", type: "secret_text" },
-          { name: "GOOGLE_CLIENT_ID", type: "secret_text" },
-        ],
-      }),
-      error: /incomplete google OAuth credential pair/,
-    },
-    {
-      name: "wrong Google type in settings",
-      settings: success({
-        bindings: [
-          { name: "BETTER_AUTH_SECRET", type: "secret_text" },
-          { name: "GOOGLE_CLIENT_ID", type: "plain_text" },
-          { name: "GOOGLE_CLIENT_SECRET", type: "secret_text" },
-        ],
-      }),
-      error: /invalid GOOGLE_CLIENT_ID binding/,
-    },
-    {
-      name: "Better presence mismatch",
-      settings: success({
-        bindings: [
-          { name: "GOOGLE_CLIENT_ID", type: "secret_text" },
-          { name: "GOOGLE_CLIENT_SECRET", type: "secret_text" },
-        ],
-      }),
-      error: /inconsistent BETTER_AUTH_SECRET binding/,
-    },
-  ];
-
-  for (const scenario of scenarios) {
-    await t.test(scenario.name, async () => {
-      const calls = [];
-      await assert.rejects(
-        ensureCloudflareWorkerSecrets(options(queueFetch([
-          json(success(initialSecrets)),
-          json(scenario.settings),
-        ], calls))),
-        scenario.error,
-      );
-      assert.equal(calls.filter((call) => call.init.method === "PUT").length, 0);
-    });
-  }
-});
-
-test("non-retryable confirmation failures stop after one PUT without sleeping or leaking", async (t) => {
-  const privateDiagnostic = "private-" + token + "-" + releaseSmokeSecret;
-  const scenarios = [
-    {
-      name: "secrets 403",
-      confirmation: [
-        json({ success: false, errors: [{ code: 10000, message: privateDiagnostic }] }, 403),
-      ],
-      error: /worker-secret-confirmation-secrets failed using primary \(HTTP 403; Cloudflare codes 10000\)/,
-    },
-    {
-      name: "secrets malformed 2xx",
-      confirmation: [
-        json(success({ unexpected: privateDiagnostic })),
-      ],
-      error: /worker-secret-confirmation-secrets returned an invalid Cloudflare response/,
-    },
-    {
-      name: "settings 403",
-      confirmation: [
-        json(confirmedSecrets()),
-        json({ success: false, errors: [{ code: 10000, message: privateDiagnostic }] }, 403),
-      ],
-      error: /worker-secret-confirmation-settings failed using primary \(HTTP 403; Cloudflare codes 10000\)/,
-    },
-    {
-      name: "settings malformed 2xx",
-      confirmation: [
-        json(confirmedSecrets()),
-        json(success(null)),
-      ],
-      error: /worker-secret-confirmation-settings returned an invalid Cloudflare response/,
-    },
-  ];
-
-  for (const scenario of scenarios) {
+  ]) {
     await t.test(scenario.name, async () => {
       const calls = [];
       const delays = [];
       await assert.rejects(
-        ensureCloudflareWorkerSecrets(options(queueFetch([
-          json(success(initialSecrets)),
-          json(initialSettings()),
-          json({ success: true, errors: [], messages: [] }),
-          ...scenario.confirmation,
-        ], calls), {
+        confirmCloudflareWorkerSecrets(confirmOptions(queueFetch(
+          scenario.responses.map((payload) => json(payload)),
+          calls,
+        ), {
           sleepImpl: async (delayMs) => delays.push(delayMs),
         })),
-        (error) => {
-          assert.match(error.message, scenario.error);
-          assert.doesNotMatch(error.message, new RegExp(token));
-          assert.doesNotMatch(error.message, new RegExp(releaseSmokeSecret));
-          assert.doesNotMatch(error.message, /private-/);
-          return true;
-        },
+        scenario.error,
       );
       assert.deepEqual(delays, []);
-      assert.equal(calls.filter((call) => call.init.method === "PUT").length, 1);
+      assert.ok(calls.every((call) => call.init.method === "GET"));
     });
   }
 });
 
-test("Better Auth confirmation is a hard barrier before release-secret mutation", async (t) => {
-  const withoutBetterSecrets = initialSecrets.filter(
-    (item) => item.name !== "BETTER_AUTH_SECRET",
-  );
-  const withoutBetterSettings = initialSettingsBindings.filter(
-    (item) => item.name !== "BETTER_AUTH_SECRET",
-  );
-
-  await t.test("Better never converges", async () => {
-    const calls = [];
-    const delays = [];
-    const responses = [
-      json(success(withoutBetterSecrets)),
-      json(success({ bindings: withoutBetterSettings })),
-      json({ success: true, errors: [], messages: [] }),
-    ];
-    for (let attempt = 0; attempt < 4; attempt += 1) {
-      responses.push(
-        json(success(withoutBetterSecrets)),
-        json(success({ bindings: withoutBetterSettings })),
+test("confirmation GET failures retry safely and never expose response messages", async () => {
+  const calls = [];
+  const delays = [];
+  const privateMessage = "private-" + token + "-" + releaseSmokeSecret;
+  await assert.rejects(
+    confirmCloudflareWorkerSecrets(confirmOptions(queueFetch([
+      json({ success: false, errors: [{ code: 10000, message: privateMessage }] }, 403),
+    ], calls), {
+      sleepImpl: async (delayMs) => delays.push(delayMs),
+    })),
+    (error) => {
+      assert.equal(
+        error.message,
+        "worker-secret-confirmation-secrets failed using primary (HTTP 403; Cloudflare codes 10000).",
       );
-    }
-    await assert.rejects(
-      ensureCloudflareWorkerSecrets(options(queueFetch(responses, calls), {
-        sleepImpl: async (delayMs) => delays.push(delayMs),
-      })),
-      /did not converge after the accepted update/,
-    );
-    const putBodies = calls
-      .filter((call) => call.init.method === "PUT")
-      .map((call) => JSON.parse(call.init.body));
-    assert.deepEqual(putBodies.map((body) => body.name), ["BETTER_AUTH_SECRET"]);
-    assert.deepEqual(delays, [500, 1_000, 2_000]);
-  });
-
-  await t.test("Better collides in settings", async () => {
-    const calls = [];
-    const afterBetterSecrets = success([
-      ...withoutBetterSecrets,
-      { name: "BETTER_AUTH_SECRET", type: "secret_text" },
-    ]);
-    const collidedSettings = success({
-      bindings: [
-        ...withoutBetterSettings,
-        { name: "BETTER_AUTH_SECRET", type: "plain_text" },
-      ],
-    });
-    await assert.rejects(
-      ensureCloudflareWorkerSecrets(options(queueFetch([
-        json(success(withoutBetterSecrets)),
-        json(success({ bindings: withoutBetterSettings })),
-        json({ success: true, errors: [], messages: [] }),
-        json(afterBetterSecrets),
-        json(collidedSettings),
-      ], calls))),
-      /invalid BETTER_AUTH_SECRET binding/,
-    );
-    const putBodies = calls
-      .filter((call) => call.init.method === "PUT")
-      .map((call) => JSON.parse(call.init.body));
-    assert.deepEqual(putBodies.map((body) => body.name), ["BETTER_AUTH_SECRET"]);
-  });
+      assert.doesNotMatch(error.message, /private-|release-smoke|scoped-deploy/);
+      return true;
+    },
+  );
+  assert.deepEqual(delays, []);
+  assert.equal(calls.length, 1);
 });
 
-test("safe failure formatter rejects untrusted labels and caps codes", () => {
+test("workflow uses one additive secrets file, confirms it and scrubs it on every path", async () => {
+  const [workflow, helper] = await Promise.all([
+    readFile(new URL("../.github/workflows/deploy-cloudflare-production.yml", import.meta.url), "utf8"),
+    readFile(new URL("../scripts/ensure-cloudflare-worker-secrets.mjs", import.meta.url), "utf8"),
+  ]);
+
+  assert.equal(
+    workflow.match(/ensure-cloudflare-worker-secrets\.mjs audit/g)?.length,
+    1,
+  );
+  assert.equal(
+    workflow.match(/ensure-cloudflare-worker-secrets\.mjs prepare/g)?.length,
+    1,
+  );
+  assert.equal(
+    workflow.match(/ensure-cloudflare-worker-secrets\.mjs confirm/g)?.length,
+    1,
+  );
+  assert.match(workflow, /--secrets-file "\$\{secrets_file\}"/);
+  assert.match(workflow, /trap 'rm -f -- "\$\{secrets_file\}"' EXIT/);
+  assert.match(
+    workflow,
+    /rm -f -- "\$\{RUNNER_TEMP\}\/azylgo-release-private\/worker-secrets\.json"/,
+  );
+  assert.doesNotMatch(workflow, /wrangler secrets?\s+(?:put|bulk|delete)/i);
+  assert.doesNotMatch(helper, /method:\s*"PUT"|worker-secret-put/);
+  assert.match(helper, /flag: "wx"/);
+  assert.match(helper, /mode: 0o600/);
+  assert.match(helper, /sensitiveValuesRecorded: false/);
+
+  const earlyAudit = workflow.indexOf("ensure-cloudflare-worker-secrets.mjs audit");
+  const migration = workflow.indexOf("wrangler d1 migrations apply");
+  const deployStep = workflow.indexOf("Deploy Worker with complete v1 bindings");
+  const trap = workflow.indexOf("trap 'rm -f", deployStep);
+  const latePrepare = workflow.indexOf("ensure-cloudflare-worker-secrets.mjs prepare", deployStep);
+  const attemptedMarker = workflow.indexOf("'attempted=true'", deployStep);
+  const deploy = workflow.indexOf("npx --no-install wrangler deploy", deployStep);
+  const confirm = workflow.indexOf("ensure-cloudflare-worker-secrets.mjs confirm", deploy);
+  const postGates = workflow.indexOf("Verify required send_email binding", confirm);
+  const rollback = workflow.indexOf("Roll back Worker code", postGates);
+  const scrub = workflow.indexOf("Scrub the scoped Cloudflare credential bundle", rollback);
+  const upload = workflow.indexOf("Upload v1 release evidence", scrub);
+  assert.ok(
+    earlyAudit >= 0
+      && earlyAudit < migration
+      && migration < deployStep
+      && deployStep < trap
+      && trap < latePrepare
+      && latePrepare < attemptedMarker
+      && attemptedMarker < deploy
+      && deploy < confirm
+      && confirm < postGates
+      && postGates < rollback
+      && rollback < scrub
+      && scrub < upload,
+  );
+  const releaseClock = workflow.indexOf("Start the bounded production release clock");
+  const checkout = workflow.indexOf("Check out main");
+  const mutationGuard = workflow.indexOf("Open the bounded production mutation window");
+  const firstProductionMutation = workflow.indexOf(
+    "Preflight Cloudflare Email Sending without changing Proton root mail",
+  );
+  const deadlineGuard = workflow.indexOf(
+    "The production deploy window expired before Worker mutation.",
+    deployStep,
+  );
+  assert.ok(releaseClock >= 0 && releaseClock < checkout);
+  assert.ok(checkout < mutationGuard && mutationGuard < firstProductionMutation);
+  assert.ok(
+    workflow.indexOf("The production mutation window expired before external changes.")
+      < firstProductionMutation,
+  );
+  assert.ok(deployStep < deadlineGuard && deadlineGuard < trap);
+  const scrubStep = workflow.slice(scrub, upload);
+  assert.match(scrubStep, /if: always\(\)/);
+  assert.ok(scrubStep.indexOf("rm -f --") < scrubStep.indexOf("printf '%s\\n'"));
+  assert.match(
+    workflow,
+    /deploy:\n\s+name: Build, gate and deploy AzylGo v1\n\s+if: \$\{\{ always\(\) \}\}/,
+  );
+  assert.match(workflow, /\(failure\(\) \|\| cancelled\(\)\)/);
+  assert.match(workflow, /steps\.deploy\.outputs\.attempted == 'true'/);
+  assert.match(workflow, /timeout-minutes: 360/);
+  assert.match(workflow, /AZYLGO_DEPLOY_START_DEADLINE_SECONDS: "3600"/);
+
+  const boundedPreWorkerSteps = [
+    "Preflight Cloudflare Email Sending without changing Proton root mail",
+    "Prepare exact production bindings",
+    "Preserve canonical aliases already attached to AzylGo",
+    "Generate the runner-private release smoke signing secret",
+    "Prepare an isolated Email Routing authority identity",
+    "Prove Email Routing mutation authority before schema or Worker mutation",
+    "Remove the Email Routing authority probe with bounded retries",
+    "Retire the Email Routing authority identity",
+    "Audit Worker secrets and require the Google OAuth pair",
+    "Capture active Worker version for automatic code rollback",
+    "Capture current apex build identity for exact rollback",
+    "Verify strict Wrangler production dry run",
+    "Capture D1 Time Travel bookmark and pending migrations",
+    "Apply reviewed additive D1 migrations",
+  ];
+  for (const stepName of boundedPreWorkerSteps) {
+    const start = workflow.indexOf("      - name: " + stepName);
+    const end = workflow.indexOf("\n      - name:", start + 1);
+    assert.ok(start >= 0, "missing bounded step " + stepName);
+    assert.match(
+      workflow.slice(start, end < 0 ? undefined : end),
+      /timeout-minutes: 5/,
+      "missing five-minute timeout for " + stepName,
+    );
+  }
+
+  const boundedPostMutationSteps = [
+    "Deploy Worker with complete v1 bindings",
+    "Confirm atomically deployed Worker secrets",
+    "Verify required send_email binding and apex production release",
+    "Verify the live public auth surface without mutation",
+    "Prepare an isolated live auth release identity",
+    "Create the isolated Cloudflare release-smoke mail route",
+    "Verify live signup, Cloudflare mail, OAuth credentials and mandatory onboarding",
+    "Remove the temporary Cloudflare release-smoke mail route",
+    "Expire the signed identity and close the late-write window",
+    "Remove all synthetic live auth state after quiescence",
+    "Gate promotion on the exact-artifact auth and onboarding smoke",
+    "Roll back Worker code after failed deployment verification",
+    "Verify rollback restored healthy apex Worker",
+    "Retry temporary mail-route removal after failed primary cleanup",
+    "Re-establish the late-write barrier after failed primary cleanup",
+    "Prove scoped live-auth cleanup after rollback",
+    "Upload v1 release evidence",
+    "Publish apex deployment result",
+  ];
+  for (const stepName of boundedPostMutationSteps) {
+    const start = workflow.indexOf("      - name: " + stepName);
+    const end = workflow.indexOf("\n      - name:", start + 1);
+    assert.ok(start >= 0, "missing bounded step " + stepName);
+    assert.match(
+      workflow.slice(start, end < 0 ? undefined : end),
+      /timeout-minutes: 10/,
+      "missing ten-minute timeout for " + stepName,
+    );
+  }
+  assert.match(scrubStep, /timeout-minutes: 5/);
+  const deployStepLineStart = workflow.lastIndexOf("\n", deployStep) + 1;
+  const deployJobTail = workflow.slice(
+    deployStepLineStart,
+    workflow.indexOf("\n  cutover_aliases:", deployStep),
+  );
+  const actualPostMutationStepNames = [...deployJobTail.matchAll(/^      - name: (.+)$/gm)]
+    .map((match) => match[1]);
+  const expectedPostMutationStepNames = [
+    ...boundedPostMutationSteps.slice(0, -2),
+    "Scrub the scoped Cloudflare credential bundle",
+    ...boundedPostMutationSteps.slice(-2),
+  ];
+  assert.deepEqual(actualPostMutationStepNames, expectedPostMutationStepNames);
+  const firstMutationLineStart = workflow.lastIndexOf("\n", firstProductionMutation) + 1;
+  const mutationJobTail = workflow.slice(
+    firstMutationLineStart,
+    workflow.indexOf("\n  cutover_aliases:", firstProductionMutation),
+  );
+  const actualBoundedMutationStepNames = [...mutationJobTail.matchAll(/^      - name: (.+)$/gm)]
+    .map((match) => match[1]);
+  assert.deepEqual(actualBoundedMutationStepNames, [
+    ...boundedPreWorkerSteps,
+    ...expectedPostMutationStepNames,
+  ]);
+  const mutationHeadroomMinutes = 360 - (3_600 / 60);
+  const maximumBoundedMinutes = (boundedPreWorkerSteps.length * 5)
+    + (boundedPostMutationSteps.length * 10)
+    + 5;
+  assert.ok(maximumBoundedMinutes < mutationHeadroomMinutes);
+});
+
+test("safe failure formatter rejects untrusted labels and caps numeric codes", () => {
   assert.throws(
     () => safeCloudflareFailure({ operation: "bad operation", candidateName: "primary" }),
     /operation label is invalid/,
   );
   const message = safeCloudflareFailure({
-    operation: "worker-secret-put",
+    operation: "worker-secret-preflight",
     candidateName: "primary",
     status: 400,
     payload: {
@@ -833,6 +852,6 @@ test("safe failure formatter rejects untrusted labels and caps codes", () => {
   });
   assert.equal(
     message,
-    "worker-secret-put failed using primary (HTTP 400; Cloudflare codes 1,2,3,4,5).",
+    "worker-secret-preflight failed using primary (HTTP 400; Cloudflare codes 1,2,3,4,5).",
   );
 });

@@ -2,7 +2,7 @@
 
 import { randomBytes } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
-import { resolve } from "node:path";
+import { dirname, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
 const API_ROOT = "https://api.cloudflare.com/client/v4";
@@ -11,6 +11,7 @@ const BINDING_NAME_PATTERN = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/;
 const CANDIDATE_NAME_PATTERN = /^[a-z][a-z0-9_-]{0,31}$/;
 const TOKEN_PATTERN = /^[A-Za-z0-9._~+/=-]{8,4096}$/;
 const MAX_RESPONSE_BYTES = 64 * 1024;
+const MAX_PATH_LENGTH = 4096;
 const RETRY_DELAYS_MS = Object.freeze([500, 1_500]);
 const CONFIRMATION_DELAYS_MS = Object.freeze([500, 1_000, 2_000]);
 
@@ -33,6 +34,11 @@ const RESTRICTED_SECRET_NAMES = new Set([
   RELEASE_SMOKE_SECRET,
   ...Object.values(REQUIRED_SOCIAL_SECRETS).flat(),
   ...UNSUPPORTED_SOCIAL_SECRETS,
+]);
+const REQUIRED_SECRET_NAMES = Object.freeze([
+  BETTER_AUTH_SECRET,
+  RELEASE_SMOKE_SECRET,
+  ...Object.values(REQUIRED_SOCIAL_SECRETS).flat(),
 ]);
 
 class ConfirmationPending extends Error {}
@@ -59,7 +65,7 @@ function safeCandidateName(value) {
 
 function exactPrimaryCandidateName(value) {
   if (value !== "primary") {
-    throw new Error("Cloudflare Worker-secret mutation requires the primary credential.");
+    throw new Error("Cloudflare Worker-secret deployment requires the primary credential.");
   }
   return value;
 }
@@ -76,7 +82,7 @@ function safeToken(value) {
   return token;
 }
 
-function exactReleaseSmokeSecret(value) {
+function exactSecretValue(value, label) {
   const secret = String(value || "");
   if (
     secret !== secret.trim()
@@ -84,9 +90,35 @@ function exactReleaseSmokeSecret(value) {
     || secret.length > 256
     || /[\r\n\0]/.test(secret)
   ) {
-    throw new Error("The runner-private release smoke secret is invalid.");
+    throw new Error(label + " is invalid.");
   }
   return secret;
+}
+
+function exactSecretsFilePath(value) {
+  const filePath = String(value || "");
+  if (
+    !filePath
+    || filePath !== filePath.trim()
+    || filePath.length > MAX_PATH_LENGTH
+    || /[\r\n\0]/.test(filePath)
+  ) {
+    throw new Error("The runner-private Worker secrets file path is invalid.");
+  }
+  return filePath;
+}
+
+function exactRunnerTemp(value) {
+  const runnerTemp = String(value || "");
+  if (
+    !runnerTemp
+    || runnerTemp !== runnerTemp.trim()
+    || runnerTemp.length > MAX_PATH_LENGTH
+    || /[\r\n\0]/.test(runnerTemp)
+  ) {
+    throw new Error("RUNNER_TEMP is invalid.");
+  }
+  return resolve(runnerTemp);
 }
 
 function safeCloudflareCodes(payload) {
@@ -232,26 +264,31 @@ async function cloudflareGet({ url, candidate, fetchImpl, sleepImpl, operation }
   throw new Error("Cloudflare GET retry state is invalid.");
 }
 
-async function listWorkerSecrets({ secretsUrl, candidate, fetchImpl, sleepImpl, operation }) {
-  const payload = await cloudflareGet({
+async function readWorkerSecretState({
+  secretsUrl,
+  settingsUrl,
+  candidate,
+  fetchImpl,
+  sleepImpl,
+  operation,
+}) {
+  const secretsPayload = await cloudflareGet({
     url: secretsUrl,
     candidate,
     fetchImpl,
     sleepImpl,
-    operation,
+    operation: operation + "-secrets",
   });
-  return exactSecretBindings(payload, operation);
-}
-
-async function listWorkerSettings({ settingsUrl, candidate, fetchImpl, sleepImpl, operation }) {
-  const payload = await cloudflareGet({
+  const secrets = exactSecretBindings(secretsPayload, operation + "-secrets");
+  const settingsPayload = await cloudflareGet({
     url: settingsUrl,
     candidate,
     fetchImpl,
     sleepImpl,
-    operation,
+    operation: operation + "-settings",
   });
-  return exactSettingsBindings(payload, operation);
+  const settings = exactSettingsBindings(settingsPayload, operation + "-settings");
+  return { secrets, settings };
 }
 
 function assertAllowedTypes(bindings, view) {
@@ -278,14 +315,10 @@ function validateGooglePair(state, { allowPending }) {
   ));
   if (counts.every((count) => count === requiredNames.length)) return { google: true };
   if (allowPending) throw new ConfirmationPending();
-  const socialProvidersConfigured = { google: false };
   if (counts.some((count) => count > 0)) {
     throw new Error("Production has an incomplete " + provider + " OAuth credential pair.");
   }
-  if (!socialProvidersConfigured.google) {
-    throw new Error("AzylGo v1 requires a complete Google OAuth credential pair.");
-  }
-  return socialProvidersConfigured;
+  throw new Error("AzylGo v1 requires a complete Google OAuth credential pair.");
 }
 
 function validateExactPresence(state, name, { required, allowPending }) {
@@ -313,152 +346,16 @@ function validateRestrictedState(state, {
     required: requireBetter,
     allowPending,
   });
-  validateExactPresence(state, RELEASE_SMOKE_SECRET, {
+  const releasePresent = validateExactPresence(state, RELEASE_SMOKE_SECRET, {
     required: requireRelease,
     allowPending,
   });
-  return { betterPresent, socialProvidersConfigured };
+  return { betterPresent, releasePresent, socialProvidersConfigured };
 }
 
-function isRetryablePutResponse(response, payload) {
-  if (response.status === 401 || response.status === 403) return false;
-  return isRetryableStatus(response.status)
-    || response.status === 409
-    || safeCloudflareCodes(payload).includes("10035");
-}
-
-async function putWorkerSecret({
-  secretsUrl,
-  name,
-  text,
-  candidate,
-  fetchImpl,
-  sleepImpl,
-}) {
-  if (!BINDING_NAME_PATTERN.test(name)) throw new Error("Worker secret name is invalid.");
-  for (let attempt = 0; attempt <= RETRY_DELAYS_MS.length; attempt += 1) {
-    let response;
-    try {
-      response = await fetchImpl(secretsUrl, {
-        method: "PUT",
-        headers: {
-          accept: "application/json",
-          authorization: "Bearer " + candidate.token,
-          "content-type": "application/json",
-        },
-        body: JSON.stringify({ name, text, type: "secret_text" }),
-        signal: AbortSignal.timeout(60_000),
-      });
-    } catch {
-      if (attempt < RETRY_DELAYS_MS.length) {
-        await sleepImpl(RETRY_DELAYS_MS[attempt]);
-        continue;
-      }
-      throw new Error(safeCloudflareFailure({
-        operation: "worker-secret-put",
-        candidateName: candidate.name,
-      }));
-    }
-
-    const payload = await boundedJson(response);
-    if (response.ok && exactSuccessEnvelope(payload)) {
-      const result = payload.result;
-      if (result === undefined || result === null) return;
-      if (
-        typeof result === "object"
-        && !Array.isArray(result)
-        && result.name === name
-        && result.type === "secret_text"
-      ) {
-        return;
-      }
-    }
-    if (isRetryablePutResponse(response, payload) && attempt < RETRY_DELAYS_MS.length) {
-      await sleepImpl(RETRY_DELAYS_MS[attempt]);
-      continue;
-    }
-    throw new Error(safeCloudflareFailure({
-      operation: "worker-secret-put",
-      candidateName: candidate.name,
-      status: response.status,
-      payload,
-    }));
-  }
-  throw new Error("Cloudflare PUT retry state is invalid.");
-}
-
-async function readWorkerSecretState({
-  secretsUrl,
-  settingsUrl,
-  candidate,
-  fetchImpl,
-  sleepImpl,
-  operation,
-}) {
-  const secrets = await listWorkerSecrets({
-    secretsUrl,
-    candidate,
-    fetchImpl,
-    sleepImpl,
-    operation: operation + "-secrets",
-  });
-  const settings = await listWorkerSettings({
-    settingsUrl,
-    candidate,
-    fetchImpl,
-    sleepImpl,
-    operation: operation + "-settings",
-  });
-  return { secrets, settings };
-}
-
-async function confirmWorkerSecretState({
-  secretsUrl,
-  settingsUrl,
-  candidate,
-  fetchImpl,
-  sleepImpl,
-  requireBetter,
-  requireRelease,
-}) {
-  for (let attempt = 0; attempt <= CONFIRMATION_DELAYS_MS.length; attempt += 1) {
-    const state = await readWorkerSecretState({
-      secretsUrl,
-      settingsUrl,
-      candidate,
-      fetchImpl,
-      sleepImpl,
-      operation: "worker-secret-confirmation",
-    });
-    try {
-      const validation = validateRestrictedState(state, {
-        requireBetter,
-        requireRelease,
-        allowPending: true,
-      });
-      return { ...state, ...validation };
-    } catch (error) {
-      if (!(error instanceof ConfirmationPending)) throw error;
-      if (attempt === CONFIRMATION_DELAYS_MS.length) {
-        throw new Error("Production Worker secret state did not converge after the accepted update.");
-      }
-      await sleepImpl(CONFIRMATION_DELAYS_MS[attempt]);
-    }
-  }
-  throw new Error("Cloudflare confirmation retry state is invalid.");
-}
-
-export async function ensureCloudflareWorkerSecrets({
-  accountId,
-  workerName,
-  releaseSmokeSecret,
-  credential,
-  fetchImpl = globalThis.fetch,
-  sleepImpl = (delayMs) => new Promise((resolveSleep) => setTimeout(resolveSleep, delayMs)),
-}) {
+function exactWorkerContext({ accountId, workerName, credential, fetchImpl, sleepImpl }) {
   const exactAccount = exactAccountId(accountId);
   const exactWorker = exactWorkerName(workerName);
-  const exactReleaseSecret = exactReleaseSmokeSecret(releaseSmokeSecret);
   const exactCredential = {
     name: exactPrimaryCandidateName(credential?.name),
     token: safeToken(credential?.token),
@@ -468,122 +365,239 @@ export async function ensureCloudflareWorkerSecrets({
   }
   const workerBase = API_ROOT + "/accounts/" + encodeURIComponent(exactAccount)
     + "/workers/scripts/" + encodeURIComponent(exactWorker);
-  const secretsUrl = workerBase + "/secrets";
-  const settingsUrl = workerBase + "/settings";
-
-  const initialSecrets = await listWorkerSecrets({
-    secretsUrl,
-    candidate: exactCredential,
-    fetchImpl,
-    sleepImpl,
-    operation: "worker-secret-audit",
-  });
-  assertAllowedTypes(initialSecrets, "the Worker secret list");
-  validateGooglePair({ secrets: initialSecrets, settings: initialSecrets }, { allowPending: false });
-  const initialSettings = await listWorkerSettings({
-    settingsUrl,
-    candidate: exactCredential,
-    fetchImpl,
-    sleepImpl,
-    operation: "worker-secret-settings-audit",
-  });
-  const initialValidation = validateRestrictedState({
-    secrets: initialSecrets,
-    settings: initialSettings,
-  }, {
-    requireBetter: false,
-    requireRelease: false,
-    allowPending: false,
-  });
-
-  let confirmedState;
-  if (!initialValidation.betterPresent) {
-    const generatedBetterAuthSecret = randomBytes(32).toString("base64url");
-    await putWorkerSecret({
-      secretsUrl,
-      name: BETTER_AUTH_SECRET,
-      text: generatedBetterAuthSecret,
-      candidate: exactCredential,
-      fetchImpl,
-      sleepImpl,
-    });
-    confirmedState = await confirmWorkerSecretState({
-      secretsUrl,
-      settingsUrl,
-      candidate: exactCredential,
-      fetchImpl,
-      sleepImpl,
-      requireBetter: true,
-      requireRelease: false,
-    });
-  }
-
-  await putWorkerSecret({
-    secretsUrl,
-    name: RELEASE_SMOKE_SECRET,
-    text: exactReleaseSecret,
-    candidate: exactCredential,
-    fetchImpl,
-    sleepImpl,
-  });
-  confirmedState = await confirmWorkerSecretState({
-    secretsUrl,
-    settingsUrl,
-    candidate: exactCredential,
-    fetchImpl,
-    sleepImpl,
-    requireBetter: true,
-    requireRelease: true,
-  });
-
-  const requiredSocialSecretNames = Object.values(REQUIRED_SOCIAL_SECRETS).flat();
-  const requiredSecretsPresent = [
-    "BETTER_AUTH_SECRET",
-    "AZYLGO_RELEASE_SMOKE_SECRET",
-    ...requiredSocialSecretNames,
-  ];
-  for (const name of requiredSecretsPresent) {
-    if (
-      confirmedState.secrets.get(name) !== "secret_text"
-      || confirmedState.settings.get(name) !== "secret_text"
-    ) {
-      throw new Error("Production is missing required Worker secret " + name + ".");
-    }
-  }
   return {
-    requiredSecretsPresent,
-    socialProvidersConfigured: confirmedState.socialProvidersConfigured,
+    candidate: exactCredential,
+    secretsUrl: workerBase + "/secrets",
+    settingsUrl: workerBase + "/settings",
+  };
+}
+
+function safeEvidence(state, validation, credentialName) {
+  return {
+    requiredSecretsPresent: [...REQUIRED_SECRET_NAMES],
+    socialProvidersConfigured: validation.socialProvidersConfigured,
     unsupportedSocialSecretsAbsent: [...UNSUPPORTED_SOCIAL_SECRETS],
     legacyRollbackSecretsPreserved: LEGACY_ROLLBACK_SECRETS.filter((name) => (
-      confirmedState.secrets.has(name)
+      state.secrets.has(name)
     )),
     legacyRollbackSecretsRequired: false,
-    workerSecretCredentialSource: exactCredential.name,
+    workerSecretCredentialSource: credentialName,
     sensitiveValuesRecorded: false,
   };
 }
 
+function safeAuditEvidence(state, validation, credentialName) {
+  return {
+    betterAuthSecretPresent: validation.betterPresent,
+    releaseSmokeSecretPresent: validation.releasePresent,
+    socialProvidersConfigured: validation.socialProvidersConfigured,
+    unsupportedSocialSecretsAbsent: [...UNSUPPORTED_SOCIAL_SECRETS],
+    legacyRollbackSecretsPresent: LEGACY_ROLLBACK_SECRETS.filter((name) => (
+      state.secrets.has(name)
+    )),
+    legacyRollbackSecretsRequired: false,
+    workerSecretCredentialSource: credentialName,
+    sensitiveValuesRecorded: false,
+  };
+}
+
+async function auditRestrictedWorkerState({ context, fetchImpl, sleepImpl, operation }) {
+  const state = await readWorkerSecretState({
+    ...context,
+    fetchImpl,
+    sleepImpl,
+    operation,
+  });
+  const validation = validateRestrictedState(state, {
+    requireBetter: false,
+    requireRelease: false,
+    allowPending: false,
+  });
+  return { state, validation };
+}
+
+async function writePrivateSecretsFile(filePath, content) {
+  await mkdir(dirname(filePath), { recursive: true, mode: 0o700 });
+  await writeFile(filePath, content, {
+    encoding: "utf8",
+    flag: "wx",
+    mode: 0o600,
+  });
+}
+
+export async function auditCloudflareWorkerSecrets({
+  accountId,
+  workerName,
+  credential,
+  fetchImpl = globalThis.fetch,
+  sleepImpl = (delayMs) => new Promise((resolveSleep) => setTimeout(resolveSleep, delayMs)),
+}) {
+  const context = exactWorkerContext({
+    accountId,
+    workerName,
+    credential,
+    fetchImpl,
+    sleepImpl,
+  });
+  const { state, validation } = await auditRestrictedWorkerState({
+    context,
+    fetchImpl,
+    sleepImpl,
+    operation: "worker-secret-audit",
+  });
+  return safeAuditEvidence(state, validation, context.candidate.name);
+}
+
+export async function prepareCloudflareWorkerSecrets({
+  accountId,
+  workerName,
+  releaseSmokeSecret,
+  credential,
+  secretsFilePath,
+  fetchImpl = globalThis.fetch,
+  sleepImpl = (delayMs) => new Promise((resolveSleep) => setTimeout(resolveSleep, delayMs)),
+  generateBetterAuthSecretImpl = () => randomBytes(32).toString("base64url"),
+  writeSecretsFileImpl = writePrivateSecretsFile,
+}) {
+  const context = exactWorkerContext({
+    accountId,
+    workerName,
+    credential,
+    fetchImpl,
+    sleepImpl,
+  });
+  const exactReleaseSecret = exactSecretValue(
+    releaseSmokeSecret,
+    "The runner-private release smoke secret",
+  );
+  const exactFilePath = exactSecretsFilePath(secretsFilePath);
+  if (
+    typeof generateBetterAuthSecretImpl !== "function"
+    || typeof writeSecretsFileImpl !== "function"
+  ) {
+    throw new Error("Worker-secret preparation dependencies are invalid.");
+  }
+
+  const { state, validation } = await auditRestrictedWorkerState({
+    context,
+    fetchImpl,
+    sleepImpl,
+    operation: "worker-secret-preflight",
+  });
+
+  const deploySecrets = {};
+  if (!validation.betterPresent) {
+    deploySecrets[BETTER_AUTH_SECRET] = exactSecretValue(
+      generateBetterAuthSecretImpl(),
+      "The generated Better Auth secret",
+    );
+  }
+  deploySecrets[RELEASE_SMOKE_SECRET] = exactReleaseSecret;
+  await writeSecretsFileImpl(
+    exactFilePath,
+    JSON.stringify(deploySecrets, null, 2) + "\n",
+  );
+
+  return {
+    secretsPreparedForAtomicDeploy: Object.keys(deploySecrets),
+    betterAuthSecretGenerated: !validation.betterPresent,
+    requiredSecretsExpectedAfterDeploy: [...REQUIRED_SECRET_NAMES],
+    socialProvidersConfigured: validation.socialProvidersConfigured,
+    unsupportedSocialSecretsAbsent: [...UNSUPPORTED_SOCIAL_SECRETS],
+    legacyRollbackSecretsPreserved: LEGACY_ROLLBACK_SECRETS.filter((name) => (
+      state.secrets.has(name)
+    )),
+    legacyRollbackSecretsRequired: false,
+    workerSecretCredentialSource: context.candidate.name,
+    sensitiveValuesRecorded: false,
+  };
+}
+
+export async function confirmCloudflareWorkerSecrets({
+  accountId,
+  workerName,
+  credential,
+  fetchImpl = globalThis.fetch,
+  sleepImpl = (delayMs) => new Promise((resolveSleep) => setTimeout(resolveSleep, delayMs)),
+}) {
+  const context = exactWorkerContext({
+    accountId,
+    workerName,
+    credential,
+    fetchImpl,
+    sleepImpl,
+  });
+  for (let attempt = 0; attempt <= CONFIRMATION_DELAYS_MS.length; attempt += 1) {
+    const state = await readWorkerSecretState({
+      ...context,
+      fetchImpl,
+      sleepImpl,
+      operation: "worker-secret-confirmation",
+    });
+    try {
+      const validation = validateRestrictedState(state, {
+        requireBetter: true,
+        requireRelease: true,
+        allowPending: true,
+      });
+      return safeEvidence(state, validation, context.candidate.name);
+    } catch (error) {
+      if (!(error instanceof ConfirmationPending)) throw error;
+      if (attempt === CONFIRMATION_DELAYS_MS.length) {
+        throw new Error("Production Worker secret state did not converge after the atomic deploy.");
+      }
+      await sleepImpl(CONFIRMATION_DELAYS_MS[attempt]);
+    }
+  }
+  throw new Error("Cloudflare confirmation retry state is invalid.");
+}
+
+async function writeEvidence(runnerTemp, fileName, evidence) {
+  const evidenceDirectory = resolve(runnerTemp, "azylgo-release-evidence");
+  await mkdir(evidenceDirectory, { recursive: true });
+  await writeFile(
+    resolve(evidenceDirectory, fileName),
+    JSON.stringify(evidence, null, 2) + "\n",
+    "utf8",
+  );
+}
+
 export async function main() {
-  const evidence = await ensureCloudflareWorkerSecrets({
+  const action = process.argv[2];
+  if (action !== "audit" && action !== "prepare" && action !== "confirm") {
+    throw new Error("Worker-secret action must be exactly audit, prepare or confirm.");
+  }
+  const runnerTemp = exactRunnerTemp(process.env.RUNNER_TEMP);
+  const common = {
     accountId: process.env.CLOUDFLARE_ACCOUNT_ID,
     workerName: process.env.CLOUDFLARE_WORKER_NAME,
-    releaseSmokeSecret: process.env.AZYLGO_RELEASE_SMOKE_SECRET,
     credential: {
       name: process.env.CLOUDFLARE_DEPLOY_CREDENTIAL_SOURCE,
       token: process.env.CLOUDFLARE_API_TOKEN,
     },
-  });
-  const runnerTemp = String(process.env.RUNNER_TEMP || "").trim();
-  if (!runnerTemp || /[\r\n\0]/.test(runnerTemp)) throw new Error("RUNNER_TEMP is invalid.");
-  const evidenceDirectory = runnerTemp + "/azylgo-release-evidence";
-  await mkdir(evidenceDirectory, { recursive: true });
-  await writeFile(
-    evidenceDirectory + "/worker-secret-names.json",
-    JSON.stringify(evidence, null, 2) + "\n",
-    "utf8",
-  );
+  };
+  let evidence;
+  if (action === "audit") {
+    evidence = await auditCloudflareWorkerSecrets(common);
+    await writeEvidence(runnerTemp, "worker-secret-audit.json", evidence);
+  } else if (action === "prepare") {
+    evidence = await prepareCloudflareWorkerSecrets({
+      ...common,
+      releaseSmokeSecret: process.env.AZYLGO_RELEASE_SMOKE_SECRET,
+      secretsFilePath: resolve(
+        runnerTemp,
+        "azylgo-release-private",
+        "worker-secrets.json",
+      ),
+    });
+    await writeEvidence(runnerTemp, "worker-secret-preflight.json", evidence);
+  } else {
+    evidence = await confirmCloudflareWorkerSecrets(common);
+    await writeEvidence(runnerTemp, "worker-secret-names.json", evidence);
+  }
   console.log(JSON.stringify({
     ok: true,
+    action,
     workerSecretCredentialSource: evidence.workerSecretCredentialSource,
     sensitiveValuesRecorded: false,
   }));
