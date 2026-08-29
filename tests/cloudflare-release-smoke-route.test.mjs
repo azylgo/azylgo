@@ -154,7 +154,7 @@ function createMockFetch(steps) {
       assert.equal(url.searchParams.get("page"), "1");
       assert.equal(url.searchParams.get("per_page"), "100");
     } else if (step.routingQuery) {
-      assert.equal(url.searchParams.get("subdomain"), "smoke.auth.azylgo.pl");
+      assert.equal(url.searchParams.get("subdomain"), step.routingQuery);
       assert.deepEqual([...url.searchParams.keys()], ["subdomain"]);
     } else {
       assert.equal(url.search, "");
@@ -162,7 +162,7 @@ function createMockFetch(steps) {
     const body = init.body === undefined ? undefined : JSON.parse(init.body);
     if ("body" in step) assert.deepEqual(body, step.body);
     else assert.equal(body, undefined);
-    calls.push({ method, path: apiPath, body });
+    calls.push({ method, path: apiPath, body, subdomain: url.searchParams.get("subdomain") });
     return jsonResponse(step.response, step.status || 200);
   };
   return {
@@ -203,10 +203,13 @@ function ensureRoutingSubdomainStep({
   };
 }
 
-function routingStatusStep(result = { errors: [], record: ROUTING_SUBDOMAIN_RECORDS }) {
+function routingStatusStep(
+  result = { errors: [], record: ROUTING_SUBDOMAIN_RECORDS },
+  routingQuery = "smoke.auth.azylgo.pl",
+) {
   return {
     path: ROUTING_DNS_PATH,
-    routingQuery: true,
+    routingQuery,
     response: envelope(result),
   };
 }
@@ -272,6 +275,100 @@ test("prepare is idempotent when the exact subdomain and route already exist", a
   assert.equal(mock.calls.filter((call) => call.method === "POST" && call.path === ROUTING_DNS_PATH).length, 0);
   assert.equal(mock.calls.some((call) => call.method !== "GET" && call.path === RULES_PATH), false);
   mock.assertDone();
+});
+
+test("an apex-only FQDN response retries the fixed zone-relative routing label", async () => {
+  const rule = routingRule();
+  const readyDns = [...ROOT_MAIL_RECORDS, ...READY_ROUTING_DNS_RECORDS];
+  const mock = createMockFetch([
+    dnsStep(readyDns),
+    routingStatusStep({
+      errors: null,
+      record: PROTECTED_ROOT_ROUTING_ADVISORY_RECORDS,
+    }),
+    routingStatusStep(
+      { errors: null, record: ROUTING_SUBDOMAIN_RECORDS },
+      "smoke.auth",
+    ),
+    dnsStep(readyDns),
+    rulesStep([rule]),
+    rulesStep([rule]),
+    dnsStep(readyDns),
+  ]);
+
+  const result = await prepareCloudflareReleaseSmokeRoute({ env: ENV, fetchImpl: mock.fetchImpl });
+
+  assert.equal(result.subdomainState, "verified_existing");
+  assert.deepEqual(
+    mock.calls
+      .filter((call) => call.path === ROUTING_DNS_PATH)
+      .map((call) => call.subdomain),
+    ["smoke.auth.azylgo.pl", "smoke.auth"],
+  );
+  assert.equal(mock.calls.some((call) => call.method !== "GET" && call.path === ROUTING_DNS_PATH), false);
+  mock.assertDone();
+});
+
+test("the zone-relative fallback remains fail-closed on incomplete target DNS", async () => {
+  const readyDns = [...ROOT_MAIL_RECORDS, ...READY_ROUTING_DNS_RECORDS];
+  const mock = createMockFetch([
+    dnsStep(readyDns),
+    routingStatusStep({
+      errors: null,
+      record: PROTECTED_ROOT_ROUTING_ADVISORY_RECORDS,
+    }),
+    routingStatusStep(
+      { errors: null, record: ROUTING_SUBDOMAIN_RECORDS.slice(1) },
+      "smoke.auth",
+    ),
+    rulesStep([]),
+    rulesStep([]),
+    dnsStep(readyDns),
+  ]);
+
+  await assert.rejects(
+    prepareCloudflareReleaseSmokeRoute({ env: ENV, fetchImpl: mock.fetchImpl }),
+    (error) => error.code === "ROUTING_SUBDOMAIN_NOT_READY"
+      && error.operation === "verify-dns-mx-count",
+  );
+  assert.equal(mock.calls.some((call) => call.method !== "GET" && call.path === ROUTING_DNS_PATH), false);
+  assert.equal(mock.calls.some((call) => call.method === "POST" && call.path === RULES_PATH), false);
+  mock.assertDone();
+});
+
+test("malformed FQDN routing evidence cannot trigger the zone-relative fallback", async () => {
+  const readyDns = [...ROOT_MAIL_RECORDS, ...READY_ROUTING_DNS_RECORDS];
+  for (const malformedResult of [
+    null,
+    true,
+    "garbage",
+    [],
+    { errors: null },
+    { errors: null, record: null },
+    { errors: null, record: {} },
+  ]) {
+    const mock = createMockFetch([
+      dnsStep(readyDns),
+      routingStatusStep(malformedResult),
+      rulesStep([]),
+      rulesStep([]),
+      dnsStep(readyDns),
+    ]);
+
+    await assert.rejects(
+      prepareCloudflareReleaseSmokeRoute({ env: ENV, fetchImpl: mock.fetchImpl }),
+      (error) => error.code === "ROUTING_SUBDOMAIN_NOT_READY"
+        && error.operation === "verify-routing-result",
+    );
+    assert.deepEqual(
+      mock.calls
+        .filter((call) => call.path === ROUTING_DNS_PATH)
+        .map((call) => call.subdomain),
+      ["smoke.auth.azylgo.pl"],
+    );
+    assert.equal(mock.calls.some((call) => call.method === "POST"), false);
+    mock.assertDone();
+  }
 });
 
 test("ready subdomain tolerates only the expected Cloudflare apex advisories while Proton stays authoritative", async () => {
@@ -971,7 +1068,8 @@ test("DNS snapshots retain exact full records and the source has no root DNS wri
 
   const source = await readFile(new URL("../scripts/manage-cloudflare-release-smoke-route.mjs", import.meta.url), "utf8");
   assert.match(source, /body: \{ name: RELEASE_SMOKE_ROUTING_DOMAIN \}/);
-  assert.match(source, /new URLSearchParams\(\{ subdomain: RELEASE_SMOKE_ROUTING_DOMAIN \}\)/);
+  assert.match(source, /RELEASE_SMOKE_ROUTING_LABEL = "smoke\.auth"/);
+  assert.match(source, /new URLSearchParams\(\{ subdomain: routingSubdomain \}\)/);
   assert.match(source, /status !== "ready"/);
   assert.match(source, /\^rs1-\[0-9a-z\]\{6,9\}-\[a-f0-9\]\{8\}-\[a-f0-9\]\{16\}-\[a-f0-9\]\{24\}@smoke/);
   assert.match(source, /type: "worker", value: \[config\.workerName\]/);
