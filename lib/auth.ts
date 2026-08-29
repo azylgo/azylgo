@@ -1,7 +1,6 @@
 import { env } from "cloudflare:workers";
 import { betterAuth } from "better-auth";
 import { getMigrations } from "better-auth/db/migration";
-import { trustedAuthOrigins } from "./apple-oauth-callback";
 import { sendAuthEmail } from "./auth-email";
 import { unverifiedAccountDeletionPlugin } from "./unverified-account-deletion";
 import { verifiedAccountDeletionPlugin } from "./verified-account-deletion";
@@ -19,8 +18,6 @@ type AuthRuntimeEnv = CloudflareEnv & {
   AUTH_EMAIL?: SendEmail;
   GOOGLE_CLIENT_ID?: string;
   GOOGLE_CLIENT_SECRET?: string;
-  APPLE_CLIENT_ID?: string;
-  APPLE_CLIENT_SECRET?: string;
   AZYLGO_BUILD_SHA?: string;
   AZYLGO_RELEASE_SMOKE_SECRET?: string;
 };
@@ -30,6 +27,12 @@ const AUTH_HOSTS = [
   "localhost",
   "127.0.0.1",
 ] as const;
+const TRUSTED_AUTH_ORIGINS = [
+  "https://azylgo.pl",
+  "http://localhost:*",
+  "http://127.0.0.1:*",
+] as const;
+
 
 function runtimeEnv(): AuthRuntimeEnv {
   return env as AuthRuntimeEnv;
@@ -47,7 +50,6 @@ export function authRuntimeAvailable(): boolean {
 
 export type AuthSocialProviderAvailability = {
   google: boolean;
-  apple: boolean;
 };
 
 function completeCredentialPair(clientId?: string, clientSecret?: string) {
@@ -58,7 +60,6 @@ export function authSocialProviderAvailability(): AuthSocialProviderAvailability
   const runtime = runtimeEnv();
   return {
     google: completeCredentialPair(runtime.GOOGLE_CLIENT_ID, runtime.GOOGLE_CLIENT_SECRET),
-    apple: completeCredentialPair(runtime.APPLE_CLIENT_ID, runtime.APPLE_CLIENT_SECRET),
   };
 }
 
@@ -132,17 +133,12 @@ function createAuth(database: D1Database, secret: string) {
       allowedHosts: [...AUTH_HOSTS],
       protocol: "auto",
     },
-    trustedOrigins: trustedAuthOrigins,
+    trustedOrigins: [...TRUSTED_AUTH_ORIGINS],
     socialProviders: {
       google: {
         clientId: runtime.GOOGLE_CLIENT_ID?.trim() ?? "",
         clientSecret: runtime.GOOGLE_CLIENT_SECRET?.trim() ?? "",
         enabled: socialProviders.google,
-      },
-      apple: {
-        clientId: runtime.APPLE_CLIENT_ID?.trim() ?? "",
-        clientSecret: runtime.APPLE_CLIENT_SECRET?.trim() ?? "",
-        enabled: socialProviders.apple,
       },
     },
     emailAndPassword: {
@@ -209,8 +205,8 @@ function createAuth(database: D1Database, secret: string) {
     },
     advanced: {
       // Cloudflare Workers do not implicitly expose NODE_ENV=production.
-      // Force Better Auth's __Secure- cookie names and Secure attributes so
-      // the Apple form_post exception is bound to the cookie we actually set.
+      // Force Better Auth's __Secure- cookie names and keep the Google OAuth
+      // state cookie on the stricter top-level-navigation SameSite boundary.
       useSecureCookies: true,
       cookiePrefix: "azylgo",
       cookies: {
@@ -218,7 +214,7 @@ function createAuth(database: D1Database, secret: string) {
           attributes: {
             httpOnly: true,
             secure: true,
-            sameSite: "none",
+            sameSite: "lax",
             path: "/",
           },
         },

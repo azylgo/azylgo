@@ -146,7 +146,7 @@
 .form input:focus-visible,
 .passwordToggle:focus-visible,
 .actions button:focus-visible {
-  outline: 3px solid rgb(23 107 255 / 24%);
+  outline: 3px solid #176bff;
   outline-offset: 2px;
 }
 

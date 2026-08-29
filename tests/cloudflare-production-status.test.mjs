@@ -176,15 +176,16 @@ test("production workflow injects and verifies the restricted Cloudflare auth-ma
   assert.match(workflow, /legacyRollbackSecretsRequired: false/);
   assert.match(workflow, /socialProvidersConfigured/);
   assert.match(workflow, /incomplete " \+ provider \+ " OAuth credential pair/);
-  assert.match(workflow, /!socialProvidersConfigured\.google \|\| !socialProvidersConfigured\.apple/);
+  assert.match(workflow, /!socialProvidersConfigured\.google/);
   for (const secretName of [
     "GOOGLE_CLIENT_ID",
     "GOOGLE_CLIENT_SECRET",
-    "APPLE_CLIENT_ID",
-    "APPLE_CLIENT_SECRET",
   ]) {
     assert.match(workflow, new RegExp(`"${secretName}"`));
   }
+  assert.match(workflow, /unsupportedSocialSecretNames = \["APPLE_CLIENT_ID", "APPLE_CLIENT_SECRET"\]/);
+  assert.match(workflow, /unsupportedSocialSecretsAbsent: unsupportedSocialSecretNames/);
+  assert.match(workflow, /Production contains unsupported Apple OAuth Worker secret/);
   assert.match(
     workflow,
     /requiredSecretsPresent:\s*\[\s*"BETTER_AUTH_SECRET",\s*"AZYLGO_RELEASE_SMOKE_SECRET",\s*\.\.\.requiredSocialSecretNames,?\s*\]/,
@@ -349,7 +350,7 @@ test("production status and app/www cutover require explicit auth-onboarding smo
   assert.match(workflow, /live-auth-quiescence\.json/);
   assert.match(workflow, /live-auth-mail-route-cleanup\.json/);
   assert.match(workflow, /priorAccountState !== "verified-onboarding"/);
-  assert.match(workflow, /oauthStateRowsDeleted !== 2/);
+  assert.match(workflow, /oauthStateRowsDeleted !== 1/);
   assert.doesNotMatch(workflow.slice(livePrepare, liveRoute), /tee .*live-auth-preparation/);
   assert.match(workflow, /--test-name-pattern="\^production release smoke captures verification and initializes the self workspace\$"/);
   assert.match(workflow, /auth-onboarding-smoke\.json/);

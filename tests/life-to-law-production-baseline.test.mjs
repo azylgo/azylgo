@@ -159,21 +159,22 @@ test("durable v1 notes describe one canonical deployment and no stale Intake spl
   assert.match(sourceOfTruth, /bounded GET-only probe/);
   assert.match(sourceOfTruth, /smoke\.auth\.azylgo\.pl/);
   assert.match(sourceOfTruth, /client ID is tied by SHA-256/i);
-  assert.match(sourceOfTruth, /SameSite=None.*Secure.*HttpOnly/is);
+  assert.match(sourceOfTruth, /exactly one OAuth state/i);
+  assert.match(sourceOfTruth, /S256 PKCE/i);
   assert.match(sourceOfTruth, /`17 \* \* \* \*` scheduled reconciler/i);
   assert.match(sourceOfTruth, /protected root MX, SPF, DKIM, DMARC and Proton-verification records/i);
   assert.match(sourceOfTruth, /SHA-256-derived\s+name, exact `azylgo` action, API source, priority and rule ID prove ownership/i);
   assert.match(sourceOfTruth, /exact `308` aliases/);
   assert.match(handoff, /After e-mail verification and before account-specific onboarding/);
-  assert.match(handoff, /provider UI, user consent,\s+a real authorization code, callback token exchange and account linking are not\s+invoked/i);
+  assert.match(handoff, /provider UI, user consent,\s+a real authorization code, callback token exchange\s+and account linking are not\s+invoked/i);
   assert.match(handoff, /route removal, signed-identity expiry, a 60-second late-write barrier/i);
   assert.match(
     releaseContract,
     /final integrated local run.*complete suite\s+reported `\d+` tests: `\d+` passed, `0` failed and `1` environment-only/is,
   );
   assert.match(releaseContract, /HTTP `400 invalid_grant`/i);
-  assert.match(releaseContract, /client-ID SHA-256 digest binds that probe/i);
-  assert.match(releaseContract, /SameSite=None`, `Secure` and `HttpOnly/i);
+  assert.match(releaseContract, /client-ID SHA-256 digest\s+binds that probe/i);
+  assert.match(releaseContract, /one Google\s+OAuth state row/i);
   assert.match(releaseContract, /exact temporary mail\s+rule is removed first/i);
   assert.match(releaseContract, /foreign, future or ambiguous rules are\s+preserved/i);
   assert.match(releaseContract, /exact-built-artifact flow as deterministic defense in depth/i);

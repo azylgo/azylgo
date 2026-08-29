@@ -17,8 +17,6 @@ type ReleaseSmokeEmailEnv = {
   AZYLGO_RELEASE_SMOKE_SECRET?: string;
   GOOGLE_CLIENT_ID?: string;
   GOOGLE_CLIENT_SECRET?: string;
-  APPLE_CLIENT_ID?: string;
-  APPLE_CLIENT_SECRET?: string;
 };
 
 function reject(message: ForwardableEmailMessage) {
@@ -172,21 +170,12 @@ async function probeOAuthCredentials(
     clientSecret: env.GOOGLE_CLIENT_SECRET,
     redirectUri: `${CANONICAL_ORIGIN}/api/auth/callback/google`,
   });
-  const appleClientIdSha256 = await probeOAuthCredential({
-    fetchImpl,
-    endpoint: "https://appleid.apple.com/auth/token",
-    clientId: env.APPLE_CLIENT_ID,
-    clientSecret: env.APPLE_CLIENT_SECRET,
-    redirectUri: `${CANONICAL_ORIGIN}/api/auth/callback/apple`,
-  });
   return {
     credentials: {
       google: "valid-client-invalid-grant",
-      apple: "valid-client-invalid-grant",
     },
     clientIdSha256: {
       google: googleClientIdSha256,
-      apple: appleClientIdSha256,
     },
   } as const;
 }

@@ -388,7 +388,7 @@ jobs:
           NODE
           unset AZYLGO_RELEASE_SMOKE_RECIPIENT
 
-      - name: Ensure auth secret, require OAuth pairs and preserve legacy mail rollback secrets
+      - name: Ensure auth secret, require Google OAuth pair and preserve legacy mail rollback secrets
         shell: bash
         run: |
           set -euo pipefail
@@ -424,7 +424,6 @@ jobs:
           const legacyRollbackSecrets = ["AUTH_EMAIL_FROM", "AUTH_EMAIL_FROM_NAME", "BREVO_API_KEY"];
           const socialProviderSecrets = {
             google: ["GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET"],
-            apple: ["APPLE_CLIENT_ID", "APPLE_CLIENT_SECRET"],
           };
           const socialProvidersConfigured = {};
           for (const [provider, requiredNames] of Object.entries(socialProviderSecrets)) {
@@ -434,8 +433,14 @@ jobs:
             }
             socialProvidersConfigured[provider] = present.length === requiredNames.length;
           }
-          if (!socialProvidersConfigured.google || !socialProvidersConfigured.apple) {
-            throw new Error("AzylGo v1 requires complete Google and Apple OAuth credential pairs.");
+          if (!socialProvidersConfigured.google) {
+            throw new Error("AzylGo v1 requires a complete Google OAuth credential pair.");
+          }
+          const unsupportedSocialSecretNames = ["APPLE_CLIENT_ID", "APPLE_CLIENT_SECRET"];
+          for (const name of unsupportedSocialSecretNames) {
+            if (names.has(name)) {
+              throw new Error("Production contains unsupported Apple OAuth Worker secret " + name + ".");
+            }
           }
 
           const putSecret = async (name, text) => {
@@ -463,6 +468,7 @@ jobs:
               ...requiredSocialSecretNames,
             ],
             socialProvidersConfigured,
+            unsupportedSocialSecretsAbsent: unsupportedSocialSecretNames,
             legacyRollbackSecretsPreserved: legacyRollbackSecrets.filter((name) => names.has(name)),
             legacyRollbackSecretsRequired: false,
           };
@@ -684,14 +690,18 @@ jobs:
             "AZYLGO_RELEASE_SMOKE_SECRET",
             "GOOGLE_CLIENT_ID",
             "GOOGLE_CLIENT_SECRET",
-            "APPLE_CLIENT_ID",
-            "APPLE_CLIENT_SECRET",
           ];
           for (const name of requiredSecretNames) {
             if (!names.has(name)) {
               throw new Error("Production is missing required Worker secret " + name + ".");
             }
           }
+          for (const name of ["APPLE_CLIENT_ID", "APPLE_CLIENT_SECRET"]) {
+            if (names.has(name)) {
+              throw new Error("Production contains unsupported Apple OAuth Worker secret " + name + ".");
+            }
+          }
+
           const accountId = process.env.CLOUDFLARE_ACCOUNT_ID;
           const workerName = process.env.CLOUDFLARE_WORKER_NAME;
           const token = process.env.CLOUDFLARE_API_TOKEN;
@@ -808,7 +818,7 @@ jobs:
             echo "### Live public auth surface gate"
             echo
             echo "Registration, verification and unauthenticated onboarding passed bounded GET-only checks on https://azylgo.pl."
-            echo "Google and Apple were verified from their server-rendered controls; their POST-only start endpoint was not invoked."
+            echo "Google was verified from the server-rendered controls and Apple was verified absent; no provider start endpoint was invoked."
             echo "No account, e-mail, provider navigation, cookie or PII was created or recorded."
           } >> "${GITHUB_STEP_SUMMARY}"
 
@@ -942,7 +952,7 @@ jobs:
             echo "### Auth and onboarding production gate"
             echo
             echo "Passed the live production signup, Cloudflare e-mail, confirmation, OAuth-client and mandatory-onboarding flow."
-            echo "The synthetic live account, OAuth states, rate-limit changes, R2 capture and temporary mail route were removed and verified absent."
+            echo "The synthetic live account, one Google OAuth state, rate-limit changes, R2 capture and temporary mail route were removed and verified absent."
             echo "A deterministic exact-artifact test also passed with ephemeral bindings as defense in depth."
           } >> "${GITHUB_STEP_SUMMARY}"
 
@@ -1150,7 +1160,7 @@ jobs:
           });
           if (
             liveAuthCleanupEvidence.priorAccountState !== "verified-onboarding"
-            || liveAuthCleanupEvidence.oauthStateRowsDeleted !== 2
+            || liveAuthCleanupEvidence.oauthStateRowsDeleted !== 1
             || liveAuthRouteCleanupEvidence?.ok !== true
             || liveAuthRouteCleanupEvidence?.mode !== "cleanup"
             || liveAuthRouteCleanupEvidence?.status !== "clean"

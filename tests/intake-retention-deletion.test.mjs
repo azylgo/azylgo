@@ -18,6 +18,7 @@ import {
   unverifiedAccountDeletionMessages,
   verifiedAccountDeletionMessages,
 } from "../app/content/account-deletion-r1.ts";
+import { validVerifiedAccountDeletionConfirmation } from "../lib/verified-account-deletion.ts";
 
 const read = (path) => readFile(new URL(path, import.meta.url), "utf8");
 
@@ -255,6 +256,98 @@ test("final fresh sweep catches a delayed direct PUT before D1/auth purge", asyn
   assert.ok(source.indexOf("purgePortalAccount(", finalPass) > finalPass);
 });
 
+test("verified deletion confirmation enforces credential and Google-only proofs", async () => {
+  const credentialAccounts = [{ providerId: "credential", password: "stored-hash" }];
+  const passwordCalls = [];
+  const verifyPassword = async (input) => {
+    passwordCalls.push(input);
+    return input.hash === "stored-hash" && input.password === "correct-password";
+  };
+
+  assert.equal(await validVerifiedAccountDeletionConfirmation({
+    linkedAccounts: credentialAccounts,
+    sessionEmail: "user@example.test",
+    confirmation: "correct-password",
+    verifyPassword,
+  }), true);
+  assert.equal(await validVerifiedAccountDeletionConfirmation({
+    linkedAccounts: credentialAccounts,
+    sessionEmail: "user@example.test",
+    confirmation: "wrong-password",
+    verifyPassword,
+  }), false);
+  assert.deepEqual(passwordCalls, [
+    { hash: "stored-hash", password: "correct-password" },
+    { hash: "stored-hash", password: "wrong-password" },
+  ]);
+
+  const mixedCalls = [];
+  assert.equal(await validVerifiedAccountDeletionConfirmation({
+    linkedAccounts: [
+      { providerId: "google" },
+      { providerId: "credential", password: "stored-hash" },
+    ],
+    sessionEmail: "user@example.test",
+    confirmation: "user@example.test",
+    verifyPassword: async (input) => {
+      mixedCalls.push(input);
+      return false;
+    },
+  }), false);
+  assert.deepEqual(mixedCalls, [
+    { hash: "stored-hash", password: "user@example.test" },
+  ]);
+
+  let missingHashVerifyCalls = 0;
+  assert.equal(await validVerifiedAccountDeletionConfirmation({
+    linkedAccounts: [
+      { providerId: "credential", password: null },
+      { providerId: "google" },
+    ],
+    sessionEmail: "user@example.test",
+    confirmation: "user@example.test",
+    verifyPassword: async () => {
+      missingHashVerifyCalls += 1;
+      return true;
+    },
+  }), false);
+  assert.equal(missingHashVerifyCalls, 0);
+
+  let oversizedVerifyCalls = 0;
+  assert.equal(await validVerifiedAccountDeletionConfirmation({
+    linkedAccounts: credentialAccounts,
+    sessionEmail: "user@example.test",
+    confirmation: "x".repeat(129),
+    verifyPassword: async () => {
+      oversizedVerifyCalls += 1;
+      return true;
+    },
+  }), false);
+  assert.equal(oversizedVerifyCalls, 0);
+
+  const unexpectedVerifier = async () => {
+    assert.fail("Non-credential confirmation must not invoke password verification.");
+  };
+  assert.equal(await validVerifiedAccountDeletionConfirmation({
+    linkedAccounts: [{ providerId: "google" }],
+    sessionEmail: "  User@Example.Test ",
+    confirmation: "\tuser@example.test\n",
+    verifyPassword: unexpectedVerifier,
+  }), true);
+  assert.equal(await validVerifiedAccountDeletionConfirmation({
+    linkedAccounts: [{ providerId: "google" }],
+    sessionEmail: "user@example.test",
+    confirmation: "other@example.test",
+    verifyPassword: unexpectedVerifier,
+  }), false);
+  assert.equal(await validVerifiedAccountDeletionConfirmation({
+    linkedAccounts: [{ providerId: "apple" }],
+    sessionEmail: "user@example.test",
+    confirmation: "user@example.test",
+    verifyPassword: unexpectedVerifier,
+  }), false);
+});
+
 test("verified deletion uses a fresh same-origin custom endpoint and blocks bypass", async () => {
   const [auth, endpoint, ui, retention, portalAuth, portalDb] = await Promise.all([
     read("../lib/auth.ts"),
@@ -270,6 +363,18 @@ test("verified deletion uses a fresh same-origin custom endpoint and blocks bypa
   assert.match(endpoint, /sensitiveSessionMiddleware/);
   assert.match(endpoint, /freshSessionMiddleware/);
   assert.match(endpoint, /password\.verify/);
+  assert.match(endpoint, /findAccounts\(session\.user\.id\)/);
+  assert.match(endpoint, /providerId === "google"/);
+  assert.match(endpoint, /sessionEmail:\s*session\.user\.email/);
+  assert.match(ui, /JSON\.stringify\(\{ confirmation \}\)/);
+  assert.match(ui, /maxLength=\{320\}/);
+  assert.match(ui, /authR1Messages\(locale\)\.form/);
+  assert.match(ui, /type=\{confirmationVisible \? "text" : "password"\}/);
+  assert.doesNotMatch(ui, /aria-pressed=\{confirmationVisible\}/);
+  assert.match(ui, /aria-controls="delete-account-confirmation"/);
+  assert.match(ui, /authCopy\.hidePassword/);
+  assert.match(ui, /authCopy\.showPassword/);
+  assert.ok((ui.match(/setConfirmationVisible\(false\)/g) ?? []).length >= 2);
   assert.match(ui, /\/api\/auth\/request-account-deletion/);
   assert.match(retention, /status = 'CANCELLED'/);
   assert.match(retention, /failure_code = 'SOURCE_WITHDRAWN'/);

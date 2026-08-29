@@ -7709,8 +7709,9 @@ footer p {
 }
 
 .auth-password-toggle:focus-visible {
-  box-shadow: 0 0 0 3px rgba(23, 107, 255, 0.22);
-  outline: none;
+  box-shadow: none;
+  outline: 3px solid var(--route-blue);
+  outline-offset: 2px;
 }
 
 .auth-password-toggle:disabled {
@@ -7817,6 +7818,14 @@ footer p {
   justify-content: space-between;
   margin-top: 4px;
   width: 100%;
+}
+
+.auth-submit > span[aria-hidden="true"] {
+  display: inline-block;
+}
+
+[dir="rtl"] .auth-submit > span[aria-hidden="true"] {
+  transform: scaleX(-1);
 }
 
 .auth-social-options {

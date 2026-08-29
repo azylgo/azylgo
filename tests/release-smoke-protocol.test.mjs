@@ -24,8 +24,6 @@ const NOW = new Date("2026-08-27T08:00:00.000Z");
 const NONCE = Uint8Array.from([251, 239, 190, 239, 255, 250, 128, 65]);
 const GOOGLE_ID = "google-client-id.apps.googleusercontent.com";
 const GOOGLE_SECRET = "google-client-secret-value";
-const APPLE_ID = "pl.azylgo.web";
-const APPLE_SECRET = "apple-signed-client-secret-value";
 
 function verificationActionUrl() {
   const action = new URL("/api/auth/verify-email", "https://azylgo.pl");
@@ -229,7 +227,7 @@ test("AUTH_EMAIL adds encrypted smoke headers only to a signed verification reci
   assert.equal(deliveries.length, 2);
 });
 
-test("routed live smoke validates both OAuth clients and persists only an encrypted transient capture", async () => {
+test("routed live smoke validates Google only and persists an encrypted transient capture", async () => {
   const created = await identity();
   const actionUrl = verificationActionUrl();
   const headers = await releaseSmokeEmailHeaders({
@@ -248,8 +246,8 @@ test("routed live smoke validates both OAuth clients and persists only an encryp
     AZYLGO_RELEASE_SMOKE_SECRET: SECRET,
     GOOGLE_CLIENT_ID: GOOGLE_ID,
     GOOGLE_CLIENT_SECRET: GOOGLE_SECRET,
-    APPLE_CLIENT_ID: APPLE_ID,
-    APPLE_CLIENT_SECRET: APPLE_SECRET,
+    APPLE_CLIENT_ID: "legacy-apple-id-must-be-ignored",
+    APPLE_CLIENT_SECRET: "legacy-apple-secret-must-be-ignored",
     BUCKET: {
       async put(...args) {
         puts.push(args);
@@ -264,11 +262,8 @@ test("routed live smoke validates both OAuth clients and persists only an encryp
   });
 
   assert.equal(message.rejected, null);
-  assert.equal(oauthCalls.length, 2);
-  assert.deepEqual(oauthCalls.map(({ url }) => url), [
-    "https://oauth2.googleapis.com/token",
-    "https://appleid.apple.com/auth/token",
-  ]);
+  assert.equal(oauthCalls.length, 1);
+  assert.deepEqual(oauthCalls.map(({ url }) => url), ["https://oauth2.googleapis.com/token"]);
   for (const call of oauthCalls) {
     assert.equal(call.init.method, "POST");
     assert.equal(call.init.redirect, "manual");
@@ -278,20 +273,15 @@ test("routed live smoke validates both OAuth clients and persists only an encryp
   assert.equal(oauthCalls[0].body.get("client_id"), GOOGLE_ID);
   assert.equal(oauthCalls[0].body.get("client_secret"), GOOGLE_SECRET);
   assert.equal(oauthCalls[0].body.get("redirect_uri"), "https://azylgo.pl/api/auth/callback/google");
-  assert.equal(oauthCalls[1].body.get("client_id"), APPLE_ID);
-  assert.equal(oauthCalls[1].body.get("client_secret"), APPLE_SECRET);
-  assert.equal(oauthCalls[1].body.get("redirect_uri"), "https://azylgo.pl/api/auth/callback/apple");
 
   assert.equal(puts.length, 1);
   assert.equal(puts[0][0], created.evidenceKey);
   const capture = JSON.parse(puts[0][1]);
   assert.deepEqual(capture.oauthCredentials, {
     google: "valid-client-invalid-grant",
-    apple: "valid-client-invalid-grant",
   });
   assert.deepEqual(capture.oauthClientIdSha256, {
     google: createHash("sha256").update(GOOGLE_ID).digest("hex"),
-    apple: createHash("sha256").update(APPLE_ID).digest("hex"),
   });
   assert.equal(capture.identity, created.identity);
   assert.equal(capture.actionHeader, headers[RELEASE_SMOKE_ACTION_HEADER]);
@@ -305,7 +295,7 @@ test("routed live smoke validates both OAuth clients and persists only an encryp
   }), actionUrl);
 
   const serialized = puts[0][1];
-  assert.doesNotMatch(serialized, /verification-token|google-client|apple-signed|client-secret/);
+  assert.doesNotMatch(serialized, /verification-token|google-client|legacy-apple|client-secret/);
 });
 
 test("routed live smoke rejects invalid provider credentials and tampered capture headers fail closed", async () => {
@@ -324,8 +314,6 @@ test("routed live smoke rejects invalid provider credentials and tampered captur
     AZYLGO_RELEASE_SMOKE_SECRET: SECRET,
     GOOGLE_CLIENT_ID: GOOGLE_ID,
     GOOGLE_CLIENT_SECRET: GOOGLE_SECRET,
-    APPLE_CLIENT_ID: APPLE_ID,
-    APPLE_CLIENT_SECRET: APPLE_SECRET,
     BUCKET: { async put(...args) { puts.push(args); } },
   };
 
@@ -366,8 +354,6 @@ test("routed live smoke requires the exact sender and canonical verification cal
     AZYLGO_RELEASE_SMOKE_SECRET: SECRET,
     GOOGLE_CLIENT_ID: GOOGLE_ID,
     GOOGLE_CLIENT_SECRET: GOOGLE_SECRET,
-    APPLE_CLIENT_ID: APPLE_ID,
-    APPLE_CLIENT_SECRET: APPLE_SECRET,
     BUCKET: { async put() { assert.fail("invalid routed mail must not be persisted"); } },
   };
   let providerCalls = 0;

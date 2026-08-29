@@ -23,7 +23,6 @@ export const LIVE_AUTH_CHECKS = Object.freeze([
   "signup-accepted",
   "cloudflare-email-routing-captured",
   "google-oauth-credentials-valid-client-invalid-grant",
-  "apple-oauth-credentials-valid-client-invalid-grant",
   "canonical-verification-action-decrypted",
   "verification-created-session",
   "verification-session-bound-to-synthetic-account",
@@ -32,7 +31,7 @@ export const LIVE_AUTH_CHECKS = Object.freeze([
   "empty-role-cabinet-redirected-to-onboarding",
   "unconfigured-intake-blocked-server-side",
   "google-oauth-start-url-validated",
-  "apple-oauth-start-url-validated",
+  "apple-oauth-start-rejected",
 ]);
 
 const MAX_JSON_BYTES = 64 * 1024;
@@ -187,7 +186,7 @@ function sessionCookie(response) {
 }
 
 export function assertOAuthStateCookie(response) {
-  exactSecureCookie(response, "state", "none");
+  exactSecureCookie(response, "state", "lax");
 }
 
 export function assertSyntheticSession(payload, email) {
@@ -238,10 +237,13 @@ function captureAction(capture, state) {
   invariant(capture?.schemaVersion === 1 && capture?.kind === LIVE_AUTH_CAPTURE_KIND, "The routed e-mail capture schema is invalid.");
   invariant(capture?.release === "v1" && capture?.buildSha === state.buildSha, "The routed e-mail release identity is invalid.");
   invariant(capture?.identity === state.identity && capture?.transport === "cloudflare-email-routing", "The routed e-mail identity is invalid.");
+  invariant(
+    JSON.stringify(Object.keys(capture?.oauthCredentials || {}).sort()) === JSON.stringify(["google"])
+      && JSON.stringify(Object.keys(capture?.oauthClientIdSha256 || {}).sort()) === JSON.stringify(["google"]),
+    "The routed e-mail OAuth provider evidence is not exactly Google-only.",
+  );
   invariant(capture?.oauthCredentials?.google === "valid-client-invalid-grant", "The Google OAuth client probe failed.");
-  invariant(capture?.oauthCredentials?.apple === "valid-client-invalid-grant", "The Apple OAuth client probe failed.");
   invariant(/^[a-f0-9]{64}$/.test(capture?.oauthClientIdSha256?.google || ""), "The Google OAuth client binding is invalid.");
-  invariant(/^[a-f0-9]{64}$/.test(capture?.oauthClientIdSha256?.apple || ""), "The Apple OAuth client binding is invalid.");
   invariant(typeof capture?.actionHeader === "string" && capture.actionHeader.length <= 2_048, "The routed e-mail action envelope is invalid.");
   const receivedAt = Date.parse(capture.receivedAt);
   const expiresAt = Date.parse(state.expiresAt);
@@ -266,7 +268,7 @@ function oneParam(url, key) {
 }
 
 export function assertSocialStartUrl(provider, value, expectedClientIdSha256) {
-  invariant(provider === "google" || provider === "apple", "The OAuth provider is invalid.");
+  invariant(provider === "google", "The OAuth provider is invalid.");
   invariant(typeof value === "string" && value.length <= 4_096, `${provider} OAuth URL is invalid.`);
   let url;
   try {
@@ -274,11 +276,9 @@ export function assertSocialStartUrl(provider, value, expectedClientIdSha256) {
   } catch {
     throw new Error(`${provider} OAuth URL is malformed.`);
   }
-  const host = provider === "google" ? "accounts.google.com" : "appleid.apple.com";
-  const path = provider === "google" ? "/o/oauth2/v2/auth" : "/auth/authorize";
-  invariant(url.protocol === "https:" && url.hostname === host && url.pathname === path, `${provider} OAuth destination is invalid.`);
+  invariant(url.protocol === "https:" && url.hostname === "accounts.google.com" && url.pathname === "/o/oauth2/v2/auth", "Google OAuth destination is invalid.");
   invariant(!url.username && !url.password && !url.hash, `${provider} OAuth authority is unsafe.`);
-  invariant(oneParam(url, "redirect_uri") === `${LIVE_AUTH_ORIGIN}/api/auth/callback/${provider}`, `${provider} OAuth callback is invalid.`);
+  invariant(oneParam(url, "redirect_uri") === `${LIVE_AUTH_ORIGIN}/api/auth/callback/google`, "Google OAuth callback is invalid.");
   invariant(oneParam(url, "response_type").split(/\s+/).includes("code"), `${provider} OAuth response type is invalid.`);
   const clientId = oneParam(url, "client_id");
   invariant(clientId.length <= 512 && oneParam(url, "state").length >= 16, `${provider} OAuth client or state is invalid.`);
@@ -289,11 +289,7 @@ export function assertSocialStartUrl(provider, value, expectedClientIdSha256) {
   );
   const scope = new Set(oneParam(url, "scope").split(/\s+/));
   invariant(scope.has("openid") && scope.has("email"), `${provider} OAuth scopes are incomplete.`);
-  if (provider === "google") {
-    invariant(oneParam(url, "code_challenge_method") === "S256" && oneParam(url, "code_challenge").length >= 43, "Google OAuth PKCE is invalid.");
-  } else {
-    invariant(oneParam(url, "response_mode") === "form_post", "Apple OAuth response mode is invalid.");
-  }
+  invariant(oneParam(url, "code_challenge_method") === "S256" && oneParam(url, "code_challenge").length >= 43, "Google OAuth PKCE is invalid.");
   return true;
 }
 
@@ -331,6 +327,33 @@ async function socialStart(fetchImpl, provider, marker, expectedClientIdSha256, 
   assertSocialStartUrl(provider, payload?.url, expectedClientIdSha256);
 }
 
+async function rejectedAppleSocialStart(fetchImpl, timeoutMs) {
+  const response = await liveFetch(fetchImpl, "/api/auth/sign-in/social", {
+    method: "POST",
+    headers: headers({ json: true }),
+    body: JSON.stringify({
+      provider: "apple",
+      callbackURL: "/onboarding",
+      newUserCallbackURL: "/onboarding",
+      errorCallbackURL: "/rejestracja?lang=pl&returnTo=%2Fonboarding&oauthError=1",
+      disableRedirect: true,
+      requestSignUp: true,
+    }),
+  }, timeoutMs);
+  const payload = await boundedJson(response, 8_192);
+  const cookies = typeof response.headers.getSetCookie === "function"
+    ? response.headers.getSetCookie()
+    : [response.headers.get("set-cookie") || ""];
+  invariant(
+    response.status === 400
+      && payload?.code === "AUTH_REQUEST_REJECTED"
+      && !payload?.url
+      && !response.headers.get("location")
+      && cookies.every((value) => !value),
+    "Apple OAuth start was not rejected safely.",
+  );
+}
+
 function flowEvidence(buildSha) {
   return {
     schemaVersion: 1,
@@ -344,11 +367,6 @@ function flowEvidence(buildSha) {
     checks: [...LIVE_AUTH_CHECKS],
     oauthProviders: {
       google: {
-        credentials: "valid-client-invalid-grant",
-        startUrl: "validated",
-        userConsentFlow: "not-invoked",
-      },
-      apple: {
         credentials: "valid-client-invalid-grant",
         startUrl: "validated",
         userConsentFlow: "not-invoked",
@@ -373,11 +391,13 @@ export function assertProductionLiveAuthEvidence(evidence, { buildSha, release =
   invariant(evidence?.result === "pass" && evidence?.release === release, "Live auth evidence release did not pass.");
   invariant(evidence?.buildSha === expectedSha && evidence?.origin === LIVE_AUTH_ORIGIN, "Live auth evidence identity is invalid.");
   invariant(JSON.stringify(evidence?.checks) === JSON.stringify(LIVE_AUTH_CHECKS), "Live auth evidence checks are incomplete.");
-  for (const provider of ["google", "apple"]) {
-    invariant(evidence?.oauthProviders?.[provider]?.credentials === "valid-client-invalid-grant", `${provider} credential evidence is invalid.`);
-    invariant(evidence?.oauthProviders?.[provider]?.startUrl === "validated", `${provider} start evidence is invalid.`);
-    invariant(evidence?.oauthProviders?.[provider]?.userConsentFlow === "not-invoked", `${provider} consent boundary is invalid.`);
-  }
+  invariant(
+    JSON.stringify(Object.keys(evidence?.oauthProviders || {}).sort()) === JSON.stringify(["google"]),
+    "Live auth evidence provider set is not exactly Google-only.",
+  );
+  invariant(evidence?.oauthProviders?.google?.credentials === "valid-client-invalid-grant", "Google credential evidence is invalid.");
+  invariant(evidence?.oauthProviders?.google?.startUrl === "validated", "Google start evidence is invalid.");
+  invariant(evidence?.oauthProviders?.google?.userConsentFlow === "not-invoked", "Google consent boundary is invalid.");
   const boundary = evidence?.productionBoundary;
   invariant(boundary?.syntheticAccountCreated === true && boundary?.syntheticAccountCleanupRequired === true, "Live auth account boundary is invalid.");
   invariant(boundary?.actualCloudflareEmailSendingUsed === true && boundary?.actualCloudflareEmailRoutingUsed === true, "Live auth e-mail boundary is invalid.");
@@ -487,11 +507,10 @@ export async function verifyProductionLiveAuthFlow({
     await persistState(state);
   };
   await socialStart(fetchImpl, "google", marker, captureValues.oauthClientIdSha256.google, recordState, timeoutMs);
-  await socialStart(fetchImpl, "apple", marker, captureValues.oauthClientIdSha256.apple, recordState, timeoutMs);
+  await rejectedAppleSocialStart(fetchImpl, timeoutMs);
   invariant(
     /^[A-Za-z0-9_-]{16,256}$/.test(state.oauthStates?.google || "")
-      && /^[A-Za-z0-9_-]{16,256}$/.test(state.oauthStates?.apple || "")
-      && state.oauthStates.google !== state.oauthStates.apple,
+      && Object.keys(state.oauthStates || {}).length === 1,
     "The live OAuth cleanup states are incomplete.",
   );
   const evidence = flowEvidence(buildSha);
@@ -1005,9 +1024,9 @@ function storedTimestamp(value) {
 function recordedOAuthStates(state) {
   const entries = Object.entries(state.oauthStates || {});
   invariant(
-    entries.length <= 2
+    entries.length <= 1
       && entries.every(([provider, value]) => (
-        (provider === "google" || provider === "apple")
+        provider === "google"
           && typeof value === "string"
           && /^[A-Za-z0-9_-]{16,256}$/.test(value)
       ))
@@ -1030,7 +1049,7 @@ async function inspectCleanupState(queryD1, state, { allowPreviouslyCleaned = fa
       AND json_extract(value, '$.azylgoReleaseSmoke') = ?
     ORDER BY identifier`, [state.oauthMarker]);
   invariant(
-    markerRows.length <= 2
+    markerRows.length <= 1
       && new Set(markerRows.map((row) => row.identifier)).size === markerRows.length,
     "The synthetic OAuth marker matched invalid rows.",
   );
@@ -1069,7 +1088,7 @@ async function inspectCleanupState(queryD1, state, { allowPreviouslyCleaned = fa
   }
   const oauthRows = [...oauthRowsByIdentifier.values()]
     .sort((left, right) => String(left.identifier).localeCompare(String(right.identifier)));
-  invariant(oauthRows.length <= 2, "The synthetic OAuth cleanup scope is too broad.");
+  invariant(oauthRows.length <= 1, "The synthetic OAuth cleanup scope is too broad.");
   const oauthProviders = new Set();
   for (const row of oauthRows) {
     let payload;
@@ -1084,7 +1103,7 @@ async function inspectCleanupState(queryD1, state, { allowPreviouslyCleaned = fa
     invariant(payload.errorURL === "/rejestracja?lang=pl&returnTo=%2Fonboarding&oauthError=1", "The synthetic OAuth error state is invalid.");
     invariant(payload.requestSignUp === true && typeof payload.codeVerifier === "string", "The synthetic OAuth state shape is invalid.");
     const provider = payload.azylgoReleaseSmokeProvider;
-    invariant((provider === "google" || provider === "apple") && !oauthProviders.has(provider), "The synthetic OAuth provider marker is invalid.");
+    invariant(provider === "google" && !oauthProviders.has(provider), "The synthetic OAuth provider marker is invalid.");
     oauthProviders.add(provider);
     const recordedState = state.oauthStates?.[provider];
     invariant(recordedState == null || recordedState === row.identifier, "The recorded OAuth state does not match its provider row.");
@@ -1094,7 +1113,6 @@ async function inspectCleanupState(queryD1, state, { allowPreviouslyCleaned = fa
     invariant(
       Number.isFinite(rowExpiresAt)
         && Number.isFinite(payloadExpiresAt)
-        && (provider === "google" || provider === "apple")
         && Number.isFinite(startedAt)
         && rowExpiresAt >= startedAt + (8 * 60_000)
         && rowExpiresAt <= startedAt + (12 * 60_000)
@@ -1106,11 +1124,10 @@ async function inspectCleanupState(queryD1, state, { allowPreviouslyCleaned = fa
   }
   if (state.flowPassed && !allowPreviouslyCleaned) {
     invariant(
-      oauthRows.length === 2
-        && recordedStates.length === 2
-        && oauthProviders.has("google")
-        && oauthProviders.has("apple"),
-      "The passed flow does not have exactly two OAuth states.",
+      oauthRows.length === 1
+        && recordedStates.length === 1
+        && oauthProviders.has("google"),
+      "The passed flow does not have exactly one Google OAuth state.",
     );
   }
 
@@ -1420,7 +1437,7 @@ export function assertProductionLiveAuthCleanupEvidence(evidence, { buildSha } =
   invariant(evidence?.result === "pass" && evidence?.release === "v1", "Live auth cleanup evidence did not pass.");
   invariant(evidence?.buildSha === normalizeBuildSha(buildSha), "Live auth cleanup evidence build SHA is invalid.");
   invariant(["absent", "unverified", "verified", "verified-onboarding"].includes(evidence?.priorAccountState), "Live auth cleanup account state is invalid.");
-  invariant(Number.isSafeInteger(evidence?.oauthStateRowsDeleted) && evidence.oauthStateRowsDeleted >= 0 && evidence.oauthStateRowsDeleted <= 2, "Live auth cleanup OAuth count is invalid.");
+  invariant(Number.isSafeInteger(evidence?.oauthStateRowsDeleted) && evidence.oauthStateRowsDeleted >= 0 && evidence.oauthStateRowsDeleted <= 1, "Live auth cleanup OAuth count is invalid.");
   invariant(Number.isSafeInteger(evidence?.d1StatementsApplied) && evidence.d1StatementsApplied > 0, "Live auth cleanup statement count is invalid.");
   invariant(evidence?.transientR2CaptureDeleted === true, "Live auth cleanup did not delete the R2 capture.");
   invariant(evidence?.rateLimitStateRestored === true, "Live auth cleanup did not restore rate limits.");

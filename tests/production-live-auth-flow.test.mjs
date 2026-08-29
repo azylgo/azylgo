@@ -57,18 +57,6 @@ function googleUrl(state) {
   return url.href;
 }
 
-function appleUrl(state) {
-  const url = new URL("https://appleid.apple.com/auth/authorize");
-  url.search = new URLSearchParams({
-    client_id: "apple-client",
-    redirect_uri: "https://azylgo.pl/api/auth/callback/apple",
-    response_type: "code",
-    response_mode: "form_post",
-    state,
-    scope: "openid email name",
-  });
-  return url.href;
-}
 
 async function privateState(now = new Date()) {
   const created = await createReleaseSmokeIdentity({
@@ -139,10 +127,16 @@ test("live production flow uses real auth mutations but never follows provider n
     }
     if (url.pathname === "/api/auth/sign-in/social") {
       const provider = JSON.parse(init.body).provider;
+      if (provider === "apple") {
+        return new Response(JSON.stringify({ status: 400, code: "AUTH_REQUEST_REJECTED", retryable: false }), {
+          status: 400,
+          headers: { "content-type": "application/problem+json" },
+        });
+      }
       return json(
-        { url: provider === "google" ? googleUrl("g".repeat(32)) : appleUrl("p".repeat(32)) },
+        { url: googleUrl("g".repeat(32)) },
         200,
-        { "set-cookie": "__Secure-azylgo.state=signed-state; Path=/; HttpOnly; Secure; SameSite=None; Max-Age=300" },
+        { "set-cookie": "__Secure-azylgo.state=signed-state; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=300" },
       );
     }
     throw new Error(`Unexpected request ${url.pathname}`);
@@ -164,11 +158,9 @@ test("live production flow uses real auth mutations but never follows provider n
       transport: "cloudflare-email-routing",
       oauthCredentials: {
         google: "valid-client-invalid-grant",
-        apple: "valid-client-invalid-grant",
       },
       oauthClientIdSha256: {
         google: createHash("sha256").update("google-client").digest("hex"),
-        apple: createHash("sha256").update("apple-client").digest("hex"),
       },
     }),
     persistState: async (value) => persisted.push(structuredClone(value.oauthStates)),
@@ -180,8 +172,6 @@ test("live production flow uses real auth mutations but never follows provider n
   assert.deepEqual(persisted, [
     {},
     { google: "g".repeat(32) },
-    { google: "g".repeat(32) },
-    { google: "g".repeat(32), apple: "p".repeat(32) },
   ]);
   assert.deepEqual(requests.map(({ url }) => url.pathname), [
     "/api/auth/sign-up/email",
@@ -200,8 +190,10 @@ test("live production flow uses real auth mutations but never follows provider n
   assert.equal(verificationRequest.init.headers["sec-fetch-site"], "cross-site");
   assert.equal(verificationRequest.init.headers["sec-fetch-mode"], "navigate");
   const socialBodies = requests.filter(({ url }) => url.pathname === "/api/auth/sign-in/social").map(({ body }) => body);
-  assert.ok(socialBodies.every((body) => body.additionalData.azylgoReleaseSmoke === state.oauthMarker));
-  assert.deepEqual(socialBodies.map((body) => body.additionalData.azylgoReleaseSmokeProvider), ["google", "apple"]);
+  assert.deepEqual(socialBodies.map((body) => body.provider), ["google", "apple"]);
+  assert.equal(socialBodies[0].additionalData.azylgoReleaseSmoke, state.oauthMarker);
+  assert.equal(socialBodies[0].additionalData.azylgoReleaseSmokeProvider, "google");
+  assert.equal(socialBodies[1].additionalData, undefined);
   assert.ok(socialBodies.every((body) => body.requestSignUp === true && body.disableRedirect === true));
   assertProductionLiveAuthEvidence(evidence, { buildSha });
   assert.throws(
@@ -248,11 +240,9 @@ test("secret-bearing malformed verification and provider URLs fail with sanitize
         transport: "cloudflare-email-routing",
         oauthCredentials: {
           google: "valid-client-invalid-grant",
-          apple: "valid-client-invalid-grant",
         },
         oauthClientIdSha256: {
           google: createHash("sha256").update("google-client").digest("hex"),
-          apple: createHash("sha256").update("apple-client").digest("hex"),
         },
       }),
     }),
@@ -276,7 +266,7 @@ test("secret-bearing malformed verification and provider URLs fail with sanitize
         checks: [...LIVE_AUTH_CHECKS],
       },
     }, { buildSha }),
-    /credential evidence|account boundary/,
+    /provider set|credential evidence|account boundary/,
   );
 });
 
@@ -284,8 +274,8 @@ test("atomic cleanup removes exact minimal flow state, OAuth markers and restore
   const now = new Date();
   const state = await privateState(now);
   state.flowPassed = true;
-  state.oauthStates = { google: "g".repeat(32), apple: "p".repeat(32) };
-  state.oauthStartedAt = { google: now.toISOString(), apple: now.toISOString() };
+  state.oauthStates = { google: "g".repeat(32) };
+  state.oauthStartedAt = { google: now.toISOString() };
   state.quiescenceStartedAt = now.toISOString();
   const cleanupNow = new Date(Date.parse(state.expiresAt) + 61_000);
   state.quiescedAt = cleanupNow.toISOString();
@@ -338,13 +328,11 @@ test("atomic cleanup removes exact minimal flow state, OAuth markers and restore
     if (sql.includes("json_extract(value, '$.azylgoReleaseSmoke')") && sql.includes("SELECT identifier")) {
       return [{ success: true, results: [
         { identifier: state.oauthStates.google, value: oauthValue("google", state.oauthStates.google), expiresAt: oauthExpiry.toISOString() },
-        { identifier: state.oauthStates.apple, value: oauthValue("apple", state.oauthStates.apple), expiresAt: oauthExpiry.toISOString() },
       ] }];
     }
     if (sql.includes('FROM "verification" WHERE identifier IN')) {
       return [{ success: true, results: [
         { identifier: state.oauthStates.google, value: oauthValue("google", state.oauthStates.google), expiresAt: oauthExpiry.toISOString() },
-        { identifier: state.oauthStates.apple, value: oauthValue("apple", state.oauthStates.apple), expiresAt: oauthExpiry.toISOString() },
       ] }];
     }
     if (sql.includes('FROM "account" WHERE userId')) {
@@ -382,19 +370,18 @@ test("atomic cleanup removes exact minimal flow state, OAuth markers and restore
   });
   assert.equal(captureDeleted, true);
   assert.equal(evidence.priorAccountState, "verified-onboarding");
-  assert.equal(evidence.oauthStateRowsDeleted, 2);
+  assert.equal(evidence.oauthStateRowsDeleted, 1);
   assert.equal(batch[0].sql.includes("json_extract(CASE WHEN"), true);
   assert.equal(batch.at(-1).sql.includes("postcondition"), true);
   assert.match(batch.at(-1).sql, /FROM "verification" WHERE identifier = \?/);
   assert.ok(batch.at(-1).params.includes(state.oauthStates.google));
-  assert.ok(batch.at(-1).params.includes(state.oauthStates.apple));
   const sqlOrder = batch.map((item) => item.sql).join("\n");
   assert.ok(sqlOrder.indexOf("DELETE FROM representative_profiles") < sqlOrder.indexOf("DELETE FROM accounts"));
   assert.ok(sqlOrder.indexOf('DELETE FROM "account"') < sqlOrder.indexOf('DELETE FROM "user"'));
   assert.match(sqlOrder, /json_extract\(value, '\$\.azylgoReleaseSmoke'\)/);
   assert.match(sqlOrder, /DELETE FROM "rateLimit"/);
   assertProductionLiveAuthCleanupEvidence(evidence, { buildSha });
-  assert.doesNotMatch(JSON.stringify(evidence), /@|g{16}|p{16}|user-|portal-/i);
+  assert.doesNotMatch(JSON.stringify(evidence), /@|g{16}|user-|portal-/i);
 });
 
 test("cleanup waits for signed-identity expiry before any R2 or D1 mutation", async () => {
@@ -612,15 +599,15 @@ test("R2 Wrangler children receive only the generic deploy token and nonsecret c
   }
 });
 
-test("Apple form_post requires a secure cross-site state cookie", () => {
+test("Google OAuth requires a secure SameSite=Lax state cookie", () => {
   const valid = json({}, 200, {
-    "set-cookie": "__Secure-azylgo.state=signed; Path=/; HttpOnly; Secure; SameSite=None; Max-Age=300",
-  });
-  assert.equal(assertOAuthStateCookie(valid), undefined);
-  const lax = json({}, 200, {
     "set-cookie": "__Secure-azylgo.state=signed; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=300",
   });
-  assert.throws(() => assertOAuthStateCookie(lax), /state cookie attributes are unsafe/);
+  assert.equal(assertOAuthStateCookie(valid), undefined);
+  const none = json({}, 200, {
+    "set-cookie": "__Secure-azylgo.state=signed; Path=/; HttpOnly; Secure; SameSite=None; Max-Age=300",
+  });
+  assert.throws(() => assertOAuthStateCookie(none), /state cookie attributes are unsafe/);
 });
 
 test("rate-limit identity uses Better Auth's exact IPv6 /64 normalization", () => {

@@ -16,7 +16,7 @@ import {
 } from "./intake-retention";
 
 type RequestDeletionBody = {
-  password: string;
+  confirmation: string;
 };
 
 const requestDeletionBodySchema: StandardSchemaV1<
@@ -30,17 +30,54 @@ const requestDeletionBodySchema: StandardSchemaV1<
       if (!value || typeof value !== "object" || Array.isArray(value)) {
         return { issues: [{ message: "Invalid request." }] };
       }
-      const password = typeof (value as Record<string, unknown>).password === "string"
-        ? (value as Record<string, string>).password
-        : "";
-      if (password.length < 1 || password.length > 128) {
+      const record = value as Record<string, unknown>;
+      const hasConfirmation = Object.hasOwn(record, "confirmation");
+      const hasLegacyPassword = Object.hasOwn(record, "password");
+      if (Object.keys(record).length !== 1 || hasConfirmation === hasLegacyPassword) {
         return { issues: [{ message: "Invalid request." }] };
       }
-      return { value: { password } };
+      const candidate = hasConfirmation ? record.confirmation : record.password;
+      if (typeof candidate !== "string") {
+        return { issues: [{ message: "Invalid request." }] };
+      }
+      const maxLength = hasConfirmation ? 320 : 128;
+      if (candidate.length < 1 || candidate.length > maxLength) {
+        return { issues: [{ message: "Invalid request." }] };
+      }
+      return { value: { confirmation: candidate } };
     },
   },
 };
 
+export type AccountDeletionLinkedAccount = {
+  providerId: string;
+  password?: string | null;
+};
+
+export async function validVerifiedAccountDeletionConfirmation(input: {
+  linkedAccounts: readonly AccountDeletionLinkedAccount[];
+  sessionEmail: string;
+  confirmation: string;
+  verifyPassword: (input: { hash: string; password: string }) => Promise<boolean>;
+}) {
+  const credential = input.linkedAccounts.find(
+    (account) => account.providerId === "credential",
+  );
+  if (credential) {
+    if (!credential.password || input.confirmation.length > 128) return false;
+    return input.verifyPassword({
+      hash: credential.password,
+      password: input.confirmation,
+    });
+  }
+  const googleLinked = input.linkedAccounts.some((account) => account.providerId === "google");
+  if (!googleLinked) return false;
+  const confirmedEmail = input.confirmation.trim().toLowerCase();
+  const sessionEmail = input.sessionEmail.trim().toLowerCase();
+  return confirmedEmail.length > 0
+    && sessionEmail.length > 0
+    && confirmedEmail === sessionEmail;
+}
 function invalidPassword() {
   return new APIError("BAD_REQUEST", {
     code: "INVALID_PASSWORD",
@@ -102,16 +139,14 @@ export function verifiedAccountDeletionPlugin(input: {
               message: "The account deletion request could not be accepted.",
             });
           }
-          const credential = (
-            await ctx.context.internalAdapter.findAccounts(session.user.id)
-          ).find((account) => account.providerId === "credential" && account.password);
-          if (!credential?.password) throw invalidPassword();
-
-          const validPassword = await ctx.context.password.verify({
-            hash: credential.password,
-            password: ctx.body.password,
+          const linkedAccounts = await ctx.context.internalAdapter.findAccounts(session.user.id);
+          const validConfirmation = await validVerifiedAccountDeletionConfirmation({
+            linkedAccounts,
+            sessionEmail: session.user.email,
+            confirmation: ctx.body.confirmation,
+            verifyPassword: (passwordInput) => ctx.context.password.verify(passwordInput),
           });
-          if (!validPassword) throw invalidPassword();
+          if (!validConfirmation) throw invalidPassword();
 
           try {
             const result = await deleteVerifiedSelfAccountData({

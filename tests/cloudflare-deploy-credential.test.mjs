@@ -455,7 +455,7 @@ test("production workflow selects late, scopes every Cloudflare mutation and scr
     "Remove the Email Routing authority probe with bounded retries",
   );
   const workerSecretMutation = workflow.indexOf(
-    "Ensure auth secret, require OAuth pairs and preserve legacy mail rollback secrets",
+    "Ensure auth secret, require Google OAuth pair and preserve legacy mail rollback secrets",
   );
   const d1Mutation = workflow.indexOf("wrangler d1 migrations apply");
   const workerMutation = workflow.indexOf("Deploy Worker with complete v1 bindings");
@@ -471,9 +471,10 @@ test("production workflow selects late, scopes every Cloudflare mutation and scr
     "const releaseSmokeSecret = process.env.AZYLGO_RELEASE_SMOKE_SECRET",
   );
   const oauthPairValidation = workerSecretStep.indexOf(
-    "if (!socialProvidersConfigured.google || !socialProvidersConfigured.apple)",
+    "if (!socialProvidersConfigured.google)",
   );
   const firstWorkerSecretMutation = workerSecretStep.indexOf("const putSecret = async");
+  const unsupportedAppleValidation = workerSecretStep.indexOf("const unsupportedSocialSecretNames");
   assert.ok(tests < firstSelector && firstSelector < emailMutation && emailMutation < d1Mutation);
   assert.ok(emailMutation < smokeSecretGeneration && smokeSecretGeneration < zoneMutation);
   assert.ok(
@@ -486,9 +487,12 @@ test("production workflow selects late, scopes every Cloudflare mutation and scr
   assert.ok(
     listedSecretNames < smokeSecretValidation
       && smokeSecretValidation < oauthPairValidation
-      && oauthPairValidation < firstWorkerSecretMutation,
+      && oauthPairValidation < unsupportedAppleValidation
+      && unsupportedAppleValidation < firstWorkerSecretMutation,
   );
 
+  assert.match(workerSecretStep, /unsupportedSocialSecretNames = \["APPLE_CLIENT_ID", "APPLE_CLIENT_SECRET"\]/);
+  assert.match(workerSecretStep, /Production contains unsupported Apple OAuth Worker secret/);
   assert.match(workflow, /ZONE_SECURITY_TOKEN: \$\{\{ secrets\.CLOUDFLARE_ZONE_SECURITY_API_TOKEN \}\}/);
   assert.match(workflow, /EMAIL_SENDING_API_EMAIL: \$\{\{ secrets\.CLOUDFLARE_EMAIL_SENDING_API_EMAIL \}\}/);
   assert.match(workflow, /EMAIL_SENDING_GLOBAL_API_KEY: \$\{\{ secrets\.CLOUDFLARE_EMAIL_SENDING_GLOBAL_API_KEY \}\}/);

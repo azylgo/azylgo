@@ -8,7 +8,7 @@ The primary user is a person creating or returning to their own AzylGo account, 
 
 - Resolve one supported interface language before credentials are collected.
 - Create an account with e-mail, password and repeated password only.
-- Offer Google and Apple only when the server sees a complete client-ID/secret pair; otherwise show no inactive or misleading provider control.
+- Offer Google as the sole social provider only when the server sees its complete client-ID/secret pair; otherwise show no inactive or misleading provider control.
 - Require ownership verification of the e-mail before protected work opens.
 - Let a returning user sign in or recover a forgotten password without revealing whether an account exists.
 
@@ -24,7 +24,7 @@ The public primary action is registration (`/rejestracja`), with Polish copy exa
 - UI never displays raw API bodies, HTML/proxy errors or tokens. Credentials remain in the form after recoverable failure.
 - Verification/reset mail contains only the auth action and AzylGo identity, with no case information.
 - Return destinations are same-origin paths. Query strings and fragments are removed before verification/OAuth handoff so private state is not reflected into URLs.
-- The client receives provider availability booleans only. OAuth secrets remain server-side, and an incomplete credential pair disables that provider fail-closed.
+- The client receives only Google availability. OAuth secrets remain server-side, and an incomplete Google credential pair disables the provider fail-closed.
 - The pending screen may display the entered address in page content, inside `bdi`; it never places the address in a URL.
 
 ## Locale contract
@@ -58,7 +58,7 @@ Required states:
 
 - One column at 360 px through existing auth responsive rules.
 - Native inputs, links, buttons, fieldsets and radios; no pointer-only interaction.
-- Every current/new/repeated password field keeps a password-manager-compatible name and autocomplete token, with a 44 px keyboard-operable reveal control, `aria-controls`/`aria-pressed`, and localized accessible text.
+- Every current/new/repeated password field keeps a password-manager-compatible name and autocomplete token, with a 44 px keyboard-operable reveal control, `aria-controls`, and dynamic localized accessible text without conflicting pressed-state semantics.
 - Errors receive focus; async status uses persistent text.
 - Long labels wrap; no fixed-height translated content.
 - `lang` and `dir` follow the selected locale on the auth root.
@@ -72,14 +72,22 @@ Required states:
 - Verification/reset configuration and safe non-JSON error fallback.
 - Safe return destinations on every new auth route.
 - Query/fragment stripping and external/open-redirect rejection for auth return destinations.
-- Fail-closed Google/Apple availability, exact Better Auth social-flow fields and provider authorization-host validation.
+- Fail-closed Google availability, exact Better Auth social-flow fields, Google authorization-host validation and absence of Apple controls.
 - No Gmail link in the pending state; password names/autocomplete/toggles and 360 px scoped styles are source-checked.
 - Focused auth/locale tests plus repository type/build checks when the local Node runtime is available.
 
 ## Runtime and release boundary
 
 - This slice does not change the transactional e-mail transport or Cloudflare configuration.
-- Google appears only with `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`; Apple appears only with `APPLE_CLIENT_ID` and `APPLE_CLIENT_SECRET`. Missing or partial pairs are a safe hidden state, not a broken UI.
-- Production OAuth consoles must allow Better Auth callbacks on the canonical HTTPS origin before their secret pairs are enabled.
-- The only production callback URLs are `https://azylgo.pl/api/auth/callback/google` and `https://azylgo.pl/api/auth/callback/apple`. Do not register `app.azylgo.pl` or `www.azylgo.pl`; both are permanent aliases to the canonical origin.
+- Google is the sole social provider. The complete `GOOGLE_CLIENT_ID` and
+  `GOOGLE_CLIENT_SECRET` pair is required for production.
+- Apple UI and callback registration are unsupported. `APPLE_CLIENT_ID` and
+  `APPLE_CLIENT_SECRET` are forbidden production Worker secret names and block
+  promotion before any secret mutation.
+- The production Google OAuth console must allow the Better Auth callback on
+  the canonical HTTPS origin before its complete secret pair is enabled.
+- The only registered production callback is
+  `https://azylgo.pl/api/auth/callback/google`; it must use S256 PKCE and create
+  exactly one OAuth state, which release cleanup must delete.
+- Do not register an Apple callback, `app.azylgo.pl` or `www.azylgo.pl`.
 - Non-Polish/English copy is complete enough to avoid an English failure-state fallback, but remains subject to the release language-review gate.

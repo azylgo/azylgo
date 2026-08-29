@@ -54,21 +54,25 @@ and binds the resulting session to the exact synthetic user through
 `/api/auth/get-session`. It then proves the mandatory account-mode step, the
 empty-role `/konto` redirect and the direct Intake server gate.
 
-Google and Apple are started through the deployed POST endpoint. Their token
-endpoints must return exact HTTP `400 invalid_grant` for a deliberately invalid
-code, and each probed client ID is tied by SHA-256 to the corresponding start
-URL. The URLs, scopes and canonical callbacks are validated; Google requires
-S256 PKCE, while Apple requires `form_post` and a `SameSite=None`, `Secure`,
-`HttpOnly` state cookie. Provider UI/navigation, user consent, a real
-authorization code, callback token exchange and account linking remain outside
-this automated gate and must never be reported as completed.
+Google is the sole social provider and is started through the deployed POST
+endpoint, creating exactly one OAuth state. The complete
+`GOOGLE_CLIENT_ID`/`GOOGLE_CLIENT_SECRET` pair is required, and the only
+registered callback is `https://azylgo.pl/api/auth/callback/google`.
+The token endpoint must return exact HTTP `400 invalid_grant` for a deliberately
+invalid code; the client ID is tied by SHA-256 to the start URL, whose scope,
+callback and S256 PKCE are validated. Apple UI and callback registration are
+unsupported. `APPLE_CLIENT_ID` and `APPLE_CLIENT_SECRET` are forbidden
+production Worker secret names; promotion fails closed before any secret
+mutation if either is present. Provider UI, consent and a real callback remain
+outside the automated gate.
 
 Promotion also requires cleanup evidence. The exact mail rule is removed before
 the five-minute identity expires; the workflow then waits through a further
 60-second late-write window before removing the transient R2 capture and
-strictly scoped D1 auth, portal and two OAuth rows and restoring the runner's
-pre-existing rate-limit state. A failed-run path retries route removal,
-quiescence and scoped cleanup. Each route prepare/cleanup sweep can scavenge an
+strictly scoped D1 auth and portal data, deleting that one Google OAuth state
+row and restoring the runner's pre-existing rate-limit state. A failed-run path
+retries route removal, quiescence and scoped cleanup. Each route prepare/cleanup
+sweep can scavenge an
 older expired rule only when its signed-address timestamp, SHA-256-derived
 name, exact `azylgo` action, API source, priority and rule ID prove ownership;
 foreign, future and ambiguous rules remain untouched, and evidence exposes only

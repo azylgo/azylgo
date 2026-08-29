@@ -30,7 +30,7 @@
 }
 
 .menu summary:focus-visible {
-  outline: 3px solid rgb(23 107 255 / 24%);
+  outline: 3px solid var(--route-blue);
   outline-offset: 2px;
 }
 
@@ -50,10 +50,14 @@
 }
 
 .status {
-  display: grid;
-  gap: 3px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
   padding-block-end: 10px;
   border-block-end: 1px solid #e1e8ed;
+  color: #0b1f33;
+  text-decoration: none;
 }
 
 .status strong {
@@ -70,6 +74,16 @@
   text-transform: none;
 }
 
+.status:focus-visible {
+  border-radius: 4px;
+  outline: 3px solid var(--route-blue);
+  outline-offset: 2px;
+}
+
+[dir="rtl"] .status span {
+  transform: scaleX(-1);
+}
+
 .panel button {
   min-block-size: 44px;
   border: 1px solid #b9cad5;
@@ -82,7 +96,7 @@
 }
 
 .panel button:focus-visible {
-  outline: 3px solid rgb(23 107 255 / 24%);
+  outline: 3px solid var(--route-blue);
   outline-offset: 2px;
 }
 

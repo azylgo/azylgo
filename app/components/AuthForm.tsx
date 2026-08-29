@@ -9,12 +9,11 @@ import UnverifiedAccountDeletion from "./UnverifiedAccountDeletion";
 
 type AuthRequestContext = "sign-in" | "sign-up" | "social" | "verification" | "forgot" | "reset";
 
-export type AuthSocialProvider = "google" | "apple";
+export type AuthSocialProvider = "google";
 export type AuthSocialProviderAvailability = Record<AuthSocialProvider, boolean>;
 
 const NO_SOCIAL_PROVIDERS: AuthSocialProviderAvailability = {
   google: false,
-  apple: false,
 };
 
 class AuthRequestError extends Error {
@@ -169,27 +168,23 @@ function socialRedirectUrl(provider: AuthSocialProvider, value: unknown) {
   if (typeof value !== "string" || value.length > 4096) return null;
   try {
     const url = new URL(value);
-    const expectedHost = provider === "google" ? "accounts.google.com" : "appleid.apple.com";
-    return url.protocol === "https:" && url.hostname === expectedHost ? url : null;
+    return provider === "google"
+      && url.protocol === "https:"
+      && url.hostname === "accounts.google.com"
+      ? url
+      : null;
   } catch {
     return null;
   }
 }
 
-function SocialProviderIcon({ provider }: { provider: AuthSocialProvider }) {
-  if (provider === "google") {
-    return (
-      <svg viewBox="0 0 24 24" aria-hidden="true">
-        <path fill="#4285F4" d="M21.6 12.23c0-.72-.06-1.25-.2-1.8H12v3.42h5.52a4.72 4.72 0 0 1-2.05 3.09l-.02.11 2.98 2.31.21.02c1.94-1.79 2.96-4.42 2.96-7.15Z" />
-        <path fill="#34A853" d="M12 22c2.7 0 4.97-.89 6.63-2.62l-3.16-2.44c-.85.58-2 1-3.47 1a6 6 0 0 1-5.67-4.14l-.1.01-3.1 2.4-.04.1A10 10 0 0 0 12 22Z" />
-        <path fill="#FBBC05" d="M6.33 13.8A6.2 6.2 0 0 1 6 12c0-.63.11-1.23.32-1.8v-.12L3.18 7.64l-.1.05A10 10 0 0 0 2 12c0 1.55.36 3.02 1.08 4.31l3.25-2.51Z" />
-        <path fill="#EA4335" d="M12 6.06c1.88 0 3.14.81 3.87 1.48l2.83-2.76A9.57 9.57 0 0 0 12 2a10 10 0 0 0-8.91 5.69l3.23 2.51A6.02 6.02 0 0 1 12 6.06Z" />
-      </svg>
-    );
-  }
+function SocialProviderIcon() {
   return (
     <svg viewBox="0 0 24 24" aria-hidden="true">
-      <path fill="currentColor" d="M17.05 12.54c.02 2.37 2.08 3.16 2.1 3.17-.02.06-.33 1.13-1.08 2.23-.65.95-1.32 1.9-2.38 1.92-1.03.02-1.37-.61-2.55-.61-1.19 0-1.56.59-2.54.63-1.02.04-1.8-1.03-2.45-1.97-1.33-1.92-2.35-5.43-.98-7.8a3.8 3.8 0 0 1 3.23-1.96c1-.02 1.94.67 2.55.67.61 0 1.76-.83 2.96-.71.5.02 1.92.2 2.83 1.53-.07.04-1.69.98-1.69 2.9Zm-1.93-5.7c.54-.66.91-1.58.81-2.5-.79.03-1.75.53-2.31 1.18-.5.58-.95 1.52-.83 2.42.88.07 1.78-.45 2.33-1.1Z" />
+      <path fill="#4285F4" d="M21.6 12.23c0-.72-.06-1.25-.2-1.8H12v3.42h5.52a4.72 4.72 0 0 1-2.05 3.09l-.02.11 2.98 2.31.21.02c1.94-1.79 2.96-4.42 2.96-7.15Z" />
+      <path fill="#34A853" d="M12 22c2.7 0 4.97-.89 6.63-2.62l-3.16-2.44c-.85.58-2 1-3.47 1a6 6 0 0 1-5.67-4.14l-.1.01-3.1 2.4-.04.1A10 10 0 0 0 12 22Z" />
+      <path fill="#FBBC05" d="M6.33 13.8A6.2 6.2 0 0 1 6 12c0-.63.11-1.23.32-1.8v-.12L3.18 7.64l-.1.05A10 10 0 0 0 2 12c0 1.55.36 3.02 1.08 4.31l3.25-2.51Z" />
+      <path fill="#EA4335" d="M12 6.06c1.88 0 3.14.81 3.87 1.48l2.83-2.76A9.57 9.57 0 0 0 12 2a10 10 0 0 0-8.91 5.69l3.23 2.51A6.02 6.02 0 0 1 12 6.06Z" />
     </svg>
   );
 }
@@ -249,7 +244,6 @@ function PasswordField({
           className="auth-password-toggle"
           type="button"
           aria-controls={id}
-          aria-pressed={visible}
           title={visible ? hideLabel : showLabel}
           disabled={busy}
           onClick={onToggle}
@@ -312,7 +306,7 @@ export default function AuthForm({
   const [resetRequested, setResetRequested] = useState(false);
   const [resetDone, setResetDone] = useState(false);
   const errorRef = useRef<HTMLParagraphElement>(null);
-  const hasSocialProviders = socialProviders.google || socialProviders.apple;
+  const hasSocialProviders = socialProviders.google;
 
   const signInHref = authHref("/logowanie", locale, returnTo);
   const signUpHref = authHref("/rejestracja", locale, returnTo);
@@ -590,14 +584,8 @@ export default function AuthForm({
           <div className="auth-social-options">
             {socialProviders.google && (
               <button className="button button-secondary auth-social-button" type="button" disabled={busy} onClick={() => void startSocialSignIn("google")}>
-                <SocialProviderIcon provider="google" />
+                <SocialProviderIcon />
                 <span>{c.continueWithGoogle}</span>
-              </button>
-            )}
-            {socialProviders.apple && (
-              <button className="button button-secondary auth-social-button" type="button" disabled={busy} onClick={() => void startSocialSignIn("apple")}>
-                <SocialProviderIcon provider="apple" />
-                <span>{c.continueWithApple}</span>
               </button>
             )}
           </div>

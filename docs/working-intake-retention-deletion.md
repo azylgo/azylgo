@@ -6,7 +6,10 @@ helper accounts, organizations, and the future reviewer cabinet are intentionall
 outside this deletion path and fail closed for manual handling.
 
 Verified deletion is an asynchronous, fail-closed request. A fresh authenticated
-session and the current password are required. Accepting the request atomically
+session is required. An account with credential sign-in must supply its current
+password; an account linked only to Google must supply its exact account email
+(ignoring only surrounding whitespace and letter case). A credential-linked
+account cannot fall back to email confirmation. Accepting the request atomically
 creates a durable account lock, revokes sessions and outstanding user-bound
 verification/reset tokens, clears detention leases, and cancels active OCR work.
 Portal access and account recreation are denied immediately.

@@ -37,11 +37,12 @@ For this release, production promotion has four complementary evidence layers:
    deterministic defense in depth.
 
 The live transport terminates at a controlled Cloudflare Email Routing Worker;
-it does not prove delivery to an external consumer inbox. Google and Apple
-credentials and start contracts are checked live, but provider UI, user consent,
-a real authorization code, callback token exchange and account linking are not
-invoked. Keep these boundaries in every status, release note and next-chat
-handoff. The gates are implemented but remain awaiting their production run.
+it does not prove delivery to an external consumer inbox. Google is the sole
+social provider: its credentials and start contract are checked live, but
+provider UI, user consent, a real authorization code, callback token exchange
+and account linking are not invoked. Keep these boundaries in every status,
+release note and next-chat handoff. The gates are implemented but remain
+awaiting their production run.
 
 The final integrated local checkpoint on `2026-08-27` passed release identity,
 TypeScript, ESLint with no errors, the production build, generated-Worker
@@ -65,7 +66,7 @@ release evidence only; the production run must still be recorded below.
 - The account home has an explicit six-state priority contract for the two axes. Detention always keeps its urgent safety priority without deciding procedure status; at-liberty `yes`, `no` and `unknown` remain distinct.
 - After submission, `/konto/sytuacja` may correct only those two axes. The write is same-origin, verified-user-only, compare-and-set, idempotent and encrypted in revision history; it must not recreate or overwrite the rest of Intake R1.
 - E-mail confirmation must return the user to onboarding.
-- Registration, password management, Google/Apple entry and confirmation mail must share safe account and return-path rules.
+- Registration, password management, Google entry and confirmation mail must share safe account and return-path rules.
 - Life → Law and Intake R1 are enabled in the one production application;
   admin, review and post-review unlock flags remain false.
 - The public version is unconditional `v1`; historical `v1.13` through `v1.27` names remain only where they are history, migrations or module contracts.
@@ -91,14 +92,16 @@ release evidence only; the production run must still be recorded below.
   `smoke.auth.azylgo.pl` and its exact temporary recipient rule. It must compare
   the protected root Proton MX, SPF, DKIM, DMARC and verification records,
   including record metadata, byte for byte before, during and after that route.
-- Google and Apple OAuth use only the canonical callbacks
-  `https://azylgo.pl/api/auth/callback/google` and
-  `https://azylgo.pl/api/auth/callback/apple`. Both complete credential pairs
-  are mandatory for v1 production. The live credential probe requires exact
-  HTTP `400 invalid_grant` for a deliberately invalid code, then binds the
-  probed client ID to the generated start URL by SHA-256. Google requires S256
-  PKCE; Apple requires `form_post` and a `SameSite=None`, `Secure`, `HttpOnly`
-  state cookie. Never report this as completed user consent or an OAuth callback
+- Google is the sole production social provider. The complete
+  `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` pair is mandatory; the only
+  registered production callback is
+  `https://azylgo.pl/api/auth/callback/google`. The live credential probe
+  requires exact HTTP `400 invalid_grant` for a deliberately invalid code,
+  then binds the probed client ID to the start URL by SHA-256 and requires S256
+  PKCE. Apple UI and callback registration are unsupported.
+  `APPLE_CLIENT_ID` and `APPLE_CLIENT_SECRET` are forbidden production Worker
+  secret names; promotion fails closed before any secret mutation if either is
+  present. Never report this as completed user consent or an OAuth callback
   round trip.
 - Do not create a live release account with an arbitrary or external mailbox.
   The only authorized identity is the HMAC-signed, build-bound, five-minute
@@ -125,9 +128,9 @@ release evidence only; the production run must still be recorded below.
   and removal evidence;
 - live signed-identity signup, actual Cloudflare mail capture, canonical
   verification, exact synthetic `/api/auth/get-session` binding, mandatory
-  onboarding, Google/Apple credential/start and Apple state-cookie evidence;
+  onboarding, Google credential/start evidence with S256 PKCE and exactly one created OAuth state;
 - route-removal → five-minute identity-expiry → 60-second quiescence evidence,
-  followed by exact R2, D1, two-row OAuth and rate-limit cleanup evidence;
+  followed by exact R2, D1, rate-limit and that one Google OAuth-state deletion evidence;
 - exact-built-artifact synthetic registration, captured confirmation,
   onboarding and account-workspace evidence;
 - an explicit statement that the live Cloudflare transport was programmatic,

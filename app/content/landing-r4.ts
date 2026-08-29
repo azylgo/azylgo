@@ -53,6 +53,7 @@ export type LandingR4Messages = {
   };
   footer: {
     independence: string;
+    privacy: string;
     navigationAria: string;
   };
 };
@@ -142,7 +143,8 @@ export const landingR4LocaleRegistry: Record<AzylGoLocale, LandingR4Messages> = 
     },
     "footer": {
       "independence": "Niezależny projekt. Nie jesteśmy urzędem ani Strażą Graniczną.",
-      "navigationAria": "Nawigacja w stopce"
+      "navigationAria": "Nawigacja w stopce",
+      "privacy": "Polityka prywatności"
     }
   },
   "en": {
@@ -229,7 +231,8 @@ export const landingR4LocaleRegistry: Record<AzylGoLocale, LandingR4Messages> = 
     },
     "footer": {
       "independence": "An independent project. We are not a government office or the Border Guard.",
-      "navigationAria": "Footer navigation"
+      "navigationAria": "Footer navigation",
+      "privacy": "Privacy policy (in Polish)"
     }
   },
   "uk": {
@@ -316,7 +319,8 @@ export const landingR4LocaleRegistry: Record<AzylGoLocale, LandingR4Messages> = 
     },
     "footer": {
       "independence": "Незалежний проєкт. Ми не є державним органом або Прикордонною службою.",
-      "navigationAria": "Навігація внизу сторінки"
+      "navigationAria": "Навігація внизу сторінки",
+      "privacy": "Політика конфіденційності (польською)"
     }
   },
   "ru": {
@@ -403,7 +407,8 @@ export const landingR4LocaleRegistry: Record<AzylGoLocale, LandingR4Messages> = 
     },
     "footer": {
       "independence": "Независимый проект. Мы не являемся государственным органом или Пограничной службой.",
-      "navigationAria": "Навигация внизу страницы"
+      "navigationAria": "Навигация внизу страницы",
+      "privacy": "Политика конфиденциальности (на польском)"
     }
   },
   "be": {
@@ -490,7 +495,8 @@ export const landingR4LocaleRegistry: Record<AzylGoLocale, LandingR4Messages> = 
     },
     "footer": {
       "independence": "Незалежны праект. Мы не з’яўляемся дзяржаўным органам або Памежнай службай.",
-      "navigationAria": "Навігацыя ўнізе старонкі"
+      "navigationAria": "Навігацыя ўнізе старонкі",
+      "privacy": "Палітыка прыватнасці (па-польску)"
     }
   },
   "fr": {
@@ -577,7 +583,8 @@ export const landingR4LocaleRegistry: Record<AzylGoLocale, LandingR4Messages> = 
     },
     "footer": {
       "independence": "Projet indépendant. Nous ne sommes ni une administration ni les gardes-frontières.",
-      "navigationAria": "Navigation de pied de page"
+      "navigationAria": "Navigation de pied de page",
+      "privacy": "Politique de confidentialité (en polonais)"
     }
   },
   "ar": {
@@ -664,7 +671,8 @@ export const landingR4LocaleRegistry: Record<AzylGoLocale, LandingR4Messages> = 
     },
     "footer": {
       "independence": "مشروع مستقل. لسنا جهة حكومية ولا حرس الحدود.",
-      "navigationAria": "التنقل في أسفل الصفحة"
+      "navigationAria": "التنقل في أسفل الصفحة",
+      "privacy": "سياسة الخصوصية (باللغة البولندية)"
     }
   },
   "fa-AF": {
@@ -751,7 +759,8 @@ export const landingR4LocaleRegistry: Record<AzylGoLocale, LandingR4Messages> = 
     },
     "footer": {
       "independence": "پروژه مستقل. ما اداره دولتی یا گارد مرزی نیستیم.",
-      "navigationAria": "راهنمای پایین صفحه"
+      "navigationAria": "راهنمای پایین صفحه",
+      "privacy": "سیاست حریم خصوصی (به زبان پولندی)"
     }
   },
   "fa-IR": {
@@ -838,7 +847,8 @@ export const landingR4LocaleRegistry: Record<AzylGoLocale, LandingR4Messages> = 
     },
     "footer": {
       "independence": "پروژه‌ای مستقل. ما نهاد دولتی یا مرزبانی نیستیم.",
-      "navigationAria": "راهنمای پایین صفحه"
+      "navigationAria": "راهنمای پایین صفحه",
+      "privacy": "سیاست حریم خصوصی (به زبان لهستانی)"
     }
   },
   "ps": {
@@ -925,7 +935,8 @@ export const landingR4LocaleRegistry: Record<AzylGoLocale, LandingR4Messages> = 
     },
     "footer": {
       "independence": "خپلواکه پروژه. موږ دولتي اداره یا سرحدي ساتونکي نه یو.",
-      "navigationAria": "د پاڼې لاندې لارښود"
+      "navigationAria": "د پاڼې لاندې لارښود",
+      "privacy": "د محرمیت تګلاره (په پولنډي ژبه)"
     }
   },
   "ur": {
@@ -1012,7 +1023,8 @@ export const landingR4LocaleRegistry: Record<AzylGoLocale, LandingR4Messages> = 
     },
     "footer": {
       "independence": "آزاد منصوبہ۔ ہم سرکاری ادارہ یا بارڈر گارڈ نہیں ہیں۔",
-      "navigationAria": "صفحے کے آخر کی نیویگیشن"
+      "navigationAria": "صفحے کے آخر کی نیویگیشن",
+      "privacy": "رازداری کی پالیسی (پولش زبان میں)"
     }
   },
   "so": {
@@ -1099,7 +1111,8 @@ export const landingR4LocaleRegistry: Record<AzylGoLocale, LandingR4Messages> = 
     },
     "footer": {
       "independence": "Mashruuc madax-bannaan. Ma nihin hay’ad dowladeed ama Ilaalada Xadka.",
-      "navigationAria": "Hagidda hoose ee bogga"
+      "navigationAria": "Hagidda hoose ee bogga",
+      "privacy": "Siyaasadda asturnaanta (af Polish)"
     }
   },
   "am": {
@@ -1186,7 +1199,8 @@ export const landingR4LocaleRegistry: Record<AzylGoLocale, LandingR4Messages> = 
     },
     "footer": {
       "independence": "ገለልተኛ ፕሮጀክት። የመንግሥት ቢሮ ወይም የድንበር ጥበቃ አይደለንም።",
-      "navigationAria": "የገጹ ግርጌ አሰሳ"
+      "navigationAria": "የገጹ ግርጌ አሰሳ",
+      "privacy": "የግላዊነት ፖሊሲ (በፖላንድኛ)"
     }
   }
 };

@@ -53,14 +53,18 @@ five-minute production signup using actual Cloudflare Email Sending and Routing.
 The live flow must decrypt and follow the canonical verification action, bind
 the secure session to the exact synthetic user through `/api/auth/get-session`,
 redirect into mandatory account-mode onboarding, and keep empty-role cabinet
-and Intake access closed. Google and Apple credential probes must be tied by
-client-ID SHA-256 to the validated live start URLs; Google uses S256 PKCE, while
-Apple uses `form_post` and a `SameSite=None`, `Secure`, `HttpOnly` state cookie.
+and Intake access closed. Google is the sole social provider. Its credential
+probe binds the client ID by SHA-256 to the validated start URL and sole
+callback `https://azylgo.pl/api/auth/callback/google`, requires S256 PKCE and
+the complete `GOOGLE_CLIENT_ID`/`GOOGLE_CLIENT_SECRET` pair, and creates
+exactly one OAuth state. Apple UI and callback registration are unsupported.
+`APPLE_CLIENT_ID` and `APPLE_CLIENT_SECRET` are forbidden production Worker
+secret names and block promotion before any secret mutation.
 
 The temporary recipient route is removed before the workflow waits for the
 signed identity to expire and for a further 60-second late-write window. Exact
-cleanup then removes the R2 capture, strictly scoped synthetic auth/portal and
-two OAuth rows, and restores pre-existing runner rate limits. Failed runs retry
+cleanup removes the R2 capture and scoped synthetic auth/portal data, deletes
+that one Google OAuth state row and restores pre-existing rate limits. Failed runs retry
 route removal and scoped cleanup. Route prepare/cleanup also prunes an expired
 rule only when the signed address, SHA-256-derived name, exact Worker action,
 API source, priority and rule ID prove ownership; foreign and future rules are

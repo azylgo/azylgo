@@ -3,6 +3,7 @@
 import { useRef, useState, type FormEvent } from "react";
 import type { AzylGoLocale } from "../../lib/azylgo-locale";
 import { verifiedAccountDeletionMessages } from "../content/account-deletion-r1";
+import { authR1Messages } from "../content/auth-r1";
 import styles from "./SelfAccountActionsDeletion.module.css";
 
 async function safeResponseCode(response: Response) {
@@ -33,18 +34,21 @@ export default function SelfAccountActionsDeletion({
   label: string;
 }) {
   const copy = verifiedAccountDeletionMessages[locale];
+  const authCopy = authR1Messages(locale).form;
   const dialogRef = useRef<HTMLDialogElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
-  const passwordRef = useRef<HTMLInputElement>(null);
-  const [password, setPassword] = useState("");
+  const confirmationRef = useRef<HTMLInputElement>(null);
+  const [confirmation, setConfirmation] = useState("");
+  const [confirmationVisible, setConfirmationVisible] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
   function openDialog() {
     setError("");
-    setPassword("");
+    setConfirmation("");
+    setConfirmationVisible(false);
     dialogRef.current?.showModal();
-    requestAnimationFrame(() => passwordRef.current?.focus());
+    requestAnimationFrame(() => confirmationRef.current?.focus());
   }
 
   function closeDialog() {
@@ -72,7 +76,7 @@ export default function SelfAccountActionsDeletion({
 
   async function deleteAccount(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (busy || !password) return;
+    if (busy || !confirmation) return;
     setBusy(true);
     setError("");
     try {
@@ -81,13 +85,13 @@ export default function SelfAccountActionsDeletion({
         credentials: "same-origin",
         cache: "no-store",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ password }),
+        body: JSON.stringify({ confirmation }),
       });
       if (!response.ok) {
         setError(deletionError(await safeResponseCode(response), response.status));
         return;
       }
-      setPassword("");
+      setConfirmation("");
       window.location.replace("/?accountDeletion=pending&pickLanguage=1");
     } catch {
       setError(copy.unavailable);
@@ -116,7 +120,8 @@ export default function SelfAccountActionsDeletion({
         }}
         onClose={() => {
           setError("");
-          setPassword("");
+          setConfirmation("");
+          setConfirmationVisible(false);
           triggerRef.current?.focus();
         }}
       >
@@ -126,20 +131,31 @@ export default function SelfAccountActionsDeletion({
           <p id="delete-account-retention" className={styles.retention}>
             {copy.retention}
           </p>
-          <label className={styles.field}>
-            <span>{copy.password}</span>
+          <div className={styles.field}>
+            <label htmlFor="delete-account-confirmation">{copy.password}</label>
             <input
-              ref={passwordRef}
+              id="delete-account-confirmation"
+              ref={confirmationRef}
               required
-              type="password"
-              maxLength={128}
+              type={confirmationVisible ? "text" : "password"}
+              maxLength={320}
               autoComplete="current-password"
-              value={password}
+              aria-describedby="delete-account-confirmation-hint"
+              value={confirmation}
               disabled={busy}
-              onChange={(event) => setPassword(event.target.value)}
+              onChange={(event) => setConfirmation(event.target.value)}
             />
-            <small>{copy.passwordHint}</small>
-          </label>
+            <button
+              className={styles.visibilityToggle}
+              type="button"
+              aria-controls="delete-account-confirmation"
+              disabled={busy}
+              onClick={() => setConfirmationVisible((visible) => !visible)}
+            >
+              {confirmationVisible ? authCopy.hidePassword : authCopy.showPassword}
+            </button>
+            <small id="delete-account-confirmation-hint">{copy.passwordHint}</small>
+          </div>
           {error && <p className={styles.error} role="alert">{error}</p>}
           <div className={styles.actions}>
             <button type="button" disabled={busy} onClick={closeDialog}>
@@ -148,7 +164,7 @@ export default function SelfAccountActionsDeletion({
             <button
               className={styles.confirm}
               type="submit"
-              disabled={busy || !password}
+              disabled={busy || !confirmation}
             >
               {busy ? copy.deleting : copy.confirm}
             </button>

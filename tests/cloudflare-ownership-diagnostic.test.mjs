@@ -223,8 +223,7 @@ function createCloudflareFetch({
       });
     }
     if (url.pathname.endsWith("/workers/scripts/azylgo/secrets")) {
-      return response(["APPLE_CLIENT_ID", "APPLE_CLIENT_SECRET", "AZYLGO_RELEASE_SMOKE_SECRET",
-        "BETTER_AUTH_SECRET", "GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET",
+      return response(["AZYLGO_RELEASE_SMOKE_SECRET", "BETTER_AUTH_SECRET", "GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET",
         ...(unknownWorkerNames ? ["PRIVATE_UNKNOWN_SECRET"] : [])]
         .map((name) => ({ name, type: "secret_text" })));
     }

@@ -41,6 +41,7 @@ test("auth has exactly 13 locale packs with stable-key parity", () => {
     assert.deepEqual(leafKeys(authR1LocaleRegistry[locale]), expectedKeys, locale);
     assert.ok(authR1LocaleRegistry[locale].form.showPassword);
     assert.ok(authR1LocaleRegistry[locale].form.continueWithGoogle);
+    assert.equal(Object.hasOwn(authR1LocaleRegistry[locale].form, "continueWithApple"), false);
     assert.ok(authR1LocaleRegistry[locale].form.verificationInboxTip);
     if (locale !== "en") {
       assert.notEqual(
@@ -50,6 +51,7 @@ test("auth has exactly 13 locale packs with stable-key parity", () => {
       );
     }
   }
+  assert.doesNotMatch(JSON.stringify(authR1LocaleRegistry), /Apple/i);
 });
 
 test("auth return destinations are same-origin routes and never reflect private query state", () => {
@@ -139,20 +141,23 @@ test("auth UI has no profile identity or role controls and handles all recovery 
   assert.match(form, /name="password-confirmation"/);
   assert.match(form, /"current-password" \| "new-password"/);
   assert.match(form, /aria-controls=\{id\}/);
-  assert.match(form, /aria-pressed=\{visible\}/);
+  assert.doesNotMatch(form, /aria-pressed=\{visible\}/);
   assert.match(form, /sign-in\/social/);
   assert.match(form, /newUserCallbackURL: "\/onboarding"/);
   assert.match(form, /errorCallbackURL: socialErrorCallback/);
   assert.match(form, /disableRedirect: true/);
   assert.match(form, /requestSignUp: true/);
   assert.match(form, /accounts\.google\.com/);
-  assert.match(form, /appleid\.apple\.com/);
+  assert.match(form, /AuthSocialProvider = "google"/);
+  assert.doesNotMatch(form, /appleid\.apple\.com|continueWithApple|startSocialSignIn\("apple"\)|AuthSocialProvider[^\n]*apple/i);
   assert.doesNotMatch(form, /fetch\("\/api\/portal\/intake"/);
   assert.doesNotMatch(form, /\/api\/portal\/onboarding/);
 
   assert.match(deletion, /<details/);
   assert.match(deletion, /autoComplete="current-password"/);
-  assert.match(deletion, /aria-pressed=\{passwordVisible\}/);
+  assert.doesNotMatch(deletion, /aria-pressed=\{passwordVisible\}/);
+  assert.match(styles, /\[dir="rtl"\] \.auth-submit > span\[aria-hidden="true"\]/);
+  assert.match(styles, /outline: 3px solid var\(--route-blue\)/);
   assert.match(styles, /@media \(max-width: 390px\)/);
   assert.match(styles, /\.auth-social-button/);
   assert.match(styles, /\.auth-verification-heading/);
@@ -189,23 +194,19 @@ test("Better Auth requires verification and configures reset and private mail de
   assert.match(auth, /name: accountInternalName\(\)/);
   assert.match(auth, /GOOGLE_CLIENT_ID/);
   assert.match(auth, /GOOGLE_CLIENT_SECRET/);
-  assert.match(auth, /APPLE_CLIENT_ID/);
-  assert.match(auth, /APPLE_CLIENT_SECRET/);
   assert.match(auth, /completeCredentialPair/);
   assert.match(auth, /enabled: socialProviders\.google/);
-  assert.match(auth, /enabled: socialProviders\.apple/);
+  assert.doesNotMatch(auth, /APPLE_CLIENT_ID|APPLE_CLIENT_SECRET|socialProviders\.apple|\bapple\s*:/i);
   assert.match(
     auth,
-    /cookies:\s*\{\s*state:\s*\{\s*attributes:\s*\{[\s\S]*?httpOnly: true,[\s\S]*?secure: true,[\s\S]*?sameSite: "none",[\s\S]*?path: "\/",/,
+    /cookies:\s*\{\s*state:\s*\{\s*attributes:\s*\{[\s\S]*?httpOnly: true,[\s\S]*?secure: true,[\s\S]*?sameSite: "lax",[\s\S]*?path: "\/",/,
   );
   assert.match(auth, /"\/sign-in\/social": \{ window: 60, max: 10 \}/);
   assert.match(auth, /const AUTH_HOSTS = \[\s*"azylgo\.pl",\s*"localhost",\s*"127\.0\.0\.1",\s*\] as const;/);
-  assert.match(auth, /trustedOrigins: trustedAuthOrigins/);
+  assert.match(auth, /const TRUSTED_AUTH_ORIGINS = \[\s*"https:\/\/azylgo\.pl",\s*"http:\/\/localhost:\*",\s*"http:\/\/127\.0\.0\.1:\*",\s*\] as const;/);
+  assert.match(auth, /trustedOrigins: \[\.\.\.TRUSTED_AUTH_ORIGINS\]/);
+  assert.doesNotMatch(auth, /trustedAuthOrigins/);
   assert.match(auth, /useSecureCookies: true/);
-  const appleCallback = await readFile(new URL("../lib/apple-oauth-callback.ts", import.meta.url), "utf8");
-  assert.match(appleCallback, /APPLE_OAUTH_ORIGIN = "https:\/\/appleid\.apple\.com"/);
-  assert.match(appleCallback, /isTrustedAppleOAuthFormPost/);
-  assert.match(appleCallback, /__Secure-azylgo\.state/);
   assert.doesNotMatch(auth, /(?:app|www|admin)\.azylgo\.pl/);
 });
 

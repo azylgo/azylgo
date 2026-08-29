@@ -11,8 +11,9 @@ test("Better Auth failures are bounded and rebuilt from an allowlist", async () 
   assert.match(route, /await reader\.cancel\(\)/);
   assert.match(route, /application\/problem\+json/);
   assert.match(route, /origin === new URL\(request\.url\)\.origin/);
-  assert.match(route, /request\.method === "POST" && !sameOrigin\(request\) && !appleOAuthFormPost/);
-  assert.match(route, /expectedAppleRedirect/);
+  assert.match(route, /request\.method === "POST" && !sameOrigin\(request\)/);
+  assert.doesNotMatch(route, /appleOAuthFormPost|expectedAppleRedirect/);
+  assert.doesNotMatch(route, /apple-oauth-callback/);
   assert.match(route, /EMAIL_NOT_VERIFIED/);
   assert.match(route, /INVALID_TOKEN/);
   assert.match(route, /TOKEN_EXPIRED/);

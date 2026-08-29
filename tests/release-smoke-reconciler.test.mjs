@@ -599,14 +599,19 @@ test("OAuth deletion guard rolls back when the validated row changes before the 
   db.close();
 });
 
-test("cron OAuth allowlist mirrors the live producer provider and lifetime contract", async () => {
-  const liveVerifier = await read("../scripts/verify-production-live-auth-flow.mjs");
+test("cron OAuth cleanup preserves the bounded legacy Apple row while the live producer is Google-only", async () => {
+  const [liveVerifier, reconciler] = await Promise.all([
+    read("../scripts/verify-production-live-auth-flow.mjs"),
+    read("../lib/release-smoke-reconciler.ts"),
+  ]);
   assert.equal(RELEASE_SMOKE_IDENTITY_TTL_MS, 5 * 60_000);
   assert.equal(RELEASE_SMOKE_OAUTH_MIN_LIFETIME_MS, 8 * 60_000);
   assert.equal(RELEASE_SMOKE_OAUTH_MAX_LIFETIME_MS, 12 * 60_000);
   assert.match(liveVerifier, /RELEASE_SMOKE_TTL_SECONDS = 5 \* 60/);
   assert.match(liveVerifier, /azylgoReleaseSmokeProvider: provider/);
-  assert.match(liveVerifier, /provider === "google" \|\| provider === "apple"/);
+  assert.match(liveVerifier, /provider === "google"/);
+  assert.doesNotMatch(liveVerifier, /provider === "google" \|\| provider === "apple"/);
+  assert.match(reconciler, /provider !== "google" && provider !== "apple"/);
   assert.match(liveVerifier, /rowExpiresAt >= startedAt \+ \(8 \* 60_000\)/);
   assert.match(liveVerifier, /rowExpiresAt <= startedAt \+ \(12 \* 60_000\)/);
 });

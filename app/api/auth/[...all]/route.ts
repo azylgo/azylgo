@@ -1,8 +1,4 @@
 import { ensureAuthReady } from "../../../../lib/auth";
-import {
-  isExpectedAppleOAuthCallbackRedirect,
-  isTrustedAppleOAuthFormPost,
-} from "../../../../lib/apple-oauth-callback";
 import { AZYLGO_RELEASE } from "../../../../lib/release";
 
 export const dynamic = "force-dynamic";
@@ -177,15 +173,13 @@ function withPrivateHeaders(response: Response) {
 
 async function handle(request: Request) {
   const id = requestId(request);
-  const appleOAuthFormPost = isTrustedAppleOAuthFormPost(request);
-  if (request.method === "POST" && !sameOrigin(request) && !appleOAuthFormPost) {
+  if (request.method === "POST" && !sameOrigin(request)) {
     return authProblem("FORBIDDEN_ORIGIN", id);
   }
   try {
     const auth = await ensureAuthReady();
     const result = await auth.handler(request);
-    const expectedAppleRedirect = isExpectedAppleOAuthCallbackRedirect(request, result);
-    if (!result.ok && !expectedAppleRedirect && (request.method === "POST" || result.status >= 400)) {
+    if (!result.ok && (request.method === "POST" || result.status >= 400)) {
       const code = mappedAuthProblemCode(
         await boundedAuthErrorCode(result),
         result.status,

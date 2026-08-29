@@ -451,6 +451,7 @@ export default function LandingR1({
         <Image src="/azylgo-logo.svg" alt="AzylGo" width={145} height={42} />
         <p>{landing.footer.independence}</p>
         <nav>
+          <Link href="/polityka-prywatnosci" hrefLang="pl">{landing.footer.privacy}</Link>
           <Link href={links.signIn}>{landing.navigation.signIn}</Link>
           <Link href={links.signUp}>{landing.navigation.register}</Link>
         </nav>

@@ -19,8 +19,6 @@ type Env = CloudflareEnv & {
   AZYLGO_RELEASE_SMOKE_SECRET?: string;
   GOOGLE_CLIENT_ID?: string;
   GOOGLE_CLIENT_SECRET?: string;
-  APPLE_CLIENT_ID?: string;
-  APPLE_CLIENT_SECRET?: string;
   BETTER_AUTH_SECRET?: string;
   INTAKE_R2_ACCOUNT_ID?: string;
   INTAKE_R2_JURISDICTION?: string;

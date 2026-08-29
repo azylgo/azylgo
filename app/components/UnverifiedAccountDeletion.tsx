@@ -120,7 +120,6 @@ export default function UnverifiedAccountDeletion({
               <button
                 className={styles.passwordToggle}
                 type="button"
-                aria-pressed={passwordVisible}
                 title={passwordVisible ? hidePasswordLabel : showPasswordLabel}
                 disabled={busy}
                 onClick={() => setPasswordVisible((visible) => !visible)}
