@@ -25,6 +25,12 @@ test("stable onboarding route is server protected in both directions", async () 
     account.indexOf('redirect("/onboarding")') < account.indexOf("!isLifeToLawEnabled()"),
     "the mandatory gate must not depend on an optional cabinet capability",
   );
+
+  await assert.rejects(
+    () => read("../app/onboarding/loading.tsx"),
+    (error) => error?.code === "ENOENT",
+    "the protected onboarding segment must resolve its auth redirect before an HTML stream starts",
+  );
 });
 
 test("protected case deep links cannot bypass account mode or self intake", async () => {
