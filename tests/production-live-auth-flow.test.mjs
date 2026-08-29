@@ -315,14 +315,42 @@ test("atomic cleanup removes exact minimal flow state, OAuth markers and restore
     codeVerifier: "c".repeat(128),
     expiresAt: oauthExpiry.getTime(),
   });
+  const foreignKeys = [
+    { child_table: "representative_profiles", child_column: "account_id" },
+    ...Array.from({ length: 54 }, (_, index) => ({
+      child_table: "synthetic_account_reference_" + String(index).padStart(2, "0"),
+      child_column: "account_id",
+    })),
+  ];
   let batch;
   let captureDeleted = false;
+  let schemaInventoryUsed = false;
   const queryD1 = async (body) => {
     if (body.batch) {
+      if (body.batch.every((entry) => entry.sql.startsWith("PRAGMA foreign_key_list"))) {
+        return body.batch.map((entry) => {
+          const tableName = entry.sql.match(/\("([A-Za-z0-9_]+)"\)/)?.[1];
+          const reference = foreignKeys.find((item) => item.child_table === tableName);
+          return {
+            success: true,
+            results: reference ? [{ table: "accounts", from: reference.child_column, to: "id" }] : [],
+          };
+        });
+      }
+      assert.equal(body.batch.every((entry) => entry.params.length <= 100), true);
       batch = body.batch;
       return body.batch.map(() => ({ success: true, results: [] }));
     }
     const sql = body.sql.replace(/\s+/g, " ");
+    if (sql === "PRAGMA table_list") {
+      schemaInventoryUsed = true;
+      return [{ success: true, results: foreignKeys.map((entry) => ({
+        schema: "main",
+        name: entry.child_table,
+        type: "table",
+      })) }];
+    }
+    if (/FROM sqlite_(?:schema|master)/i.test(sql)) throw new Error("not authorized: SQLITE_AUTH");
     if (sql.includes('FROM "user" WHERE email')) return [{ success: true, results: [user] }];
     if (sql.includes("SELECT id FROM accounts WHERE email")) return [{ success: true, results: [{ id: portal }] }];
     if (sql.includes("json_extract(value, '$.azylgoReleaseSmoke')") && sql.includes("SELECT identifier")) {
@@ -349,14 +377,10 @@ test("atomic cleanup removes exact minimal flow state, OAuth markers and restore
     if (sql.includes("SELECT id, auth_user_id")) return [{ success: true, results: [{ id: portal, auth_user_id: user.id, email: state.email, display_name: user.name }] }];
     if (sql.includes("FROM representative_profiles WHERE account_id")) return [{ success: true, results: [{ id: representative, account_id: portal, organization_name: null }] }];
     if (sql.includes("FROM profile_access_grants")) return [{ success: true, results: [{ count: 0 }] }];
-    if (sql.includes("pragma_foreign_key_list")) return [{ success: true, results: [
-      { child_table: "account_roles", child_column: "account_id" },
-      { child_table: "representative_profiles", child_column: "account_id" },
-    ] }];
-    if (sql.includes("AS reference")) return [{ success: true, results: [
-      { reference: "account_roles.account_id", count: 0 },
-      { reference: "representative_profiles.account_id", count: 1 },
-    ] }];
+    if (sql.includes("AS reference")) return [{ success: true, results: foreignKeys.map((entry) => ({
+      reference: entry.child_table + "." + entry.child_column,
+      count: entry.child_table === "representative_profiles" ? 1 : 0,
+    })) }];
     if (sql.includes('FROM "rateLimit"')) return [{ success: true, results: state.rateLimitSnapshot.rows }];
     throw new Error(`Unexpected D1 query: ${sql}`);
   };
@@ -369,9 +393,14 @@ test("atomic cleanup removes exact minimal flow state, OAuth markers and restore
     now: cleanupNow,
   });
   assert.equal(captureDeleted, true);
+  assert.equal(schemaInventoryUsed, true);
   assert.equal(evidence.priorAccountState, "verified-onboarding");
   assert.equal(evidence.oauthStateRowsDeleted, 1);
-  assert.equal(batch[0].sql.includes("json_extract(CASE WHEN"), true);
+  const firstDelete = batch.findIndex((entry) => /^\s*DELETE/i.test(entry.sql));
+  const preconditionGuards = batch.slice(0, firstDelete);
+  assert.ok(preconditionGuards.length > 1);
+  assert.equal(preconditionGuards.every((entry) => entry.sql.includes("json_extract(CASE WHEN")), true);
+  assert.equal(preconditionGuards.every((entry) => entry.params.length <= 100), true);
   assert.equal(batch.at(-1).sql.includes("postcondition"), true);
   assert.match(batch.at(-1).sql, /FROM "verification" WHERE identifier = \?/);
   assert.ok(batch.at(-1).params.includes(state.oauthStates.google));

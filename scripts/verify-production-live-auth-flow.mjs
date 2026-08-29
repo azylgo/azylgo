@@ -967,6 +967,55 @@ function sqlIdentifier(value) {
   return `"${value}"`;
 }
 
+const D1_SCHEMA_BATCH_SIZE = 50;
+const D1_BOUND_PARAMETER_LIMIT = 100;
+
+async function portalAccountForeignKeys(queryD1) {
+  const tableRows = await queryRows(queryD1, "PRAGMA table_list");
+  const tableNames = tableRows
+    .filter((row) => row.schema === "main" && row.type === "table" && !String(row.name).startsWith("sqlite_"))
+    .map((row) => String(row.name))
+    .sort((left, right) => left.localeCompare(right));
+  invariant(
+    tableNames.length > 0
+      && tableNames.length <= 256
+      && new Set(tableNames).size === tableNames.length,
+    "The D1 table inventory is invalid.",
+  );
+  for (const tableName of tableNames) sqlIdentifier(tableName);
+
+  const foreignKeys = [];
+  for (let offset = 0; offset < tableNames.length; offset += D1_SCHEMA_BATCH_SIZE) {
+    const batchNames = tableNames.slice(offset, offset + D1_SCHEMA_BATCH_SIZE);
+    const results = await queryD1({
+      batch: batchNames.map((tableName) => ({
+        sql: `PRAGMA foreign_key_list(${sqlIdentifier(tableName)})`,
+        params: [],
+      })),
+    });
+    invariant(results.length === batchNames.length, "The D1 foreign-key inventory is incomplete.");
+    for (const [index, result] of results.entries()) {
+      invariant(Array.isArray(result?.results), "The D1 foreign-key inventory result is invalid.");
+      for (const row of result.results) {
+        if (row.table !== "accounts" || row.to !== "id") continue;
+        const childColumn = String(row.from);
+        sqlIdentifier(childColumn);
+        foreignKeys.push({ child_table: batchNames[index], child_column: childColumn });
+      }
+    }
+  }
+  foreignKeys.sort((left, right) => (
+    left.child_table.localeCompare(right.child_table)
+      || left.child_column.localeCompare(right.child_column)
+  ));
+  invariant(
+    foreignKeys.length > 0
+      && new Set(foreignKeys.map((entry) => `${entry.child_table}.${entry.child_column}`)).size === foreignKeys.length,
+    "The portal foreign-key inventory is invalid.",
+  );
+  return foreignKeys;
+}
+
 async function portalContext(queryD1, user, state) {
   const accounts = await queryRows(
     queryD1,
@@ -996,12 +1045,7 @@ async function portalContext(queryD1, user, state) {
   ), "The synthetic representative access count");
   invariant(count(accessCount, "The synthetic representative access count") === 0, "The synthetic account has representative access data.");
 
-  const foreignKeys = await queryRows(queryD1, `SELECT m.name AS child_table, fk."from" AS child_column
-    FROM sqlite_schema AS m
-    JOIN pragma_foreign_key_list(m.name) AS fk
-    WHERE m.type = 'table' AND fk."table" = 'accounts' AND fk."to" = 'id'
-    ORDER BY m.name, fk."from"`);
-  invariant(foreignKeys.length > 0, "The portal foreign-key inventory is empty.");
+  const foreignKeys = await portalAccountForeignKeys(queryD1);
   const inventorySql = foreignKeys.map((entry) => {
     const table = sqlIdentifier(String(entry.child_table));
     const column = sqlIdentifier(String(entry.child_column));
@@ -1177,6 +1221,7 @@ async function inspectCleanupState(queryD1, state, { allowPreviouslyCleaned = fa
 
 function guardStatement(conditions, params, label) {
   invariant(conditions.length > 0, `${label} guard is empty.`);
+  invariant(params.length <= D1_BOUND_PARAMETER_LIMIT, `${label} guard has too many bound parameters.`);
   return {
     sql: `SELECT json_extract(CASE WHEN (${conditions.join(" AND ")})
       THEN '{}' ELSE 'azylgo-release-smoke-${label}-failed' END, '$') AS guard`,
@@ -1184,7 +1229,7 @@ function guardStatement(conditions, params, label) {
   };
 }
 
-function cleanupPrecondition(inspection, state) {
+function cleanupPreconditions(inspection, state) {
   const conditions = [
     `(SELECT COUNT(*) FROM "verification"
       WHERE json_valid(value) AND json_extract(value, '$.azylgoReleaseSmoke') = ?) = ?`,
@@ -1196,7 +1241,7 @@ function cleanupPrecondition(inspection, state) {
       `(SELECT COUNT(*) FROM accounts WHERE email = ? COLLATE NOCASE) = 0`,
     );
     params.push(state.email, state.email);
-    return guardStatement(conditions, params, "precondition");
+    return [guardStatement(conditions, params, "precondition")];
   }
 
   const { user, credential, portal, sessionCount } = inspection;
@@ -1230,16 +1275,24 @@ function cleanupPrecondition(inspection, state) {
       portal.representative.id, portal.account.id,
       portal.representative.id,
     );
-    for (const foreignKey of portal.foreignKeys) {
-      const table = sqlIdentifier(String(foreignKey.child_table));
-      const column = sqlIdentifier(String(foreignKey.child_column));
-      const expected = foreignKey.child_table === "representative_profiles"
-        && foreignKey.child_column === "account_id" ? 1 : 0;
-      conditions.push(`(SELECT COUNT(*) FROM ${table} WHERE ${column} = ?) = ?`);
-      params.push(portal.account.id, expected);
+  }
+  const guards = [guardStatement(conditions, params, "precondition")];
+  if (portal) {
+    for (let offset = 0; offset < portal.foreignKeys.length; offset += D1_SCHEMA_BATCH_SIZE) {
+      const foreignKeyConditions = [];
+      const foreignKeyParams = [];
+      for (const foreignKey of portal.foreignKeys.slice(offset, offset + D1_SCHEMA_BATCH_SIZE)) {
+        const table = sqlIdentifier(String(foreignKey.child_table));
+        const column = sqlIdentifier(String(foreignKey.child_column));
+        const expected = foreignKey.child_table === "representative_profiles"
+          && foreignKey.child_column === "account_id" ? 1 : 0;
+        foreignKeyConditions.push(`(SELECT COUNT(*) FROM ${table} WHERE ${column} = ?) = ${expected}`);
+        foreignKeyParams.push(portal.account.id);
+      }
+      guards.push(guardStatement(foreignKeyConditions, foreignKeyParams, "precondition"));
     }
   }
-  return guardStatement(conditions, params, "precondition");
+  return guards;
 }
 
 function cleanupPostcondition(inspection, state) {
@@ -1310,7 +1363,7 @@ async function assertRateLimitRestored(queryD1, state) {
 }
 
 async function deleteD1SmokeState(queryD1, inspection, state) {
-  const batch = [cleanupPrecondition(inspection, state)];
+  const batch = cleanupPreconditions(inspection, state);
   batch.push({
     sql: `DELETE FROM "verification" WHERE json_valid(value)
       AND json_extract(value, '$.azylgoReleaseSmoke') = ?`,
