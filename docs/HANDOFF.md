@@ -12,18 +12,44 @@ Use this handoff to continue the release; do not begin by rediscovering old chec
 
 ## Current state
 
-- Last recorded production promotion: [Deploy AzylGo production #139](https://github.com/azylgo/azylgo/actions/runs/33270539365)
+- Last recorded production promotion: [Deploy AzylGo production #33285598320](https://github.com/azylgo/azylgo/actions/runs/33285598320)
 - Conclusion: `success`
-- Deployed source SHA recorded by that run: `2906286911d91b309fdc4980c6ff05e883567751`
+- Deployed source SHA: `2d5dadc72d21ff01da825fad650715c1a932ecef`
 - Public version: `v1`
-- Current integration base: `origin/main` at that SHA when this maintenance slice began
-- Current work: semantic-key localization gate, durable anti-loop release rules and proven dead-code cleanup
-- Next action: finish one coherent candidate, integrate it as an ordinary descendant of current `origin/main`, run the release gate once, then start one production promotion and replace this record with its evidence
+- Production evidence: [core release artifact](https://github.com/azylgo/azylgo/actions/runs/33285598320/artifacts/9724446392) and [alias-cutover artifact](https://github.com/azylgo/azylgo/actions/runs/33285598320/artifacts/9724455274)
+- Fresh public probe after the workflow: HTTP `200`, `status: ok`,
+  `buildSha: 2d5dadc72d21ff01da825fad650715c1a932ecef`,
+  `Cache-Control: no-store`. The workflow separately required the exact
+  `release: v1` health contract.
+- Release evidence: 13 locales and 18 global catalogs passed the translation
+  gate; 70 TSX files had zero raw UI-copy violations; 153 app/lib files had
+  zero locale-architecture violations; the production build, typecheck, lint,
+  all 620 unit tests and strict Wrangler dry-run passed. Scoped Cloudflare
+  credential preflight, reviewed D1 migration handling, Worker deployment,
+  live public auth, signed live mail/OAuth/onboarding smoke, synthetic-state
+  cleanup, health verification and canonical alias cutover all succeeded.
+- Maintenance delivered: semantic localization keys with per-key English
+  fallback; explicit capability-language boundaries instead of silent language
+  switching; fail-closed PR/production localization gates; the bounded release
+  state machine and no-repeat rules; and eight confirmed dead implementation
+  files removed without touching production data.
+- The optional external-model pass was attempted once and was unavailable in
+  its local provider environment. Per the no-loop rule it was not retried;
+  bounded internal audits and the complete production CI were used instead.
+- The preceding [run #33285347350](https://github.com/azylgo/azylgo/actions/runs/33285347350)
+  stopped at 619/620 tests, before every Cloudflare or D1 mutation, because one
+  legacy test loaded a newly shared catalog through a `data:` URL. Commit
+  `2d5dadc72d21ff01da825fad650715c1a932ecef` corrected only that harness and
+  the successful run did not reuse or rerun the failed SHA.
+- Next action: none. Start the next product slice from fresh `origin/main`.
+  A later docs-only handoff commit does not change the deployed application and
+  is intentionally excluded from production deployment by the workflow path
+  filter.
 
-Run #139 is historical deployment evidence, not a permanent uptime claim. Its
-workflow completed successfully; exact Worker version, D1 bookmark and migration
-count remain in the run evidence unless separately extracted. No fresh external
-health probe is inferred here. Rollback was not needed for the successful run.
+Run #33285598320 is historical deployment evidence, not a permanent uptime
+claim. Rollback was not needed. Exact Worker version, D1 bookmark, migration,
+protected-mail snapshots and live-smoke cleanup evidence remain in the linked
+30-day artifact.
 
 ## Release identity and current boundary
 
