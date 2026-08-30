@@ -1,22 +1,17 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
-import ts from "typescript";
-
-const LOCALES = ["pl", "en", "uk", "ru", "be", "fr", "ar", "fa-AF", "fa-IR", "ps", "ur", "so", "am"];
-
-async function importTs(path) {
-  const source = await readFile(new URL(path, import.meta.url), "utf8");
-  const output = ts.transpileModule(source, {
-    compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
-  }).outputText;
-  return import("data:text/javascript;base64," + Buffer.from(output).toString("base64"));
-}
 
 test("urgent detention copy is explicit for every supported locale", async () => {
-  const content = await importTs("../app/content/detention-urgent-r1.ts");
-  assert.deepEqual(Object.keys(content.detentionUrgentLocaleRegistry), LOCALES);
-  for (const locale of LOCALES) {
+  const [content, localeContract] = await Promise.all([
+    import("../app/content/detention-urgent-r1.ts"),
+    import("../lib/azylgo-locale.ts"),
+  ]);
+  assert.deepEqual(
+    Object.keys(content.detentionUrgentLocaleRegistry),
+    [...localeContract.AZYLGO_LOCALE_VALUES],
+  );
+  for (const locale of localeContract.AZYLGO_LOCALE_VALUES) {
     const copy = content.detentionUrgentMessages(locale);
     assert.equal(Object.keys(copy).length, 13, locale);
     for (const value of Object.values(copy)) assert.ok(value.trim().length > 4, locale);
