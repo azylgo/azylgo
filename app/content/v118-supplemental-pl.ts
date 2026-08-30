@@ -1,4 +1,19 @@
 export const v118SupplementalPl = {
+  chrome: {
+    languageShort: "PL",
+    backToOffice: "← Wróć do gabinetu",
+  },
+  closed: {
+    defaultAction: "Wróć do gabinetu →",
+    signInTitle: "Zaloguj się, aby kontynuować.",
+    signInAction: "Zaloguj się →",
+    disabledTitle: "Ta część nie jest jeszcze włączona.",
+    disabledAction: "Wróć do panelu →",
+    loadFailedTitle: "Nie udało się otworzyć pytań.",
+    loadFailedLead: "Spróbuj ponownie. Wcześniejsze dane pozostały zapisane.",
+    notApplicableTitle: "Te pytania nie dotyczą obecnej sytuacji.",
+    notApplicableLead: "Wróć do gabinetu i sprawdź roboczą mapę sprawy.",
+  },
   prompt: {
     eyebrow: "BRAKUJĄCE INFORMACJE",
     title: "Uzupełnij trzy rzeczy, których nie zawsze widać w dokumentach.",

@@ -9,6 +9,7 @@ import { PortalActionError } from "../../../../db/portal";
 import { assertR1LegacyRouteAccess } from "../../../../db/v118";
 import { resolveAuthPageLocale } from "../../../components/auth-page-locale";
 import { getPortalUser } from "../../../../lib/portal-auth";
+import { supportsAzylGoCapability } from "../../../../lib/i18n-capabilities";
 import { isV118Locale } from "../../../../lib/v118-locale";
 
 export const dynamic = "force-dynamic";
@@ -114,7 +115,13 @@ export async function POST(request: Request) {
     if (!validInitialConfiguration(role, helperKind)) {
       return jsonError("Wybierz zgodny sposób korzystania i rodzaj pomocy.", 400);
     }
-    if (role !== "applicant" && (await resolveAuthPageLocale(undefined, user)).locale !== "pl") {
+    if (
+      role !== "applicant"
+      && !supportsAzylGoCapability(
+        "legacyWorkspace",
+        (await resolveAuthPageLocale(undefined, user)).locale,
+      )
+    ) {
       return jsonError("Przestrzeń dla osób pomagających jest teraz dostępna tylko po polsku.", 409);
     }
 

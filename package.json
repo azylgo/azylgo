@@ -9,8 +9,11 @@
     "install:ci": "bash scripts/install-ci.sh",
     "dev": "WRANGLER_LOG_PATH=.wrangler/wrangler.log vite",
     "build": "bash scripts/build-verified.sh",
-    "check:cloudflare": "npm run build && wrangler deploy --config dist/server/wrangler.json --dry-run --strict",
-    "typegen:cloudflare": "npm run build && wrangler types --config dist/server/wrangler.json --env-interface CloudflareEnv .wrangler/cloudflare-env.d.ts",
+    "check:i18n": "node --experimental-loader ./scripts/cloudflare-test-loader.mjs scripts/verify-translations.mjs && node scripts/verify-ui-copy.mjs && node scripts/verify-locale-architecture.mjs",
+    "check:cloudflare": "npm run build && npm run check:cloudflare:artifact",
+    "check:cloudflare:artifact": "wrangler deploy --config dist/server/wrangler.json --dry-run --strict",
+    "typegen:cloudflare": "npm run build && npm run typegen:cloudflare:artifact",
+    "typegen:cloudflare:artifact": "wrangler types --config dist/server/wrangler.json --env-interface CloudflareEnv .wrangler/cloudflare-env.d.ts",
     "whoami:cloudflare": "wrangler whoami",
     "start": "WRANGLER_LOG_PATH=.wrangler/wrangler.log vinext start",
     "test": "npm run build && npm run test:unit",
@@ -19,7 +22,7 @@
     "lint": "bash scripts/worker-env.sh -- eslint . --ignore-pattern dist --ignore-pattern .next",
     "typecheck": "bash scripts/worker-env.sh -- tsc --noEmit",
     "verify:release": "node scripts/verify-release.mjs",
-    "release:check": "npm run verify:release && npm run typegen:cloudflare && npm run typecheck && npm run lint && npm run test:unit && npx --no-install wrangler deploy --config dist/server/wrangler.json --dry-run --strict",
+    "release:check": "npm run check:i18n && npm run verify:release && npm run build && npm run typegen:cloudflare:artifact && npm run typecheck && npm run lint && npm run test:unit && npm run check:cloudflare:artifact",
     "db:generate": "bash scripts/worker-env.sh -- drizzle-kit generate"
   },
   "dependencies": {

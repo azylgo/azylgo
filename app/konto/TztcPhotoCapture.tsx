@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { intakeR1Messages } from "../content/intake-r1";
+import { tztcPhotoCaptureR1Messages } from "../content/tztc-photo-capture-r1";
 import type { AzylGoLocale } from "../../lib/azylgo-locale";
 import {
   INTAKE_TZTC_LEGAL_FIELDS,
@@ -38,22 +39,6 @@ type Props = {
   state: IntakeR1State;
   disabled?: boolean;
   onState: (state: IntakeR1State) => void;
-};
-
-const REVIEWED: Record<AzylGoLocale, string> = {
-  pl: "Sprawdziłem(-am) to pole",
-  en: "I checked this field",
-  uk: "Я перевірив(-ла) це поле",
-  ru: "Я проверил(а) это поле",
-  be: "Я праверыў(-ла) гэта поле",
-  fr: "J’ai vérifié ce champ",
-  ar: "لقد راجعت هذا الحقل",
-  "fa-AF": "این بخش را بررسی کردم",
-  "fa-IR": "این بخش را بررسی کردم",
-  ps: "ما دا برخه وکتله",
-  ur: "میں نے یہ خانہ جانچ لیا ہے",
-  so: "Waan hubiyey qodobkan",
-  am: "ይህን መስክ አረጋግጫለሁ",
 };
 
 function uuid() {
@@ -143,6 +128,7 @@ function emptyFields(input: IntakeR1Input) {
 
 export default function TztcPhotoCapture({ locale, state, disabled = false, onState }: Props) {
   const messages = useMemo(() => intakeR1Messages(locale), [locale]);
+  const photoMessages = useMemo(() => tztcPhotoCaptureR1Messages(locale), [locale]);
   const [capture, setCapture] = useState<CaptureView | null>(null);
   const [fields, setFields] = useState(() => emptyFields(state.input));
   const [reviewed, setReviewed] = useState<Set<IntakeTztcLegalField>>(new Set());
@@ -452,7 +438,7 @@ export default function TztcPhotoCapture({ locale, state, disabled = false, onSt
                     return next;
                   })}
                 />
-                <span>{REVIEWED[locale]}</span>
+                <span>{photoMessages.reviewed}</span>
               </label>
             </div>
           ))}

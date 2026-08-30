@@ -1,10 +1,15 @@
 import type { AzylGoLocale } from "../../lib/azylgo-locale";
+import {
+  AZYLGO_CAPABILITY_LOCALES,
+  supportsAzylGoCapability,
+} from "../../lib/i18n-capabilities";
+import { messagesWithEnglishFallback } from "../../lib/i18n";
 
-export const LIFE_TO_LAW_LOCALES = ["pl", "en", "uk", "ru"] as const;
+export const LIFE_TO_LAW_LOCALES = AZYLGO_CAPABILITY_LOCALES.lifeToLaw;
 export type LifeToLawLocale = (typeof LIFE_TO_LAW_LOCALES)[number];
 
 export function isLifeToLawLocale(locale: AzylGoLocale): locale is LifeToLawLocale {
-  return (LIFE_TO_LAW_LOCALES as readonly string[]).includes(locale);
+  return supportsAzylGoCapability("lifeToLaw", locale);
 }
 
 type BoundaryMessages = { eyebrow: string; title: string; lead: string; documents: string };
@@ -26,5 +31,5 @@ export const lifeToLawBoundaryLocaleRegistry = {
 } as const satisfies Record<AzylGoLocale, BoundaryMessages>;
 
 export function lifeToLawBoundaryMessages(locale: AzylGoLocale): BoundaryMessages {
-  return lifeToLawBoundaryLocaleRegistry[locale];
+  return messagesWithEnglishFallback(lifeToLawBoundaryLocaleRegistry, locale);
 }

@@ -6,11 +6,11 @@ import {
   AZYLGO_LOCALE_VALUES,
   type AzylGoLocale,
 } from "../../lib/azylgo-locale";
-import { accountChromeR1Messages } from "../content/account-chrome-r1";
+import { accountChromeMessages } from "../content/account-chrome-r1";
 import styles from "./AccountLocaleSelect.module.css";
 
 export default function AccountLocaleSelect({ locale }: { locale: AzylGoLocale }) {
-  const copy = accountChromeR1Messages[locale];
+  const copy = accountChromeMessages(locale);
   const [selected, setSelected] = useState(locale);
   const [state, setState] = useState<"idle" | "saving" | "failed">("idle");
 

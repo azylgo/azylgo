@@ -1,4 +1,11 @@
-import type { AzylGoLocale } from "./azylgo-locale";
+import {
+  AZYLGO_FALLBACK_LOCALE,
+  type AzylGoLocale,
+} from "./azylgo-locale";
+import {
+  AZYLGO_CAPABILITY_LOCALES,
+  supportsAzylGoCapability,
+} from "./i18n-capabilities";
 
 export const LIFE_TO_LAW_PROCEDURE_IDS = [
   "IP-SOC-001",
@@ -290,8 +297,10 @@ export const LIFE_TO_LAW_PROCEDURES: Readonly<Record<LifeToLawProcedureId, LifeT
 };
 
 function localeKey(locale: AzylGoLocale): keyof LifeToLawLocalized {
-  if (locale === "pl" || locale === "ru" || locale === "uk" || locale === "en") return locale;
-  return "en";
+  if (supportsAzylGoCapability("lifeToLaw", locale)) {
+    return locale as (typeof AZYLGO_CAPABILITY_LOCALES.lifeToLaw)[number];
+  }
+  return AZYLGO_FALLBACK_LOCALE;
 }
 
 export function lifeToLawText(value: LifeToLawLocalized, locale: AzylGoLocale) {
@@ -299,7 +308,7 @@ export function lifeToLawText(value: LifeToLawLocalized, locale: AzylGoLocale) {
 }
 
 function normalized(value: string) {
-  return value.toLocaleLowerCase("pl-PL").normalize("NFKD").replace(/[\u0300-\u036f]/g, "");
+  return value.toLocaleLowerCase().normalize("NFKD").replace(/[\u0300-\u036f]/g, "");
 }
 
 export type LifeToLawMatch = Readonly<{

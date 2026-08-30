@@ -176,7 +176,7 @@ export default function ProfileHandoverClaim({
             </div>
             <div className={styles.previewItem}>
               <small>{c.organizationLabel}</small>
-              <span>{preview.organizationName || "Konto indywidualne"}</span>
+              <span>{preview.organizationName || c.individualAccount}</span>
             </div>
             <div className={styles.previewItem}>
               <small>{handoverMessage(c.expires, { date: dateTime(preview.expiresAt) })}</small>

@@ -182,7 +182,10 @@ test("self account keeps the Life to Law capability and enforces onboarding firs
   assert.match(page, /const intakeEnabled = isIntakeR1Enabled\(\)/);
   assert.match(page, /if \(intake\.status !== "documents"\) redirect\("\/onboarding"\)/);
   assert.doesNotMatch(page, /isReviewUiEnabled|canOpenV118Review|\/konto\/review/);
-  assert.match(page, /return <AccountUnavailable \/>/);
+  assert.match(
+    page,
+    /if \(!isLifeToLawEnabled\(\)\) return <AccountUnavailable locale=\{locale\} \/>/,
+  );
 });
 
 test("submitted situation correction is narrowly scoped, CAS-safe, and audited", async () => {

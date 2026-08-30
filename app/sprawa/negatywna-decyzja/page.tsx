@@ -4,7 +4,11 @@ import Link from "next/link";
 import { useMemo, useState } from "react";
 import SaveCaseResult from "../../components/SaveCaseResult";
 import { LegalAssuranceNotice } from "../../components/LegalAssuranceNotice";
-import { formatMessage, getMessages } from "../../content";
+import {
+  formatMessage,
+  getLegacyWorkspaceMessages,
+  legacyWorkspaceLocale,
+} from "../../content";
 import { LEGAL_SOURCES } from "../../../lib/legal-assurance";
 
 type Screen = "start" | "identity" | "decision" | "completeness" | "story" | "result";
@@ -49,7 +53,7 @@ type DecisionData = {
   evidenceList: string;
 };
 
-const t = getMessages("pl").negativeDecision;
+const t = getLegacyWorkspaceMessages().negativeDecision;
 const h = t.handoff;
 const a = t.appeal;
 
@@ -196,7 +200,7 @@ export default function NegativeDecisionPage() {
   const resultSummary = formatMessage(t.resultSummary, { authority: authorityLabel, outcome: outcomeLabel, deadline: deadlineSummary, missing: missing.length ? missing.join(" · ") : t.declaredComplete, actions: actions.join(" · ") });
 
   return (
-    <main className="case-page decision-case-page">
+    <main className="case-page decision-case-page" lang={legacyWorkspaceLocale}>
       <header className="navigator-header case-header no-print">
         <Link href="/" className="navigator-brand" aria-label="AzylGo"><img src="/azylgo-logo.svg" alt="AzylGo" /></Link>
         <div className="navigator-header-meta"><span>{t.status}</span><span className="language-static">{t.languageShort}</span></div>
@@ -246,7 +250,7 @@ export default function NegativeDecisionPage() {
       </div>
 
       {screen === "result" && <div className="generated-documents decision-documents">
-        <article className="sending-instruction lawyer-handoff"><p className="document-warning">{h.warning}</p><h2>{t.lawyerPack}</h2><div className="handoff-grid"><p><strong>{h.person}:</strong><br />{data.firstName} {data.lastName}<br />{h.born} {polishDate(data.birthDate)}<br />{h.nationality}: {data.nationality || "—"}</p><p><strong>{h.identifiers}:</strong><br />TZTC: {data.tztc || "—"}<br />{h.reference}: {data.caseNumber || "—"}</p><p><strong>{h.contact}:</strong><br />{data.address || "—"}<br />{data.phone || "—"}<br />{data.email || "—"}</p><p><strong>{h.document}:</strong><br />{authorityLabel}<br />{outcomeLabel}<br />{h.date}: {polishDate(data.decisionDate)}</p><p><strong>{h.delivery}:</strong><br />{data.deliveryDate ? polishDate(data.deliveryDate) : h.unknownDate}<br />{h.method}: {data.deliveryMethod || "—"}<br />{h.instruction}: {deadlineDays ? formatMessage(h.days, { days: deadlineDays }) : h.notSet}</p><p><strong>{h.provisionalDeadline}:</strong><br />{deadline ? polishDate(dateKey(deadline)) : h.notCalculated}<br />{daysLeft !== null ? formatMessage(h.remaining, { days: daysLeft }) : h.verification}</p></div>
+        <article className="sending-instruction lawyer-handoff"><p className="document-warning">{h.warning}</p><h2>{t.lawyerPack}</h2><div className="handoff-grid"><p><strong>{h.person}:</strong><br />{data.firstName} {data.lastName}<br />{h.born} {polishDate(data.birthDate)}<br />{h.nationality}: {data.nationality || "—"}</p><p><strong>{h.identifiers}:</strong><br />{t.tztcShort} {data.tztc || "—"}<br />{h.reference}: {data.caseNumber || "—"}</p><p><strong>{h.contact}:</strong><br />{data.address || "—"}<br />{data.phone || "—"}<br />{data.email || "—"}</p><p><strong>{h.document}:</strong><br />{authorityLabel}<br />{outcomeLabel}<br />{h.date}: {polishDate(data.decisionDate)}</p><p><strong>{h.delivery}:</strong><br />{data.deliveryDate ? polishDate(data.deliveryDate) : h.unknownDate}<br />{h.method}: {data.deliveryMethod || "—"}<br />{h.instruction}: {deadlineDays ? formatMessage(h.days, { days: deadlineDays }) : h.notSet}</p><p><strong>{h.provisionalDeadline}:</strong><br />{deadline ? polishDate(dateKey(deadline)) : h.notCalculated}<br />{daysLeft !== null ? formatMessage(h.remaining, { days: daysLeft }) : h.verification}</p></div>
           <h3>{h.urgentRisks}</h3><ul><li>{h.detention}: {data.detention}</li><li>{h.removal}: {data.removal}{data.removalDate ? ` — ${polishDate(data.removalDate)}` : ""}</li><li>{h.safeMail}: {data.safeMail}</li><li>{h.health}: {data.emergency}</li><li>{h.lawyer}: {data.lawyer}</li></ul>
           <h3>{h.interview}</h3><ul><li>{h.understood}: {data.understood}</li><li>{h.interpreter}: {data.interpreterProblems}</li><li>{h.transcript}: {data.transcriptErrors}</li><li>{h.newFacts}: {data.newFacts}</li><li>{h.newEvidence}: {data.newEvidence}</li></ul>
           <h3>{h.returnRisk}</h3><p className="preserve-lines">{data.returnRisk || h.noReturnRisk}</p><h3>{h.errors}</h3><p className="preserve-lines">{data.decisionErrors || h.noErrors}</p><h3>{h.facts}</h3><p className="preserve-lines">{data.newFactsDetails || h.noFacts}</p><h3>{h.evidence}</h3><p className="preserve-lines">{data.evidenceList || h.noEvidence}</p><h3>{h.missing}</h3>{missing.length ? <ul>{missing.map((item) => <li key={item}>{item}</li>)}</ul> : <p>{h.complete}</p>}

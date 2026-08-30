@@ -1,4 +1,5 @@
 import type { AzylGoLocale } from "../../lib/azylgo-locale";
+import { messagesWithEnglishFallback } from "../../lib/i18n";
 
 export const intakeR1En = {
   eyebrow: "START YOUR CASE",
@@ -445,5 +446,5 @@ export const intakeR1LocaleRegistry: Record<AzylGoLocale, IntakeR1Messages> = {
 };
 
 export function intakeR1Messages(locale: AzylGoLocale): IntakeR1Messages {
-  return intakeR1LocaleRegistry[locale];
+  return messagesWithEnglishFallback(intakeR1LocaleRegistry, locale);
 }

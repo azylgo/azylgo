@@ -11,8 +11,11 @@ AzylGo is being integrated as one public `v1` release with package version
 `1.0.0`. The repository-root [`release.json`](release.json) is the
 machine-readable release identity, and `npm run verify:release` prevents it from
 drifting from package metadata, compile-time health metadata or the current D1
-migration journal. v1 remains a release candidate until the production handoff
-records the deployed Worker, migration and smoke-test evidence.
+migration journal. The initial v1 production promotion was recorded by
+[workflow #139](https://github.com/azylgo/azylgo/actions/runs/33270539365)
+for source SHA `2906286911d91b309fdc4980c6ff05e883567751`.
+That run is historical evidence, not a permanent uptime claim; the current
+deployment state and exact next start are maintained in the handoff.
 
 Start release work with the [v1 release contract](docs/releases/v1.md), the
 [source-of-truth map](docs/architecture/source-of-truth.md) and the
@@ -158,10 +161,13 @@ secret named `BETTER_AUTH_SECRET` containing at least 32 random characters.
 
 - `npm run install:ci`: perform the one bounded lockfile install
 - `npm run dev`: start the Vite/Vinext development server
+- `npm run check:i18n`: reject incomplete translation catalogs and UI copy outside semantic keys
 - `npm run build`: build and validate the deployable Worker artifact
 - `npm run whoami:cloudflare`: check the active Cloudflare account
 - `npm run typegen:cloudflare`: build and regenerate types from the generated Worker configuration
 - `npm run check:cloudflare`: build and validate the generated Cloudflare deployment without publishing
+- `npm run typegen:cloudflare:artifact` and `npm run check:cloudflare:artifact`: reuse an already verified build without rebuilding it
+- `npm run release:check`: run the translation gate first, then one build and the complete local candidate gate
 - production publishing: run the reviewed `Deploy AzylGo production` workflow on `main`
 - `npm run start`: start the built Vinext application
 - `npm test`: build, validate, and verify the rendered development-preview metadata

@@ -4,7 +4,11 @@ import Link from "next/link";
 import { useMemo, useState } from "react";
 import SaveCaseResult from "../../components/SaveCaseResult";
 import { LegalAssuranceNotice } from "../../components/LegalAssuranceNotice";
-import { formatMessage, getMessages } from "../../content";
+import {
+  formatMessage,
+  getLegacyWorkspaceMessages,
+  legacyWorkspaceLocale,
+} from "../../content";
 import { LEGAL_SOURCES } from "../../../lib/legal-assurance";
 
 type Screen = "start" | "identity" | "address" | "payment" | "review" | "documents";
@@ -34,7 +38,7 @@ type CaseData = {
   email: string;
 };
 
-const t = getMessages("pl").payments;
+const t = getLegacyWorkspaceMessages().payments;
 const d = t.document;
 
 const initialData: CaseData = {
@@ -163,7 +167,7 @@ export default function MoneyCasePage() {
   );
 
   return (
-    <main className="case-page">
+    <main className="case-page" lang={legacyWorkspaceLocale}>
       <header className="navigator-header case-header no-print">
         <Link href="/" className="navigator-brand" aria-label="AzylGo"><img src="/azylgo-logo.svg" alt="AzylGo" /></Link>
         <div className="navigator-header-meta">

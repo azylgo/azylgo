@@ -1,13 +1,13 @@
 import Link from "next/link";
-import { getMessages } from "../content";
+import { getLegacyWorkspaceMessages, legacyWorkspaceLocale } from "../content";
 import { LEGAL_SOURCES } from "../../lib/legal-assurance";
 
-const messages = getMessages("pl");
+const messages = getLegacyWorkspaceMessages();
 const c = messages.help;
 
 export default function PracticalHelpPage() {
   return (
-    <main className="help-page">
+    <main className="help-page" lang={legacyWorkspaceLocale}>
       <header className="navigator-header">
         <Link href="/" className="navigator-brand" aria-label="AzylGo">
           <img src="/azylgo-logo.svg" alt="AzylGo" />

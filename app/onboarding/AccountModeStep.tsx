@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { AZYLGO_LOCALE_META, type AzylGoLocale } from "../../lib/azylgo-locale";
+import { supportsAzylGoCapability } from "../../lib/i18n-capabilities";
 import type { V118Locale } from "../../lib/v118-locale";
 import { accountModeOnboardingMessages } from "../content/account-mode-onboarding-v1";
 import {
@@ -36,7 +37,7 @@ export default function AccountModeStep({
   const lawyerRef = useRef<HTMLInputElement>(null);
   const errorRef = useRef<HTMLDivElement>(null);
   const busy = phase !== "idle";
-  const helpingAvailable = locale === "pl";
+  const helpingAvailable = supportsAzylGoCapability("legacyWorkspace", locale);
 
   useEffect(() => {
     const frame = window.requestAnimationFrame(() => headingRef.current?.focus());

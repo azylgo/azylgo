@@ -2,11 +2,11 @@
 
 import Link from "next/link";
 import { useState } from "react";
-import { getMessages } from "../../../content";
+import { getLegacyWorkspaceMessages } from "../../../content";
 import type { PortalCaseDetail } from "../../../../db/portal";
 import CaseInterview from "./CaseInterview";
 
-const messages = getMessages("pl");
+const messages = getLegacyWorkspaceMessages();
 const c = messages.caseWorkspace;
 const account = messages.account;
 const caseTypeLabels: Record<string, string> = account.caseTypes;

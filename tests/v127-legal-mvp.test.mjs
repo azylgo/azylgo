@@ -95,9 +95,12 @@ test("v1.27 durable draft migration is registered", async () => {
 test("letter UI separates draft, review and delivery states", async () => {
   const component = await readFile(new URL("../app/konto/V127LegalWorkspace.tsx", import.meta.url), "utf8");
   const print = await readFile(new URL("../app/konto/pisma/[draftId]/page.tsx", import.meta.url), "utf8");
-  assert.match(component, /PROJEKT · NIE WYSŁANO/);
-  assert.match(component, /nie wysyła go do urzędu/);
-  assert.match(component, /Krok 1 z 4/);
+  const copy = await readFile(new URL("../app/content/v127-legal-workspace-pl.ts", import.meta.url), "utf8");
+  assert.match(component, /v127LegalWorkspacePl/);
+  assert.match(copy, /PROJEKT · NIE WYSŁANO/);
+  assert.match(copy, /nie wysyła go do urzędu/);
+  assert.match(copy, /Krok 1 z 4/);
   assert.match(print, /draft\.status !== "reviewed"/);
-  assert.match(print, /Otwarcie, wydrukowanie ani zapisanie PDF nie wysyła pisma/);
+  assert.match(print, /c\.print\.boundary/);
+  assert.match(copy, /Otwarcie, wydrukowanie ani zapisanie PDF nie wysyła pisma/);
 });

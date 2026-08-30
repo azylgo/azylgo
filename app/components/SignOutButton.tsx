@@ -1,9 +1,9 @@
 "use client";
 
 import { useState } from "react";
-import { getMessages } from "../content";
+import { getLegacyWorkspaceMessages } from "../content";
 
-const c = getMessages("pl").account;
+const c = getLegacyWorkspaceMessages().account;
 
 export default function SignOutButton() {
   const [busy, setBusy] = useState(false);

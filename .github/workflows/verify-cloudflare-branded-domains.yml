@@ -1,11 +1,6 @@
 name: Verify AzylGo production domains
 
 on:
-  workflow_run:
-    workflows:
-      - Deploy AzylGo production
-    types:
-      - completed
   workflow_dispatch:
 
 permissions:
@@ -19,20 +14,19 @@ concurrency:
 jobs:
   verify:
     name: Verify apex and canonical aliases without mutation
-    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     environment:
       name: production
       url: https://azylgo.pl
     env:
-      AZYLGO_EXPECTED_BUILD_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+      AZYLGO_EXPECTED_BUILD_SHA: ${{ github.sha }}
 
     steps:
       - name: Check out the deployed commit
         uses: actions/checkout@v6
         with:
-          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+          ref: ${{ github.sha }}
 
       - name: Use Node.js 22.13
         uses: actions/setup-node@v6
@@ -85,7 +79,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           JOB_STATUS: ${{ job.status }}
-          TARGET_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+          TARGET_SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
           if [[ "${JOB_STATUS}" == "success" ]]; then

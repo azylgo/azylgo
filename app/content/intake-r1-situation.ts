@@ -1,4 +1,5 @@
 import type { AzylGoLocale } from "../../lib/azylgo-locale";
+import { messagesWithEnglishFallback } from "../../lib/i18n";
 
 export type IntakeR1SituationMessages = {
   navigation: string;
@@ -134,5 +135,5 @@ export const intakeR1SituationLocaleRegistry: Record<
 };
 
 export function intakeR1SituationMessages(locale: AzylGoLocale) {
-  return intakeR1SituationLocaleRegistry[locale];
+  return messagesWithEnglishFallback(intakeR1SituationLocaleRegistry, locale);
 }

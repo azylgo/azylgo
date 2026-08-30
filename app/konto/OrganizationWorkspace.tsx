@@ -2,10 +2,10 @@
 
 import Link from "next/link";
 import { useState } from "react";
-import { getMessages } from "../content";
+import { getLegacyWorkspaceMessages } from "../content";
 import type { PortalDashboard } from "../../db/portal";
 
-const accountMessages = getMessages("pl").account;
+const accountMessages = getLegacyWorkspaceMessages().account;
 const c = accountMessages.organization;
 const caseStatusLabels: Record<string, string> = accountMessages.caseStatuses;
 

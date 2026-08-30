@@ -4,7 +4,11 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useState } from "react";
 import SaveCaseResult from "../../components/SaveCaseResult";
-import { formatMessage, getMessages } from "../../content";
+import {
+  formatMessage,
+  getLegacyWorkspaceMessages,
+  legacyWorkspaceLocale,
+} from "../../content";
 import { LEGAL_SOURCES } from "../../../lib/legal-assurance";
 
 type LetterType = "status" | "copies" | "loss" | "explanation";
@@ -26,7 +30,7 @@ type Form = {
   details: string;
 };
 
-const messages = getMessages("pl");
+const messages = getLegacyWorkspaceMessages();
 const c = messages.letter;
 const officialAuthorities = c.officialAuthorities;
 const subjects: Record<LetterType, string> = c.subjects;
@@ -92,7 +96,7 @@ export default function GeneralLetterPage() {
   }
 
   return (
-    <main className="case-page letter-case-page">
+    <main className="case-page letter-case-page" lang={legacyWorkspaceLocale}>
       <header className="navigator-header case-header no-print">
         <Link href="/" className="navigator-brand" aria-label="AzylGo"><img src="/azylgo-logo.svg" alt="AzylGo" /></Link>
         <div className="navigator-header-meta"><span>{messages.common.version}</span><span className="language-static">{messages.common.languageShort}</span></div>

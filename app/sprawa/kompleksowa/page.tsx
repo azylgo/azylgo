@@ -4,7 +4,11 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useMemo, useState } from "react";
 import SaveCaseResult from "../../components/SaveCaseResult";
-import { formatMessage, getMessages } from "../../content";
+import {
+  formatMessage,
+  getLegacyWorkspaceMessages,
+  legacyWorkspaceLocale,
+} from "../../content";
 
 type Answer = "yes" | "no" | "unknown" | "";
 type Step = "start" | "safety" | "procedure" | "support" | "result";
@@ -41,7 +45,7 @@ const emptyForm: Form = {
   note: "",
 };
 
-const messages = getMessages("pl");
+const messages = getLegacyWorkspaceMessages();
 const c = messages.complex;
 const common = messages.common;
 
@@ -145,7 +149,7 @@ export default function ComplexCasePage() {
   const resultSummary = formatMessage(c.resultSummary, { today: c.today, todayItems: plan.today.join(" · "), next: c.next48, nextItems: plan.next48.join(" · "), note: form.note ? formatMessage(c.resultNote, { note: form.note }) : "" });
 
   return (
-    <main className="case-page complex-case-page">
+    <main className="case-page complex-case-page" lang={legacyWorkspaceLocale}>
       <header className="navigator-header case-header no-print">
         <Link href="/" className="navigator-brand" aria-label="AzylGo">
           <img src="/azylgo-logo.svg" alt="AzylGo" />

@@ -6,12 +6,17 @@ This file is the durable ownership map for release work. If another checkout, de
 
 - Canonical GitHub repository: `https://github.com/azylgo/azylgo`
 - Production integration branch: `main`
-- Active v1 release branch: `codex/v1`
+- Release work branch: a short-lived `codex/<slice>` created from current `origin/main`
 - Machine release manifest: `/release.json`
 - Cloudflare deployment configuration: `/wrangler.jsonc`
 - Production application Worker: one Worker named `azylgo`
 
 There is one core AzylGo application, one reviewed repository history and one production Worker. Feature flags and historical module names do not create separate product versions or separate production applications.
+
+`origin/main` is the only integration base and durable Git source of truth. A
+working branch stops being authoritative after integration. Release publication
+uses ordinary descendant commits and a fast-forward push; synthetic parallel
+history created with `git commit-tree` is forbidden.
 
 ## Production origin topology
 
@@ -131,7 +136,7 @@ When release sources conflict, use this order:
 
 1. reviewed product and safety contracts in this repository;
 2. `release.json` and [the v1 release contract](../releases/v1.md);
-3. canonical source and migrations on the active release branch;
+3. canonical source and migrations in the reviewed candidate descended from current `origin/main`;
 4. `wrangler.jsonc` plus the recorded Cloudflare production state;
 5. historical notes, archived checkouts and non-production previews.
 
@@ -141,6 +146,7 @@ A production observation can reveal drift, but drift is recorded and reconciled;
 
 1. Open this canonical repository, then record branch, HEAD and working-tree status once.
 2. Read this file, `docs/releases/v1.md`, `docs/HANDOFF.md` and `docs/codex-release-workflow.md` before planning or editing.
+   Read [localization.md](localization.md) before changing product copy or locale behavior.
 3. Confirm the requested slice and preserve concurrent uncommitted work.
 4. Check the latest SQL migration and Drizzle journal before changing data contracts.
 5. Do not restart from the old Sites checkout, Travel service or an archived release label.

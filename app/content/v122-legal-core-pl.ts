@@ -5,6 +5,10 @@ import type {
 } from "../../lib/v122-legal-core";
 
 export const v122LegalCorePl = {
+  chrome: {
+    backToCase: "Wróć do sprawy",
+    languageShort: "PL",
+  },
   map: {
     eyebrow: "MAPA PRAWNA SPRAWY",
     title: "Trzy ścieżki, które mogą działać równolegle.",

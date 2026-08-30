@@ -64,7 +64,11 @@ test("verified empty-role accounts see account mode before situational Intake R1
   assert.match(route, /role === "applicant" && helperKind === "not_applicable"/);
   assert.match(route, /role === "lawyer" && helperKind === "lawyer"/);
   assert.match(route, /role === "helper" && \(helperKind === "helper" \|\| helperKind === "representative"\)/);
-  assert.match(route, /role !== "applicant" && \(await resolveAuthPageLocale\(undefined, user\)\)\.locale !== "pl"/);
+  assert.match(
+    route,
+    /!supportsAzylGoCapability\(\s*"legacyWorkspace",\s*\(await resolveAuthPageLocale\(undefined, user\)\)\.locale,\s*\)/,
+  );
+  assert.doesNotMatch(route, /\.locale !== "pl"/);
   assert.doesNotMatch(route, /accountContext\.account\.roles/);
   assert.match(route, /await configureV118Registration\(user, role, helperKind, locale\)/);
 });
@@ -77,7 +81,11 @@ test("account mode submits only same-origin JSON and blocks duplicate submission
   assert.match(component, /submittingRef\.current/);
   assert.match(component, /if \(submittingRef\.current\) return/);
   assert.match(component, /disabled=\{busy\}/);
-  assert.match(component, /const helpingAvailable = locale === "pl"/);
+  assert.match(
+    component,
+    /const helpingAvailable = supportsAzylGoCapability\("legacyWorkspace", locale\)/,
+  );
+  assert.doesNotMatch(component, /locale === "pl"/);
   assert.match(component, /disabled=\{!helpingAvailable\}/);
   assert.match(component, /mode === "helping" && !helpingAvailable/);
   assert.match(component, /copy\.helpingPolishOnly/);

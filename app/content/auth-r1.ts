@@ -1,4 +1,5 @@
 import type { AzylGoLocale } from "../../lib/azylgo-locale";
+import { messagesWithEnglishFallback } from "../../lib/i18n";
 
 export type AuthR1Mode = "sign-in" | "sign-up" | "forgot-password" | "reset-password" | "verify-email";
 type Intro = { eyebrow: string; title: string; lead: string };
@@ -75,44 +76,153 @@ const core: Record<Exclude<AzylGoLocale, "en">, Core> = {
   am: { language: "ቋንቋ", choose: "ቋንቋ ይምረጡ", continue: "ቀጥል", signInTitle: "ወደ AzylGo ይግቡ", signUpTitle: "የAzylGo መለያ ይፍጠሩ", email: "ኢሜይል", password: "የይለፍ ቃል", repeat: "የይለፍ ቃሉን ይድገሙ", create: "መለያ ይፍጠሩ", signIn: "ይግቡ", forgot: "የይለፍ ቃል ረሱ?", sendReset: "አገናኝ ላክ", resetAction: "አዲስ የይለፍ ቃል", checkEmail: "ኢሜይልዎን ይመልከቱ", verified: "ኢሜይሉ ተረጋግጧል", invalidLink: "ይህ አገናኝ አይሰራም", verificationSubject: "የAzylGo ኢሜይልዎን ያረጋግጡ", verificationIntro: "መለያውን ለመክፈት ኢሜይሉን ያረጋግጡ።", resetSubject: "የAzylGo የይለፍ ቃል ዳግም ያስጀምሩ", resetIntro: "የይለፍ ቃል ለመቀየር ጥያቄ ቀርቧል።", ignore: "ካልጠየቁት መልዕክቱን ችላ ይበሉ።" },
 };
 
-const FORM_OVERRIDES: Partial<Record<Exclude<AzylGoLocale, "en">, Partial<AuthR1Messages["form"]>>> = {
+type AuthBaseLocaleCopy = {
+  languageLead: string;
+  intro: {
+    "sign-in": Pick<Intro, "eyebrow" | "lead">;
+    "sign-up": Pick<Intro, "eyebrow" | "lead">;
+    "forgot-password": Intro;
+    "reset-password": Intro;
+    "verify-email": Intro;
+  };
+  form: Pick<AuthR1Messages["form"],
+    "emailHint" | "passwordHint" | "wait" | "already" | "newAccount" | "register" |
+    "storageNotice" | "backToSignIn" | "retry" | "resetSentLead" | "resetDoneTitle" |
+    "resetDoneLead" | "verifiedLead" | "invalidLinkLead">;
+};
+
+const AUTH_BASE_COPY: Record<Exclude<AzylGoLocale, "en">, AuthBaseLocaleCopy> = {
   pl: {
-    emailHint: "Wpisz adres e-mail, kt\u00f3rego chcesz u\u017cywa\u0107 w AzylGo.",
-    passwordHint: "12\u2013128 znak\u00f3w. Mo\u017cesz u\u017cy\u0107 \u0142atwej do zapami\u0119tania frazy.",
-    wait: "Prosz\u0119 czeka\u0107\u2026",
-    already: "Masz ju\u017c konto?",
-    newAccount: "Nie masz jeszcze konta?",
-    register: "Utw\u00f3rz konto",
-    backToSignIn: "Wr\u00f3\u0107 do logowania",
-    retry: "Spr\u00f3buj ponownie",
-    verificationSentLead: "Wys\u0142ali\u015bmy link potwierdzaj\u0105cy. Otw\u00f3rz go w ci\u0105gu 24 godzin.",
-    resendVerification: "Wy\u015blij link ponownie",
-    resending: "Wysy\u0142anie\u2026",
-    resent: "Nowy link zosta\u0142 wys\u0142any.",
-    changeEmail: "U\u017cyj innego e-maila",
-    resetSentLead: "Je\u015bli konto istnieje, wys\u0142ali\u015bmy link wa\u017cny przez 30 minut.",
-    resetDoneTitle: "Has\u0142o zmienione",
-    resetDoneLead: "Mo\u017cesz teraz zalogowa\u0107 si\u0119 nowym has\u0142em.",
-    invalidLinkLead: "Link jest nieprawid\u0142owy, wygas\u0142 albo zosta\u0142 ju\u017c u\u017cyty.",
+    languageLead: "AzylGo będzie używać tego języka od rejestracji.",
+    intro: {
+      "sign-in": { eyebrow: "BEZPIECZNE KONTO", lead: "Kontynuuj prywatną pracę nad swoją sprawą." },
+      "sign-up": { eyebrow: "UTWÓRZ BEZPIECZNE KONTO", lead: "Na tym etapie potrzebujemy tylko e-maila i hasła." },
+      "forgot-password": { eyebrow: "DOSTĘP DO KONTA", title: "Zresetuj hasło", lead: "Wpisz e-mail. Wyślemy bezpieczny link do zmiany hasła." },
+      "reset-password": { eyebrow: "DOSTĘP DO KONTA", title: "Ustaw nowe hasło", lead: "Użyj co najmniej 12 znaków. Możesz użyć łatwej do zapamiętania frazy." },
+      "verify-email": { eyebrow: "POTWIERDZENIE E-MAILA", title: "Potwierdź e-mail", lead: "Konto otworzy się dopiero po potwierdzeniu adresu e-mail." },
+    },
+    form: { emailHint: "Wpisz adres e-mail, którego chcesz używać w AzylGo.", passwordHint: "12–128 znaków. Możesz użyć łatwej do zapamiętania frazy.", wait: "Proszę czekać…", already: "Masz już konto?", newAccount: "Nie masz jeszcze konta?", register: "Utwórz konto", storageNotice: "Konto jest potrzebne, aby bezpiecznie przechowywać informacje o Twojej sprawie.", backToSignIn: "Wróć do logowania", retry: "Spróbuj ponownie", resetSentLead: "Jeśli konto istnieje dla tego adresu, wysłaliśmy link ważny przez 30 minut.", resetDoneTitle: "Hasło zmienione", resetDoneLead: "Wszystkie wcześniejsze sesje zostały wylogowane. Możesz teraz zalogować się nowym hasłem.", verifiedLead: "Przygotowujemy Twoje bezpieczne konto.", invalidLinkLead: "Link może być nieprawidłowy, wygasły albo już użyty. Poproś o nowy link." },
+  },
+  uk: {
+    languageLead: "AzylGo використовуватиме цю мову від моменту реєстрації.",
+    intro: {
+      "sign-in": { eyebrow: "БЕЗПЕЧНИЙ ОБЛІКОВИЙ ЗАПИС", lead: "Продовжуйте приватну роботу над своєю справою." },
+      "sign-up": { eyebrow: "СТВОРІТЬ БЕЗПЕЧНИЙ ОБЛІКОВИЙ ЗАПИС", lead: "Зараз потрібні лише ваша електронна адреса й пароль." },
+      "forgot-password": { eyebrow: "ДОСТУП ДО ОБЛІКОВОГО ЗАПИСУ", title: "Відновіть пароль", lead: "Введіть електронну адресу. Ми надішлемо безпечне посилання для зміни пароля." },
+      "reset-password": { eyebrow: "ДОСТУП ДО ОБЛІКОВОГО ЗАПИСУ", title: "Оберіть новий пароль", lead: "Використайте щонайменше 12 символів. Можна використати парольну фразу." },
+      "verify-email": { eyebrow: "ПІДТВЕРДЖЕННЯ ЕЛЕКТРОННОЇ АДРЕСИ", title: "Підтвердьте електронну адресу", lead: "Обліковий запис відкриється лише після підтвердження електронної адреси." },
+    },
+    form: { emailHint: "Використайте адресу, пов’язану з вашим обліковим записом.", passwordHint: "12–128 символів; дозволені Unicode та парольні фрази.", wait: "Зачекайте…", already: "Уже маєте обліковий запис?", newAccount: "Ще немає облікового запису?", register: "Створити обліковий запис", storageNotice: "Обліковий запис потрібен для безпечного зберігання інформації про вашу справу.", backToSignIn: "Повернутися до входу", retry: "Спробувати ще раз", resetSentLead: "Якщо обліковий запис для цієї адреси існує, посилання для зміни пароля надіслано. Воно дійсне 30 хвилин.", resetDoneTitle: "Пароль змінено", resetDoneLead: "Усі попередні сеанси завершено. Тепер можна ввійти з новим паролем.", verifiedLead: "Ми готуємо ваш безпечний обліковий запис.", invalidLinkLead: "Посилання може бути недійсним, простроченим або вже використаним. Запросіть нове." },
+  },
+  ru: {
+    languageLead: "AzylGo будет использовать этот язык с момента регистрации.",
+    intro: {
+      "sign-in": { eyebrow: "БЕЗОПАСНЫЙ АККАУНТ", lead: "Продолжите конфиденциальную работу над своим делом." },
+      "sign-up": { eyebrow: "СОЗДАЙТЕ БЕЗОПАСНЫЙ АККАУНТ", lead: "Сейчас нужны только ваш e-mail и пароль." },
+      "forgot-password": { eyebrow: "ДОСТУП К АККАУНТУ", title: "Восстановите пароль", lead: "Введите e-mail. Мы отправим безопасную ссылку для смены пароля." },
+      "reset-password": { eyebrow: "ДОСТУП К АККАУНТУ", title: "Выберите новый пароль", lead: "Используйте не менее 12 символов. Можно использовать парольную фразу." },
+      "verify-email": { eyebrow: "ПОДТВЕРЖДЕНИЕ E-MAIL", title: "Подтвердите e-mail", lead: "Аккаунт откроется только после подтверждения адреса e-mail." },
+    },
+    form: { emailHint: "Используйте адрес, связанный с вашим аккаунтом.", passwordHint: "12–128 символов; разрешены Unicode и парольные фразы.", wait: "Подождите…", already: "Уже есть аккаунт?", newAccount: "Ещё нет аккаунта?", register: "Создать аккаунт", storageNotice: "Аккаунт нужен для безопасного хранения информации о вашем деле.", backToSignIn: "Вернуться ко входу", retry: "Попробовать снова", resetSentLead: "Если аккаунт для этого адреса существует, ссылка для смены пароля отправлена. Она действует 30 минут.", resetDoneTitle: "Пароль изменён", resetDoneLead: "Все предыдущие сеансы завершены. Теперь можно войти с новым паролем.", verifiedLead: "Мы готовим ваш безопасный аккаунт.", invalidLinkLead: "Ссылка может быть недействительной, просроченной или уже использованной. Запросите новую." },
   },
   be: {
-    emailHint: "\u0423\u0432\u044f\u0434\u0437\u0456\u0446\u0435 \u0430\u0434\u0440\u0430\u0441 e-mail \u0434\u043b\u044f \u0432\u0430\u0448\u0430\u0433\u0430 \u0430\u043a\u0430\u045e\u043d\u0442\u0430.",
-    passwordHint: "12\u2013128 \u0441\u0456\u043c\u0432\u0430\u043b\u0430\u045e. \u041c\u043e\u0436\u043d\u0430 \u0432\u044b\u043a\u0430\u0440\u044b\u0441\u0442\u0430\u0446\u044c \u0444\u0440\u0430\u0437\u0443, \u044f\u043a\u0443\u044e \u043b\u0451\u0433\u043a\u0430 \u0437\u0430\u043f\u043e\u043c\u043d\u0456\u0446\u044c.",
-    wait: "\u041a\u0430\u043b\u0456 \u043b\u0430\u0441\u043a\u0430, \u043f\u0430\u0447\u0430\u043a\u0430\u0439\u0446\u0435\u2026",
-    already: "\u0423\u0436\u043e \u043c\u0430\u0435\u0446\u0435 \u0430\u043a\u0430\u045e\u043d\u0442?",
-    newAccount: "\u042f\u0448\u0447\u044d \u043d\u044f\u043c\u0430 \u0430\u043a\u0430\u045e\u043d\u0442\u0430?",
-    register: "\u0421\u0442\u0432\u0430\u0440\u044b\u0446\u044c \u0430\u043a\u0430\u045e\u043d\u0442",
-    backToSignIn: "\u0412\u044f\u0440\u043d\u0443\u0446\u0446\u0430 \u0434\u0430 \u045e\u0432\u0430\u0445\u043e\u0434\u0443",
-    retry: "\u041f\u0430\u0441\u043f\u0440\u0430\u0431\u0430\u0432\u0430\u0446\u044c \u0437\u043d\u043e\u045e",
-    verificationSentLead: "\u041c\u044b \u0434\u0430\u0441\u043b\u0430\u043b\u0456 \u0441\u043f\u0430\u0441\u044b\u043b\u043a\u0443 \u0434\u043b\u044f \u043f\u0430\u0446\u0432\u044f\u0440\u0434\u0436\u044d\u043d\u043d\u044f. \u0410\u0434\u043a\u0440\u044b\u0439\u0446\u0435 \u044f\u0435 \u0446\u044f\u0433\u0430\u043c 24 \u0433\u0430\u0434\u0437\u0456\u043d.",
-    resendVerification: "\u0414\u0430\u0441\u043b\u0430\u0446\u044c \u0441\u043f\u0430\u0441\u044b\u043b\u043a\u0443 \u0437\u043d\u043e\u045e",
-    resending: "\u0410\u0434\u043f\u0440\u0430\u045e\u043a\u0430\u2026",
-    resent: "\u041d\u043e\u0432\u0430\u044f \u0441\u043f\u0430\u0441\u044b\u043b\u043a\u0430 \u0430\u0434\u043f\u0440\u0430\u045e\u043b\u0435\u043d\u0430.",
-    changeEmail: "\u0412\u044b\u043a\u0430\u0440\u044b\u0441\u0442\u0430\u0446\u044c \u0456\u043d\u0448\u044b e-mail",
-    resetSentLead: "\u041a\u0430\u043b\u0456 \u0430\u043a\u0430\u045e\u043d\u0442 \u0456\u0441\u043d\u0443\u0435, \u043c\u044b \u0434\u0430\u0441\u043b\u0430\u043b\u0456 \u0441\u043f\u0430\u0441\u044b\u043b\u043a\u0443, \u0441\u0430\u043f\u0440\u0430\u045e\u0434\u043d\u0443\u044e 30 \u0445\u0432\u0456\u043b\u0456\u043d.",
-    resetDoneTitle: "\u041f\u0430\u0440\u043e\u043b\u044c \u0437\u043c\u0435\u043d\u0435\u043d\u044b",
-    resetDoneLead: "\u0426\u044f\u043f\u0435\u0440 \u043c\u043e\u0436\u043d\u0430 \u045e\u0432\u0430\u0439\u0441\u0446\u0456 \u0437 \u043d\u043e\u0432\u044b\u043c \u043f\u0430\u0440\u043e\u043b\u0435\u043c.",
-    invalidLinkLead: "\u0421\u043f\u0430\u0441\u044b\u043b\u043a\u0430 \u043f\u0430\u043c\u044b\u043b\u043a\u043e\u0432\u0430\u044f, \u043f\u0440\u0430\u0442\u044d\u0440\u043c\u0456\u043d\u0430\u0432\u0430\u043d\u0430\u044f \u0430\u0431\u043e \u045e\u0436\u043e \u0432\u044b\u043a\u0430\u0440\u044b\u0441\u0442\u0430\u043d\u0430\u044f.",
+    languageLead: "AzylGo будзе выкарыстоўваць гэтую мову ад моманту рэгістрацыі.",
+    intro: {
+      "sign-in": { eyebrow: "БЯСПЕЧНЫ АКАЎНТ", lead: "Працягвайце прыватную працу над сваёй справай." },
+      "sign-up": { eyebrow: "СТВАРЫЦЕ БЯСПЕЧНЫ АКАЎНТ", lead: "Зараз патрэбныя толькі ваш e-mail і пароль." },
+      "forgot-password": { eyebrow: "ДОСТУП ДА АКАЎНТА", title: "Аднавіце пароль", lead: "Увядзіце e-mail. Мы дашлём бяспечную спасылку для змены пароля." },
+      "reset-password": { eyebrow: "ДОСТУП ДА АКАЎНТА", title: "Выберыце новы пароль", lead: "Выкарыстайце не менш за 12 сімвалаў. Можна выкарыстаць парольную фразу." },
+      "verify-email": { eyebrow: "ПАЦВЯРДЖЭННЕ E-MAIL", title: "Пацвердзіце e-mail", lead: "Акаўнт адкрыецца толькі пасля пацвярджэння адраса e-mail." },
+    },
+    form: { emailHint: "Увядзіце адрас e-mail для вашага акаўнта.", passwordHint: "12–128 сімвалаў. Можна выкарыстаць фразу, якую лёгка запомніць.", wait: "Калі ласка, пачакайце…", already: "Ужо маеце акаўнт?", newAccount: "Яшчэ няма акаўнта?", register: "Стварыць акаўнт", storageNotice: "Акаўнт патрэбны, каб бяспечна захоўваць інфармацыю пра вашу справу.", backToSignIn: "Вярнуцца да ўваходу", retry: "Паспрабаваць зноў", resetSentLead: "Калі акаўнт для гэтага адраса існуе, спасылка для змены пароля даслана. Яна дзейнічае 30 хвілін.", resetDoneTitle: "Пароль зменены", resetDoneLead: "Усе папярэднія сеансы завершаны. Цяпер можна ўвайсці з новым паролем.", verifiedLead: "Мы рыхтуем ваш бяспечны акаўнт.", invalidLinkLead: "Спасылка можа быць памылковай, пратэрмінаванай або ўжо выкарыстанай. Запытайце новую." },
+  },
+  fr: {
+    languageLead: "AzylGo utilisera cette langue dès l’inscription.",
+    intro: {
+      "sign-in": { eyebrow: "COMPTE SÉCURISÉ", lead: "Poursuivez le travail confidentiel sur votre dossier." },
+      "sign-up": { eyebrow: "CRÉER UN COMPTE SÉCURISÉ", lead: "Pour l’instant, seuls votre e-mail et un mot de passe sont nécessaires." },
+      "forgot-password": { eyebrow: "ACCÈS AU COMPTE", title: "Réinitialisez votre mot de passe", lead: "Saisissez votre e-mail. Nous enverrons un lien sécurisé pour changer le mot de passe." },
+      "reset-password": { eyebrow: "ACCÈS AU COMPTE", title: "Choisissez un nouveau mot de passe", lead: "Utilisez au moins 12 caractères. Vous pouvez utiliser une phrase secrète." },
+      "verify-email": { eyebrow: "CONFIRMATION DE L’E-MAIL", title: "Confirmez votre e-mail", lead: "Le compte ne s’ouvrira qu’après confirmation de l’adresse e-mail." },
+    },
+    form: { emailHint: "Utilisez l’adresse associée à votre compte.", passwordHint: "12 à 128 caractères ; Unicode et phrases secrètes sont acceptés.", wait: "Veuillez patienter…", already: "Vous avez déjà un compte ?", newAccount: "Vous n’avez pas encore de compte ?", register: "Créer un compte", storageNotice: "Un compte est nécessaire pour conserver les informations de votre dossier en toute sécurité.", backToSignIn: "Retour à la connexion", retry: "Réessayer", resetSentLead: "Si un compte existe pour cette adresse, un lien de réinitialisation a été envoyé. Il reste valable 30 minutes.", resetDoneTitle: "Mot de passe modifié", resetDoneLead: "Toutes les sessions précédentes ont été fermées. Vous pouvez maintenant vous connecter avec le nouveau mot de passe.", verifiedLead: "Nous préparons votre compte sécurisé.", invalidLinkLead: "Ce lien est peut-être invalide, expiré ou déjà utilisé. Demandez-en un nouveau." },
+  },
+  ar: {
+    languageLead: "سيستخدم AzylGo هذه اللغة بدءًا من التسجيل.",
+    intro: {
+      "sign-in": { eyebrow: "حساب آمن", lead: "تابع العمل على قضيتك بخصوصية." },
+      "sign-up": { eyebrow: "أنشئ حسابًا آمنًا", lead: "نحتاج الآن إلى بريدك الإلكتروني وكلمة مرور فقط." },
+      "forgot-password": { eyebrow: "الدخول إلى الحساب", title: "أعد تعيين كلمة المرور", lead: "أدخل بريدك الإلكتروني. سنرسل رابطًا آمنًا لتغيير كلمة المرور." },
+      "reset-password": { eyebrow: "الدخول إلى الحساب", title: "اختر كلمة مرور جديدة", lead: "استخدم 12 حرفًا على الأقل. يمكنك استخدام عبارة مرور." },
+      "verify-email": { eyebrow: "تأكيد البريد الإلكتروني", title: "أكد بريدك الإلكتروني", lead: "لن يُفتح الحساب إلا بعد تأكيد عنوان البريد الإلكتروني." },
+    },
+    form: { emailHint: "استخدم العنوان المرتبط بحسابك.", passwordHint: "من 12 إلى 128 حرفًا؛ يمكن استخدام Unicode وعبارات المرور.", wait: "يرجى الانتظار…", already: "لديك حساب بالفعل؟", newAccount: "ليس لديك حساب بعد؟", register: "إنشاء حساب", storageNotice: "يلزم الحساب لحفظ معلومات قضيتك بأمان.", backToSignIn: "العودة إلى تسجيل الدخول", retry: "المحاولة مرة أخرى", resetSentLead: "إذا كان هناك حساب لهذا العنوان، فقد أُرسل رابط لتغيير كلمة المرور صالح لمدة 30 دقيقة.", resetDoneTitle: "تم تغيير كلمة المرور", resetDoneLead: "تم إنهاء جميع الجلسات السابقة. يمكنك الآن تسجيل الدخول بكلمة المرور الجديدة.", verifiedLead: "نُعِدّ حسابك الآمن.", invalidLinkLead: "قد يكون الرابط غير صالح أو منتهي الصلاحية أو مستخدمًا من قبل. اطلب رابطًا جديدًا." },
+  },
+  "fa-AF": {
+    languageLead: "AzylGo از زمان ثبت‌نام از این زبان استفاده می‌کند.",
+    intro: {
+      "sign-in": { eyebrow: "حساب مصون", lead: "کار خصوصی روی پروندهٔ خود را ادامه دهید." },
+      "sign-up": { eyebrow: "یک حساب مصون بسازید", lead: "فعلاً تنها ایمیل و یک رمز عبور شما لازم است." },
+      "forgot-password": { eyebrow: "دسترسی به حساب", title: "رمز عبور خود را بازنشانی کنید", lead: "ایمیل خود را وارد کنید. یک پیوند مصون برای تغییر رمز می‌فرستیم." },
+      "reset-password": { eyebrow: "دسترسی به حساب", title: "یک رمز تازه انتخاب کنید", lead: "دست‌کم ۱۲ نویسه استفاده کنید. می‌توانید از عبارت رمز استفاده کنید." },
+      "verify-email": { eyebrow: "تأیید ایمیل", title: "ایمیل خود را تأیید کنید", lead: "حساب تنها پس از تأیید نشانی ایمیل باز می‌شود." },
+    },
+    form: { emailHint: "نشانی پیوندشده با حساب خود را استفاده کنید.", passwordHint: "از ۱۲ تا ۱۲۸ نویسه؛ Unicode و عبارت‌های رمز مجاز است.", wait: "لطفاً منتظر بمانید…", already: "از قبل حساب دارید؟", newAccount: "هنوز حساب ندارید؟", register: "ساخت حساب", storageNotice: "برای نگهداری مصون اطلاعات پروندهٔ شما، حساب لازم است.", backToSignIn: "بازگشت به ورود", retry: "دوباره کوشش کنید", resetSentLead: "اگر برای این نشانی حسابی باشد، پیوند بازنشانی فرستاده شده و تا ۳۰ دقیقه اعتبار دارد.", resetDoneTitle: "رمز عبور تغییر کرد", resetDoneLead: "همهٔ نشست‌های قبلی پایان یافت. اکنون می‌توانید با رمز تازه وارد شوید.", verifiedLead: "حساب مصون شما را آماده می‌کنیم.", invalidLinkLead: "این پیوند ممکن است نادرست، منقضی یا قبلاً استفاده شده باشد. پیوند تازه بخواهید." },
+  },
+  "fa-IR": {
+    languageLead: "AzylGo از زمان ثبت‌نام از این زبان استفاده خواهد کرد.",
+    intro: {
+      "sign-in": { eyebrow: "حساب امن", lead: "کار خصوصی روی پروندهٔ خود را ادامه دهید." },
+      "sign-up": { eyebrow: "یک حساب امن بسازید", lead: "فعلاً فقط ایمیل و یک گذرواژه لازم داریم." },
+      "forgot-password": { eyebrow: "دسترسی به حساب", title: "گذرواژهٔ خود را بازنشانی کنید", lead: "ایمیل خود را وارد کنید. یک پیوند امن برای تغییر گذرواژه می‌فرستیم." },
+      "reset-password": { eyebrow: "دسترسی به حساب", title: "یک گذرواژهٔ تازه انتخاب کنید", lead: "دست‌کم ۱۲ نویسه استفاده کنید. می‌توانید از عبارت عبور استفاده کنید." },
+      "verify-email": { eyebrow: "تأیید ایمیل", title: "ایمیل خود را تأیید کنید", lead: "حساب تنها پس از تأیید نشانی ایمیل باز می‌شود." },
+    },
+    form: { emailHint: "نشانی مرتبط با حساب خود را وارد کنید.", passwordHint: "از ۱۲ تا ۱۲۸ نویسه؛ Unicode و عبارت‌های عبور مجاز هستند.", wait: "لطفاً منتظر بمانید…", already: "از قبل حساب دارید؟", newAccount: "هنوز حساب ندارید؟", register: "ساخت حساب", storageNotice: "برای نگهداری امن اطلاعات پروندهٔ شما، داشتن حساب لازم است.", backToSignIn: "بازگشت به ورود", retry: "دوباره تلاش کنید", resetSentLead: "اگر برای این نشانی حسابی وجود داشته باشد، پیوند بازنشانی ارسال شده و تا ۳۰ دقیقه معتبر است.", resetDoneTitle: "گذرواژه تغییر کرد", resetDoneLead: "همهٔ نشست‌های قبلی پایان یافتند. اکنون می‌توانید با گذرواژهٔ تازه وارد شوید.", verifiedLead: "حساب امن شما را آماده می‌کنیم.", invalidLinkLead: "این پیوند ممکن است نامعتبر، منقضی یا قبلاً استفاده شده باشد. پیوند تازه‌ای درخواست کنید." },
+  },
+  ps: {
+    languageLead: "AzylGo به له نوم‌لیکنې وروسته همدا ژبه کاروي.",
+    intro: {
+      "sign-in": { eyebrow: "خوندي حساب", lead: "پر خپلې قضیې شخصي کار ته دوام ورکړئ." },
+      "sign-up": { eyebrow: "خوندي حساب جوړ کړئ", lead: "اوس یوازې ستاسو برېښنالیک او پټنوم ته اړتیا لرو." },
+      "forgot-password": { eyebrow: "حساب ته لاسرسی", title: "خپل پټنوم بدل کړئ", lead: "خپل برېښنالیک ولیکئ. د پټنوم بدلولو خوندي لینک به درولېږو." },
+      "reset-password": { eyebrow: "حساب ته لاسرسی", title: "نوی پټنوم وټاکئ", lead: "لږ تر لږه ۱۲ توري وکاروئ. اوږده پټه جمله هم کارولی شئ." },
+      "verify-email": { eyebrow: "د برېښنالیک تایید", title: "خپل برېښنالیک تایید کړئ", lead: "حساب یوازې د برېښنالیک له تایید وروسته پرانیستل کېږي." },
+    },
+    form: { emailHint: "له خپل حساب سره تړلی برېښنالیک وکاروئ.", passwordHint: "له ۱۲ تر ۱۲۸ تورو؛ Unicode او اوږدې پټې جملې منل کېږي.", wait: "لطفاً انتظار وکړئ…", already: "له مخکې حساب لرئ؟", newAccount: "تر اوسه حساب نه لرئ؟", register: "حساب جوړ کړئ", storageNotice: "ستاسو د قضیې د معلوماتو د خوندي ساتلو لپاره حساب اړین دی.", backToSignIn: "بېرته ننوتلو ته", retry: "بیا هڅه وکړئ", resetSentLead: "که د دې پتې لپاره حساب موجود وي، د پټنوم بدلولو لینک لېږل شوی او ۳۰ دقیقې اعتبار لري.", resetDoneTitle: "پټنوم بدل شو", resetDoneLead: "ټولې پخوانۍ ناستې پای ته ورسېدې. اوس په نوي پټنوم ننوتلی شئ.", verifiedLead: "ستاسو خوندي حساب چمتو کوو.", invalidLinkLead: "دا لینک ښايي ناسم، پای ته رسېدلی یا مخکې کارول شوی وي. نوی لینک وغواړئ." },
+  },
+  ur: {
+    languageLead: "AzylGo رجسٹریشن کے بعد یہی زبان استعمال کرے گا۔",
+    intro: {
+      "sign-in": { eyebrow: "محفوظ اکاؤنٹ", lead: "اپنے کیس پر نجی طور پر کام جاری رکھیں۔" },
+      "sign-up": { eyebrow: "محفوظ اکاؤنٹ بنائیں", lead: "ابھی ہمیں صرف آپ کی ای میل اور پاس ورڈ درکار ہیں۔" },
+      "forgot-password": { eyebrow: "اکاؤنٹ تک رسائی", title: "اپنا پاس ورڈ ری سیٹ کریں", lead: "اپنی ای میل درج کریں۔ ہم پاس ورڈ بدلنے کے لیے محفوظ لنک بھیجیں گے۔" },
+      "reset-password": { eyebrow: "اکاؤنٹ تک رسائی", title: "نیا پاس ورڈ منتخب کریں", lead: "کم از کم 12 حروف استعمال کریں۔ آپ پاس فریز بھی استعمال کر سکتے ہیں۔" },
+      "verify-email": { eyebrow: "ای میل کی تصدیق", title: "اپنی ای میل کی تصدیق کریں", lead: "اکاؤنٹ ای میل پتے کی تصدیق کے بعد ہی کھلے گا۔" },
+    },
+    form: { emailHint: "اپنے اکاؤنٹ سے منسلک پتہ استعمال کریں۔", passwordHint: "12 سے 128 حروف؛ Unicode اور پاس فریز قابل قبول ہیں۔", wait: "براہ کرم انتظار کریں…", already: "کیا آپ کا اکاؤنٹ پہلے سے ہے؟", newAccount: "ابھی اکاؤنٹ نہیں ہے؟", register: "اکاؤنٹ بنائیں", storageNotice: "آپ کے کیس کی معلومات محفوظ رکھنے کے لیے اکاؤنٹ ضروری ہے۔", backToSignIn: "لاگ اِن پر واپس", retry: "دوبارہ کوشش کریں", resetSentLead: "اگر اس پتے کا اکاؤنٹ موجود ہے تو پاس ورڈ بدلنے کا لنک بھیج دیا گیا ہے۔ یہ 30 منٹ تک کارآمد ہے۔", resetDoneTitle: "پاس ورڈ تبدیل ہوگیا", resetDoneLead: "تمام پچھلے سیشن ختم کر دیے گئے ہیں۔ اب آپ نئے پاس ورڈ سے لاگ اِن کر سکتے ہیں۔", verifiedLead: "ہم آپ کا محفوظ اکاؤنٹ تیار کر رہے ہیں۔", invalidLinkLead: "یہ لنک غلط، زائد المیعاد یا پہلے استعمال شدہ ہو سکتا ہے۔ نیا لنک طلب کریں۔" },
+  },
+  so: {
+    languageLead: "AzylGo wuxuu luqaddan adeegsan doonaa laga bilaabo isdiiwaangelinta.",
+    intro: {
+      "sign-in": { eyebrow: "AKOON AMMAAN AH", lead: "Si gaar ah u sii wad shaqada kiiskaaga." },
+      "sign-up": { eyebrow: "SAMEE AKOON AMMAAN AH", lead: "Hadda waxaan u baahan nahay oo keliya e-mailkaaga iyo eray sir ah." },
+      "forgot-password": { eyebrow: "HELITAANKA AKOONKA", title: "Dib u deji eraygaaga sirta", lead: "Geli e-mailkaaga. Waxaan kuu diri doonnaa xiriiriye ammaan ah oo erayga sirta lagu beddelo." },
+      "reset-password": { eyebrow: "HELITAANKA AKOONKA", title: "Dooro eray sir cusub", lead: "Isticmaal ugu yaraan 12 xaraf. Weedh sir ahna waad adeegsan kartaa." },
+      "verify-email": { eyebrow: "XAQIIJINTA E-MAILKA", title: "Xaqiiji e-mailkaaga", lead: "Akoonku wuxuu furmayaa oo keliya marka cinwaanka e-mailka la xaqiijiyo." },
+    },
+    form: { emailHint: "Isticmaal cinwaanka ku xiran akoonkaaga.", passwordHint: "12–128 xaraf; Unicode iyo weedho sir ah waa la oggol yahay.", wait: "Fadlan sug…", already: "Akoon ma leedahay?", newAccount: "Weli akoon ma lihid?", register: "Samee akoon", storageNotice: "Akoon ayaa loo baahan yahay si xogta kiiskaaga ammaan loogu kaydiyo.", backToSignIn: "Ku noqo gelitaanka", retry: "Mar kale isku day", resetSentLead: "Haddii akoon cinwaankan ku jiraa jiro, xiriiriye beddelka erayga sirta ayaa la diray. Wuxuu shaqaynayaa 30 daqiiqo.", resetDoneTitle: "Erayga sirta waa la beddelay", resetDoneLead: "Dhammaan fadhiyadii hore waa la xiray. Hadda waxaad ku geli kartaa erayga sirta cusub.", verifiedLead: "Waxaan diyaarinaynaa akoonkaaga ammaanka ah.", invalidLinkLead: "Xiriiriyuhu wuu qaldami karaa, wuu dhici karaa ama horay ayaa loo adeegsaday. Codso mid cusub." },
+  },
+  am: {
+    languageLead: "AzylGo ከምዝገባ ጀምሮ ይህን ቋንቋ ይጠቀማል።",
+    intro: {
+      "sign-in": { eyebrow: "ደህንነቱ የተጠበቀ መለያ", lead: "በጉዳይዎ ላይ የግል ሥራዎን ይቀጥሉ።" },
+      "sign-up": { eyebrow: "ደህንነቱ የተጠበቀ መለያ ይፍጠሩ", lead: "አሁን የሚያስፈልገን ኢሜይልዎና የይለፍ ቃል ብቻ ነው።" },
+      "forgot-password": { eyebrow: "የመለያ መዳረሻ", title: "የይለፍ ቃልዎን ዳግም ያስጀምሩ", lead: "ኢሜይልዎን ያስገቡ። የይለፍ ቃሉን ለመቀየር ደህንነቱ የተጠበቀ አገናኝ እንልካለን።" },
+      "reset-password": { eyebrow: "የመለያ መዳረሻ", title: "አዲስ የይለፍ ቃል ይምረጡ", lead: "ቢያንስ 12 ቁምፊዎችን ይጠቀሙ። ረጅም የይለፍ ሐረግም መጠቀም ይችላሉ።" },
+      "verify-email": { eyebrow: "የኢሜይል ማረጋገጫ", title: "ኢሜይልዎን ያረጋግጡ", lead: "መለያው የሚከፈተው የኢሜይል አድራሻው ከተረጋገጠ በኋላ ብቻ ነው።" },
+    },
+    form: { emailHint: "ከመለያዎ ጋር የተገናኘውን አድራሻ ይጠቀሙ።", passwordHint: "12–128 ቁምፊዎች፤ Unicode እና ረጅም የይለፍ ሐረጎች ይፈቀዳሉ።", wait: "እባክዎ ይጠብቁ…", already: "አስቀድመው መለያ አለዎት?", newAccount: "ገና መለያ የለዎትም?", register: "መለያ ይፍጠሩ", storageNotice: "የጉዳይዎን መረጃ በደህና ለማስቀመጥ መለያ ያስፈልጋል።", backToSignIn: "ወደ መግቢያ ተመለስ", retry: "እንደገና ይሞክሩ", resetSentLead: "ለዚህ አድራሻ መለያ ካለ፣ ለ30 ደቂቃ የሚያገለግል የይለፍ ቃል መቀየሪያ አገናኝ ተልኳል።", resetDoneTitle: "የይለፍ ቃሉ ተቀይሯል", resetDoneLead: "ሁሉም የቀድሞ ክፍለ ጊዜዎች ተዘግተዋል። አሁን በአዲሱ የይለፍ ቃል መግባት ይችላሉ።", verifiedLead: "ደህንነቱ የተጠበቀ መለያዎን እያዘጋጀን ነው።", invalidLinkLead: "አገናኙ ልክ ያልሆነ፣ ጊዜው ያለፈ ወይም አስቀድሞ የተጠቀሙበት ሊሆን ይችላል። አዲስ አገናኝ ይጠይቁ።" },
   },
 };
 
@@ -421,46 +531,86 @@ const AUTH_ERROR_COPY: Record<Exclude<AzylGoLocale, "en">, AuthErrorLocaleCopy> 
 };
 
 function localized(locale: Exclude<AzylGoLocale, "en">, value: Core): AuthR1Messages {
+  const base = AUTH_BASE_COPY[locale];
   const flow = AUTH_FLOW_COPY[locale];
-  const { generic: genericError, ...localizedErrors } = AUTH_ERROR_COPY[locale];
+  const errors = AUTH_ERROR_COPY[locale];
   return {
-    ...en,
-    language: { ...en.language, label: value.language, title: value.choose, choose: value.choose, continue: value.continue },
+    language: { label: value.language, title: value.choose, lead: base.languageLead, choose: value.choose, continue: value.continue },
     intro: {
-      ...en.intro,
-      "sign-in": { ...en.intro["sign-in"], title: value.signInTitle },
-      "sign-up": { ...en.intro["sign-up"], title: value.signUpTitle },
+      "sign-in": { eyebrow: base.intro["sign-in"].eyebrow, title: value.signInTitle, lead: base.intro["sign-in"].lead },
+      "sign-up": { eyebrow: base.intro["sign-up"].eyebrow, title: value.signUpTitle, lead: base.intro["sign-up"].lead },
+      "forgot-password": base.intro["forgot-password"],
+      "reset-password": base.intro["reset-password"],
+      "verify-email": base.intro["verify-email"],
     },
     form: {
-      ...en.form,
       email: value.email,
+      emailHint: base.form.emailHint,
       password: value.password,
+      passwordHint: base.form.passwordHint,
       repeatPassword: value.repeat,
+      wait: base.form.wait,
       create: value.create,
       signIn: value.signIn,
       forgotPassword: value.forgot,
+      already: base.form.already,
+      newAccount: base.form.newAccount,
+      register: base.form.register,
+      storageNotice: base.form.storageNotice,
       sendReset: value.sendReset,
+      backToSignIn: base.form.backToSignIn,
       resetAction: value.resetAction,
+      retry: base.form.retry,
+      showPassword: flow.form.showPassword,
+      hidePassword: flow.form.hidePassword,
+      continueWithGoogle: flow.form.continueWithGoogle,
+      orUseEmail: flow.form.orUseEmail,
       verificationSentTitle: value.checkEmail,
+      verificationSentLead: flow.form.verificationSentLead,
+      verificationInboxTip: flow.form.verificationInboxTip,
+      resendVerification: flow.form.resendVerification,
+      resending: flow.form.resending,
+      resent: flow.form.resent,
+      changeEmail: flow.form.changeEmail,
       resetSentTitle: value.checkEmail,
+      resetSentLead: base.form.resetSentLead,
+      resetDoneTitle: base.form.resetDoneTitle,
+      resetDoneLead: base.form.resetDoneLead,
       verifiedTitle: value.verified,
+      verifiedLead: base.form.verifiedLead,
       invalidLinkTitle: value.invalidLink,
-      ...(FORM_OVERRIDES[locale] ?? {}),
-      ...flow.form,
+      invalidLinkLead: base.form.invalidLinkLead,
       errors: {
-        ...localizedErrors,
+        tooMany: errors.tooMany,
+        credentials: errors.credentials,
+        registration: errors.registration,
+        signInUnavailable: errors.signInUnavailable,
+        signUpUnavailable: errors.signUpUnavailable,
+        emailRequired: errors.emailRequired,
+        emailInvalid: errors.emailInvalid,
+        passwordRequired: errors.passwordRequired,
+        mismatch: errors.mismatch,
+        shortPassword: errors.shortPassword,
+        longPassword: errors.longPassword,
+        emailUnverified: errors.emailUnverified,
+        verificationUnavailable: errors.verificationUnavailable,
+        resetUnavailable: errors.resetUnavailable,
+        invalidReset: errors.invalidReset,
+        accountConfigure: errors.accountConfigure,
         socialUnavailable: flow.socialUnavailable,
-        generic: genericError,
+        generic: errors.generic,
       },
     },
     email: {
-      ...en.email,
       verificationSubject: value.verificationSubject,
       verificationIntro: value.verificationIntro,
+      verificationAction: flow.email.verificationAction,
+      verificationExpiry: flow.email.verificationExpiry,
       resetSubject: value.resetSubject,
       resetIntro: value.resetIntro,
+      resetAction: flow.email.resetAction,
+      resetExpiry: flow.email.resetExpiry,
       ignore: value.ignore,
-      ...flow.email,
     },
   };
 }
@@ -482,5 +632,5 @@ export const authR1LocaleRegistry: Record<AzylGoLocale, AuthR1Messages> = {
 };
 
 export function authR1Messages(locale: AzylGoLocale) {
-  return authR1LocaleRegistry[locale];
+  return messagesWithEnglishFallback(authR1LocaleRegistry, locale);
 }

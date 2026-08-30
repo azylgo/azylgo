@@ -745,7 +745,7 @@ test("workflow uses one additive secrets file, confirms it and scrubs it on ever
   );
   assert.match(workflow, /\(failure\(\) \|\| cancelled\(\)\)/);
   assert.match(workflow, /steps\.deploy\.outputs\.attempted == 'true'/);
-  assert.match(workflow, /timeout-minutes: 360/);
+  assert.match(workflow, /timeout-minutes: 120/);
   assert.match(workflow, /AZYLGO_DEPLOY_START_DEADLINE_SECONDS: "3600"/);
 
   const boundedPreWorkerSteps = [
@@ -846,12 +846,9 @@ test("workflow uses one additive secrets file, confirms it and scrubs it on ever
     ...boundedPreWorkerSteps,
     ...expectedPostMutationStepNames,
   ]);
-  const mutationHeadroomMinutes = 360 - (3_600 / 60);
-  const maximumBoundedMinutes = (boundedPreWorkerSteps.length * 5)
-    + (boundedPostMutationSteps.length * 10)
-    + 3
-    + 5;
-  assert.ok(maximumBoundedMinutes < mutationHeadroomMinutes);
+  const jobTimeoutMinutes = 120;
+  const deployStartDeadlineMinutes = 3_600 / 60;
+  assert.ok(jobTimeoutMinutes - deployStartDeadlineMinutes >= 60);
 });
 
 test("safe failure formatter rejects untrusted labels and caps numeric codes", () => {

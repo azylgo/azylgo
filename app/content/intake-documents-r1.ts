@@ -1,4 +1,5 @@
 import type { AzylGoLocale } from "../../lib/azylgo-locale";
+import { messagesWithEnglishFallback } from "../../lib/i18n";
 
 export type IntakeDocumentsR1Messages = {
   eyebrow: string;
@@ -96,12 +97,15 @@ export const intakeDocumentsR1En: IntakeDocumentsR1Messages = {
     INTEGRITY_CHECK_FAILED: "The file content did not match its format. Choose the original file and try again.",
     STORAGE_UNAVAILABLE: "The file service is temporarily unavailable. Your other files are unchanged.",
     UPLOAD_CONFIGURATION_UNAVAILABLE: "The file service is temporarily unavailable. Your other files are unchanged.",
+    INTERNAL_ERROR: "The file service is temporarily unavailable. Your other files are unchanged.",
     STALE_STATE: "The package changed in another tab. We loaded the newest state.",
     CONFLICT: "The package changed. Refresh it and try again.",
     AUTH_REQUIRED: "Your session ended. Sign in again.",
+    FORBIDDEN_ORIGIN: "Your session ended. Sign in again.",
     EMAIL_NOT_VERIFIED: "Confirm your email before adding documents.",
     INTAKE_NOT_READY: "Finish the questions before adding documents.",
     BAD_RESPONSE: "We could not read the server response. Try again.",
+    BAD_REQUEST: "We could not complete this action. Your uploaded files are unchanged.",
     NETWORK: "The connection was interrupted. Try again.",
     DEFAULT: "We could not complete this action. Your uploaded files are unchanged.",
   },
@@ -795,5 +799,5 @@ export const intakeDocumentsR1LocaleRegistry: Record<AzylGoLocale, IntakeDocumen
 };
 
 export function intakeDocumentsR1Messages(locale: AzylGoLocale) {
-  return intakeDocumentsR1LocaleRegistry[locale];
+  return messagesWithEnglishFallback(intakeDocumentsR1LocaleRegistry, locale);
 }

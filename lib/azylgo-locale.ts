@@ -5,6 +5,7 @@ export const AZYLGO_LOCALE_VALUES = [
 ] as const;
 export type AzylGoLocale = (typeof AZYLGO_LOCALE_VALUES)[number];
 export type AzylGoTextDirection = "ltr" | "rtl";
+export const AZYLGO_FALLBACK_LOCALE = "en" as const satisfies AzylGoLocale;
 export const AZYLGO_LOCALE_COOKIE = "azylgo_locale";
 export const AZYLGO_LOCALE_COOKIE_MAX_AGE = 60 * 60 * 24 * 365;
 
@@ -50,7 +51,7 @@ export function matchAzylGoLocale(value: unknown): AzylGoLocale | null {
 }
 
 export function resolveAzylGoLocale(value: unknown): AzylGoLocale {
-  return matchAzylGoLocale(value) ?? "en";
+  return matchAzylGoLocale(value) ?? AZYLGO_FALLBACK_LOCALE;
 }
 
 export type AzylGoLocaleResolution = { locale: AzylGoLocale; supported: boolean };
@@ -60,7 +61,7 @@ export function resolveAzylGoLocalePreferences(values: readonly unknown[]): Azyl
     const locale = matchAzylGoLocale(value);
     if (locale) return { locale, supported: true };
   }
-  return { locale: "en", supported: false };
+  return { locale: AZYLGO_FALLBACK_LOCALE, supported: false };
 }
 
 export function parseAcceptLanguage(value: string | null | undefined): string[] {

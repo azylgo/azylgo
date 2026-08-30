@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { getMessages } from "../../../content";
+import { getLegacyWorkspaceMessages } from "../../../content";
 import type { PortalCaseDetail } from "../../../../db/portal";
 import {
   interviewDefinition,
@@ -11,7 +11,7 @@ import {
   type InterviewTemplateKey,
 } from "../../../../lib/interview-catalog";
 
-const messages = getMessages("pl");
+const messages = getLegacyWorkspaceMessages();
 const i = messages.caseWorkspace.interview;
 const questionLabels = i.questions as Record<string, string>;
 const sectionLabels = i.sections as Record<string, { title: string; lead: string }>;

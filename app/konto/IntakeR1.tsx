@@ -3,6 +3,7 @@
 import type { ReactNode } from "react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { intakeR1Messages, type IntakeR1Messages } from "../content/intake-r1";
+import { intakeDocumentsR1Messages } from "../content/intake-documents-r1";
 import {
   INTAKE_R1_COUNTRY_CODES,
   INTAKE_R1_MAX_CITIZENSHIPS,
@@ -778,17 +779,7 @@ export default function IntakeR1({
         {documentsView}
       </>;
     }
-    const handoff = locale === "pl"
-      ? {
-        eyebrow: "DOKUMENTY",
-        title: "Dodaj wszystkie dokumenty, ktore masz",
-        lead: "Przeslij teraz caly pakiet. Jesli nie mozesz dodac wszystkiego, wyslij to, co masz, a kolejne dokumenty dodasz pozniej.",
-      }
-      : {
-        eyebrow: "DOCUMENTS",
-        title: "Add every document you have",
-        lead: "Upload the whole package now. If you cannot add everything, submit what you have and add more documents later.",
-      };
+    const handoff = intakeDocumentsR1Messages(locale);
     return (
       <>
       {showDetentionGuard && detentionGuardActive && <DetentionSessionGuard locale={locale} />}
@@ -800,8 +791,8 @@ export default function IntakeR1({
       >
         <div>
           <p className={styles.eyebrow}>{handoff.eyebrow}</p>
-          <h1>{handoff.title}</h1>
-          <p>{handoff.lead}</p>
+          <h1>{handoff.collectingTitle}</h1>
+          <p>{handoff.collectingLead}</p>
         </div>
       </section>
       </>

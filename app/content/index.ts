@@ -1,6 +1,7 @@
 import { pl } from "./pl";
 import { navigatorAr } from "./navigator-ar";
 import { navigatorPl } from "./navigator-pl";
+import { AZYLGO_CAPABILITY_LOCALES } from "../../lib/i18n-capabilities";
 
 type DeepStrings<T> = {
   [Key in keyof T]: T[Key] extends string
@@ -41,44 +42,10 @@ export function getNavigatorLocale(locale: NavigatorLocale) {
   return navigatorLocaleRegistry[locale];
 }
 
-export const localeRegistry = {
-  pl: {
-    label: "Polski",
-    shortLabel: "PL",
-    direction: "ltr",
-    htmlLang: "pl",
-    messages: pl,
-  },
-} satisfies Record<string, {
-  label: string;
-  shortLabel: string;
-  direction: TextDirection;
-  htmlLang: string;
-  messages: MessageSchema;
-}>;
+export const legacyWorkspaceLocale = AZYLGO_CAPABILITY_LOCALES.legacyWorkspace[0];
 
-export type Locale = keyof typeof localeRegistry;
-export const defaultLocale: Locale = "pl";
-export const availableLocales = Object.keys(localeRegistry) as Locale[];
-
-export function isLocale(value: string | null | undefined): value is Locale {
-  return Boolean(value && value in localeRegistry);
-}
-
-export function resolveLocale(value: string | null | undefined): Locale {
-  if (!value) return defaultLocale;
-  const normalized = value.trim().toLowerCase();
-  if (isLocale(normalized)) return normalized;
-  const base = normalized.split("-")[0];
-  return isLocale(base) ? base : defaultLocale;
-}
-
-export function getLocale(locale: Locale = defaultLocale) {
-  return localeRegistry[locale];
-}
-
-export function getMessages(locale: Locale = defaultLocale): MessageSchema {
-  return localeRegistry[locale].messages;
+export function getLegacyWorkspaceMessages(): MessageSchema {
+  return pl;
 }
 
 export function formatMessage(template: string, values: Record<string, string | number> = {}) {
@@ -99,12 +66,11 @@ type StringPath<T> = {
 
 export type MessageKey = StringPath<MessageSchema>;
 
-export function translate(
+export function translateLegacyWorkspace(
   key: MessageKey,
   values: Record<string, string | number> = {},
-  locale: Locale = defaultLocale,
 ) {
-  let current: unknown = getMessages(locale);
+  let current: unknown = getLegacyWorkspaceMessages();
   for (const part of key.split(".")) {
     if (!current || typeof current !== "object" || !(part in current)) {
       throw new Error(`Missing translation key: ${key}`);
@@ -115,7 +81,10 @@ export function translate(
   return formatMessage(current, values);
 }
 
-export function listMessageKeys(value: unknown = getMessages(defaultLocale), prefix = ""): string[] {
+export function listMessageKeys(
+  value: unknown = getLegacyWorkspaceMessages(),
+  prefix = "",
+): string[] {
   if (!value || typeof value !== "object") return prefix ? [prefix] : [];
   if (Array.isArray(value)) {
     return value.flatMap((item, index) => listMessageKeys(item, `${prefix}[${index}]`));
@@ -123,13 +92,4 @@ export function listMessageKeys(value: unknown = getMessages(defaultLocale), pre
   return Object.entries(value).flatMap(([key, child]) =>
     listMessageKeys(child, prefix ? `${prefix}.${key}` : key),
   );
-}
-
-export function localeParity(locale: Locale) {
-  const baseline = new Set(listMessageKeys(getMessages(defaultLocale)));
-  const candidate = new Set(listMessageKeys(getMessages(locale)));
-  return {
-    missing: [...baseline].filter((key) => !candidate.has(key)),
-    extra: [...candidate].filter((key) => !baseline.has(key)),
-  };
 }

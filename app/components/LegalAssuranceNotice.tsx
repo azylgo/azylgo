@@ -1,3 +1,4 @@
+import { legalAssurancePl } from "../content/legal-assurance-pl";
 import { humanReviewPolicy, LEGAL_SOURCES, type HumanReviewPolicyId } from "../../lib/legal-assurance";
 
 export function LegalAssuranceNotice({ policyId }: { policyId: HumanReviewPolicyId }) {
@@ -7,10 +8,12 @@ export function LegalAssuranceNotice({ policyId }: { policyId: HumanReviewPolicy
     .sort()
     .at(0);
 
-  return <section className={`legal-assurance-notice ${policy.level}`} aria-label="Kontrola prawna i źródła">
-    <span className="legal-assurance-status">{policy.level === "required" ? "KONTROLA CZŁOWIEKA: WYMAGANA" : "KONTROLA PRZED WYSŁANIEM"}</span>
+  const c = legalAssurancePl.notice;
+
+  return <section className={`legal-assurance-notice ${policy.level}`} aria-label={c.ariaLabel} lang="pl">
+    <span className="legal-assurance-status">{policy.level === "required" ? c.status.required : c.status.beforeSending}</span>
     <h2>{policy.title}</h2>
     <p>{policy.instruction}</p>
-    <small>Źródła urzędowe sprawdzone: {reviewedAt}</small>
+    <small>{c.sourcesChecked} {reviewedAt}</small>
   </section>;
 }

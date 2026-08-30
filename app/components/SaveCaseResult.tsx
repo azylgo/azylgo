@@ -3,11 +3,11 @@
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useState } from "react";
-import { getMessages } from "../content";
+import { getLegacyWorkspaceMessages } from "../content";
 
 type ModuleType = "payments" | "negative_decision" | "detention" | "complex" | "correspondence";
 
-const c = getMessages("pl").caseWorkspace;
+const c = getLegacyWorkspaceMessages().caseWorkspace;
 
 export default function SaveCaseResult({
   moduleType,

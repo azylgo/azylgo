@@ -121,7 +121,7 @@ export default function V118SupplementalInterview({ initialState }: { initialSta
 
   return (
     <section className={styles.onboardingShell} aria-labelledby="supplemental-title">
-      <Link className={styles.textButton} href="/konto">← Wróć do gabinetu</Link>
+      <Link className={styles.textButton} href="/konto">{v118SupplementalPl.chrome.backToOffice}</Link>
       <div className={styles.onboardingIntro}>
         <p className={styles.eyebrow}>{c.eyebrow}</p>
         <h1 id="supplemental-title">{c.title}</h1>

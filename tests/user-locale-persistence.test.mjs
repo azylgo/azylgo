@@ -89,8 +89,10 @@ test("authenticated server surfaces use D1 locale and deletion notice uses an ex
   assert.match(layout, /resolveAuthPageLocale\(undefined, user\)/);
   assert.match(layout, /\{chrome\.skipLink\}/);
   assert.match(account, /resolveAuthPageLocale\(undefined, user\)/);
+  assert.match(account, /const helperLocale = \(await resolveAuthPageLocale\(undefined, user\)\)\.locale/);
   assert.match(account, /AccountLocaleSelect/);
-  assert.match(account, /locale === "pl" && <Link href="\/konto\/dostep">/);
+  assert.match(account, /supportsAzylGoCapability\("legacyWorkspace", locale\)/);
+  assert.doesNotMatch(account, /locale === "pl"/);
   assert.match(landing, /params\.accountDeletion === "pending"/);
   assert.match(landing, /forcePicker \|\| language\.pickerRequired/);
   assert.match(form, /void persistAuthenticatedLocale\(locale\)/);

@@ -1,4 +1,5 @@
 import type { AzylGoLocale } from "../../lib/azylgo-locale";
+import { messagesWithEnglishFallback } from "../../lib/i18n";
 
 export type LandingR4Messages = {
   meta: {
@@ -549,7 +550,7 @@ export const landingR4LocaleRegistry: Record<AzylGoLocale, LandingR4Messages> = 
       "title": "Tout dans un seul dossier",
       "lead": "Documents, délais, tâches et accès — ensemble.",
       "items": [
-        "Documents",
+        "Vos documents",
         "Délais",
         "Tâches",
         "État du dossier",
@@ -1206,5 +1207,5 @@ export const landingR4LocaleRegistry: Record<AzylGoLocale, LandingR4Messages> = 
 };
 
 export function landingR4Messages(locale: AzylGoLocale) {
-  return landingR4LocaleRegistry[locale];
+  return messagesWithEnglishFallback(landingR4LocaleRegistry, locale);
 }

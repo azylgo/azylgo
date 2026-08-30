@@ -2,14 +2,14 @@
 
 import { useMemo, useState } from "react";
 import Link from "next/link";
-import { getMessages } from "../content";
+import { getLegacyWorkspaceMessages } from "../content";
 import type { PortalDashboard } from "../../db/portal";
 import SignOutButton from "../components/SignOutButton";
 import { ContextChoiceFields, ProfileContextPanel, type ContextValue } from "./ProfileContext";
 import ProfileIntake from "./ProfileIntake";
 import OrganizationWorkspace from "./OrganizationWorkspace";
 
-const messages = getMessages("pl");
+const messages = getLegacyWorkspaceMessages();
 const c = messages.account;
 
 type ActionPayload = Record<string, string | string[]>;
@@ -360,7 +360,7 @@ export default function AccountDashboard({ initialDashboard }: { initialDashboar
             </section>
             {(selected.accessRole === "creator" || selected.accessRole === "owner") ? <><div className="access-panels"><form onSubmit={addEmail}><h3>{c.addEmailTitle}</h3><p>{c.addEmailText}</p><label className="case-field"><span>{c.email}</span><input required type="email" autoComplete="email" maxLength={254} value={emailForm.email} onChange={(event) => setEmailForm({ ...emailForm, email: event.target.value })} /></label><label className="case-field"><span>{c.emailRole}</span><select value={emailForm.role} onChange={(event) => setEmailForm({ ...emailForm, role: event.target.value })}><option value="helper">{c.helperRole}</option><option value="owner">{c.ownerRole}</option></select></label><button className="case-secondary" type="submit" disabled={Boolean(busy)}>{c.addEmail}</button></form><form onSubmit={addCode}><h3>{c.addCodeTitle}</h3><p>{c.addCodeText}</p><label className="case-field"><span>{c.accountCode}</span><input required spellCheck={false} maxLength={64} placeholder="AG-R-XXXXX-XXXXX-XXXXX-XXXXX-XXXXX" value={accountCode} onChange={(event) => setAccountCode(event.target.value.toUpperCase())} /></label><button className="case-secondary" type="submit" disabled={Boolean(busy)}>{c.addCode}</button></form></div>
               <section className="access-list"><h3>{c.accessTitle}</h3>{selected.emailAccess.filter((access) => access.status === "active").map((access) => <div key={access.id}><span><strong>{access.email}</strong><small>{access.role === "owner" ? c.ownerAccess : c.helperAccess}</small></span><button type="button" onClick={() => revoke(selected.id, access.id, "email")}>{c.revoke}</button></div>)}{selected.representativeAccess.map((access) => <div key={access.id}><span><strong>{access.displayName}</strong><small>{withValue(c.representativeCodeLabel, "suffix", access.codeSuffix)} · {access.status === "active" ? c.active : c.pending}</small></span><button type="button" onClick={() => revoke(selected.id, access.id, "code")}>{c.revoke}</button></div>)}</section>
-            </> : <div className="case-audience-note"><span>i</span><p>{c.helperNoGrant}</p></div>}
+            </> : <div className="case-audience-note"><span aria-hidden="true">i</span><p>{c.helperNoGrant}</p></div>}
           </article>}
         </div>}
 

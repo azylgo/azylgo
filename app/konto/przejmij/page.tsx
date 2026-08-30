@@ -17,7 +17,7 @@ function Header() {
       <div className="navigator-header-meta">
         <Link href="/konto">{handoverPl.claim.back}</Link>
         <span>AzylGo {AZYLGO_RELEASE}</span>
-        <span className="language-static">PL</span>
+        <span className="language-static">{handoverPl.languageShort}</span>
       </div>
     </header>
   );
@@ -30,7 +30,7 @@ export default async function ProfileHandoverClaimPage() {
     if (dashboard.account.mode === "self") redirect("/konto");
   }
   return (
-    <main className="account-page">
+    <main className="account-page" lang="pl">
       <Header />
       <ProfileHandoverClaim
         signedIn={Boolean(user)}

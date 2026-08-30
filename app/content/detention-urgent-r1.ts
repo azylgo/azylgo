@@ -1,4 +1,5 @@
 import type { AzylGoLocale } from "../../lib/azylgo-locale";
+import { messagesWithEnglishFallback } from "../../lib/i18n";
 
 type DetentionUrgentMessages = {
   eyebrow: string;
@@ -215,5 +216,5 @@ export const detentionUrgentLocaleRegistry = {
 } as const satisfies Record<AzylGoLocale, DetentionUrgentMessages>;
 
 export function detentionUrgentMessages(locale: AzylGoLocale): DetentionUrgentMessages {
-  return detentionUrgentLocaleRegistry[locale];
+  return messagesWithEnglishFallback(detentionUrgentLocaleRegistry, locale);
 }

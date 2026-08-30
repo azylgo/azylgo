@@ -125,21 +125,42 @@ test("production bundle exposes no admin or reviewer surface", async () => {
   }
 });
 
-test("keeps locale packs complete, keyed and ready for RTL", async () => {
-  const { availableLocales, availableNavigatorLocales, defaultLocale, getLocale, getNavigatorLocale, listMessageKeys, localeParity, resolveLocale, translate } = await import("../app/content/index.ts");
-  assert.equal(defaultLocale, "pl");
-  assert.deepEqual(availableLocales, ["pl"]);
-  assert.equal(resolveLocale("pl-PL"), "pl");
-  assert.equal(resolveLocale("ar"), "pl");
-  assert.equal(getLocale("pl").direction, "ltr");
-  assert.equal(translate("auth.form.errors.tooMany", { minutes: 2 }), "Za dużo prób. Spróbuj ponownie za około 2 min.");
-  assert.match(translate("auth.form.errors.accountMayExist"), /Ten adres e-mail może już być używany/i);
+test("keeps capability locale packs explicit, complete and ready for RTL", async () => {
+  const [content, { AZYLGO_CAPABILITY_LOCALES }] = await Promise.all([
+    import("../app/content/index.ts"),
+    import("../lib/i18n-capabilities.ts"),
+  ]);
+  const {
+    availableNavigatorLocales,
+    getLegacyWorkspaceMessages,
+    getNavigatorLocale,
+    legacyWorkspaceLocale,
+    listMessageKeys,
+    translateLegacyWorkspace,
+  } = content;
+
+  assert.deepEqual(AZYLGO_CAPABILITY_LOCALES.legacyWorkspace, ["pl"]);
+  assert.equal(legacyWorkspaceLocale, AZYLGO_CAPABILITY_LOCALES.legacyWorkspace[0]);
+  for (const removedSilentApi of [
+    "defaultLocale",
+    "availableLocales",
+    "isLocale",
+    "resolveLocale",
+    "getLocale",
+    "getMessages",
+    "localeParity",
+  ]) {
+    assert.equal(removedSilentApi in content, false, `${removedSilentApi} must not be exported`);
+  }
+  assert.equal(translateLegacyWorkspace("auth.form.errors.tooMany", { minutes: 2 }), "Za dużo prób. Spróbuj ponownie za około 2 min.");
+  assert.match(translateLegacyWorkspace("auth.form.errors.accountMayExist"), /Ten adres e-mail może już być używany/i);
+  const legacyMessages = getLegacyWorkspaceMessages();
   const keys = listMessageKeys();
+  assert.deepEqual(keys, listMessageKeys(legacyMessages));
   assert.ok(keys.length > 1200, `Expected a complete Polish pack, received ${keys.length} leaves`);
   assert.equal(new Set(keys).size, keys.length);
   assert.ok(keys.includes("negativeDecision.appeal.opening"));
   assert.ok(keys.includes("payments.document.arrearsBody"));
-  for (const locale of availableLocales) assert.deepEqual(localeParity(locale), { missing: [], extra: [] });
   assert.deepEqual(availableNavigatorLocales, ["pl", "ar"]);
   assert.equal(getNavigatorLocale("pl").direction, "ltr");
   assert.equal(getNavigatorLocale("ar").direction, "rtl");
@@ -223,7 +244,9 @@ test("keeps protected legal modules Polish-only and dictionary-backed", async ()
   for (const source of files) {
     assert.doesNotMatch(source, /type Language\s*=/);
     assert.doesNotMatch(source, /[А-Яа-яЁё]/);
-    assert.match(source, /getMessages\("pl"\)/);
+    assert.match(source, /getLegacyWorkspaceMessages\(\)/);
+    assert.doesNotMatch(source, /getMessages\("pl"\)/);
+    assert.match(source, /lang=\{legacyWorkspaceLocale\}/);
   }
   const navigatorSource = await readFile(new URL("../app/navigator/page.tsx", import.meta.url), "utf8");
   assert.match(navigatorSource, /getNavigatorLocale\(locale\)/);
@@ -499,8 +522,9 @@ test("ignores spoofed identity headers and offers real account authentication", 
   );
   assert.equal(response.status, 200);
   const html = await response.text();
-  assert.match(html, /Zaloguj się, aby otworzyć swoje sprawy/i);
-  assert.match(html, /Utwórz konto/i);
+  assert.match(html, /<html lang="en" dir="ltr">/i);
+  assert.match(html, /Sign in to open your account\./i);
+  assert.match(html, /Create account/i);
   assert.doesNotMatch(html, /attacker@example\.org/i);
 });
 

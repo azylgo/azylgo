@@ -9,7 +9,7 @@ import {
   resolveAzylGoLocalePreferences,
   type AzylGoLocale,
 } from "../../lib/azylgo-locale";
-import { accountChromeR1Messages } from "../content/account-chrome-r1";
+import { accountChromeMessages } from "../content/account-chrome-r1";
 import { authR1Messages } from "../content/auth-r1";
 import { landingR4Messages } from "../content/landing-r4";
 import { landingR1Href } from "./landing-r1-links";
@@ -143,7 +143,7 @@ export default function LandingR1({
 
   const meta = AZYLGO_LOCALE_META[locale];
   const landing = landingR4Messages(locale);
-  const chrome = accountChromeR1Messages[locale];
+  const chrome = accountChromeMessages(locale);
   const links = useMemo(() => ({
     home: landingR1Href("/", locale),
     signIn: landingR1Href("/logowanie", locale),

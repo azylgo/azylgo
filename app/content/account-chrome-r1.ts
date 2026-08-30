@@ -1,4 +1,5 @@
 import type { AzylGoLocale } from "../../lib/azylgo-locale";
+import { messagesWithEnglishFallback } from "../../lib/i18n";
 
 export type AccountChromeR1Messages = {
   skipLink: string;
@@ -115,3 +116,7 @@ export const accountChromeR1Messages = {
     deletionPendingLead: "የመለያው ውሂብ በደህና የመሰረዝ ሂደት እየተጠናቀቀ ነው። ይህ የተወሰነ ጊዜ ሊወስድ ይችላል።",
   },
 } satisfies Record<AzylGoLocale, AccountChromeR1Messages>;
+
+export function accountChromeMessages(locale: AzylGoLocale) {
+  return messagesWithEnglishFallback(accountChromeR1Messages, locale);
+}

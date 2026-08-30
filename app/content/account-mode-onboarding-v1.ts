@@ -1,4 +1,5 @@
 import type { AzylGoLocale } from "../../lib/azylgo-locale";
+import { messagesWithEnglishFallback } from "../../lib/i18n";
 
 export type AccountModeOnboardingMessages = Readonly<{
   eyebrow: string;
@@ -313,5 +314,5 @@ export const accountModeOnboardingLocaleRegistry = {
 } satisfies Record<AzylGoLocale, AccountModeOnboardingMessages>;
 
 export function accountModeOnboardingMessages(locale: AzylGoLocale) {
-  return accountModeOnboardingLocaleRegistry[locale];
+  return messagesWithEnglishFallback(accountModeOnboardingLocaleRegistry, locale);
 }

@@ -437,7 +437,7 @@ test("credential selection rejects leading or trailing whitespace without normal
   }
 });
 
-test("production workflow selects late, scopes every Cloudflare mutation and scrubs credentials", async () => {
+test("production workflow probes credentials before expensive validation and scopes every privileged child", async () => {
   const [workflow, workerSecretHelper] = await Promise.all([
     readFile(
       new URL("../.github/workflows/deploy-cloudflare-production.yml", import.meta.url),
@@ -449,6 +449,8 @@ test("production workflow selects late, scopes every Cloudflare mutation and scr
     ),
   ]);
   const firstSelector = workflow.indexOf("node scripts/select-cloudflare-deploy-credential.mjs\n");
+  const translations = workflow.indexOf("npm run check:i18n");
+  const build = workflow.indexOf("npm run build", firstSelector);
   const tests = workflow.indexOf("npm run test:unit");
   const emailMutation = workflow.indexOf("node scripts/ensure-cloudflare-email-sending.mjs");
   const smokeSecretGeneration = workflow.indexOf(
@@ -490,7 +492,28 @@ test("production workflow selects late, scopes every Cloudflare mutation and scr
     workerSecretAudit,
     workflow.indexOf("Capture active Worker version for automatic code rollback", workerSecretAudit),
   );
-  assert.ok(tests < firstSelector && firstSelector < emailMutation && emailMutation < d1Mutation);
+  assert.ok(
+    translations >= 0
+      && translations < firstSelector
+      && firstSelector < build
+      && build < tests
+      && tests < emailMutation
+      && emailMutation < d1Mutation,
+  );
+  assert.equal(
+    workflow.match(/^        run: node scripts\/select-cloudflare-deploy-credential\.mjs$/gm)?.length,
+    1,
+  );
+  assert.match(
+    workflow,
+    /Probe capabilities and select the scoped Cloudflare credential bundle[\s\S]{0,500}timeout-minutes: 10/,
+  );
+  for (const command of ["build", "typegen:cloudflare:artifact", "typecheck", "lint", "test:unit"]) {
+    assert.match(
+      workflow,
+      new RegExp(`run none --[\\s\\\\]+npm run ${command}`),
+    );
+  }
   assert.ok(emailMutation < smokeSecretGeneration && smokeSecretGeneration < zoneMutation);
   assert.ok(
     zoneMutation < zoneCleanup

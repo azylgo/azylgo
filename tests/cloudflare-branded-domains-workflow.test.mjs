@@ -17,18 +17,18 @@ test("branded-domain verification is read-only and needs no Cloudflare credentia
   assert.match(workflow, /Verify apex and canonical aliases without mutation/);
 });
 
-test("branded-domain verification follows successful production deployments", async () => {
+test("branded-domain verification is an explicit manual diagnostic, not a duplicate post-deploy run", async () => {
   const workflow = await readFile(workflowUrl, "utf8");
-  assert.match(workflow, /workflow_run:/);
-  assert.match(workflow, /Deploy AzylGo production/);
-  assert.match(workflow, /workflow_run\.conclusion == 'success'/);
+  assert.match(workflow, /workflow_dispatch:/);
+  assert.doesNotMatch(workflow, /workflow_run:/);
+  assert.doesNotMatch(workflow, /Deploy AzylGo production/);
   assert.match(workflow, /verifyProductionHostname/);
   assert.match(workflow, /verifyAliasRedirect/);
   assert.match(workflow, /ALIAS_HOSTNAMES/);
   assert.match(workflow, /hostname: "azylgo\.pl"/);
   assert.match(workflow, /release: "v1"/);
   assert.doesNotMatch(workflow, /AZYLGO_PRODUCTION_HOSTNAMES/);
-  assert.match(workflow, /AZYLGO_EXPECTED_BUILD_SHA/);
+  assert.match(workflow, /AZYLGO_EXPECTED_BUILD_SHA: \$\{\{ github\.sha \}\}/);
   assert.match(workflow, /expectedBuildSha/);
   assert.match(workflow, /azylgo\/production-domains/);
 });

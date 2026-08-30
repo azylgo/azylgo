@@ -673,12 +673,10 @@ test("production workflow uses the exact v1 release gates and status contract", 
   assert.match(workflow, /AZYLGO_PRODUCT_VERSION: "v1"/);
   assert.match(workflow, /AZYLGO_PACKAGE_VERSION: "1\.0\.0"/);
   assert.match(workflow, /AZYLGO_SCHEMA_VERSION: "0025"/);
+  assert.match(workflow, /npm run check:i18n/);
   assert.match(workflow, /node scripts\/verify-release\.mjs/);
   assert.match(workflow, /npm run build/);
-  assert.match(
-    workflow,
-    /wrangler types \\\n\s+--config dist\/server\/wrangler\.json \\\n\s+--env-interface CloudflareEnv/,
-  );
+  assert.match(workflow, /npm run typegen:cloudflare:artifact/);
   assert.match(workflow, /npm run typecheck/);
   assert.match(workflow, /npm run lint/);
   assert.match(workflow, /npm run test:unit/);
@@ -712,30 +710,53 @@ test("manual production dispatch fails closed outside main before privileged wor
   assert.ok(checkout < credentials && credentials < firstMutation && firstMutation < deploy);
 });
 
-test("local release gates inspect the generated Worker config and expose no second deploy command", async () => {
-  const packageJson = JSON.parse(
-    await readFile(new URL("../package.json", import.meta.url), "utf8"),
-  );
+test("local and pull-request release gates build once and reuse the generated Worker artifact", async () => {
+  const [packageJson, pullRequestWorkflow] = await Promise.all([
+    readFile(new URL("../package.json", import.meta.url), "utf8").then(JSON.parse),
+    readFile(
+      new URL("../.github/workflows/validate-pull-request.yml", import.meta.url),
+      "utf8",
+    ),
+  ]);
   const scripts = packageJson.scripts;
 
   assert.equal(scripts["deploy:cloudflare"], undefined);
-  assert.match(
+  assert.equal(
     scripts["check:cloudflare"],
-    /wrangler deploy --config dist\/server\/wrangler\.json --dry-run --strict/,
+    "npm run build && npm run check:cloudflare:artifact",
+  );
+  assert.match(scripts["check:cloudflare:artifact"], /wrangler deploy .* --dry-run --strict/);
+  assert.equal(
+    scripts["typegen:cloudflare"],
+    "npm run build && npm run typegen:cloudflare:artifact",
   );
   assert.match(
-    scripts["typegen:cloudflare"],
+    scripts["typegen:cloudflare:artifact"],
     /wrangler types --config dist\/server\/wrangler\.json --env-interface CloudflareEnv/,
   );
-  assert.match(scripts["release:check"], /npm run typegen:cloudflare/);
+  assert.ok(scripts["release:check"].startsWith("npm run check:i18n && "));
+  assert.equal(scripts["release:check"].match(/npm run build/g)?.length, 1);
+  assert.match(scripts["release:check"], /npm run typegen:cloudflare:artifact/);
   assert.ok(
-    scripts["release:check"].indexOf("npm run typegen:cloudflare")
+    scripts["release:check"].indexOf("npm run build")
+      < scripts["release:check"].indexOf("npm run typegen:cloudflare:artifact")
+      && scripts["release:check"].indexOf("npm run typegen:cloudflare:artifact")
       < scripts["release:check"].indexOf("npm run typecheck"),
   );
-  assert.match(
-    scripts["release:check"],
-    /wrangler deploy --config dist\/server\/wrangler\.json --dry-run --strict/,
+  assert.match(scripts["release:check"], /npm run check:cloudflare:artifact$/);
+
+  const translations = pullRequestWorkflow.indexOf("npm run check:i18n");
+  const buildAndTests = pullRequestWorkflow.indexOf("npm test");
+  const typegen = pullRequestWorkflow.indexOf("npm run typegen:cloudflare:artifact");
+  const dryRun = pullRequestWorkflow.indexOf("npm run check:cloudflare:artifact");
+  assert.ok(
+    translations >= 0
+      && translations < buildAndTests
+      && buildAndTests < typegen
+      && typegen < dryRun,
   );
+  assert.equal(pullRequestWorkflow.match(/npm test/g)?.length, 1);
+  assert.doesNotMatch(pullRequestWorkflow, /npm run (?:check|typegen):cloudflare\s*$/m);
 });
 
 test("production workflow injects and verifies the restricted Cloudflare auth-mail binding", async () => {

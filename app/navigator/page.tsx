@@ -12,7 +12,9 @@ import {
   type GuestSafetySignalKey,
   type NavigatorSourceId,
 } from "../../lib/guest-triage";
+import { supportsAzylGoCapability } from "../../lib/i18n-capabilities";
 import { availableNavigatorLocales, getNavigatorLocale, type NavigatorLocale } from "../content";
+import { navigatorLanguageGateR1 } from "../content/navigator-language-gate-r1";
 import type { navigatorPl, NavigatorIssueId as IssueId, NavigatorResultLevel as ResultLevel } from "../content/navigator-pl";
 
 type Option = { value: string; label: string };
@@ -109,19 +111,19 @@ export default function NavigatorPage() {
       </header>
       <section className="language-gate" aria-labelledby="language-gate-title">
         <div className="language-gate-wave" aria-hidden="true">👋</div>
-        <p className="navigator-eyebrow">AzylGo Navigator</p>
-        <h1 id="language-gate-title">Wybierz język · اختر اللغة</h1>
-        <p>Wybierz język krótkiego rozpoznania sytuacji. لا نستخدم الأعلام لاختيار اللغة.</p>
+        <p className="navigator-eyebrow">{navigatorLanguageGateR1.eyebrow}</p>
+        <h1 id="language-gate-title">{navigatorLanguageGateR1.title}</h1>
+        <p>{navigatorLanguageGateR1.lead}</p>
         <div className="language-gate-options">
           {availableNavigatorLocales.map((item) => {
             const option = getNavigatorLocale(item);
             return <button key={item} type="button" lang={option.htmlLang} dir={option.direction} onClick={() => setLocale(item)}>
               <strong>{option.label}</strong>
-              <span>{item === "pl" ? "Przejdź dalej" : "متابعة"}</span>
+              <span>{navigatorLanguageGateR1.actions[item]}</span>
             </button>;
           })}
         </div>
-        <p className="language-gate-note">Nazwy języków są pokazane bez flag. Wybór nie jest zapisywany na urządzeniu.</p>
+        <p className="language-gate-note">{navigatorLanguageGateR1.note}</p>
       </section>
     </main>;
   }
@@ -289,7 +291,9 @@ function NavigatorExperience({ locale, onChangeLanguage }: { locale: NavigatorLo
         <p className="navigator-version">{c.ui.version}</p>
         <div className="navigator-privacy"><span aria-hidden="true">✓</span><div><strong>{c.ui.privacyTitle}</strong><p>{c.ui.privacyText}</p></div></div>
         <p className="navigator-human-note">{c.ui.humanNote}</p>
-        {locale !== "pl" && <p className="navigator-language-boundary">{c.ui.officialDocumentsPolish}</p>}
+        {!supportsAzylGoCapability("fixedPolishLegal", locale) && (
+          <p className="navigator-language-boundary">{c.ui.officialDocumentsPolish}</p>
+        )}
       </div>
       <div className="navigator-card">
         {screen === "welcome" && <div className="navigator-welcome">

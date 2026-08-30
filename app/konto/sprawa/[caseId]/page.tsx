@@ -1,13 +1,13 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
-import { getMessages } from "../../../content";
+import { getLegacyWorkspaceMessages } from "../../../content";
 import { getDashboard, getPortalCase } from "../../../../db/portal";
 import { getPortalUser } from "../../../../lib/portal-auth";
 import CaseWorkspace from "./CaseWorkspace";
 
 export const dynamic = "force-dynamic";
 
-const messages = getMessages("pl");
+const messages = getLegacyWorkspaceMessages();
 const c = messages.caseWorkspace;
 
 function Header() {

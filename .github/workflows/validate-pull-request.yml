@@ -35,6 +35,9 @@ jobs:
       - name: Install locked dependencies
         run: npm ci --no-audit --no-fund
 
+      - name: Verify complete translation catalogs
+        run: npm run check:i18n
+
       - name: Verify release manifest
         run: npm run verify:release
 
@@ -45,11 +48,7 @@ jobs:
           npm test
 
       - name: Generate deterministic Cloudflare types
-        run: >-
-          npx --no-install wrangler types
-          --config dist/server/wrangler.json
-          --env-interface CloudflareEnv
-          .wrangler/cloudflare-env.d.ts
+        run: npm run typegen:cloudflare:artifact
 
       - name: Typecheck the generated Worker contract
         run: npm run typecheck
@@ -58,7 +57,7 @@ jobs:
         run: npm run lint
 
       - name: Verify Cloudflare dry run
-        run: npm run check:cloudflare
+        run: npm run check:cloudflare:artifact
 
       - name: Verify Life to Law production baseline
         run: node scripts/verify-life-to-law-production-baseline.mjs --config wrangler.jsonc

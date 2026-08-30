@@ -2,6 +2,7 @@ import { AZYLGO_RELEASE } from "../../lib/release";
 
 export const handoverPl = {
   version: `AzylGo ${AZYLGO_RELEASE} · Polski`,
+  languageShort: "PL",
   helper: {
     navigationLabel: "Przekaż profil",
     eyebrow: "PRZEKAZANIE PROFILU",
@@ -76,6 +77,7 @@ export const handoverPl = {
     profileLabel: "Profil",
     helperLabel: "Osoba pomagająca",
     organizationLabel: "Organizacja / opis konta",
+    individualAccount: "Konto indywidualne",
     expires: "Link wygasa: {date}",
     confirmationTitle: "Co zmieni się po potwierdzeniu",
     confirmationPoints: [

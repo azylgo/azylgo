@@ -2,10 +2,10 @@
 
 import Link from "next/link";
 import { useState } from "react";
-import { getMessages } from "../content";
+import { getLegacyWorkspaceMessages } from "../content";
 import type { CurrentLocation, ProtectionStatus } from "../../db/portal";
 
-const c = getMessages("pl").account.onboarding;
+const c = getLegacyWorkspaceMessages().account.onboarding;
 
 export type ContextValue = {
   currentLocation: CurrentLocation;

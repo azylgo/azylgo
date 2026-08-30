@@ -1,4 +1,5 @@
 import type { AzylGoLocale } from "../../lib/azylgo-locale";
+import { messagesWithEnglishFallback } from "../../lib/i18n";
 import type {
   PostOnboardingPolicy,
   PostOnboardingPrimaryAction,
@@ -188,7 +189,15 @@ export const accountHomeR2LocaleRegistry = {
   },
 } satisfies Record<AzylGoLocale, AccountHomeR2Messages>;
 
-const eventHomeMessages = {
+type EventHomeMessages = {
+  eventEyebrow: string;
+  eventAction: string;
+  eventLead: string;
+  activeWorkflows: string;
+  documentsStoredOnly: string;
+};
+
+export const eventHomeMessages = {
   pl: {
     eventEyebrow: "CO SIĘ ZMIENIŁO?",
     eventAction: "Powiedz, co się wydarzyło",
@@ -217,11 +226,76 @@ const eventHomeMessages = {
     activeWorkflows: "Розпочатих справ: {count}. Ви повернетеся до того самого питання.",
     documentsStoredOnly: "Файли залишаються у вашому обліковому записі. Нічого не надсилається автоматично.",
   },
-};
+  be: {
+    eventEyebrow: "ШТО ЗМЯНІЛАСЯ?",
+    eventAction: "Раскажыце, што адбылося",
+    eventLead: "Напішыце, раскажыце або пакажыце дакумент. Спачатку мы праверым, ці правільна зразумелі сітуацыю.",
+    activeWorkflows: "Пачатых спраў: {count}. Вы вернецеся да таго самага пытання.",
+    documentsStoredOnly: "Файлы застаюцца ў вашым акаўнце. Нічога не дасылаецца аўтаматычна.",
+  },
+  fr: {
+    eventEyebrow: "QU’EST-CE QUI A CHANGÉ ?",
+    eventAction: "Dites-nous ce qui s’est passé",
+    eventLead: "Écrivez, parlez ou montrez un document. Nous vérifierons d’abord que nous avons bien compris la situation.",
+    activeWorkflows: "Dossiers commencés : {count}. Vous reprendrez exactement à la dernière question.",
+    documentsStoredOnly: "Les fichiers restent dans votre compte. Rien n’est envoyé automatiquement.",
+  },
+  ar: {
+    eventEyebrow: "ما الذي تغيّر؟",
+    eventAction: "أخبرنا بما حدث",
+    eventLead: "اكتب أو تحدّث أو اعرض مستندًا. سنتحقق أولًا من أننا فهمنا الوضع بصورة صحيحة.",
+    activeWorkflows: "القضايا التي بدأت بها: {count}. ستعود إلى السؤال نفسه الذي توقفت عنده.",
+    documentsStoredOnly: "تبقى الملفات في حسابك. لا يُرسل أي شيء تلقائيًا.",
+  },
+  "fa-AF": {
+    eventEyebrow: "چه چیزی تغییر کرده است؟",
+    eventAction: "بگویید چه اتفاقی افتاده است",
+    eventLead: "بنویسید، بگویید یا یک سند نشان دهید. نخست بررسی می‌کنیم که وضعیت را درست فهمیده باشیم.",
+    activeWorkflows: "پرونده‌های آغازشده: {count}. دقیقاً به همان پرسشی برمی‌گردید که رها کرده بودید.",
+    documentsStoredOnly: "فایل‌ها در حساب شما می‌ماند. هیچ چیزی خودکار فرستاده نمی‌شود.",
+  },
+  "fa-IR": {
+    eventEyebrow: "چه چیزی تغییر کرده است؟",
+    eventAction: "بگویید چه اتفاقی افتاده است",
+    eventLead: "بنویسید، صحبت کنید یا یک مدرک نشان دهید. ابتدا بررسی می‌کنیم که موقعیت را درست فهمیده باشیم.",
+    activeWorkflows: "پرونده‌های شروع‌شده: {count}. دقیقاً به همان پرسشی برمی‌گردید که رها کرده بودید.",
+    documentsStoredOnly: "فایل‌ها در حساب شما می‌مانند. هیچ چیزی به‌طور خودکار ارسال نمی‌شود.",
+  },
+  ps: {
+    eventEyebrow: "څه بدل شوي؟",
+    eventAction: "موږ ته ووایئ چې څه پېښ شوي",
+    eventLead: "ویې لیکئ، ویې وایئ یا یو سند وښایئ. لومړی ګورو چې وضعیت مو سم درک کړی دی.",
+    activeWorkflows: "پیل شوې قضیې: {count}. بېرته هماغې پوښتنې ته ستنېږئ چې پرې مو ایښې وه.",
+    documentsStoredOnly: "فایلونه ستاسو په حساب کې پاتې کېږي. هېڅ شی په اوتومات ډول نه لېږل کېږي.",
+  },
+  ur: {
+    eventEyebrow: "کیا بدلا ہے؟",
+    eventAction: "بتائیں کیا ہوا",
+    eventLead: "لکھیں، بولیں یا کوئی دستاویز دکھائیں۔ پہلے ہم جانچیں گے کہ صورتحال درست سمجھی ہے۔",
+    activeWorkflows: "شروع کیے گئے معاملات: {count}۔ آپ اسی سوال پر واپس آئیں گے جہاں رکے تھے۔",
+    documentsStoredOnly: "فائلیں آپ کے اکاؤنٹ میں رہتی ہیں۔ کچھ بھی خودکار طور پر نہیں بھیجا جاتا۔",
+  },
+  so: {
+    eventEyebrow: "MAXAA IS BEDDELAY?",
+    eventAction: "Noo sheeg waxa dhacay",
+    eventLead: "Qor, hadal ama dukumenti na tus. Marka hore waxaan hubinaynaa inaan xaaladda si sax ah u fahannay.",
+    activeWorkflows: "Arrimaha la bilaabay: {count}. Waxaad ku noqon doontaa isla su’aashii aad ka tagtay.",
+    documentsStoredOnly: "Faylasha waxay ku jiraan akoonkaaga. Waxba si toos ah looma diro.",
+  },
+  am: {
+    eventEyebrow: "ምን ተለወጠ?",
+    eventAction: "ምን እንደተከሰተ ይንገሩን",
+    eventLead: "ይጻፉ፣ ይናገሩ ወይም ሰነድ ያሳዩን። መጀመሪያ ሁኔታውን በትክክል መረዳታችንን እናረጋግጣለን።",
+    activeWorkflows: "የተጀመሩ ጉዳዮች፦ {count}። ባቆሙበት ትክክለኛው ጥያቄ ላይ ይመለሳሉ።",
+    documentsStoredOnly: "ፋይሎቹ በመለያዎ ውስጥ ይቆያሉ። ምንም ነገር በራስ-ሰር አይላክም።",
+  },
+} satisfies Record<AzylGoLocale, EventHomeMessages>;
 
 export function accountHomeR2Messages(locale: AzylGoLocale) {
-  const key = locale === "pl" || locale === "ru" || locale === "uk" || locale === "en" ? locale : "en";
-  return { ...accountHomeR2LocaleRegistry[locale], ...eventHomeMessages[key] };
+  return {
+    ...messagesWithEnglishFallback(accountHomeR2LocaleRegistry, locale),
+    ...eventHomeMessages[locale],
+  };
 }
 
 type HierarchyStateCopy = Readonly<{
@@ -909,7 +983,7 @@ export function postOnboardingHierarchyMessages(
   locale: AzylGoLocale,
   policy: PostOnboardingPolicy,
 ) {
-  const messages = postOnboardingHierarchyLocaleRegistry[locale];
+  const messages = messagesWithEnglishFallback(postOnboardingHierarchyLocaleRegistry, locale);
   return {
     ...messages.states[policy.state],
     action: messages.actions[policy.primaryAction],

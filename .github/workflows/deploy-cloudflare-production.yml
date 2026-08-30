@@ -22,7 +22,7 @@ jobs:
     name: Build, gate and deploy AzylGo v1
     if: ${{ always() }}
     runs-on: ubuntu-latest
-    timeout-minutes: 360
+    timeout-minutes: 120
     environment:
       name: production
       url: https://azylgo.pl
@@ -76,6 +76,9 @@ jobs:
       - name: Install locked dependencies
         run: npm ci --no-audit --no-fund
 
+      - name: Verify complete translation catalogs
+        run: npm run check:i18n
+
       - name: Verify exact v1 release identity
         shell: bash
         run: |
@@ -98,26 +101,8 @@ jobs:
           NODE
           node scripts/verify-life-to-law-production-baseline.mjs --config wrangler.jsonc
 
-      - name: Build production artifact and generate deterministic Cloudflare types
-        shell: bash
-        run: |
-          set -euo pipefail
-          chmod +x scripts/*.sh
-          npm run build
-          npx --no-install wrangler types \
-            --config dist/server/wrangler.json \
-            --env-interface CloudflareEnv \
-            .wrangler/cloudflare-env.d.ts
-
-      - name: Typecheck, lint and run the complete test suite
-        shell: bash
-        run: |
-          set -euo pipefail
-          npm run typecheck
-          npm run lint
-          npm run test:unit
-
       - name: Probe capabilities and select the scoped Cloudflare credential bundle
+        timeout-minutes: 10
         env:
           PRIMARY_TOKEN: ${{ secrets.CLOUDFLARE_DEPLOY_TOKEN }}
           LEGACY_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -125,6 +110,27 @@ jobs:
           EMAIL_SENDING_API_EMAIL: ${{ secrets.CLOUDFLARE_EMAIL_SENDING_API_EMAIL }}
           EMAIL_SENDING_GLOBAL_API_KEY: ${{ secrets.CLOUDFLARE_EMAIL_SENDING_GLOBAL_API_KEY }}
         run: node scripts/select-cloudflare-deploy-credential.mjs
+
+      - name: Build production artifact and generate deterministic Cloudflare types
+        shell: bash
+        run: |
+          set -euo pipefail
+          chmod +x scripts/*.sh
+          node scripts/select-cloudflare-deploy-credential.mjs run none -- \
+            npm run build
+          node scripts/select-cloudflare-deploy-credential.mjs run none -- \
+            npm run typegen:cloudflare:artifact
+
+      - name: Typecheck, lint and run the complete test suite
+        shell: bash
+        run: |
+          set -euo pipefail
+          node scripts/select-cloudflare-deploy-credential.mjs run none -- \
+            npm run typecheck
+          node scripts/select-cloudflare-deploy-credential.mjs run none -- \
+            npm run lint
+          node scripts/select-cloudflare-deploy-credential.mjs run none -- \
+            npm run test:unit
 
       - name: Open the bounded production mutation window
         timeout-minutes: 1

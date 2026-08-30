@@ -5,21 +5,35 @@ import test from "node:test";
 const read = (path) => readFile(new URL(path, import.meta.url), "utf8");
 
 test("privacy policy is public, linked and discloses the Google data boundary", async () => {
-  const [page, landing, accountActions] = await Promise.all([
+  const [page, copy, landing, accountActions] = await Promise.all([
     read("../app/polityka-prywatnosci/page.tsx"),
+    read("../app/content/privacy-policy-pl.ts"),
     read("../app/components/LandingR1.tsx"),
     read("../app/konto/SelfAccountActions.tsx"),
   ]);
 
-  assert.match(page, /Polityka prywatności AzylGo/);
-  assert.match(page, /lang="pl" dir="ltr"/);
-  assert.match(page, /admin@azylgo\.pl/);
-  assert.match(page, /<code>openid<\/code>/);
-  assert.match(page, /<code>email<\/code>/);
-  assert.match(page, /<code>profile<\/code>/);
-  assert.match(page, /Nie uzyskujemy dostępu do Gmaila, Dysku Google ani kontaktów/);
-  assert.match(page, /Cloudflare Workers AI/);
-  assert.doesNotMatch(page, /(?:30|90) dni/);
+  assert.match(page, /import \{ privacyPolicyPl \} from "\.\.\/content\/privacy-policy-pl"/);
+  assert.match(page, /title: privacyPolicyPl\.metadata\.title/);
+  assert.match(page, /description: privacyPolicyPl\.metadata\.description/);
+  assert.match(page, /lang=\{copy\.locale\} dir=\{copy\.direction\}/);
+  assert.match(page, /<code>\{privacyPolicyPl\.links\.googleScopes\.openid\}<\/code>/);
+  assert.match(page, /<code>\{privacyPolicyPl\.links\.googleScopes\.email\}<\/code>/);
+  assert.match(page, /<code>\{privacyPolicyPl\.links\.googleScopes\.profile\}<\/code>/);
+  assert.doesNotMatch(page, /Polityka prywatności AzylGo/);
+  assert.doesNotMatch(page, /admin@azylgo\.pl/);
+
+  assert.match(copy, /locale: "pl"/);
+  assert.match(copy, /direction: "ltr"/);
+  assert.match(copy, /capability: "fixedPolishLegal"/);
+  assert.match(copy, /Polityka prywatności AzylGo/);
+  assert.match(copy, /Obowiązuje od 29 sierpnia 2026 r\./);
+  assert.match(copy, /admin@azylgo\.pl/);
+  assert.match(copy, /openid: "openid"/);
+  assert.match(copy, /email: "email"/);
+  assert.match(copy, /profile: "profile"/);
+  assert.match(copy, /Nie uzyskujemy dostępu do Gmaila, Dysku Google ani kontaktów/);
+  assert.match(copy, /Cloudflare Workers AI/);
+  assert.doesNotMatch(copy, /(?:30|90) dni/);
   assert.match(landing, /href="\/polityka-prywatnosci"/);
   assert.match(accountActions, /href="\/polityka-prywatnosci"/);
   assert.doesNotMatch(accountActions, /privacyUnavailable/);

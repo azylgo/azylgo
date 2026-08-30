@@ -1,5 +1,6 @@
 import Image from "next/image";
 import Link from "next/link";
+import AccountLoadingStatus from "./AccountLoadingStatus";
 
 export default function AccountLoading() {
   return (
@@ -12,7 +13,7 @@ export default function AccountLoading() {
       <section className="account-closed" role="status" aria-live="polite" aria-busy="true">
         <p className="navigator-eyebrow">AzylGo</p>
         <h1 aria-hidden="true">•••</h1>
-        <span className="sr-only">Loading</span>
+        <AccountLoadingStatus />
       </section>
     </main>
   );

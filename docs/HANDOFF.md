@@ -5,10 +5,25 @@ Use this handoff to continue the release; do not begin by rediscovering old chec
 ## Start here
 
 1. Work only in the canonical repository `https://github.com/azylgo/azylgo`.
-2. Use `main` for production integration and `codex/v1` for the active release until it is reviewed and merged.
-3. Record the actual HEAD and `git status` before editing. Preserve coordinated uncommitted changes; never reset them just to obtain a clean tree.
-4. Read [the source-of-truth map](architecture/source-of-truth.md), [the v1 release contract](releases/v1.md), `AGENTS.md` and `docs/codex-release-workflow.md`.
-5. Run `npm run verify:release` before broader validation.
+2. Fetch once and create a short-lived `codex/<slice>` from current `origin/main`; `main` is the only production integration base.
+3. Record HEAD and `git status` once. Preserve coordinated uncommitted changes; never reset them just to obtain a clean tree.
+4. Read [the source-of-truth map](architecture/source-of-truth.md), [the v1 release contract](releases/v1.md), [the localization contract](architecture/localization.md), `AGENTS.md` and `docs/codex-release-workflow.md`.
+5. Continue from the current-state record below. Do not reconstruct a completed release from old chats or rerun a full gate for unchanged evidence.
+
+## Current state
+
+- Last recorded production promotion: [Deploy AzylGo production #139](https://github.com/azylgo/azylgo/actions/runs/33270539365)
+- Conclusion: `success`
+- Deployed source SHA recorded by that run: `2906286911d91b309fdc4980c6ff05e883567751`
+- Public version: `v1`
+- Current integration base: `origin/main` at that SHA when this maintenance slice began
+- Current work: semantic-key localization gate, durable anti-loop release rules and proven dead-code cleanup
+- Next action: finish one coherent candidate, integrate it as an ordinary descendant of current `origin/main`, run the release gate once, then start one production promotion and replace this record with its evidence
+
+Run #139 is historical deployment evidence, not a permanent uptime claim. Its
+workflow completed successfully; exact Worker version, D1 bookmark and migration
+count remain in the run evidence unless separately extracted. No fresh external
+health probe is inferred here. Rollback was not needed for the successful run.
 
 ## Release identity and current boundary
 
@@ -17,10 +32,12 @@ Use this handoff to continue the release; do not begin by rediscovering old chec
 - Release date: `2026-08-27`
 - Required schema: `0025`
 - Minimum code rollback commit: `b3c18dc70192d5788d922162c9bed5f485823a33`
-- Active release branch at handoff creation: `codex/v1`
+- Historical working branch at handoff creation: `codex/v1`; do not use it as a new integration base
 - Onboarding baseline commit at handoff creation: `5a6651fdd62ff7eca54a08c7946713d585375bea`; this is not the final v1 or deployed SHA.
 
-The v1 release is not considered deployed until a final handoff records the deployed commit, Worker version, D1 migration result and production smoke evidence. A local passing build is not deployment evidence.
+The initial v1 production promotion is recorded above. Every later promotion
+must replace the current-state entry with its deployed commit and run evidence.
+A local passing build is never deployment evidence.
 
 For this release, production promotion has four complementary evidence layers:
 
@@ -41,15 +58,7 @@ it does not prove delivery to an external consumer inbox. Google is the sole
 social provider: its credentials and start contract are checked live, but
 provider UI, user consent, a real authorization code, callback token exchange
 and account linking are not invoked. Keep these boundaries in every status,
-release note and next-chat handoff. The gates are implemented but remain
-awaiting their production run.
-
-The final integrated local checkpoint on `2026-08-27` passed release identity,
-TypeScript, ESLint with no errors, the production build, generated-Worker
-validation and strict Wrangler dry-run. The complete suite reported `520`
-tests: `519` passed, `0` failed and the single environment-only symlink test was
-skipped because the Windows sandbox cannot create symlinks. This is local
-release evidence only; the production run must still be recorded below.
+release note and next-chat handoff.
 
 ## Product facts that must survive integration
 

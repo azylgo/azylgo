@@ -2,11 +2,11 @@
 
 import Link from "next/link";
 import { useMemo, useState } from "react";
-import { getMessages } from "../content";
+import { getLegacyWorkspaceMessages } from "../content";
 import type { PortalProfile } from "../../db/portal";
 import { availableTriageProblems, type TriageProblemKey } from "../../lib/triage-catalog";
 
-const c = getMessages("pl").account.intake;
+const c = getLegacyWorkspaceMessages().account.intake;
 const issueCopy = c.issues as Record<TriageProblemKey, { title: string; text: string }>;
 
 const GROUPS: Array<{
