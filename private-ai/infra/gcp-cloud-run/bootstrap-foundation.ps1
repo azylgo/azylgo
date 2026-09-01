@@ -26,6 +26,7 @@ $ErrorActionPreference = "Stop"
 $PSNativeCommandUseErrorActionPreference = $false
 
 $Region = "europe-west4"
+$ExpectedProjectNumber = "291639796625"
 $BackendPrefix = "azylgo/private-ai/gcp-cloud-run/foundation/v1"
 $ModulePath = [IO.Path]::GetFullPath($PSScriptRoot)
 $ExpectedLabels = [ordered]@{
@@ -364,7 +365,7 @@ function New-FoundationPlan {
       provisionResources = $true
       activateRuntime     = $false
       savedPlanOnly       = $true
-      deleteOrReplace     = "forbidden"
+      deleteOrReplace     = "forbiddenExceptExactAuthorityMigrations"
       exactIamAuthorityHandoff = [ordered]@{
         allowed = $true
         from    = "azylgo-image-builder@$ProjectId.iam.gserviceaccount.com"
@@ -373,6 +374,27 @@ function New-FoundationPlan {
           "google_cloud_run_v2_job_iam_member.builder_updates_preflight[0]",
           "google_cloud_run_v2_job_iam_member.builder_executes_preflight[0]",
           "google_service_account_iam_member.builder_acts_as_preflight[0]"
+        )
+      }
+      exactGithubWifSubjectRestriction = [ordered]@{
+        allowed = $true
+        from = "principalSet://iam.googleapis.com/projects/$ExpectedProjectNumber/locations/global/workloadIdentityPools/azylgo-github-main/attribute.repository/azylgo/azylgo"
+        entries = @(
+          [ordered]@{
+            address = "google_service_account_iam_member.github_image_release_wif[0]"
+            serviceAccountId = "projects/$ProjectId/serviceAccounts/azylgo-image-submit@$ProjectId.iam.gserviceaccount.com"
+            to = "principal://iam.googleapis.com/projects/$ExpectedProjectNumber/locations/global/workloadIdentityPools/azylgo-github-main/subject/repo:azylgo/azylgo:environment:private-ai-image-release-phase-a"
+          },
+          [ordered]@{
+            address = "google_service_account_iam_member.github_phase_b_wif[0]"
+            serviceAccountId = "projects/$ProjectId/serviceAccounts/azylgo-ai-release-proof@$ProjectId.iam.gserviceaccount.com"
+            to = "principal://iam.googleapis.com/projects/$ExpectedProjectNumber/locations/global/workloadIdentityPools/azylgo-github-main/subject/repo:azylgo/azylgo:environment:private-ai-image-release-phase-b"
+          },
+          [ordered]@{
+            address = "google_service_account_iam_member.github_wif[0]"
+            serviceAccountId = "projects/$ProjectId/serviceAccounts/azylgo-cf-secret-import@$ProjectId.iam.gserviceaccount.com"
+            to = "principal://iam.googleapis.com/projects/$ExpectedProjectNumber/locations/global/workloadIdentityPools/azylgo-github-main/subject/repo:azylgo/azylgo:environment:production"
+          }
         )
       }
     }
@@ -557,7 +579,7 @@ function Get-GcpFoundationState {
   ) -Failure "FOUNDATION_GCP_PROJECT_READ_FAILED"
   $project = ConvertFrom-ExactJson $projectResult.stdout "FOUNDATION_GCP_PROJECT_RESPONSE_INVALID"
   if ([string]$project.projectId -cne $ProjectId -or [string]$project.lifecycleState -cne "ACTIVE" -or
-      [string]$project.projectNumber -notmatch "^[1-9][0-9]{5,19}$") {
+      [string]$project.projectNumber -cne $ExpectedProjectNumber) {
     Stop-Safely "FOUNDATION_GCP_PROJECT_CONFLICT"
   }
   $bucketResult = Invoke-BoundedNative -Executable $Tooling.gcloud -Arguments @(
@@ -697,11 +719,58 @@ function Test-ExactPhaseBAuthorityHandoff {
   )
 }
 
+function Test-ExactGithubWifSubjectRestriction {
+  param(
+    [Parameter(Mandatory = $true)]$Resource,
+    [Parameter(Mandatory = $true)][object[]]$Actions,
+    [Parameter(Mandatory = $true)][string]$ProjectNumber
+  )
+  if ($Actions.Count -ne 2 -or
+      -not ($Actions -contains "delete") -or
+      -not ($Actions -contains "create") -or
+      $ProjectNumber -cnotmatch "^[1-9][0-9]{5,19}$") {
+    return $false
+  }
+  $allowed = @{
+    "google_service_account_iam_member.github_image_release_wif[0]" = [ordered]@{
+      serviceAccount = "azylgo-image-submit@$ProjectId.iam.gserviceaccount.com"
+      subject        = "repo:azylgo/azylgo:environment:private-ai-image-release-phase-a"
+    }
+    "google_service_account_iam_member.github_phase_b_wif[0]" = [ordered]@{
+      serviceAccount = "azylgo-ai-release-proof@$ProjectId.iam.gserviceaccount.com"
+      subject        = "repo:azylgo/azylgo:environment:private-ai-image-release-phase-b"
+    }
+    "google_service_account_iam_member.github_wif[0]" = [ordered]@{
+      serviceAccount = "azylgo-cf-secret-import@$ProjectId.iam.gserviceaccount.com"
+      subject        = "repo:azylgo/azylgo:environment:production"
+    }
+  }
+  $address = [string]$Resource.address
+  if (-not $allowed.ContainsKey($address)) {
+    return $false
+  }
+  $before = $Resource.change.before
+  $after = $Resource.change.after
+  $pool = "iam.googleapis.com/projects/$ProjectNumber/locations/global/workloadIdentityPools/azylgo-github-main"
+  $expectedBefore = "principalSet://$pool/attribute.repository/azylgo/azylgo"
+  $expectedAfter = "principal://$pool/subject/$($allowed[$address].subject)"
+  $expectedServiceAccountId = "projects/$ProjectId/serviceAccounts/$($allowed[$address].serviceAccount)"
+  return (
+    [string]$before.member -ceq $expectedBefore -and
+    [string]$after.member -ceq $expectedAfter -and
+    [string]$before.role -ceq "roles/iam.workloadIdentityUser" -and
+    [string]$after.role -ceq "roles/iam.workloadIdentityUser" -and
+    [string]$before.service_account_id -ceq $expectedServiceAccountId -and
+    [string]$after.service_account_id -ceq $expectedServiceAccountId
+  )
+}
+
 function Get-TerraformPlanSummary {
   param(
     [Parameter(Mandatory = $true)]$Tooling,
     [Parameter(Mandatory = $true)][string]$PlanFile,
-    [Parameter(Mandatory = $true)][string]$RuntimeStateBucket
+    [Parameter(Mandatory = $true)][string]$RuntimeStateBucket,
+    [Parameter(Mandatory = $true)][string]$ProjectNumber
   )
   $show = Invoke-RequiredNative -Executable $Tooling.terraform -Arguments @(
     "-chdir=$ModulePath", "show", "-json", $PlanFile
@@ -731,11 +800,19 @@ function Get-TerraformPlanSummary {
         $runtimeImageSourceSha -cnotmatch "^(?:|[a-f0-9]{40})$")) {
     Stop-Safely "FOUNDATION_TERRAFORM_PLAN_RUNTIME_CANDIDATE_INVALID"
   }
-  $counts = [ordered]@{ create = 0; update = 0; read = 0; noOp = 0; authorityHandoff = 0 }
+  $counts = [ordered]@{
+    create = 0; update = 0; read = 0; noOp = 0
+    authorityHandoff = 0; wifSubjectRestriction = 0
+  }
   foreach ($resource in @($plan.resource_changes)) {
     $actions = @($resource.change.actions)
     if (Test-ExactPhaseBAuthorityHandoff -Resource $resource -Actions $actions) {
       $counts.authorityHandoff += 1
+      continue
+    }
+    if (Test-ExactGithubWifSubjectRestriction -Resource $resource -Actions $actions `
+        -ProjectNumber $ProjectNumber) {
+      $counts.wifSubjectRestriction += 1
       continue
     }
     if ($actions -contains "delete" -or
@@ -749,6 +826,9 @@ function Get-TerraformPlanSummary {
   }
   if ($counts.authorityHandoff -notin @(0, 3)) {
     Stop-Safely "FOUNDATION_PHASE_B_AUTHORITY_HANDOFF_INCOMPLETE"
+  }
+  if ($counts.wifSubjectRestriction -notin @(0, 3)) {
+    Stop-Safely "FOUNDATION_GITHUB_WIF_SUBJECT_RESTRICTION_INCOMPLETE"
   }
   return [ordered]@{
     sha256                    = (Get-FileHash -LiteralPath $PlanFile -Algorithm SHA256).Hash.ToLowerInvariant()
@@ -931,7 +1011,8 @@ function Publish-RuntimeEvidenceLaunchDescriptor {
 function Invoke-TerraformFoundationProvision {
   param(
     [Parameter(Mandatory = $true)]$Tooling,
-    [Parameter(Mandatory = $true)]$Inputs
+    [Parameter(Mandatory = $true)]$Inputs,
+    [Parameter(Mandatory = $true)][string]$ProjectNumber
   )
   $backendFile = New-PrivateTempPath ".gcs.tfbackend"
   $planFile = New-PrivateTempPath ".tfplan"
@@ -975,7 +1056,7 @@ function Invoke-TerraformFoundationProvision {
           "-var=project_id=$ProjectId", "-var=provision_resources=true", "-var=activate_runtime=false"
         ) -Failure "FOUNDATION_TERRAFORM_PLAN_FAILED" | Out-Null
         $summary = Get-TerraformPlanSummary -Tooling $Tooling -PlanFile $planFile `
-          -RuntimeStateBucket $Inputs.runtimeStateBucket
+          -RuntimeStateBucket $Inputs.runtimeStateBucket -ProjectNumber $ProjectNumber
         Invoke-RequiredNative -Executable $Tooling.terraform -Arguments @(
           "-chdir=$ModulePath", "apply", "-input=false", "-lock=true", "-lock-timeout=60s",
           "-no-color", $planFile
@@ -1110,7 +1191,8 @@ try {
       Stop-Safely "FOUNDATION_TERRAFORM_STATE_BUCKET_DID_NOT_CONVERGE"
     }
   }
-  $TerraformPlan = Invoke-TerraformFoundationProvision -Tooling $Tooling -Inputs $Inputs
+  $TerraformPlan = Invoke-TerraformFoundationProvision -Tooling $Tooling -Inputs $Inputs `
+    -ProjectNumber $State.projectNumber
   $evidence = [ordered]@{
     schemaVersion = 1
     kind          = "azylgo-gcp-foundation-bootstrap-provision"
@@ -1133,8 +1215,11 @@ try {
       provisionRuntimeCandidate = [bool]$TerraformPlan.provisionRuntimeCandidate
       activateRuntime     = $false
       savedPlanApplied    = $true
-      deleteOrReplaceApplied = ($TerraformPlan.changes.authorityHandoff -gt 0)
+      deleteOrReplaceApplied = (($TerraformPlan.changes.authorityHandoff +
+        $TerraformPlan.changes.wifSubjectRestriction) -gt 0)
       exactIamAuthorityHandoffApplied = ($TerraformPlan.changes.authorityHandoff -eq 3)
+      exactGithubWifSubjectRestrictionApplied =
+        ($TerraformPlan.changes.wifSubjectRestriction -eq 3)
       destructiveDeleteOrReplaceApplied = $false
     }
     launchDescriptor = [ordered]@{

@@ -78,7 +78,7 @@ test("module uses a partial remote GCS backend and the wrapper never embeds back
     /GOOGLE_APPLICATION_CREDENTIALS|GOOGLE_CREDENTIALS|--access-token-file|--credentials|service.account.key/i);
 });
 
-test("provision blocks destructive replacement and permits only the exact atomic builder-to-Phase-B IAM handoff", async () => {
+test("provision blocks destructive replacement and permits only exact IAM authority migrations", async () => {
   const wrapper = await source("bootstrap-foundation.ps1");
   assert.match(wrapper, /"-var=provision_resources=true"/);
   assert.match(wrapper, /"-var=activate_runtime=false"/);
@@ -102,11 +102,31 @@ test("provision blocks destructive replacement and permits only the exact atomic
   assert.doesNotMatch(wrapper, /\$before\.name\s+-(?:match|like)|\$after\.name\s+-(?:match|like)/);
   assert.doesNotMatch(wrapper, /EndsWith|StartsWith\(\$expectedJobName|\$after\.name\s+-ccontains/);
   assert.match(wrapper, /FOUNDATION_PHASE_B_AUTHORITY_HANDOFF_INCOMPLETE/);
+  assert.match(wrapper, /function Test-ExactGithubWifSubjectRestriction/);
+  assert.match(wrapper, /github_image_release_wif\[0\]/);
+  assert.match(wrapper, /github_phase_b_wif\[0\]/);
+  assert.match(wrapper, /github_wif\[0\]/);
+  assert.match(wrapper, /principalSet:\/\/\$pool\/attribute\.repository\/azylgo\/azylgo/);
+  assert.match(wrapper, /principal:\/\/\$pool\/subject\/\$\(\$allowed\[\$address\]\.subject\)/);
+  assert.match(wrapper, /private-ai-image-release-phase-a/);
+  assert.match(wrapper, /private-ai-image-release-phase-b/);
+  assert.match(wrapper, /environment:production/);
+  assert.match(wrapper, /FOUNDATION_GITHUB_WIF_SUBJECT_RESTRICTION_INCOMPLETE/);
+  assert.match(wrapper, /\$counts\.wifSubjectRestriction -notin @\(0, 3\)/);
+  assert.match(wrapper, /\$ExpectedProjectNumber = "291639796625"/);
+  assert.match(wrapper, /deleteOrReplace\s*=\s*"forbiddenExceptExactAuthorityMigrations"/);
+  assert.match(wrapper, /exactGithubWifSubjectRestriction = \[ordered\]@\{/);
+  assert.match(wrapper, /from = "principalSet:\/\/iam\.googleapis\.com\/projects\/\$ExpectedProjectNumber\/locations\/global\/workloadIdentityPools\/azylgo-github-main\/attribute\.repository\/azylgo\/azylgo"/);
+  assert.equal((wrapper.match(/serviceAccountId = "projects\/\$ProjectId\/serviceAccounts\/azylgo-(?:image-submit|ai-release-proof|cf-secret-import)@\$ProjectId\.iam\.gserviceaccount\.com"/g) ?? []).length, 3);
+  assert.equal((wrapper.match(/to = "principal:\/\/iam\.googleapis\.com\/projects\/\$ExpectedProjectNumber\/locations\/global\/workloadIdentityPools\/azylgo-github-main\/subject\/repo:azylgo\/azylgo:environment:(?:private-ai-image-release-phase-a|private-ai-image-release-phase-b|production)"/g) ?? []).length, 3);
+  assert.match(wrapper, /\[string\]\$project\.projectNumber -cne \$ExpectedProjectNumber/);
+  assert.match(wrapper, /-ProjectNumber \$State\.projectNumber/);
   assert.match(wrapper, /"show", "-json", \$PlanFile/);
   assert.match(wrapper, /"apply", "-input=false", "-lock=true", "-lock-timeout=60s"/);
   assert.match(wrapper, /"-no-color", \$planFile/);
-  assert.match(wrapper, /deleteOrReplaceApplied\s*=\s*\(\$TerraformPlan\.changes\.authorityHandoff -gt 0\)/);
+  assert.match(wrapper, /deleteOrReplaceApplied\s*=\s*\(\(\$TerraformPlan\.changes\.authorityHandoff \+/);
   assert.match(wrapper, /exactIamAuthorityHandoffApplied\s*=\s*\(\$TerraformPlan\.changes\.authorityHandoff -eq 3\)/);
+  assert.match(wrapper, /exactGithubWifSubjectRestrictionApplied\s*=\s*\(\$TerraformPlan\.changes\.wifSubjectRestriction -eq 3\)/s);
   assert.match(wrapper, /destructiveDeleteOrReplaceApplied\s*=\s*\$false/);
   assert.doesNotMatch(wrapper, /terraform[^\r\n]*destroy|"destroy"|force-unlock|-auto-approve/);
 });
