@@ -1,13 +1,16 @@
 import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
 import { mkdtemp, mkdir, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { promisify } from "node:util";
 import { sha256Hex } from "../private-ai/runtime/src/canonical.mjs";
 import { InternalModelClient } from "../private-ai/runtime/src/internal-model-client.mjs";
 import { buildArtifactLock } from "../private-ai/runtime/tools/lock-model-artifact.mjs";
 
 const runtime = new URL("../private-ai/runtime/", import.meta.url);
+const execFileAsync = promisify(execFile);
 
 test("specialist images and Compose are offline, immutable, authenticated, and manifest-bound", async () => {
   const [dockerfile, compose, client, readme] = await Promise.all([
@@ -169,6 +172,28 @@ test("readiness is identity-bound and the absolute deadline aborts the internal 
     stalledClient.post("http://retrieval:8080", "/v1/infer", {}, { deadlineAt: Date.now() + 20 }),
     { code: "JOB_DEADLINE_EXCEEDED" },
   );
+});
+
+test("the internal deadline keeps an otherwise idle process alive until abort", async () => {
+  const clientModule = new URL("src/internal-model-client.mjs", runtime).href;
+  const script = `
+    import { InternalModelClient } from ${JSON.stringify(clientModule)};
+    const client = new InternalModelClient({
+      internalToken: "${"t".repeat(43)}",
+      jobDeadlineMs: 5000,
+      maxModelResponseBytes: 1000000,
+    }, async (_url, init) => new Promise((_resolve, reject) => {
+      init.signal.addEventListener("abort", () => reject(init.signal.reason), { once: true });
+    }));
+    try {
+      await client.post("http://retrieval:8080", "/v1/infer", {}, { deadlineAt: Date.now() + 20 });
+    } catch (error) {
+      process.stdout.write(error.code || "unknown-error");
+    }
+  `;
+  const result = await execFileAsync(process.execPath, ["--input-type=module", "--eval", script], { timeout: 2000 });
+  assert.equal(result.stderr, "");
+  assert.equal(result.stdout, "JOB_DEADLINE_EXCEEDED");
 });
 
 test("aggregate readiness requires every pinned specialist and the shared load-validated GPU model", async () => {

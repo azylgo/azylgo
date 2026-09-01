@@ -95,8 +95,17 @@ async function boundedJson(response, maximumBytes) {
 function deadlineSignal(deadlineAt, externalSignal) {
   const remaining = deadlineAt - Date.now();
   if (!Number.isSafeInteger(deadlineAt) || remaining <= 0) throw new RuntimeError("JOB_DEADLINE_EXCEEDED", 504);
-  const timeoutSignal = AbortSignal.timeout(Math.max(1, remaining));
-  return externalSignal ? AbortSignal.any([externalSignal, timeoutSignal]) : timeoutSignal;
+  const timeoutController = new AbortController();
+  const timeout = setTimeout(
+    () => timeoutController.abort(new RuntimeError("JOB_DEADLINE_EXCEEDED", 504)),
+    Math.max(1, remaining),
+  );
+  return {
+    signal: externalSignal
+      ? AbortSignal.any([externalSignal, timeoutController.signal])
+      : timeoutController.signal,
+    dispose: () => clearTimeout(timeout),
+  };
 }
 
 function abortedError(signal, cause) {
@@ -156,6 +165,7 @@ export class InternalModelClient {
   }
 
   async ready(origin, path, expected = undefined) {
+    const deadline = deadlineSignal(Date.now() + 5000);
     try {
       const response = await this.fetchImplementation(origin + path, {
         method: "GET",
@@ -163,7 +173,7 @@ export class InternalModelClient {
           "authorization": "Bearer " + this.config.internalToken,
           "x-azylgo-runtime-protocol": "private-ai-runtime-v1",
         },
-        signal: AbortSignal.timeout(5000),
+        signal: deadline.signal,
       });
       if (!response.ok || response.headers.get("x-azylgo-runtime-protocol") !== "private-ai-runtime-v1"
         || !response.headers.get("content-type")?.toLowerCase().startsWith("application/json")) {
@@ -174,6 +184,8 @@ export class InternalModelClient {
       return this.readinessMatches(payload, expected);
     } catch {
       return false;
+    } finally {
+      deadline.dispose();
     }
   }
 
@@ -336,7 +348,8 @@ export class InternalModelClient {
 
   async post(origin, path, payload, execution = undefined) {
     const deadlineAt = execution?.deadlineAt ?? Date.now() + this.config.jobDeadlineMs;
-    const signal = deadlineSignal(deadlineAt, execution?.signal);
+    const deadline = deadlineSignal(deadlineAt, execution?.signal);
+    const signal = deadline.signal;
     let response;
     try {
       response = await this.fetchImplementation(origin + path, {
@@ -370,6 +383,8 @@ export class InternalModelClient {
       if (signal.aborted) throw abortedError(signal, error);
       if (error instanceof RuntimeError) throw error;
       throw new RuntimeError("MODEL_ENDPOINT_UNAVAILABLE", 503, { cause: error });
+    } finally {
+      deadline.dispose();
     }
   }
 
