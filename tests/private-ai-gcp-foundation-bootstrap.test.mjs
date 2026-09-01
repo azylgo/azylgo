@@ -1,0 +1,444 @@
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test from "node:test";
+
+const ROOT = new URL("../private-ai/infra/gcp-cloud-run/", import.meta.url);
+
+async function source(name) {
+  return readFile(new URL(name, ROOT), "utf8");
+}
+
+function powerShellFunction(value, name) {
+  const start = value.indexOf(`function ${name} {`);
+  assert.notEqual(start, -1, `missing PowerShell function: ${name}`);
+  const opening = value.indexOf("{", start);
+  let depth = 0;
+  for (let index = opening; index < value.length; index += 1) {
+    if (value[index] === "{") depth += 1;
+    else if (value[index] === "}") {
+      depth -= 1;
+      if (depth === 0) return value.slice(start, index + 1);
+    }
+  }
+  assert.fail(`unterminated PowerShell function: ${name}`);
+}
+
+test("foundation wrapper exposes only offline plan, GET-only preflight and digest-confirmed provision", async () => {
+  const wrapper = await source("bootstrap-foundation.ps1");
+  assert.match(wrapper, /ValidateSet\("plan", "preflight", "provision"\)/);
+  assert.match(wrapper, /ConfirmPlanDigest/);
+  assert.match(wrapper, /FOUNDATION_PLAN_DIGEST_CONFIRMATION_MISMATCH/);
+  assert.match(wrapper, /wrapperSha256\s*=\s*\$wrapperSha256/);
+  assert.match(wrapper, /sourceSha256\s*=\s*Get-ModuleSourceDigest/);
+  assert.match(wrapper, /tfvarsSha256\s*=\s*\$Inputs\.sha256/);
+  assert.match(wrapper, /Get-Sha256Text \(ConvertTo-CompactJson \$contract\)/);
+  assert.ok(wrapper.indexOf('if ($Action -eq "plan")') < wrapper.indexOf("$Tooling = Get-Tooling"));
+  assert.match(wrapper, /api\s*=\s*\[ordered\]@\{[\s\S]*?readOnly\s*=\s*\$true[\s\S]*?methods\s*=\s*@\("GET"\)/);
+});
+
+test("Terraform state bucket is distinct, exact europe-west4 and created only inside provision when absent", async () => {
+  const wrapper = await source("bootstrap-foundation.ps1");
+  assert.match(wrapper, /runtimeStateBucket\s*=\s*\$runtimeStateBucket/);
+  assert.match(wrapper, /\$runtimeStateBucket -ceq \$TerraformStateBucket/);
+  assert.match(wrapper, /TerraformStateBucket -notmatch "\(\?:terraform-state\|tfstate\)"/);
+  assert.match(wrapper, /\$Region = "europe-west4"/);
+  assert.equal((wrapper.match(/"storage", "buckets", "create"/g) ?? []).length, 1);
+  const provision = wrapper.slice(wrapper.indexOf('$FailureCode = "FOUNDATION_PROVISION_FAILED"'));
+  assert.match(provision, /if \(\$State\.bucketStatus -eq "absent"\) \{[\s\S]*?New-ExactTerraformStateBucket/);
+  assert.match(wrapper, /--default-storage-class=STANDARD/);
+  assert.match(wrapper, /--uniform-bucket-level-access/);
+  assert.match(wrapper, /--public-access-prevention/);
+  assert.match(wrapper, /--soft-delete-duration=7d/);
+  assert.match(wrapper, /"--versioning"/);
+  assert.match(wrapper, /FOUNDATION_TERRAFORM_STATE_BUCKET_CONFLICT/);
+  assert.doesNotMatch(wrapper, /storage", "buckets", "delete"|gcloud storage rm|gsutil rm/);
+});
+
+test("module uses a partial remote GCS backend and the wrapper never embeds backend credentials", async () => {
+  const [versions, wrapper] = await Promise.all([
+    source("versions.tf"),
+    source("bootstrap-foundation.ps1"),
+  ]);
+  assert.match(versions, /backend "gcs" \{\}/);
+  assert.match(wrapper, /azylgo\/private-ai\/gcp-cloud-run\/foundation\/v1/);
+  assert.match(wrapper, /New-PrivateTempPath "\.gcs\.tfbackend"/);
+  assert.match(wrapper, /"init", "-input=false", "-reconfigure", "-lockfile=readonly"/);
+  assert.match(wrapper, /"-backend-config=\$backendFile"/);
+  assert.match(wrapper, /\$env:TF_DATA_DIR = \$terraformDataDirectory/);
+  assert.match(wrapper, /FOUNDATION_LOCAL_TERRAFORM_STATE_CONFLICT/);
+  assert.match(wrapper, /FOUNDATION_TEMP_DIRECTORY_DELETE_REFUSED/);
+  assert.match(wrapper, /ephemeralGcloudUserAccessToken\s*=\s*\$true/);
+  assert.match(wrapper, /"auth", "print-access-token", "--quiet"/);
+  assert.match(wrapper, /FOUNDATION_EPHEMERAL_ACCESS_TOKEN_INVALID/);
+  assert.match(wrapper, /Remove-Item Env:GOOGLE_OAUTH_ACCESS_TOKEN/);
+  assert.doesNotMatch(wrapper,
+    /GOOGLE_APPLICATION_CREDENTIALS|GOOGLE_CREDENTIALS|--access-token-file|--credentials|service.account.key/i);
+});
+
+test("provision blocks destructive replacement and permits only the exact atomic builder-to-Phase-B IAM handoff", async () => {
+  const wrapper = await source("bootstrap-foundation.ps1");
+  assert.match(wrapper, /"-var=provision_resources=true"/);
+  assert.match(wrapper, /"-var=activate_runtime=false"/);
+  assert.match(wrapper, /\$plan\.variables\.activate_runtime\.value -ne \$false/);
+  assert.match(wrapper, /PSObject\.Properties\["provision_runtime_candidate"\]/);
+  assert.match(wrapper, /PSObject\.Properties\["runtime_image_source_sha"\]/);
+  assert.match(wrapper, /\$runtimeImageSourceSha -cnotmatch "\^\[a-f0-9\]\{40\}\$"/);
+  assert.match(wrapper, /\$actions -contains "delete"/);
+  assert.match(wrapper, /FOUNDATION_TERRAFORM_PLAN_DESTRUCTIVE_CHANGE/);
+  assert.match(wrapper, /function Test-ExactPhaseBAuthorityHandoff/);
+  assert.match(wrapper, /azylgo-image-builder@\$ProjectId\.iam\.gserviceaccount\.com/);
+  assert.match(wrapper, /azylgo-ai-release-proof@\$ProjectId\.iam\.gserviceaccount\.com/);
+  assert.match(wrapper, /builder_updates_preflight\[0\]/);
+  assert.match(wrapper, /builder_executes_preflight\[0\]/);
+  assert.match(wrapper, /builder_acts_as_preflight\[0\]/);
+  assert.match(wrapper, /\$expectedJobName = "azylgo-private-ai-distributed-preflight"/);
+  assert.match(wrapper, /\$expectedQualifiedJobName = "projects\/\$ProjectId\/locations\/\$Region\/jobs\/\$expectedJobName"/);
+  assert.match(wrapper, /\$beforeJobName = \[string\]\$before\.name/);
+  assert.match(wrapper, /@\(\$expectedJobName, \$expectedQualifiedJobName\) -ccontains \$beforeJobName/);
+  assert.match(wrapper, /\[string\]\$after\.name -ceq \$expectedJobName/);
+  assert.doesNotMatch(wrapper, /\$before\.name\s+-(?:match|like)|\$after\.name\s+-(?:match|like)/);
+  assert.doesNotMatch(wrapper, /EndsWith|StartsWith\(\$expectedJobName|\$after\.name\s+-ccontains/);
+  assert.match(wrapper, /FOUNDATION_PHASE_B_AUTHORITY_HANDOFF_INCOMPLETE/);
+  assert.match(wrapper, /"show", "-json", \$PlanFile/);
+  assert.match(wrapper, /"apply", "-input=false", "-lock=true", "-lock-timeout=60s"/);
+  assert.match(wrapper, /"-no-color", \$planFile/);
+  assert.match(wrapper, /deleteOrReplaceApplied\s*=\s*\(\$TerraformPlan\.changes\.authorityHandoff -gt 0\)/);
+  assert.match(wrapper, /exactIamAuthorityHandoffApplied\s*=\s*\(\$TerraformPlan\.changes\.authorityHandoff -eq 3\)/);
+  assert.match(wrapper, /destructiveDeleteOrReplaceApplied\s*=\s*\$false/);
+  assert.doesNotMatch(wrapper, /terraform[^\r\n]*destroy|"destroy"|force-unlock|-auto-approve/);
+});
+
+test("fixed create-only provision lock serializes the full body in an executable deterministic mock harness", async () => {
+  const wrapper = await source("bootstrap-foundation.ps1");
+  assert.match(wrapper, /\$lockName = "\$BackendPrefix\/foundation-provision\.lock"/);
+  assert.match(wrapper, /"storage", "cp", \$LockFile, \$lockObject,\s*"--if-generation-match=0"/);
+  assert.match(wrapper, /FOUNDATION_PROVISION_LOCK_CONFLICT/);
+  assert.match(wrapper, /-not \(\$generationProperty\.Value -is \[string\]\)/);
+  assert.match(wrapper, /"storage", "cp", \$generationQualifiedObject, \$LockReadbackFile, "--no-clobber", "--quiet"/);
+  assert.match(wrapper, /"storage", "rm", \$Lock\.generationQualifiedObject, "--quiet"/);
+  assert.match(wrapper, /function Invoke-WithFoundationProvisionLock/);
+  assert.match(wrapper, /finally \{\s*if \(\$null -ne \$ownedLock\) \{\s*Release-FoundationProvisionLock/);
+  assert.match(wrapper, /provisionLock = \[ordered\]@\{[\s\S]*?acquired\s*= \[bool\][\s\S]*?exactGenerationReleased\s*= \[bool\]/);
+  assert.doesNotMatch(wrapper, /(?:skip|disable|bypass)[A-Za-z_-]*provision[A-Za-z_-]*lock|lock(?:Ttl|Timeout|Steal|Retry)/i);
+  const evidenceLock = wrapper.slice(wrapper.lastIndexOf("provisionLock = [ordered]@{"),
+    wrapper.indexOf("mutationsPerformed", wrapper.lastIndexOf("provisionLock = [ordered]@{")));
+  assert.doesNotMatch(evidenceLock, /nonce|content|payload/i);
+  const provisionStart = wrapper.indexOf("function Invoke-TerraformFoundationProvision");
+  const mainStart = wrapper.indexOf("\ntry {", provisionStart);
+  const provision = wrapper.slice(provisionStart, mainStart);
+  assert.ok(provision.indexOf("Invoke-WithFoundationProvisionLock")
+    < provision.indexOf('"-chdir=$ModulePath", "plan"'));
+  assert.ok(provision.indexOf('"-chdir=$ModulePath", "plan"')
+    < provision.indexOf('"-chdir=$ModulePath", "apply"'));
+  assert.match(provision, /Remove-PrivateTempFile \$provisionLockFile\s*Remove-PrivateTempFile \$provisionLockReadbackFile\s*Remove-PrivateTempFile \$backendFile\s*Remove-PrivateTempFile \$planFile/);
+
+  const extracted = [
+    "Write-NewFoundationProvisionLockFile",
+    "Acquire-FoundationProvisionLock",
+    "Release-FoundationProvisionLock",
+    "Invoke-WithFoundationProvisionLock",
+  ].map((name) => powerShellFunction(wrapper, name)).join("\n\n");
+  const directory = await mkdtemp(join(tmpdir(), "azylgo-lock-harness-"));
+  const harnessPath = join(directory, "lock-harness.ps1");
+  const harness = `
+param([Parameter(Mandatory = $true)][string]$Root)
+Set-StrictMode -Version Latest
+$ErrorActionPreference = "Stop"
+$BackendPrefix = "azylgo/private-ai/gcp-cloud-run/foundation/v1"
+$TerraformStateBucket = "azylgo-test-terraform-state"
+
+function Stop-Safely { param([string]$Code) throw [InvalidOperationException]::new($Code) }
+function ConvertTo-CompactJson { param($Value) return $Value | ConvertTo-Json -Depth 30 -Compress }
+function ConvertFrom-ExactJson {
+  param([string]$Value, [string]$Failure)
+  try { return $Value | ConvertFrom-Json -Depth 50 } catch { Stop-Safely $Failure }
+}
+function Reset-Fake {
+  $script:Fake = [ordered]@{
+    events = [Collections.ArrayList]::new()
+    liveObject = $null
+    liveName = $null
+    liveBytes = $null
+    liveGeneration = "900719925474099312345"
+    metadataGeneration = $null
+    readbackMismatch = $false
+    releaseFailure = $false
+    lastRelease = $null
+  }
+}
+function Add-Event { param([string]$Value) $script:Fake.events.Add($Value) | Out-Null }
+function Assert-True { param([bool]$Condition, [string]$Message) if (-not $Condition) { throw "ASSERT:$Message" } }
+function Assert-Code {
+  param([scriptblock]$Action, [string]$Code)
+  try { & $Action | Out-Null; throw "ASSERT:NO_ERROR:$Code" }
+  catch { if ($_.Exception.Message -cne $Code) { throw ("ASSERT:CODE:{0}:{1}" -f $Code, $_.Exception.Message) } }
+}
+function Write-BytesCreateNew {
+  param([string]$Path, [byte[]]$Bytes)
+  $stream = [IO.File]::Open($Path, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None)
+  try { $stream.Write($Bytes, 0, $Bytes.Length); $stream.Flush($true) } finally { $stream.Dispose() }
+}
+function Invoke-BoundedNative {
+  param([string]$Executable, [string[]]$Arguments)
+  if ($Arguments.Count -ge 4 -and $Arguments[0] -ceq "storage" -and $Arguments[1] -ceq "cp" -and
+      $Arguments[3].EndsWith("/foundation-provision.lock", [StringComparison]::Ordinal)) {
+    if ($null -ne $script:Fake.liveObject) {
+      Add-Event "lock-conflict"
+      return [ordered]@{ exitCode = 1; stdout = ""; stderr = "412 conditionNotMet" }
+    }
+    $script:Fake.liveObject = [string]$Arguments[3]
+    $script:Fake.liveName = "$BackendPrefix/foundation-provision.lock"
+    $script:Fake.liveBytes = [IO.File]::ReadAllBytes([string]$Arguments[2])
+    Add-Event "lock-create"
+    return [ordered]@{ exitCode = 0; stdout = ""; stderr = "" }
+  }
+  throw "MOCK_UNEXPECTED_BOUNDED:$($Arguments -join '|')"
+}
+function Invoke-RequiredNative {
+  param([string]$Executable, [string[]]$Arguments, [string]$Failure)
+  if ($Arguments[0] -ceq "storage" -and $Arguments[1] -ceq "objects" -and $Arguments[2] -ceq "describe") {
+    Add-Event "lock-metadata"
+    $generation = if ($null -eq $script:Fake.metadataGeneration) {
+      $script:Fake.liveGeneration
+    } else { $script:Fake.metadataGeneration }
+    $metadata = [ordered]@{ bucket = $TerraformStateBucket; name = $script:Fake.liveName; generation = $generation }
+    return [ordered]@{ exitCode = 0; stdout = ($metadata | ConvertTo-Json -Compress); stderr = "" }
+  }
+  if ($Arguments[0] -ceq "storage" -and $Arguments[1] -ceq "cp" -and [string]$Arguments[2] -like "gs://*#*") {
+    Add-Event "lock-readback"
+    $expected = "$($script:Fake.liveObject)#$($script:Fake.liveGeneration)"
+    if ([string]$Arguments[2] -cne $expected) { Stop-Safely "MOCK_LOCK_GENERATION_MISMATCH" }
+    [byte[]]$bytes = @($script:Fake.liveBytes)
+    if ($script:Fake.readbackMismatch) { $bytes[0] = $bytes[0] -bxor 1 }
+    Write-BytesCreateNew -Path ([string]$Arguments[3]) -Bytes $bytes
+    return [ordered]@{ exitCode = 0; stdout = ""; stderr = "" }
+  }
+  if ($Arguments[0] -ceq "storage" -and $Arguments[1] -ceq "rm") {
+    if ($script:Fake.releaseFailure) { Add-Event "lock-release-failed"; Stop-Safely "FOUNDATION_PROVISION_LOCK_RELEASE_FAILED" }
+    $expected = "$($script:Fake.liveObject)#$($script:Fake.liveGeneration)"
+    if ([string]$Arguments[2] -cne $expected) { Stop-Safely "MOCK_UNQUALIFIED_OR_FOREIGN_RELEASE" }
+    $script:Fake.lastRelease = [string]$Arguments[2]
+    $script:Fake.liveObject = $null
+    Add-Event "lock-release"
+    return [ordered]@{ exitCode = 0; stdout = ""; stderr = "" }
+  }
+  throw "MOCK_UNEXPECTED_REQUIRED:$($Arguments -join '|')"
+}
+
+${extracted}
+
+$tooling = [ordered]@{ gcloud = "fake-gcloud" }
+$nonceA = (("a" * 64) -join "")
+$nonceB = (("b" * 64) -join "")
+
+Reset-Fake
+$success = Invoke-WithFoundationProvisionLock -Tooling $tooling -LockFile (Join-Path $Root "s-lock.json") -LockReadbackFile (Join-Path $Root "s-readback.json") -Nonce $nonceA -Body {
+    foreach ($event in @("plan", "apply", "output", "staging-verify", "final-promotion", "final-readback")) { Add-Event $event }
+    return [ordered]@{ candidate = $true }
+  }
+$successOrder = $script:Fake.events -join ","
+Assert-True ($successOrder -ceq "lock-create,lock-metadata,lock-readback,plan,apply,output,staging-verify,final-promotion,final-readback,lock-release") "success-order"
+Assert-True ($success.provisionLock.object -ceq "gs://azylgo-test-terraform-state/azylgo/private-ai/gcp-cloud-run/foundation/v1/foundation-provision.lock#900719925474099312345") "large-generation-preserved"
+Assert-True ($success.provisionLock.exactGenerationReleased -eq $true) "release-receipt"
+Assert-True ((ConvertTo-Json $success -Compress) -notmatch $nonceA) "nonce-not-in-receipt"
+
+Reset-Fake
+$owned = Acquire-FoundationProvisionLock -Tooling $tooling -LockFile (Join-Path $Root "c1-lock.json") -LockReadbackFile (Join-Path $Root "c1-readback.json") -Nonce $nonceA
+$script:BodyRan = $false
+Assert-Code -Code "FOUNDATION_PROVISION_LOCK_CONFLICT" -Action {
+  Invoke-WithFoundationProvisionLock -Tooling $tooling -LockFile (Join-Path $Root "c2-lock.json") -LockReadbackFile (Join-Path $Root "c2-readback.json") -Nonce $nonceB -Body {
+      $script:BodyRan = $true
+      return [ordered]@{ candidate = $true }
+    }
+}
+Assert-True (-not $script:BodyRan) "conflict-body-ran"
+Release-FoundationProvisionLock -Tooling $tooling -Lock $owned
+
+Reset-Fake
+$script:Fake.metadataGeneration = "900719925474099312346"
+$script:BodyRan = $false
+Assert-Code -Code "MOCK_LOCK_GENERATION_MISMATCH" -Action {
+  Invoke-WithFoundationProvisionLock -Tooling $tooling -LockFile (Join-Path $Root "g-lock.json") -LockReadbackFile (Join-Path $Root "g-readback.json") -Nonce $nonceA -Body {
+      $script:BodyRan = $true; return [ordered]@{ candidate = $true }
+    }
+}
+Assert-True (-not $script:BodyRan) "wrong-generation-body-ran"
+
+Reset-Fake
+$script:Fake.readbackMismatch = $true
+$script:BodyRan = $false
+Assert-Code -Code "FOUNDATION_PROVISION_LOCK_READBACK_INVALID" -Action {
+  Invoke-WithFoundationProvisionLock -Tooling $tooling -LockFile (Join-Path $Root "m-lock.json") -LockReadbackFile (Join-Path $Root "m-readback.json") -Nonce $nonceA -Body {
+      $script:BodyRan = $true; return [ordered]@{ candidate = $true }
+    }
+}
+Assert-True (-not $script:BodyRan) "mismatch-body-ran"
+
+Reset-Fake
+Assert-Code -Code "MOCK_BODY_FAILED" -Action {
+  Invoke-WithFoundationProvisionLock -Tooling $tooling -LockFile (Join-Path $Root "b-lock.json") -LockReadbackFile (Join-Path $Root "b-readback.json") -Nonce $nonceA -Body {
+      Add-Event "body-failure"; Stop-Safely "MOCK_BODY_FAILED"
+    }
+}
+Assert-True ($script:Fake.lastRelease -ceq "gs://azylgo-test-terraform-state/azylgo/private-ai/gcp-cloud-run/foundation/v1/foundation-provision.lock#900719925474099312345") "body-failure-owned-release"
+
+Reset-Fake
+$script:Fake.releaseFailure = $true
+Assert-Code -Code "FOUNDATION_PROVISION_LOCK_RELEASE_FAILED" -Action {
+  Invoke-WithFoundationProvisionLock -Tooling $tooling -LockFile (Join-Path $Root "r-lock.json") -LockReadbackFile (Join-Path $Root "r-readback.json") -Nonce $nonceA -Body {
+      return [ordered]@{ candidate = $true }
+    }
+}
+Assert-True (($script:Fake.events -contains "lock-release-failed") -and $null -ne $script:Fake.liveObject) "release-failure-not-blocked"
+
+Reset-Fake
+$candidate = $false
+$candidateFalse = Invoke-WithFoundationProvisionLock -Tooling $tooling -LockFile (Join-Path $Root "f-lock.json") -LockReadbackFile (Join-Path $Root "f-readback.json") -Nonce $nonceA -Body {
+    Add-Event "plan"; Add-Event "apply"
+    if ($candidate) { Add-Event "staging"; Add-Event "final" }
+    return [ordered]@{ candidate = $candidate }
+  }
+Assert-True (-not ($script:Fake.events -contains "staging") -and -not ($script:Fake.events -contains "final")) "candidate-false-published"
+Assert-True ($candidateFalse.provisionLock.exactGenerationReleased -eq $true) "candidate-false-lock-release"
+
+Write-Output "LOCK_HARNESS_OK"
+`;
+  try {
+    await writeFile(harnessPath, harness, "utf8");
+    const result = spawnSync("pwsh", ["-NoLogo", "-NoProfile", "-NonInteractive", "-File", harnessPath, directory], {
+      encoding: "utf8",
+      timeout: 30_000,
+      windowsHide: true,
+      maxBuffer: 2_000_000,
+    });
+    assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
+    assert.match(result.stdout, /LOCK_HARNESS_OK/);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("candidate provision publishes one canonical same-plan launch descriptor create-only and verifies exact readback", async () => {
+  const wrapper = await source("bootstrap-foundation.ps1");
+  const publishStart = wrapper.indexOf("function Publish-RuntimeEvidenceLaunchDescriptor");
+  const provisionStart = wrapper.indexOf("function Invoke-TerraformFoundationProvision");
+  const mainStart = wrapper.indexOf("\ntry {", provisionStart);
+  assert.ok(publishStart >= 0 && provisionStart > publishStart && mainStart > provisionStart);
+  const publisher = wrapper.slice(publishStart, provisionStart);
+  const provision = wrapper.slice(provisionStart, mainStart);
+
+  const applyIndex = provision.indexOf('"-chdir=$ModulePath", "apply"');
+  const tokenBindingIndex = provision.indexOf("$env:GOOGLE_OAUTH_ACCESS_TOKEN = $accessToken");
+  const rehashIndex = provision.indexOf("$postApplyPlanSha256 = (Get-FileHash -LiteralPath $planFile");
+  const publishIndex = provision.indexOf("Publish-RuntimeEvidenceLaunchDescriptor");
+  const descriptorDeleteIndex = provision.indexOf("Remove-PrivateTempFile $launchDescriptorFile");
+  const stagingReadbackDeleteIndex = provision.indexOf("Remove-PrivateTempFile $launchStagingReadbackFile");
+  const finalReadbackDeleteIndex = provision.indexOf("Remove-PrivateTempFile $launchFinalReadbackFile");
+  const backendDeleteIndex = provision.indexOf("Remove-PrivateTempFile $backendFile");
+  const planDeleteIndex = provision.indexOf("Remove-PrivateTempFile $planFile");
+  const dataDeleteIndex = provision.indexOf("Remove-PrivateTempDirectory $terraformDataDirectory");
+  assert.ok(tokenBindingIndex < applyIndex && applyIndex < rehashIndex && rehashIndex < publishIndex);
+  assert.ok(publishIndex < descriptorDeleteIndex && descriptorDeleteIndex < stagingReadbackDeleteIndex
+    && stagingReadbackDeleteIndex < finalReadbackDeleteIndex && finalReadbackDeleteIndex < backendDeleteIndex
+    && backendDeleteIndex < planDeleteIndex && planDeleteIndex < dataDeleteIndex);
+  assert.match(provision, /\$postApplyPlanSha256 -cne \[string\]\$summary\.sha256/);
+  assert.match(provision, /if \(\$summary\.provisionRuntimeCandidate -eq \$true\) \{[\s\S]*?Publish-RuntimeEvidenceLaunchDescriptor[\s\S]*?\}\s*else \{[\s\S]*?published\s*= \$false[\s\S]*?readbackVerified\s*= \$false/);
+  assert.match(provision, /else \{[\s\S]*?verifiedStagingObject\s*= \$null[\s\S]*?object\s*= \$null[\s\S]*?stagingReadbackVerified\s*= \$false/);
+
+  const outputIndex = publisher.indexOf('"-chdir=$ModulePath", "output", "-json", "runtime_evidence_job_contract"');
+  const writeIndex = publisher.indexOf("Write-NewCanonicalLaunchDescriptor");
+  const stagingUploadIndex = publisher.indexOf('"storage", "cp", $LaunchDescriptorFile, $stagingObject');
+  const stagingMetadataIndex = publisher.indexOf('"storage", "objects", "describe", $stagingObject');
+  const stagingReadbackIndex = publisher.indexOf('"storage", "cp", $verifiedStagingObject, $StagingReadbackFile');
+  const promotionIndex = publisher.indexOf('"storage", "cp", $verifiedStagingObject, $expectedLaunchObject');
+  const finalMetadataIndex = publisher.indexOf('"storage", "objects", "describe", $expectedLaunchObject');
+  const finalReadbackIndex = publisher.indexOf('"storage", "cp", $generationQualifiedLaunchObject, $FinalReadbackFile');
+  assert.ok(outputIndex < writeIndex && writeIndex < stagingUploadIndex
+    && stagingUploadIndex < stagingMetadataIndex && stagingMetadataIndex < stagingReadbackIndex
+    && stagingReadbackIndex < promotionIndex && promotionIndex < finalMetadataIndex
+    && finalMetadataIndex < finalReadbackIndex);
+  assert.match(publisher, /"--if-generation-match=0", "--content-type=application\/json", "--quiet"/);
+  assert.match(publisher, /runtime-evidence-launch\/\$\(\$Summary\.runtimeImageSourceSha\)\/staging\/\$\(\$Summary\.sha256\)\.json/);
+  assert.match(publisher, /-not \(\$stagingGenerationProperty\.Value -is \[string\]\)/);
+  assert.match(publisher, /\$verifiedStagingObject = "\$stagingObject#\$stagingGeneration"/);
+  assert.match(publisher, /"storage", "cp", \$verifiedStagingObject, \$StagingReadbackFile, "--no-clobber", "--quiet"/);
+  assert.match(publisher, /"storage", "cp", \$verifiedStagingObject, \$expectedLaunchObject,\s*"--if-generation-match=0", "--quiet"/);
+  assert.match(publisher, /-not \(\$finalGenerationProperty\.Value -is \[string\]\)/);
+  assert.match(publisher, /\$generationQualifiedLaunchObject = "\$expectedLaunchObject#\$finalGeneration"/);
+  assert.match(publisher, /"storage", "cp", \$generationQualifiedLaunchObject, \$FinalReadbackFile, "--no-clobber", "--quiet"/);
+  assert.match(publisher, /ToBase64String\(\$descriptorBytes\) -cne \[Convert\]::ToBase64String\(\$stagingReadbackBytes\)/);
+  assert.match(publisher, /ToBase64String\(\$stagingReadbackBytes\) -cne \[Convert\]::ToBase64String\(\$finalReadbackBytes\)/);
+  assert.match(publisher, /\$stagingReadbackSha256 -cne \$descriptorBytesSha256/);
+  assert.match(publisher, /\$finalReadbackSha256 -cne \$descriptorBytesSha256/);
+
+  const keyBlock = publisher.match(/\$expectedContractKeys = @\(([\s\S]*?)\r?\n  \)/);
+  assert.ok(keyBlock);
+  assert.deepEqual([...keyBlock[1].matchAll(/"([A-Za-z0-9]+)"/g)].map((match) => match[1]), [
+    "projectId", "region", "sourceSha", "jobName", "serviceAccount", "policySha256",
+    "taskCount", "parallelism", "maxRetries", "externalTimeoutSeconds", "internalDeadlineSeconds",
+    "candidatePhaseOnly", "executionAuthorityActive", "executionOverridesAllowed",
+    "inertAfterActivation", "launchDescriptorObject", "launchDescriptorPublisher",
+  ]);
+  assert.match(publisher, /\$actualContractKeys\.Count -ne \$expectedContractKeys\.Count/);
+  assert.match(publisher, /\$actualContractKeySet -cne \$expectedContractKeySet/);
+  assert.match(publisher, /\$expectedServiceAccount = "azylgo-ai-runtime-evidence@\$ProjectId\.iam\.gserviceaccount\.com"/);
+  assert.match(publisher, /serviceAccount -is \[string\][\s\S]*?serviceAccount -cne \$expectedServiceAccount/);
+  for (const [field, value] of [
+    ["taskCount", 1], ["parallelism", 1], ["maxRetries", 0],
+    ["externalTimeoutSeconds", 2700], ["internalDeadlineSeconds", 2400],
+  ]) {
+    assert.match(publisher, new RegExp(`${field} -is \\[int\\][\\s\\S]*?${field} -is \\[long\\]`));
+    assert.match(publisher, new RegExp(`\\[int64\\]\\$contract\\.${field} -ne ${value}`));
+  }
+  assert.match(publisher, /launchDescriptorPublisher -cne "foundation-bootstrap-same-plan-principal-v1"/);
+  assert.match(publisher, /executionOverridesAllowed -ne \$false/);
+  assert.match(publisher, /candidatePhaseOnly -ne \$true/);
+  assert.match(publisher, /executionAuthorityActive -ne \$true/);
+  assert.match(publisher, /inertAfterActivation -ne \$false/);
+
+  assert.match(wrapper, /\$descriptor = \[ordered\]@\{\s*jobName[\s\S]*?jobPolicySha256[\s\S]*?projectId[\s\S]*?region[\s\S]*?schemaVersion[\s\S]*?sourceSha[\s\S]*?terraform/);
+  assert.match(wrapper, /terraform\s*= \[ordered\]@\{\s*activateRuntime[\s\S]*?provisionResources[\s\S]*?provisionRuntimeCandidate[\s\S]*?savedPlanApplied[\s\S]*?savedPlanSha256/);
+  assert.match(wrapper, /\[Text\.UTF8Encoding\]::new\(\$false\)\.GetBytes\(\$serialized \+ "`n"\)/);
+  assert.match(wrapper, /\[IO\.FileMode\]::CreateNew/);
+  assert.match(wrapper, /launchDescriptorPublished\s*= \[bool\]\$TerraformPlan\.launchDescriptor\.published/);
+  assert.match(wrapper, /verifiedStagingObject\s*= \$TerraformPlan\.launchDescriptor\.verifiedStagingObject/);
+  assert.match(wrapper, /stagingReadbackVerified\s*= \[bool\]\$TerraformPlan\.launchDescriptor\.stagingReadbackVerified/);
+  assert.doesNotMatch(wrapper, /descriptorPayload|launchDescriptorContent|rawLaunchDescriptor|accessToken\s*=\s*\$TerraformPlan/i);
+  assert.equal((wrapper.match(/"storage", "rm"/g) ?? []).length, 1);
+  assert.doesNotMatch(wrapper, /"storage", "objects", "delete"|"storage", "rm", \$(?:stagingObject|verifiedStagingObject|expectedLaunchObject|generationQualifiedLaunchObject)/i);
+  assert.doesNotMatch(wrapper, /gcloud[^\r\n]*(?:run jobs|jobs run)|"run", "jobs"|"jobs", "execute"/i);
+});
+
+test("evidence and temporary files are create-new, bounded and content-free", async () => {
+  const wrapper = await source("bootstrap-foundation.ps1");
+  assert.match(wrapper, /\[IO\.FileMode\]::CreateNew/);
+  assert.match(wrapper, /rawProviderPayloadRecorded\s*=\s*\$false/);
+  assert.match(wrapper, /secretPayloadsRecorded\s*=\s*\$false/);
+  assert.match(wrapper, /contentRecorded\s*=\s*\$false/);
+  assert.match(wrapper, /tfvarsSha256/);
+  assert.doesNotMatch(wrapper, /tfvarsContent|rawProviderPayload\s*=|stdout\s*=\s*\$.*evidence/i);
+  assert.match(wrapper, /FOUNDATION_TOOL_OUTPUT_TOO_LARGE/);
+  assert.match(wrapper, /FOUNDATION_TEMP_DELETE_REFUSED/);
+  assert.match(wrapper, /Remove-PrivateTempFile \$backendFile[\s\S]*?Remove-PrivateTempFile \$planFile/);
+  assert.match(wrapper, /Remove-PrivateTempDirectory \$terraformDataDirectory/);
+  assert.match(wrapper, /secret_data[\s\S]*secret_payload[\s\S]*private_key_data/);
+});
+
+test("README records the one completed foundation apply and keeps future runs digest-confirmed", async () => {
+  const readme = await source("README.md");
+  assert.match(readme, /Safe first-run foundation wrapper on Windows/);
+  assert.match(readme, /backend bucket is not `state_bucket_name`/);
+  assert.match(readme, /-Action plan/);
+  assert.match(readme, /-Action preflight/);
+  assert.match(readme, /-Action provision/);
+  assert.match(readme, /ConfirmPlanDigest/);
+  assert.match(readme, /Every evidence file uses create-new semantics/);
+  assert.match(readme, /foundation provisioned, runtime candidate disabled/i);
+  assert.match(readme, /63 creates, zero updates and zero deletes/);
+  assert.match(readme, /activate_runtime=false/);
+  assert.match(readme, /developer\.hashicorp\.com\/terraform\/language\/backend\/gcs/);
+  assert.match(readme, /docs\.cloud\.google\.com\/storage\/docs\/creating-buckets/);
+});

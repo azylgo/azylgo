@@ -1,0 +1,18 @@
+{
+  "generation": "1756732402000000000",
+  "iamConfiguration": {
+    "publicAccessPrevention": "enforced",
+    "uniformBucketLevelAccess": {
+      "enabled": true,
+      "lockedTime": "2026-11-30T13:13:22.000Z"
+    }
+  },
+  "location": "EU",
+  "metageneration": "1",
+  "name": "azylgo-private-ai-models-eu-20260831",
+  "projectNumber": "291639796625",
+  "softDeletePolicy": {
+    "retentionDurationSeconds": "0"
+  },
+  "storageClass": "STANDARD"
+}

@@ -44,6 +44,11 @@ next-env.d.ts
 *.tsbuildinfo
 /dist/
 /.wrangler/
+**/.wrangler/
+/NUL/
 /.worker-runtime/
 /outputs/
 /work/
+/.tmp/
+/tmp/
+private-ai/infra/gcp/cloud-run-proof/.last-proof-evidence.json

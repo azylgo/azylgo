@@ -1,0 +1,60 @@
+{
+  "schemaVersion": "azylgo.private-ai.cloud-run-gpu-proof-record.v1",
+  "candidateStatus": "compatibility-passed-production-disabled",
+  "projectId": "azylgo-private-ai-20260831",
+  "region": "europe-west4",
+  "build": {
+    "id": "1ffd107b-d7f6-47c7-bea7-c5bddf19e7e0",
+    "status": "SUCCESS",
+    "finishedAt": "2026-09-01T12:44:15.138307Z",
+    "imageDigest": "sha256:164fa8aec0843e0e68954f19dd10d48c2fb98f2f3693704f4c344b0ec98b1bcf",
+    "baseImage": "vllm/vllm-openai@sha256:f2309d913a07da49ea20b2a694703f4cfcb5ad8e7437ec0f26145479ac01e002"
+  },
+  "execution": {
+    "name": "azylgo-l4-proof-20260901-k4dl8",
+    "taskCount": 1,
+    "parallelism": 1,
+    "maxRetries": 0,
+    "startedAt": "2026-09-01T12:47:10Z",
+    "finishedAt": "2026-09-01T12:59:27Z",
+    "durationMs": 736435,
+    "status": "passed",
+    "failureCode": "NONE"
+  },
+  "model": {
+    "id": "openai/gpt-oss-20b",
+    "upstreamRevision": "6cee5e81ee83917806bbde320786a8fb61efebee",
+    "artifactTreeSha256": null,
+    "maxModelLen": 8192,
+    "gpuMemoryUtilization": "0.80"
+  },
+  "measurements": {
+    "gpuName": "NVIDIA L4",
+    "driverVersion": "580.126.20",
+    "cudaRuntime": "12.9",
+    "totalVramMiB": 23034,
+    "peakVramMiB": 19276,
+    "readinessDurationMs": 708128,
+    "inferenceDurationMs": 7571,
+    "structuredJsonValidated": true,
+    "syntheticOutputDigest": "sha256:b46e4c8278acd69ece4d492bef220c38e64318890858e42e9baac112c7309d4b"
+  },
+  "cleanup": {
+    "proofJobs": 0,
+    "proofServices": 0,
+    "proofRepositories": 0,
+    "proofServiceAccounts": 0
+  },
+  "providerResidue": [
+    "Cloud Run Admin API remains enabled",
+    "Cloud Build API remains enabled",
+    "immutable Cloud Build history remains provider-managed"
+  ],
+  "notProven": [
+    "production model artifact tree digest",
+    "production default-deny egress",
+    "production internal load-balancer and Cloudflare VPC transport",
+    "synthetic multilingual product evaluation",
+    "DPIA and operational approval"
+  ]
+}

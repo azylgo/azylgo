@@ -1,0 +1,160 @@
+{
+  "schemaVersion": "azylgo.private-ai.artifact-source-spec.v1",
+  "sourceHost": "huggingface.co",
+  "maximumSelectedBytes": 32000000000,
+  "artifacts": [
+    {
+      "artifactId": "openai-gpt-oss-20b-mxfp4",
+      "directory": "gpt-oss-20b",
+      "primarySourceId": "model",
+      "components": [
+        {
+          "sourceId": "model",
+          "modelId": "openai/gpt-oss-20b",
+          "revision": "6cee5e81ee83917806bbde320786a8fb61efebee",
+          "license": "apache-2.0",
+          "pathPrefix": "",
+          "expectedRepositoryFileCount": 18,
+          "expectedRepositoryBytes": 41301465516,
+          "requiresSafetensors": true,
+          "allowedUnsafeFiles": [],
+          "files": [
+            "LICENSE",
+            "README.md",
+            "USAGE_POLICY",
+            "chat_template.jinja",
+            "config.json",
+            "generation_config.json",
+            "model-00000-of-00002.safetensors",
+            "model-00001-of-00002.safetensors",
+            "model-00002-of-00002.safetensors",
+            "model.safetensors.index.json",
+            "special_tokens_map.json",
+            "tokenizer.json",
+            "tokenizer_config.json"
+          ]
+        }
+      ]
+    },
+    {
+      "artifactId": "baai-bge-m3-transformers",
+      "directory": "bge-m3",
+      "primarySourceId": "model",
+      "components": [
+        {
+          "sourceId": "model",
+          "modelId": "BAAI/bge-m3",
+          "revision": "5617a9f61b028005a4858fdac845db406aefb181",
+          "license": "mit",
+          "pathPrefix": "",
+          "expectedRepositoryFileCount": 30,
+          "expectedRepositoryBytes": 4587317404,
+          "requiresSafetensors": false,
+          "allowedUnsafeFiles": [
+            {
+              "path": "pytorch_model.bin",
+              "reason": "no-safetensors-at-pinned-revision-runtime-requires-transformers-checkpoint"
+            }
+          ],
+          "files": [
+            "1_Pooling/config.json",
+            "README.md",
+            "config.json",
+            "config_sentence_transformers.json",
+            "modules.json",
+            "pytorch_model.bin",
+            "sentence_bert_config.json",
+            "sentencepiece.bpe.model",
+            "special_tokens_map.json",
+            "tokenizer.json",
+            "tokenizer_config.json"
+          ]
+        }
+      ]
+    },
+    {
+      "artifactId": "google-madlad400-3b-mt-transformers",
+      "directory": "madlad400-3b-mt",
+      "primarySourceId": "model",
+      "components": [
+        {
+          "sourceId": "model",
+          "modelId": "google/madlad400-3b-mt",
+          "revision": "fa184c675da0b5c9e1c8694fccd4e12e2d422094",
+          "license": "apache-2.0",
+          "pathPrefix": "",
+          "expectedRepositoryFileCount": 13,
+          "expectedRepositoryBytes": 15666842819,
+          "requiresSafetensors": true,
+          "allowedUnsafeFiles": [],
+          "files": [
+            "README.md",
+            "added_tokens.json",
+            "config.json",
+            "generation_config.json",
+            "model.safetensors",
+            "special_tokens_map.json",
+            "spiece.model",
+            "tokenizer.json",
+            "tokenizer_config.json"
+          ]
+        }
+      ]
+    },
+    {
+      "artifactId": "paddleocr-vl-1-6-complete",
+      "directory": "paddleocr-vl-1.6",
+      "primarySourceId": "vl",
+      "components": [
+        {
+          "sourceId": "layout",
+          "modelId": "PaddlePaddle/PP-DocLayoutV3",
+          "revision": "7b48a7566925fa464281f930c58eee04fe2c862a",
+          "license": "apache-2.0",
+          "pathPrefix": "layout",
+          "expectedRepositoryFileCount": 5,
+          "expectedRepositoryBytes": 132018596,
+          "requiresSafetensors": false,
+          "allowedUnsafeFiles": [],
+          "files": [
+            "README.md",
+            "inference.json",
+            "inference.pdiparams",
+            "inference.yml"
+          ]
+        },
+        {
+          "sourceId": "vl",
+          "modelId": "PaddlePaddle/PaddleOCR-VL-1.6",
+          "revision": "c5630abae1d940eafe0697512a0325494b02ab42",
+          "license": "apache-2.0",
+          "pathPrefix": "vl",
+          "expectedRepositoryFileCount": 20,
+          "expectedRepositoryBytes": 1930462423,
+          "requiresSafetensors": true,
+          "allowedUnsafeFiles": [],
+          "files": [
+            "LICENSE",
+            "README.md",
+            "added_tokens.json",
+            "chat_template.jinja",
+            "config.json",
+            "configuration_paddleocr_vl.py",
+            "generation_config.json",
+            "image_processing_paddleocr_vl.py",
+            "inference.yml",
+            "model.safetensors",
+            "modeling_paddleocr_vl.py",
+            "preprocessor_config.json",
+            "processing_paddleocr_vl.py",
+            "processor_config.json",
+            "special_tokens_map.json",
+            "tokenizer.json",
+            "tokenizer.model",
+            "tokenizer_config.json"
+          ]
+        }
+      ]
+    }
+  ]
+}

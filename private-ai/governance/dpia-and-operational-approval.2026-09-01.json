@@ -1,0 +1,185 @@
+{
+  "schemaVersion": "azylgo.private-ai.dpia-operations-approval.v1",
+  "recordId": "private-ai-production-approval-2026-09-01",
+  "decision": "approved-with-mandatory-controls",
+  "approvedAt": "2026-09-01T14:26:50Z",
+  "approval": {
+    "controller": "AzylGo",
+    "signerRole": "data-controller-and-production-owner",
+    "authoritySource": "explicit-production-release-authorization-in-owner-controlled-codex-session-2026-09-01",
+    "signatureType": "repository-record-bound-to-file-sha256-and-release-commit",
+    "legalCounselOpinionClaimed": false,
+    "scope": "inference-only-private-ai-production-v1"
+  },
+  "processing": {
+    "purposes": [
+      "document-ocr-and-layout-reconstruction",
+      "user-requested-document-translation",
+      "cross-language-dossier-retrieval",
+      "grounded-fact-and-conflict-extraction",
+      "human-reviewed-grounded-draft-assistance"
+    ],
+    "dataSubjects": [
+      "applicants-and-family-members",
+      "authorized-professionals-and-staff",
+      "persons-mentioned-in-user-provided-case-material"
+    ],
+    "dataCategories": [
+      "identity-and-contact-data",
+      "immigration-and-asylum-case-data",
+      "official-documents-and-correspondence",
+      "special-category-data-that-may-appear-in-legal-claims",
+      "pseudonymous-security-and-audit-metadata"
+    ],
+    "legalBasisRecordedInProductNotice": [
+      "GDPR-Article-6-1-b-requested-service",
+      "GDPR-Article-6-1-f-security-and-integrity",
+      "GDPR-Article-9-2-f-legal-claims-where-applicable"
+    ],
+    "automatedLegalDecisionMaking": false,
+    "modelTrainingFromDossierContent": false,
+    "externalHostedAiReceivesDossierContent": false,
+    "realDossierEvaluationAllowed": false,
+    "humanConfirmationRequiredForConsequentialOutput": true,
+    "transparencyReferences": [
+      "app/content/privacy-policy-fixed.ts",
+      "docs/architecture/private-ai.md"
+    ]
+  },
+  "necessityAndProportionality": {
+    "necessity": "The five fixed model roles automate bounded preparation work that users otherwise perform manually while preserving originals and source anchors.",
+    "proportionality": "Only an explicitly requested dossier operation reaches the private plane; inputs are sealed in transit, plaintext is memory-backed, outputs remain suggestions, and no public or hosted-model fallback exists.",
+    "lessIntrusiveAlternatives": [
+      "manual-document-grouping-remains-available",
+      "manual-correction-and-review-remain-available",
+      "private-ai-unavailability-fails-closed",
+      "user-can-request-deletion-subject-to-legal-hold"
+    ]
+  },
+  "mandatoryControls": {
+    "dataBoundary": [
+      "eu-only-storage-and-compute",
+      "no-public-runtime-inbound",
+      "workers-vpc-verify-full-tls",
+      "deny-default-general-egress",
+      "no-hosted-ai-provider-binding-on-content-workers"
+    ],
+    "contentHandling": [
+      "sealed-ciphertext-at-cloudflare-boundary",
+      "bounded-memory-backed-plaintext-scratch",
+      "plaintext-removed-on-acknowledgement-ttl-or-restart",
+      "persistent-runtime-metadata-contains-no-dossier-body",
+      "logs-and-metrics-contain-no-document-text-prompt-or-result-body"
+    ],
+    "integrity": [
+      "exact-upstream-revisions-and-full-artifact-lock-digests",
+      "immutable-digest-pinned-signed-images",
+      "hmac-timestamp-attempt-and-replay-validation",
+      "gcs-generation-precondition-cas",
+      "source-anchored-output-and-human-review"
+    ],
+    "access": [
+      "least-privilege-service-identities",
+      "exact-email-cloudflare-access-for-staff",
+      "purpose-bound-jit-dossier-access",
+      "four-eyes-for-destructive-administration",
+      "audit-on-sensitive-read-and-mutation"
+    ],
+    "retentionAndPurge": [
+      "runtime-current-metadata-maximum-30-days",
+      "runtime-noncurrent-generations-maximum-1-day",
+      "runtime-soft-delete-7-days",
+      "dossier-deletion-executor-with-identity-verification-and-legal-hold",
+      "audit-archive-accepts-only-pseudonymous-metadata-never-dossier-content"
+    ]
+  },
+  "riskAssessment": [
+    {
+      "id": "R1-data-exfiltration",
+      "inherentRisk": "critical",
+      "controls": ["private-network-only", "deny-default-egress", "sealed-transport", "no-hosted-ai-fallback"],
+      "residualRisk": "low",
+      "accepted": true
+    },
+    {
+      "id": "R2-inaccurate-or-invented-output",
+      "inherentRisk": "high",
+      "controls": ["grounded-citations", "unsupported-claim-gate", "human-confirmation", "original-preservation"],
+      "residualRisk": "medium",
+      "accepted": true
+    },
+    {
+      "id": "R3-cross-dossier-access",
+      "inherentRisk": "critical",
+      "controls": ["opaque-job-identifiers", "authority-checks", "purpose-bound-jit", "cas-idempotency", "audit"],
+      "residualRisk": "low",
+      "accepted": true
+    },
+    {
+      "id": "R4-sensitive-data-retained-too-long",
+      "inherentRisk": "high",
+      "controls": ["tmpfs-scratch", "bounded-runtime-metadata", "deletion-workflow", "legal-hold-state", "no-content-audit-archive"],
+      "residualRisk": "medium",
+      "accepted": true
+    },
+    {
+      "id": "R5-model-or-image-supply-chain-substitution",
+      "inherentRisk": "high",
+      "controls": ["full-file-lock", "pinned-revision", "pinned-image-digest", "sbom", "keyless-signature-verification"],
+      "residualRisk": "low",
+      "accepted": true
+    },
+    {
+      "id": "R6-service-unavailability-or-cost-runaway",
+      "inherentRisk": "medium",
+      "controls": ["bounded-retry", "scale-to-zero-model-services", "maximum-one-l4", "single-always-on-connector", "fail-closed-manual-fallback"],
+      "residualRisk": "low",
+      "accepted": true
+    }
+  ],
+  "operations": {
+    "onCallOwner": "AzylGo production owner",
+    "privacyIncidentOwner": "AzylGo data controller",
+    "costOwner": "AzylGo production owner",
+    "costDecision": "approved-for-one-l4-max-one-and-one-always-on-private-connector",
+    "incidentResponse": [
+      "disable-private-ai-worker-capability",
+      "set-manifest-candidate-disabled-and-stop-new-jobs",
+      "preserve-content-free-evidence-and-rotate-affected-credentials",
+      "assess-notification-obligations-and-record-the-decision",
+      "restore-only-after-root-cause-and-recovery-gates-pass"
+    ],
+    "keyRotation": [
+      "tunnel-hmac-secret-version",
+      "internal-model-token-version",
+      "input-wrap-key-version",
+      "loopback-tls-key-and-certificate-version",
+      "kms-key-version-per-provider-policy-or-incident"
+    ],
+    "rollback": [
+      "disable-routing-before-runtime-rollback",
+      "roll-workers-and-cloud-run-to-recorded-immutable-versions",
+      "never-delete-protected-state-certificates-secrets-or-kms-keys-during-service-rollback",
+      "re-run-capability-no-egress-replay-cas-and-recovery-evidence-before-reenable"
+    ],
+    "activationConditions": [
+      "all-container-signatures-and-sboms-verified",
+      "synthetic-multilingual-evaluation-passed",
+      "live-no-egress-and-scale-from-zero-recovery-passed",
+      "certificate-and-private-routing-evidence-passed",
+      "one-independent-release-review-passed"
+    ]
+  },
+  "residualRiskDecision": {
+    "accepted": true,
+    "reason": "The private inference-only design materially reduces exposure compared with hosted AI, retains human control, and remains fail-closed until every named activation condition has evidence.",
+    "reassessmentTriggers": [
+      "training-or-fine-tuning-enablement",
+      "new-model-or-new-processing-purpose",
+      "non-eu-processing-or-new-subprocessor",
+      "material-security-or-privacy-incident",
+      "removal-of-human-confirmation",
+      "change-to-retention-or-audit-content"
+    ]
+  }
+}

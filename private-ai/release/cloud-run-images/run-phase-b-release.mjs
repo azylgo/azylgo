@@ -1,0 +1,290 @@
+#!/usr/bin/env node
+
+import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { basename, dirname, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
+import { canonicalJson, sha256Hex, validatePhaseABuildSet, validateProductionGpuEvidence } from "./phase-evidence-contract.mjs";
+
+const SHA256 = /^[a-f0-9]{64}$/;
+const QUALIFIED_OBJECT = /^gs:\/\/[a-z0-9][a-z0-9._-]{1,61}[a-z0-9]\/[A-Za-z0-9._/-]+\.json#[1-9]\d*$/;
+
+function fail(code) { throw new Error(code); }
+
+function argumentsFrom(values) {
+  const result = {};
+  for (let index = 0; index < values.length; index += 2) {
+    if (!values[index]?.startsWith("--") || values[index + 1] === undefined) fail("USAGE");
+    result[values[index].slice(2)] = values[index + 1];
+  }
+  for (const key of ["spec", "phase-b-plan", "phase-a-verification", "phase-a-index", "build-set", "repository-root", "output-directory"]) {
+    if (!result[key]) fail("USAGE");
+  }
+  return result;
+}
+
+function run(command, args, { code = "COMMAND_FAILED", env = process.env } = {}) {
+  const result = spawnSync(command, args, { env, encoding: "utf8", maxBuffer: 32 * 1024 * 1024 });
+  if (result.status !== 0) fail(`${code}:${command}`);
+  return String(result.stdout || "").trim();
+}
+
+async function fileSha256(path) { return createHash("sha256").update(await readFile(path)).digest("hex"); }
+
+async function writeExclusive(path, bytes) {
+  await mkdir(dirname(path), { recursive: true, mode: 0o700 });
+  await writeFile(path, bytes, { flag: "wx", mode: 0o600 });
+}
+
+function uploadCreateOnly(path, object) {
+  run("gcloud", ["storage", "cp", path, object, "--if-generation-match=0"], { code: "CREATE_ONLY_UPLOAD_FAILED" });
+}
+
+function describeObject(object) {
+  const description = JSON.parse(run("gcloud", ["storage", "objects", "describe", object, "--format=json"], {
+    code: "OBJECT_DESCRIBE_FAILED",
+  }));
+  if (!/^[1-9]\d*$/.test(String(description.generation || ""))) fail("OBJECT_GENERATION_INVALID");
+  return `${object}#${description.generation}`;
+}
+
+function jobShape(value, expectedContainerName) {
+  const outer = value.template || value.spec?.template?.spec;
+  const inner = outer?.template || outer?.spec?.template?.spec;
+  const containers = inner?.containers;
+  const container = Array.isArray(containers) ? containers.find((item) => item?.name === expectedContainerName) : null;
+  return {
+    name: value.name || value.metadata?.name,
+    annotations: value.effectiveAnnotations || value.annotations || value.metadata?.annotations || {},
+    serviceAccount: inner?.serviceAccount || inner?.serviceAccountName,
+    taskCount: outer?.taskCount,
+    parallelism: outer?.parallelism,
+    maxRetries: inner?.maxRetries,
+    container,
+  };
+}
+
+function assertJobPolicy({ bytes, expectedJob, expectedServiceAccount, expectedPolicySha256, gpu }) {
+  const value = JSON.parse(bytes);
+  const shape = jobShape(value, gpu ? "gpu-proof" : "distributed-preflight");
+  const limits = shape.container?.resources?.limits || {};
+  if (typeof shape.name !== "string" || !(shape.name === expectedJob || shape.name.endsWith(`/jobs/${expectedJob}`))
+    || shape.serviceAccount !== expectedServiceAccount
+    || shape.annotations["azylgo.pl/private-ai-policy-sha256"] !== expectedPolicySha256
+    || Number(shape.maxRetries) !== 0 || Number(shape.taskCount) !== 1 || Number(shape.parallelism) !== 1
+    || !shape.container
+    || (gpu && (String(limits["nvidia.com/gpu"] || "") !== "1"
+      || !canonicalJson(value).includes("nvidia-l4")))) {
+    fail("CLOUD_RUN_JOB_POLICY_MISMATCH:" + expectedJob);
+  }
+  return { value, shape };
+}
+
+function assertExecutionSucceeded(value, job) {
+  const serialized = canonicalJson(value);
+  const completion = serialized.includes('"type":"Completed"') && serialized.includes('"status":"True"');
+  const failure = /"failedCount":[1-9]/.test(serialized) || serialized.includes('"status":"False"');
+  if (!serialized.includes(job) || !completion || failure) fail("CLOUD_RUN_JOB_EXECUTION_NOT_TERMINAL_SUCCESS:" + job);
+  const name = value.name || value.metadata?.name;
+  if (typeof name !== "string" || !name.includes(job)) fail("CLOUD_RUN_JOB_EXECUTION_ID_MISSING:" + job);
+  return name.split("/").at(-1);
+}
+
+async function downloadExact(object, target, expectedSha256, code) {
+  if (!QUALIFIED_OBJECT.test(object || "") || !SHA256.test(expectedSha256 || "")) fail(code + "_REFERENCE_INVALID");
+  run("gcloud", ["storage", "cp", object, target], { code: code + "_DOWNLOAD_FAILED" });
+  if (await fileSha256(target) !== expectedSha256) fail(code + "_DIGEST_MISMATCH");
+}
+
+function environmentFlag(values) {
+  const entries = Object.entries(values).sort(([left], [right]) => left.localeCompare(right, "en"));
+  if (entries.some(([key, value]) => !/^[A-Z][A-Z0-9_]+$/.test(key) || typeof value !== "string" || /[,\r\n]/.test(value))) {
+    fail("GPU_PROOF_ENVIRONMENT_INVALID");
+  }
+  return entries.map(([key, value]) => `${key}=${value}`).join(",");
+}
+
+function assertExactGpuContainer(job, { image, args, environment }) {
+  const container = jobShape(job, "gpu-proof").container;
+  if (!container || !Array.isArray(container.env)) fail("GPU_JOB_CONTAINER_ENVIRONMENT_MISSING");
+  if (container.image !== image || canonicalJson(container.args || []) !== canonicalJson(args)) {
+    fail("GPU_JOB_CONTAINER_IMAGE_OR_ARGS_NOT_EXACT");
+  }
+  const actual = new Map();
+  for (const item of container.env) {
+    if (typeof item?.name !== "string" || actual.has(item.name) || typeof item?.value !== "string") {
+      fail("GPU_JOB_CONTAINER_ENVIRONMENT_INVALID");
+    }
+    actual.set(item.name, item.value);
+  }
+  if (actual.size !== Object.keys(environment).length) fail("GPU_JOB_CONTAINER_ENVIRONMENT_NOT_EXACT");
+  for (const [name, value] of Object.entries(environment)) {
+    if (actual.get(name) !== value) fail("GPU_JOB_CONTAINER_ENVIRONMENT_NOT_EXACT:" + name);
+  }
+  for (const name of actual.keys()) {
+    if (name.startsWith("AZYLGO_GPU_PROOF_") && !Object.hasOwn(environment, name)) {
+      fail("GPU_JOB_STALE_DYNAMIC_ENVIRONMENT:" + name);
+    }
+  }
+}
+
+async function main() {
+  const args = argumentsFrom(process.argv.slice(2));
+  const repositoryRoot = resolve(args["repository-root"]);
+  const outputDirectory = resolve(args["output-directory"]);
+  await mkdir(outputDirectory, { recursive: true, mode: 0o700 });
+  const [spec, phaseB, phaseA, phaseAIndex, buildSet] = await Promise.all([
+    readFile(resolve(args.spec), "utf8").then(JSON.parse),
+    readFile(resolve(args["phase-b-plan"]), "utf8").then(JSON.parse),
+    readFile(resolve(args["phase-a-verification"]), "utf8").then(JSON.parse),
+    readFile(resolve(args["phase-a-index"]), "utf8").then(JSON.parse),
+    readFile(resolve(args["build-set"]), "utf8").then(JSON.parse),
+  ]);
+  if (phaseB.schemaVersion !== "azylgo.private-ai.cloud-run-phase-b-plan.v1" || phaseB.status !== "confirmed"
+    || phaseB.phase !== "B" || phaseB.mutationAllowed !== true || phaseB.activationAllowedByThisRecordAlone !== false
+    || phaseA.status !== "verified" || phaseB.phaseA.evidenceIndexObject !== phaseA.phaseAIndexObject
+    || phaseB.phaseA.evidenceIndexSha256 !== phaseA.phaseAIndexSha256
+    || phaseB.phaseA.buildSetSha256 !== phaseA.buildSetSha256) fail("PHASE_B_PLAN_INVALID");
+  validatePhaseABuildSet({ spec, index: phaseAIndex, buildSet });
+  const exactPrefix = `${spec.twoPhaseRelease.phaseB.evidencePrefix}/${phaseB.sourceSha}/${phaseB.specSha256}/${phaseA.phaseAIndexSha256}`;
+  if (phaseB.evidencePrefix !== exactPrefix) fail("PHASE_B_EVIDENCE_PREFIX_INVALID");
+
+  const inputsDirectory = resolve(outputDirectory, "inputs");
+  await mkdir(inputsDirectory, { recursive: true, mode: 0o700 });
+  const networkPath = resolve(inputsDirectory, "distributed-network-evidence.json");
+  const governancePath = resolve(inputsDirectory, "governance-evidence.json");
+  await Promise.all([
+    downloadExact(phaseB.externalEvidence.network.object, networkPath, phaseB.externalEvidence.network.sha256, "NETWORK_EVIDENCE"),
+    downloadExact(phaseB.externalEvidence.governance.object, governancePath, phaseB.externalEvidence.governance.sha256, "GOVERNANCE_EVIDENCE"),
+  ]);
+  const localInputs = [
+    ["image-release-spec.json", resolve(args.spec)],
+    ["model-manifest.candidate.json", resolve(repositoryRoot, "private-ai/model-manifest.candidate.json")],
+    ["profile.release.json", resolve(repositoryRoot, "private-ai/infra/gcp-cloud-run/profile.release.json")],
+    ["phase-a-evidence.json", resolve(args["phase-a-index"])],
+    ["build-set.json", resolve(args["build-set"])],
+    ["distributed-network-evidence.json", networkPath],
+    ["governance-evidence.json", governancePath],
+  ];
+
+  const intentPath = resolve(outputDirectory, "phase-b-intent.json");
+  await writeExclusive(intentPath, canonicalJson({
+    schemaVersion: "azylgo.private-ai.cloud-run-phase-b-intent.v1", status: "confirmed", phase: "B",
+    activationAllowedByThisRecordAlone: false, executionId: phaseB.executionId, sourceSha: phaseB.sourceSha,
+    specSha256: phaseB.specSha256, phaseA: phaseB.phaseA, gpuJob: phaseB.gpuProof.job,
+    distributedPreflightJob: phaseB.distributedPreflight.job,
+  }) + "\n");
+  const bucketRoot = `gs://${spec.bootstrap.releaseEvidenceBucket}/${exactPrefix}`;
+  uploadCreateOnly(intentPath, `${bucketRoot}/intent.json`);
+  for (const [name, path] of localInputs) uploadCreateOnly(path, `${bucketRoot}/${name}`);
+
+  const gpuJobBefore = run("gcloud", ["run", "jobs", "describe", phaseB.gpuProof.job,
+    "--project", spec.bootstrap.projectId, "--region", spec.region, "--format=json"], { code: "GPU_JOB_DESCRIBE_FAILED" });
+  assertJobPolicy({ bytes: gpuJobBefore, expectedJob: phaseB.gpuProof.job,
+    expectedServiceAccount: phaseB.gpuProof.serviceAccount, expectedPolicySha256: phaseB.gpuProof.jobPolicySha256, gpu: true });
+  const dynamicEnvironmentKeys = Object.keys(phaseB.gpuProof.dynamicEnvironment).sort();
+  run("gcloud", ["run", "jobs", "update", phaseB.gpuProof.job,
+    "--project", spec.bootstrap.projectId, "--region", spec.region,
+    "--service-account", phaseB.gpuProof.serviceAccount, "--tasks", "1", "--parallelism", "1", "--max-retries", "0",
+    "--container", "gpu-proof", "--image", phaseB.gpuProof.image,
+    "--args=--one-shot-proof", `--remove-env-vars=${dynamicEnvironmentKeys.join(",")}`,
+    `--update-env-vars=${environmentFlag(phaseB.gpuProof.dynamicEnvironment)}`, "--quiet"],
+  { code: "GPU_JOB_UPDATE_FAILED" });
+  const gpuJobAfter = run("gcloud", ["run", "jobs", "describe", phaseB.gpuProof.job,
+    "--project", spec.bootstrap.projectId, "--region", spec.region, "--format=json"], { code: "GPU_JOB_POST_UPDATE_DESCRIBE_FAILED" });
+  assertJobPolicy({ bytes: gpuJobAfter, expectedJob: phaseB.gpuProof.job,
+    expectedServiceAccount: phaseB.gpuProof.serviceAccount, expectedPolicySha256: phaseB.gpuProof.jobPolicySha256, gpu: true });
+  const gpuAfterSerialized = canonicalJson(JSON.parse(gpuJobAfter));
+  if (!gpuAfterSerialized.includes(phaseB.gpuProof.image) || !gpuAfterSerialized.includes("--one-shot-proof")) {
+    fail("GPU_JOB_EXACT_IMAGE_NOT_APPLIED");
+  }
+  assertExactGpuContainer(JSON.parse(gpuJobAfter), {
+    image: phaseB.gpuProof.image,
+    args: ["--one-shot-proof"],
+    environment: { ...phaseB.gpuProof.staticEnvironment, ...phaseB.gpuProof.dynamicEnvironment },
+  });
+  const gpuExecution = JSON.parse(run("gcloud", ["run", "jobs", "execute", phaseB.gpuProof.job,
+    "--project", spec.bootstrap.projectId, "--region", spec.region, "--wait", "--format=json"], { code: "GPU_JOB_EXECUTION_FAILED" }));
+  const gpuExecutionName = assertExecutionSucceeded(gpuExecution, phaseB.gpuProof.job);
+  const gpuObject = describeObject(phaseB.gpuProof.evidenceObject);
+  const gpuPath = resolve(inputsDirectory, "production-gpu-evidence.json");
+  run("gcloud", ["storage", "cp", gpuObject, gpuPath], { code: "GPU_EVIDENCE_DOWNLOAD_FAILED" });
+  const gpuBytes = await readFile(gpuPath);
+  const gpuEvidence = JSON.parse(gpuBytes.toString("utf8"));
+  validateProductionGpuEvidence({ spec, phaseA, buildSet, evidence: gpuEvidence,
+    expectedJobName: phaseB.gpuProof.job, expectedExecutionName: gpuExecutionName });
+  const stagedGpuObject = gpuObject;
+
+  run("gcloud", ["run", "jobs", "update", phaseB.gpuProof.job,
+    "--project", spec.bootstrap.projectId, "--region", spec.region,
+    "--service-account", phaseB.gpuProof.serviceAccount, "--tasks", "1", "--parallelism", "1", "--max-retries", "0",
+    "--container", "gpu-proof", "--image", phaseB.gpuProof.placeholderImage,
+    "--args=--one-shot-proof", `--remove-env-vars=${dynamicEnvironmentKeys.join(",")}`, "--quiet"],
+  { code: "GPU_JOB_SCRUB_FAILED" });
+  const gpuJobScrubbed = JSON.parse(run("gcloud", ["run", "jobs", "describe", phaseB.gpuProof.job,
+    "--project", spec.bootstrap.projectId, "--region", spec.region, "--format=json"], { code: "GPU_JOB_SCRUB_DESCRIBE_FAILED" }));
+  assertJobPolicy({ bytes: canonicalJson(gpuJobScrubbed), expectedJob: phaseB.gpuProof.job,
+    expectedServiceAccount: phaseB.gpuProof.serviceAccount, expectedPolicySha256: phaseB.gpuProof.jobPolicySha256, gpu: true });
+  assertExactGpuContainer(gpuJobScrubbed, { image: phaseB.gpuProof.placeholderImage,
+    args: ["--one-shot-proof"], environment: phaseB.gpuProof.staticEnvironment });
+
+  const requestPath = resolve(inputsDirectory, "request.json");
+  run(process.execPath, [resolve(repositoryRoot, "private-ai/release/cloud-run-images/materialize-distributed-preflight-request.mjs"),
+    "--spec", resolve(args.spec), "--phase-b-plan", resolve(args["phase-b-plan"]),
+    "--source-sha", phaseB.sourceSha, "--execution-id", phaseB.executionId, "--evidence-prefix", exactPrefix,
+    "--gpu-evidence-object", stagedGpuObject, "--gpu-evidence-sha256", sha256Hex(gpuBytes), "--output", requestPath],
+  { code: "DISTRIBUTED_PREFLIGHT_REQUEST_FAILED" });
+  uploadCreateOnly(requestPath, `${bucketRoot}/request.json`);
+
+  const preflightJobBefore = run("gcloud", ["run", "jobs", "describe", phaseB.distributedPreflight.job,
+    "--project", spec.bootstrap.projectId, "--region", spec.region, "--format=json"], { code: "PREFLIGHT_JOB_DESCRIBE_FAILED" });
+  assertJobPolicy({ bytes: preflightJobBefore, expectedJob: phaseB.distributedPreflight.job,
+    expectedServiceAccount: phaseB.distributedPreflight.serviceAccount,
+    expectedPolicySha256: phaseB.distributedPreflight.networkPolicySha256, gpu: false });
+  run("gcloud", ["run", "jobs", "update", phaseB.distributedPreflight.job,
+    "--project", spec.bootstrap.projectId, "--region", spec.region,
+    "--image", phaseB.distributedPreflight.image, "--service-account", phaseB.distributedPreflight.serviceAccount,
+    "--tasks", "1", "--parallelism", "1", "--max-retries", "0",
+    `--args=--request,/evidence/${exactPrefix}/request.json,--output,/tmp/distributed-preflight.json,--output-gcs,${phaseB.distributedPreflight.evidenceObject}`,
+    "--quiet"], { code: "PREFLIGHT_JOB_UPDATE_FAILED" });
+  const preflightExecution = JSON.parse(run("gcloud", ["run", "jobs", "execute", phaseB.distributedPreflight.job,
+    "--project", spec.bootstrap.projectId, "--region", spec.region, "--wait", "--format=json"], { code: "PREFLIGHT_JOB_EXECUTION_FAILED" }));
+  const preflightExecutionName = assertExecutionSucceeded(preflightExecution, phaseB.distributedPreflight.job);
+  const preflightObject = describeObject(phaseB.distributedPreflight.evidenceObject);
+  const preflightPath = resolve(outputDirectory, "distributed-preflight.json");
+  run("gcloud", ["storage", "cp", preflightObject, preflightPath], { code: "PREFLIGHT_EVIDENCE_DOWNLOAD_FAILED" });
+  const preflightBytes = await readFile(preflightPath);
+  const preflight = JSON.parse(preflightBytes.toString("utf8"));
+  if (preflight.schemaVersion !== "azylgo.private-ai.cloud-run-distributed-preflight.v1"
+    || preflight.status !== "verified" || preflight.activationAllowedByThisRecordAlone !== false
+    || canonicalJson(preflight.phaseA) !== canonicalJson(phaseB.phaseA)
+    || preflight.sourceSha !== phaseB.sourceSha || preflight.releaseSpecSha256 !== phaseB.specSha256
+    || preflight.imageBuildSetSha256 !== phaseA.buildSetSha256
+    || preflight.gpuEvidenceSha256 !== sha256Hex(gpuBytes)) fail("DISTRIBUTED_PREFLIGHT_EVIDENCE_INVALID");
+
+  const finalPath = resolve(outputDirectory, "phase-b-evidence.json");
+  await writeExclusive(finalPath, canonicalJson({
+    schemaVersion: spec.twoPhaseRelease.phaseB.evidenceSchemaVersion,
+    status: "verified", phase: "B", activationAllowedByThisRecordAlone: false,
+    candidate: { ...phaseB.candidate, status: "candidate-disabled", activationAllowed: false },
+    sourceSha: phaseB.sourceSha, specSha256: phaseB.specSha256, executionId: phaseB.executionId,
+    phaseA: phaseB.phaseA,
+    gpuProof: { evidenceObject: gpuObject, evidenceSha256: sha256Hex(gpuBytes), execution: gpuExecutionName,
+      job: phaseB.gpuProof.job, image: phaseB.gpuProof.image, terminalStateVerified: true, dynamicConfigurationScrubbed: true },
+    distributedPreflight: { evidenceObject: preflightObject, evidenceSha256: sha256Hex(preflightBytes),
+      execution: preflightExecutionName, image: phaseB.distributedPreflight.image },
+  }) + "\n");
+  const finalObject = `${bucketRoot}/phase-b-evidence.json`;
+  uploadCreateOnly(finalPath, finalObject);
+  const qualifiedFinalObject = describeObject(finalObject);
+  process.stdout.write(canonicalJson({ status: "ok", phase: "B", activationAllowedByThisRecordAlone: false,
+    evidenceIndex: qualifiedFinalObject, evidenceIndexSha256: await fileSha256(finalPath) }) + "\n");
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+  main().catch((error) => {
+    process.stderr.write(canonicalJson({ status: "failed", code: error instanceof Error ? error.message : "UNKNOWN" }) + "\n");
+    process.exitCode = 2;
+  });
+}

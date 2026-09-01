@@ -1,0 +1,8 @@
+deploy/
+README.md
+**/*.test.*
+node_modules/
+.env*
+*.pem
+*.key
+models/

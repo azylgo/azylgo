@@ -1,0 +1,35 @@
+{
+  "schemaVersion": "azylgo.private-ai.artifact-staging-failure.v1",
+  "attemptId": "staging-20260901-1",
+  "projectId": "azylgo-private-ai-20260831",
+  "projectNumber": "291639796625",
+  "sourceSpecSha256": "97160b39ebbad6e1d093157302dd343cffbabd344e64f65051c855af81882a04",
+  "startedAt": "2026-09-01T13:13:22.9405111Z",
+  "terminalStatus": "failed-before-download",
+  "primaryFailureCode": "BUCKET_RESIDENCY_OR_OWNERSHIP_INVALID",
+  "diagnosis": {
+    "bucketMetadataMode": "standardized",
+    "missingRequiredField": "projectNumber",
+    "cleanupFalseNegative": "disk-list-stderr-was-combined-with-empty-stdout"
+  },
+  "initialInventory": {
+    "bucket": 0,
+    "disk": 0,
+    "evidenceObject": 0,
+    "serviceAccount": 0,
+    "vm": 0
+  },
+  "finalInventory": {
+    "bucket": 0,
+    "disk": 0,
+    "querySucceeded": true,
+    "serviceAccount": 0,
+    "vm": 0
+  },
+  "downloadedArtifactBytes": 0,
+  "uploadedObjects": 0,
+  "rootDigests": [],
+  "localEvidenceSha256": "3bd449f398dd91c3ce8d0e1f9f78ba04385c953b227e3508d34d140d7b59d742",
+  "localMarkerSha256": "8d66eff8d8ceaf5eb53d34f436f819f4be81f86ee78759f339aa624ad3ce6f6d",
+  "automaticRetryAllowed": false
+}

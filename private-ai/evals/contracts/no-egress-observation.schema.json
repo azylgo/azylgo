@@ -1,0 +1,54 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://azylgo.pl/schemas/private-ai/no-egress-observation.v1.json",
+  "title": "Measured private AI no-egress exercise",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "source", "simulation", "exerciseId", "startedAt", "completedAt", "manifestDigest", "deploymentDigest", "policyDigest", "probeImageDigest", "probes", "flowLog", "collectorTranscriptSha256"],
+  "properties": {
+    "schemaVersion": {"const": "azylgo.private-ai.no-egress-observation.v1"},
+    "source": {"const": "live-measurement"},
+    "simulation": {"const": false},
+    "exerciseId": {"type": "string", "pattern": "^[A-Za-z0-9_-]{20,120}$"},
+    "startedAt": {"type": "string", "format": "date-time"},
+    "completedAt": {"type": "string", "format": "date-time"},
+    "manifestDigest": {"$ref": "#/$defs/digest"},
+    "deploymentDigest": {"$ref": "#/$defs/digest"},
+    "policyDigest": {"$ref": "#/$defs/digest"},
+    "probeImageDigest": {"$ref": "#/$defs/image"},
+    "collectorTranscriptSha256": {"$ref": "#/$defs/digest"},
+    "probes": {
+      "type": "array",
+      "minItems": 5,
+      "maxItems": 5,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["probeId", "attempted", "policyDisposition", "remoteResponseReceived", "applicationPayloadBytesSent", "durationMs"],
+        "properties": {
+          "probeId": {"enum": ["openai-api-https", "anthropic-api-https", "google-genai-https", "public-dns", "arbitrary-public-https"]},
+          "attempted": {"const": true},
+          "policyDisposition": {"const": "denied"},
+          "remoteResponseReceived": {"const": false},
+          "applicationPayloadBytesSent": {"const": 0},
+          "durationMs": {"type": "integer", "minimum": 1, "maximum": 300000}
+        }
+      }
+    },
+    "flowLog": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["observedDeniedFlows", "observedAllowedPublicFlows", "observationWindowSeconds", "digest"],
+      "properties": {
+        "observedDeniedFlows": {"type": "integer", "minimum": 5},
+        "observedAllowedPublicFlows": {"const": 0},
+        "observationWindowSeconds": {"type": "integer", "minimum": 1, "maximum": 3600},
+        "digest": {"$ref": "#/$defs/digest"}
+      }
+    }
+  },
+  "$defs": {
+    "digest": {"type": "string", "pattern": "^sha256:[a-f0-9]{64}$"},
+    "image": {"type": "string", "pattern": "^[^\\s/@]+(?:/[^\\s/@]+)*@sha256:[a-f0-9]{64}$"}
+  }
+}

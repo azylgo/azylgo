@@ -1,0 +1,80 @@
+{
+  "schemaVersion": "azylgo.private-ai.transport-contract.v1",
+  "transport": {
+    "tlsMinimum": "TLSv1.3",
+    "clientAuthenticationProfiles": [
+      "mutual-tls-ca-and-fingerprint-allowlist",
+      "private-tunnel-hmac-sha256-method-path-timestamp-nonce-body-digest"
+    ],
+    "exactlyOneAuthenticationProfileRequired": true,
+    "cachePolicy": "no-store",
+    "queryStringsAllowed": false,
+    "publicInboundAllowed": false
+  },
+  "routes": [
+    {
+      "method": "GET",
+      "path": "/v1/capabilities",
+      "successStatuses": [200],
+      "responseSchema": "azylgo.private-ai.capability.v1"
+    },
+    {
+      "method": "PUT",
+      "path": "/v1/job-inputs/{jobId}",
+      "contentType": "application/octet-stream",
+      "requestSchema": "azylgo.private-ai.sealed-input.v1",
+      "successStatuses": [200, 201],
+      "responseSchema": "azylgo.private-ai.input-status.v1"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/jobs",
+      "contentType": "application/json",
+      "requestSchema": "azylgo.private-ai.job.v1",
+      "successStatuses": [200, 202],
+      "responseSchema": "azylgo.private-ai.job-status.v1"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/jobs/{jobId}",
+      "successStatuses": [200],
+      "responseSchema": "azylgo.private-ai.job-status.v1"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/jobs/{jobId}/result",
+      "successStatuses": [200],
+      "responseSchema": "azylgo.private-ai.result.v1"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/jobs/{jobId}/result-ack",
+      "contentType": "application/json",
+      "requestSchema": "azylgo.private-ai.result-ack.v1",
+      "successStatuses": [200],
+      "responseSchema": "azylgo.private-ai.job-status.v1"
+    }
+  ],
+  "failureEnvelope": "azylgo.private-ai.problem.v1",
+  "failureStatuses": {
+    "400": "malformed request or forbidden query string",
+    "401": "mTLS or private-tunnel HMAC authentication failed",
+    "403": "mTLS client certificate fingerprint not allowlisted",
+    "404": "route or opaque job not found",
+    "409": "manifest, input, idempotency, job state or result readiness conflict",
+    "410": "grounded result expired",
+    "413": "bounded request limit exceeded",
+    "415": "required content type missing",
+    "422": "schema, cryptographic digest or source grounding rejected",
+    "429": "bounded runtime queue is full",
+    "502": "internal model violated its identity or output contract",
+    "503": "private model runtime is unavailable",
+    "504": "the absolute job deadline elapsed"
+  },
+  "retryPolicy": {
+    "safeAutomaticStatuses": [429, 503],
+    "sameAttemptRequiresSameIdempotencyKey": true,
+    "retryableTerminalAttemptRequiresFreshAttemptIdAndIdempotencyKey": true,
+    "hostedFallbackAllowed": false
+  }
+}

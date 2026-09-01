@@ -1,0 +1,455 @@
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { spawnSync } from "node:child_process";
+import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { join, resolve } from "node:path";
+import { tmpdir } from "node:os";
+import test from "node:test";
+import {
+  canonicalJson,
+  DISTRIBUTED_PREFLIGHT_CANDIDATE_ELIGIBILITY,
+  generateDistributedPreflight,
+  uploadEvidenceCreateOnly,
+} from "../private-ai/release/cloud-run-images/generate-distributed-preflight.mjs";
+import {
+  sha256Hex,
+  validatePhaseABuildSet,
+  validatePhaseAIndexHeader,
+  verifyPhaseAEvidence,
+} from "../private-ai/release/cloud-run-images/phase-evidence-contract.mjs";
+
+const repository = resolve(import.meta.dirname, "..");
+const releaseDirectory = join(repository, "private-ai", "release", "cloud-run-images");
+const specPath = join(releaseDirectory, "image-release-spec.json");
+const digest = (value) => createHash("sha256").update(value).digest("hex");
+const hex = (character) => character.repeat(64);
+
+async function json(path) { return JSON.parse(await readFile(path, "utf8")); }
+
+test("release spec declares exactly nine deployable images and stays fail-closed", async () => {
+  const spec = await json(specPath);
+  assert.equal(spec.schemaVersion, "azylgo.private-ai.cloud-run-image-release-spec.v2");
+  assert.equal(spec.status, "candidate-disabled");
+  assert.equal(spec.repository, "azylgo/azylgo");
+  assert.equal(spec.ref, "refs/heads/main");
+  assert.equal(spec.region, "europe-west4");
+  assert.equal(spec.cloudRunProfileId, "gcp-cloud-run-europe-west4-split-l4-v1");
+  assert.deepEqual(Object.keys(spec.images).sort(), [
+    "boundary_proxy", "cloudflared", "gateway_runtime", "gpu_supervisor", "model_proxy",
+    "ocr", "retrieval", "secret_bootstrap", "translation",
+  ]);
+  assert.deepEqual(Object.keys(spec.buildDependencies).sort(), ["distributed_preflight", "specialist_runtime_base"]);
+  for (const base of Object.values(spec.baseImages)) assert.match(base.reference, /@sha256:[a-f0-9]{64}$/);
+  assert.equal(spec.specialistRuntime.actualRuntimeVersions, null);
+  assert.equal(spec.specialistRuntime.requirementsLock,
+    "private-ai/release/cloud-run-images/specialist-runtime.requirements.lock");
+  assert.match(spec.specialistRuntime.requirementsLockSha256, /^[a-f0-9]{64}$/);
+  assert.equal(spec.activation.blockers.includes("SPECIALIST_TRANSITIVE_WHEEL_LOCK_NOT_RECORDED"), false);
+  assert.equal(spec.activation.allowed, false);
+  assert.ok(spec.activation.blockers.includes("IMMUTABLE_IMAGE_BUILD_NOT_EXECUTED"));
+  assert.ok(spec.activation.blockers.includes("PRODUCTION_GPU_PROOF_NOT_EXECUTED"));
+  assert.ok(spec.activation.blockers.includes("DISTRIBUTED_PREFLIGHT_NOT_EXECUTED"));
+  assert.equal(spec.activation.blockers.includes("BUILDKIT_IMAGE_DIGEST_NOT_RECORDED"), false);
+  assert.equal(spec.toolchain.buildkit.reference,
+    `moby/buildkit:v0.20.0@sha256:${"a0d92faca92274d3d5326ce911b9ec7bb89e4ce86596de38c836777353f35049"}`);
+  assert.equal(spec.twoPhaseRelease.phaseA.managedCloudBuildCount, 1);
+  assert.equal(spec.twoPhaseRelease.phaseA.automaticRetryCount, 0);
+  assert.equal(spec.twoPhaseRelease.phaseA.postBuildEvidenceRequired, false);
+  assert.equal(spec.twoPhaseRelease.phaseB.managedCloudBuildCount, 0);
+  assert.equal(spec.twoPhaseRelease.phaseB.automaticRetryCount, 0);
+  assert.equal(spec.twoPhaseRelease.phaseB.candidatePromotionAllowed, false);
+  assert.equal(spec.bootstrap.cosignKmsKeyVersion,
+    "gcpkms://projects/azylgo-private-ai-20260831/locations/europe-west4/keyRings/azylgo-private-ai-eu/cryptoKeys/image-signing/cryptoKeyVersions/1");
+  assert.equal(spec.bootstrap.cosignPublicKeySha256,
+    "de3da7f7099b80adbb261585c9524cf8c9328c64e2b6bc722e9e96522868b033");
+  assert.equal(spec.artifactStagingEvidence.recordSha256, "85017e4181ea04131aeefb22a62946e4cdfc3e09aefc16fc21cc608ee8a7d2fa");
+  const [manifest, profile] = await Promise.all([
+    json(join(repository, "private-ai", "model-manifest.candidate.json")),
+    json(join(repository, "private-ai", "infra", "gcp-cloud-run", "profile.release.json")),
+  ]);
+  for (const [actual, expected] of [
+    [manifest, DISTRIBUTED_PREFLIGHT_CANDIDATE_ELIGIBILITY.manifest],
+    [profile, DISTRIBUTED_PREFLIGHT_CANDIDATE_ELIGIBILITY.profile],
+  ]) {
+    assert.equal(actual.schemaVersion, expected.schemaVersion);
+    assert.equal(actual.status, expected.status);
+    assert.equal(actual.activation.allowed, expected.activationAllowed);
+    assert.deepEqual(actual.activation.blockers, [...expected.blockers]);
+  }
+});
+
+test("specialist final image installs only a hash-complete offline wheelhouse", async () => {
+  const dockerfile = await readFile(join(releaseDirectory, "specialist-runtime.Dockerfile"), "utf8");
+  const finalStage = dockerfile.slice(dockerfile.lastIndexOf("FROM ${PYTHON_IMAGE}"));
+  assert.match(finalStage, /RUN --network=none python -m pip install/);
+  assert.match(finalStage, /--no-index/);
+  assert.match(finalStage, /--only-binary=:all:/);
+  assert.match(finalStage, /--require-hashes/);
+  assert.doesNotMatch(finalStage, /apt-get|curl|wget|pip download/);
+});
+
+test("offline plan separates ready Phase A from blocked live Phase B without credentials or mutation", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "azylgo-image-plan-"));
+  try {
+    const output = join(directory, "plan.json");
+    const result = spawnSync(process.execPath, [
+      join(releaseDirectory, "validate-image-release-spec.mjs"), "plan",
+      "--spec", specPath, "--source-sha", "1".repeat(40),
+      "--repository-root", repository, "--output", output,
+    ], { encoding: "utf8" });
+    assert.equal(result.status, 0, result.stderr);
+    const plan = await json(output);
+    assert.equal(plan.status, "phase-a-ready");
+    assert.equal(plan.mutationAllowed, false);
+    assert.deepEqual(plan.phaseABlockers, []);
+    assert.ok(plan.phaseBBlockers.includes("PHASE_A_EVIDENCE_INPUT_REQUIRED"));
+    assert.ok(plan.phaseBBlockers.includes("PRODUCTION_GPU_PROOF_JOB_NOT_PROVISIONED"));
+    assert.equal(Object.hasOwn(plan, "publishBlockers"), false);
+    assert.deepEqual(plan.imageNames, Object.keys((await json(specPath)).images).sort());
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("workflow is main-only, keyless and separates one managed Phase-A build from no-build Phase B", async () => {
+  const workflow = await readFile(join(repository, ".github", "workflows", "private-ai-cloud-run-images.yml"), "utf8");
+  assert.match(workflow, /default: plan/);
+  assert.match(workflow, /options: \[plan, phase-a, phase-b\]/);
+  assert.match(workflow, /refs\/heads\/main/);
+  assert.match(workflow, /azylgo\/azylgo/);
+  assert.match(workflow, /confirm-source-sha/);
+  assert.match(workflow, /confirm-spec-sha256/);
+  assert.match(workflow, /confirm-phrase/);
+  assert.match(workflow, /id-token: write/);
+  assert.match(workflow, /workload_identity_provider/);
+  assert.match(workflow, /Phase A - one managed build, sign and offline probe/);
+  assert.match(workflow, /Phase B - one-shot GPU proof and distributed preflight/);
+  assert.match(workflow, /phase_a_index_object/);
+  assert.match(workflow, /verify-phase-a-evidence\.mjs/);
+  assert.match(workflow, /run-phase-b-release\.mjs/);
+  assert.match(workflow, /materialize-managed-cloud-build\.mjs/);
+  assert.match(workflow, /gcloud builds submit/);
+  assert.match(workflow, /--region "\$\{CLOUD_BUILD_REGION\}"/);
+  assert.equal((workflow.match(/gcloud builds submit/g) || []).length, 1);
+  assert.match(workflow, /gcloud builds submit[\s\S]*--async --format='value\(id\)'/);
+  assert.match(workflow, /gcloud builds log "\$\{BUILD_ID\}" --stream[\s\S]*gcloud builds describe/);
+  assert.doesNotMatch(workflow, /\b(for|while|until)\b[\s\S]{0,160}gcloud builds submit/);
+  const phaseB = workflow.slice(workflow.indexOf("  phase_b:"));
+  assert.doesNotMatch(phaseB, /gcloud builds submit|materialize-managed-cloud-build/);
+  assert.doesNotMatch(workflow, /runs-on:\s*\[self-hosted/i);
+  assert.doesNotMatch(workflow, /service_account_key|credentials_json|GCP_SA_KEY|client_secret/i);
+  for (const match of workflow.matchAll(/uses:\s+([^\s#]+)/g)) assert.match(match[1], /@[a-f0-9]{40}$/);
+});
+
+async function fixture() {
+  const directory = await mkdtemp(join(tmpdir(), "azylgo-distributed-preflight-"));
+  const models = join(directory, "models");
+  const inputs = join(directory, "inputs");
+  await mkdir(models, { recursive: true });
+  await mkdir(inputs, { recursive: true });
+  const spec = structuredClone(await json(specPath));
+  Object.assign(spec.bootstrap, {
+    artifactRegistryRepository: "private-ai-release",
+    cosignPublicKeySha256: hex("a"),
+    cloudBuildSubmitterServiceAccount: "image-submit@azylgo-private-ai-20260831.iam.gserviceaccount.com",
+    cloudBuildServiceAccount: "image-build@azylgo-private-ai-20260831.iam.gserviceaccount.com",
+  });
+  spec.cloudBuildExecution.executorImage = `europe-west4-docker.pkg.dev/${spec.bootstrap.projectId}/private-ai-release/cloud-build-executor:1@sha256:${hex("b")}`;
+  const manifestContract = DISTRIBUTED_PREFLIGHT_CANDIDATE_ELIGIBILITY.manifest;
+  const manifest = {
+    schemaVersion: manifestContract.schemaVersion,
+    status: manifestContract.status,
+    activation: { allowed: manifestContract.activationAllowed, blockers: [...manifestContract.blockers] },
+    models: [],
+  };
+  const bindings = [];
+  for (let index = 0; index < spec.artifacts.length; index += 1) {
+    const artifact = spec.artifacts[index];
+    const relativeDirectory = `${artifact.artifactId}/root`;
+    const root = join(models, artifact.artifactId, "root");
+    await mkdir(root, { recursive: true });
+    const bytes = Buffer.from(`artifact-${index}`, "utf8");
+    await writeFile(join(root, "weights.bin"), bytes);
+    const lock = {
+      schemaVersion: "azylgo.private-ai.artifact-lock.v2",
+      artifactId: artifact.artifactId,
+      primary: { modelId: artifact.modelId, revision: artifact.revision, sourceId: "source" },
+      sourceSpecSha256: spec.artifactStagingEvidence.sourceSpecSha256,
+      sources: [],
+      files: [{
+        path: "weights.bin", bytes: bytes.length, sha256: digest(bytes), sourceId: "source",
+        upstream: { gitOid: "1".repeat(40), lfsSha256: null },
+      }],
+    };
+    artifact.rootDigest = digest(canonicalJson(lock));
+    artifact.objectPath = `synthetic/${artifact.artifactId}/${artifact.rootDigest}`;
+    await writeFile(join(root, "artifact-lock.json"), canonicalJson(lock));
+    bindings.push({
+      artifactId: artifact.artifactId, directory: relativeDirectory, objectPath: artifact.objectPath,
+      revision: artifact.revision, rootDigest: artifact.rootDigest,
+    });
+    manifest.models.push({ modelId: artifact.modelId, artifact: { revision: artifact.revision, sha256: artifact.rootDigest } });
+  }
+  const profileContract = DISTRIBUTED_PREFLIGHT_CANDIDATE_ELIGIBILITY.profile;
+  const profile = {
+    schemaVersion: profileContract.schemaVersion,
+    status: profileContract.status, profileId: spec.cloudRunProfileId, region: spec.region,
+    activation: { allowed: profileContract.activationAllowed, blockers: [...profileContract.blockers] },
+  };
+  const record = (name, definition, marker) => {
+    const manifestDigest = `sha256:${marker.repeat(64)}`;
+    return {
+      imageName: name,
+      reference: `${spec.region}-docker.pkg.dev/${spec.bootstrap.projectId}/${spec.bootstrap.artifactRegistryRepository}/${definition.target}@${manifestDigest}`,
+      manifestDigest, sbomSha256: hex("c"), signatureBundleSha256: hex("d"), provenanceSha256: hex("e"),
+      signerPublicKeySha256: spec.bootstrap.cosignPublicKeySha256,
+      runtimeVersions: Object.fromEntries(Object.entries(definition.runtimeVersions).map(([key, value]) => [key, value === "probe-after-build" ? "3.12.11" : value])),
+      verified: true,
+    };
+  };
+  const buildSet = {
+    schemaVersion: "azylgo.private-ai.cloud-run-image-build-set.v2",
+    repository: spec.repository, ref: spec.ref, sourceSha: "2".repeat(40), region: spec.region,
+    profileId: spec.cloudRunProfileId,
+    builderExecution: {
+      schemaVersion: spec.cloudBuildExecution.schemaVersion,
+      provider: "gcp-cloud-build",
+      projectId: spec.cloudBuildExecution.projectId,
+      region: spec.cloudBuildExecution.region,
+      machineType: spec.cloudBuildExecution.machineType,
+      diskSizeGb: spec.cloudBuildExecution.diskSizeGb,
+      timeoutSeconds: spec.cloudBuildExecution.timeoutSeconds,
+      queueTtlSeconds: spec.cloudBuildExecution.queueTtlSeconds,
+      retryCount: spec.cloudBuildExecution.retryCount,
+      executorImage: spec.cloudBuildExecution.executorImage,
+      buildServiceAccount: spec.bootstrap.cloudBuildServiceAccount,
+      profileSha256: digest(canonicalJson({
+        ...spec.cloudBuildExecution,
+        buildServiceAccount: spec.bootstrap.cloudBuildServiceAccount,
+        submitterServiceAccount: spec.bootstrap.cloudBuildSubmitterServiceAccount,
+      })),
+      buildId: "11111111-1111-1111-1111-111111111111",
+    },
+    dependencies: {}, images: {}, specSha256: "",
+  };
+  let marker = 1;
+  for (const [name, definition] of Object.entries(spec.buildDependencies)) {
+    buildSet.dependencies[name] = record(name, definition, marker.toString(16)); marker += 1;
+  }
+  for (const [name, definition] of Object.entries(spec.images)) {
+    buildSet.images[name] = record(name, definition, marker.toString(16)); marker += 1;
+  }
+  buildSet.specSha256 = digest(canonicalJson(spec));
+  const gpu = {
+    schemaVersion: "azylgo.private-ai.cloud-run-production-gpu-evidence.v1", status: "passed",
+    profileId: spec.cloudRunProfileId, region: spec.region, artifactId: spec.artifacts[0].artifactId,
+    artifactRootDigest: spec.artifacts[0].rootDigest, imageReference: buildSet.images.gpu_supervisor.reference,
+    gpu: { model: "NVIDIA L4", count: 1, readinessDurationMs: 708128, inferenceDurationMs: 7571 },
+    syntheticOutputDigest: `sha256:${hex("f")}`,
+  };
+  const network = {
+    schemaVersion: "azylgo.private-ai.distributed-network-evidence.v1", status: "passed", region: spec.region,
+    publicInbound: false, privateGoogleApiEgress: true, readOnlyModelBucket: true,
+    generalInternetEgressDenied: true, networkPolicyDigest: hex("6"),
+  };
+  const governance = {
+    schemaVersion: "azylgo.private-ai.risk-operations-approval.v1", status: "approved",
+    dpiaRecordDigest: hex("7"), operationsRecordDigest: hex("8"), approvedAt: "2026-09-01T00:00:00Z",
+  };
+  const paths = {};
+  for (const [name, value] of Object.entries({ spec, manifest, profile, buildSet, gpu, network, governance })) {
+    paths[name] = join(inputs, `${name}.json`);
+    await writeFile(paths[name], canonicalJson(value));
+  }
+  const request = {
+    schemaVersion: "azylgo.private-ai.distributed-preflight-request.v3",
+    releaseBinding: { sourceSha: buildSet.sourceSha, specSha256: buildSet.specSha256 },
+    candidateEligibility: JSON.parse(canonicalJson(DISTRIBUTED_PREFLIGHT_CANDIDATE_ELIGIBILITY)),
+    phaseABinding: {
+      evidenceIndexObject: "gs://release-evidence/phase-a-evidence.json#1",
+      evidenceIndexSha256: hex("4"),
+      buildSetObject: "gs://release-evidence/build-set.json#2",
+      buildSetSha256: digest(canonicalJson(buildSet)),
+    },
+    phaseBEvidence: {
+      gpu: { object: "gs://release-evidence/production-gpu-evidence.json#3", sha256: digest(canonicalJson(gpu)) },
+      network: { object: "gs://release-evidence/distributed-network-evidence.json#4", sha256: digest(canonicalJson(network)) },
+      governance: { object: "gs://release-evidence/governance-evidence.json#5", sha256: digest(canonicalJson(governance)) },
+    },
+    execution: {
+      jobName: "private-ai-preflight", executionId: "execution-1", region: spec.region,
+      serviceAccount: "preflight@azylgo-private-ai-20260831.iam.gserviceaccount.com",
+      networkPolicyDigest: network.networkPolicyDigest,
+    },
+    inputs: {
+      releaseSpec: paths.spec, manifest: paths.manifest, profile: paths.profile, buildSet: paths.buildSet,
+      gpuEvidence: paths.gpu, networkEvidence: paths.network, governanceEvidence: paths.governance,
+    },
+    artifactMount: { bucket: spec.artifactStagingEvidence.bucket, access: "read-only", root: models, artifacts: bindings },
+  };
+  paths.request = join(inputs, "request.json");
+  await writeFile(paths.request, canonicalJson(request));
+  return { directory, paths, models, spec, buildSet, gpu, network, governance };
+}
+
+test("Phase-A index recursively binds exact registry targets, runtime versions and source/spec", async () => {
+  const context = await fixture();
+  try {
+    const { spec, buildSet } = context;
+    const sourceSha = buildSet.sourceSha;
+    const specSha256 = buildSet.specSha256;
+    const buildId = buildSet.builderExecution.buildId;
+    const prefix = `gs://${spec.bootstrap.releaseEvidenceBucket}/${spec.twoPhaseRelease.phaseA.evidencePrefix}/${sourceSha}/${specSha256}/${buildId}`;
+    const buildSetBytes = Buffer.from(canonicalJson(buildSet));
+    const objects = [
+      { object: `${prefix}/build-set.json#1`, relativePath: "build-set.json", sha256: sha256Hex(buildSetBytes) },
+      { object: `${prefix}/cloud-build-execution.json#2`, relativePath: "cloud-build-execution.json", sha256: hex("1") },
+    ];
+    let generation = 3;
+    for (const [name, record] of [...Object.entries(buildSet.dependencies), ...Object.entries(buildSet.images)]) {
+      for (const [file, sha256] of [["sbom.spdx.json", record.sbomSha256], ["signature.bundle.json", record.signatureBundleSha256], ["slsa-provenance.json", record.provenanceSha256]]) {
+        objects.push({ object: `${prefix}/${name}/${file}#${generation}`, relativePath: `${name}/${file}`, sha256 });
+        generation += 1;
+      }
+    }
+    const index = {
+      schemaVersion: spec.twoPhaseRelease.phaseA.evidenceSchemaVersion,
+      status: "verified", phase: "A", activationAllowedByThisRecordAlone: false,
+      postBuildEvidenceConsumed: false, repository: spec.repository, ref: spec.ref, region: spec.region,
+      profileId: spec.cloudRunProfileId, buildId, executionProfileSha256: buildSet.builderExecution.profileSha256,
+      sourceSha, specSha256,
+      candidate: { manifestSha256: hex("3"), manifestStatus: "candidate-disabled", manifestActivationAllowed: false,
+        profileSha256: hex("4"), profileStatus: "candidate-disabled", profileActivationAllowed: false },
+      buildSet: objects[0], objects,
+    };
+    const indexBytes = Buffer.from(canonicalJson(index) + "\n");
+    const expectedObject = `${prefix}/phase-a-evidence.json#4`;
+    const values = { spec, index, indexBytes, expectedObject, expectedSha256: sha256Hex(indexBytes), sourceSha };
+    const header = validatePhaseAIndexHeader(values);
+    assert.equal(header.status, "header-verified");
+    assert.equal(verifyPhaseAEvidence({ ...values, buildSetBytes }).status, "verified");
+
+    const tagged = structuredClone(buildSet);
+    tagged.images.gpu_supervisor.reference = tagged.images.gpu_supervisor.reference.replace("@sha256:", ":latest@sha256:");
+    assert.throws(() => validatePhaseABuildSet({ spec, index, buildSet: tagged }), /PHASE_A_IMAGE_RECORD_INVALID/);
+    const wrongTarget = structuredClone(buildSet);
+    wrongTarget.images.gpu_supervisor.reference = wrongTarget.images.gpu_supervisor.reference.replace("/gpu-supervisor@", "/wrong-target@");
+    assert.throws(() => validatePhaseABuildSet({ spec, index, buildSet: wrongTarget }), /PHASE_A_IMAGE_RECORD_INVALID/);
+    const wrongRuntime = structuredClone(buildSet);
+    wrongRuntime.images.gpu_supervisor.runtimeVersions.extra = "unexpected";
+    assert.throws(() => validatePhaseABuildSet({ spec, index, buildSet: wrongRuntime }), /PHASE_A_IMAGE_RECORD_INVALID/);
+    assert.throws(() => validatePhaseAIndexHeader({ ...values, expectedObject: expectedObject.replace(/#4$/, "") }),
+      /PHASE_A_INDEX_OBJECT_NOT_GENERATION_QUALIFIED/);
+    assert.throws(() => verifyPhaseAEvidence({ ...values, buildSetBytes: Buffer.from("tampered") }),
+      /PHASE_A_BUILD_SET_DIGEST_MISMATCH/);
+  } finally {
+    await rm(context.directory, { recursive: true, force: true });
+  }
+});
+
+test("Phase B replaces the exact dynamic env set, consumes GPU evidence once, and never rebuilds", async () => {
+  const [runner, materializer, phaseAEntrypoint] = await Promise.all([
+    readFile(join(releaseDirectory, "run-phase-b-release.mjs"), "utf8"),
+    readFile(join(releaseDirectory, "materialize-phase-b-release.mjs"), "utf8"),
+    readFile(join(releaseDirectory, "run-managed-cloud-build-release.mjs"), "utf8"),
+  ]);
+  assert.match(runner, /"--service-account"[\s\S]*?"--max-retries", "0",\s*\n\s*"--container", "gpu-proof"/);
+  assert.match(runner, /--remove-env-vars=\$\{dynamicEnvironmentKeys\.join\(","\)\}/);
+  assert.match(runner, /--update-env-vars=\$\{environmentFlag\(phaseB\.gpuProof\.dynamicEnvironment\)\}/);
+  assert.doesNotMatch(runner, /--set-env-vars/);
+  assert.match(runner, /const stagedGpuObject = gpuObject/);
+  assert.doesNotMatch(runner, /uploadCreateOnly\(gpuPath/);
+  assert.match(runner, /expectedExecutionName: gpuExecutionName/);
+  assert.doesNotMatch(runner, /cleanupVerified/);
+  assert.match(runner, /GPU_JOB_SCRUB_FAILED/);
+  assert.match(runner, /dynamicConfigurationScrubbed: true/);
+  assert.match(materializer, /\/release-inputs\/\$\{evidencePrefix\}\/model-manifest\.candidate\.json/);
+  assert.match(materializer, /dynamicEnvironment/);
+  assert.match(materializer, /staticEnvironment/);
+  assert.doesNotMatch(runner, /gcloud["'], \["builds"|gcloud builds submit/);
+  assert.doesNotMatch(phaseAEntrypoint, /productionGpuEvidence|distributedNetworkEvidence|governanceEvidence|activeManifestObject/);
+  assert.doesNotMatch(phaseAEntrypoint, /\["run", "jobs"/);
+});
+
+test("distributed preflight uses workload identity and a create-only GCS generation precondition", async () => {
+  const calls = [];
+  const result = await uploadEvidenceCreateOnly({
+    object: "gs://release-evidence/private-ai-release/phase-b/result.json",
+    bytes: Buffer.from("{}\n"),
+    fetchImpl: async (url, init = {}) => {
+      calls.push({ url, init });
+      if (String(url).startsWith("http://metadata.google.internal/")) {
+        return { ok: true, json: async () => ({ access_token: "x".repeat(40) }) };
+      }
+      return { ok: true, json: async () => ({ generation: "42" }) };
+    },
+  });
+  assert.equal(result.object, "gs://release-evidence/private-ai-release/phase-b/result.json#42");
+  assert.equal(calls.length, 2);
+  assert.match(calls[1].url, /ifGenerationMatch=0/);
+  assert.equal(calls[1].init.method, "POST");
+  await assert.rejects(uploadEvidenceCreateOnly({
+    object: "gs://release-evidence/private-ai-release/phase-b/result.json",
+    bytes: Buffer.from("{}"),
+    fetchImpl: async (url) => String(url).startsWith("http://metadata.google.internal/")
+      ? { ok: true, json: async () => ({ access_token: "x".repeat(40) }) }
+      : { ok: false, status: 412 },
+  }), /OUTPUT_GCS_OBJECT_ALREADY_EXISTS/);
+});
+
+test("one-shot preflight binds content-free artifacts, images, runtime versions, GPU and network evidence", async () => {
+  const context = await fixture();
+  try {
+    const output = join(context.directory, "attestation.json");
+    const attestation = await generateDistributedPreflight({ requestPath: context.paths.request, outputPath: output });
+    assert.equal(attestation.status, "verified");
+    assert.equal(attestation.activationAllowedByThisRecordAlone, false);
+    assert.equal(attestation.candidateState.manifest.status, "candidate-disabled");
+    assert.equal(attestation.candidateState.manifest.activationAllowed, false);
+    assert.deepEqual(attestation.candidateState.manifest.blockers, [
+      "signed-runtime-artifacts", "synthetic-multilingual-eval-evidence", "no-egress-and-recovery-evidence",
+    ]);
+    assert.equal(attestation.candidateState.profile.status, "candidate-disabled");
+    assert.equal(attestation.candidateState.profile.activationAllowed, false);
+    assert.equal(attestation.artifacts.length, 4);
+    assert.equal(attestation.images.length, 9);
+    assert.equal(attestation.buildDependencies.length, 2);
+    assert.equal(attestation.execution.modelBucketAccess, "read-only");
+    assert.equal(attestation.execution.generalInternetEgressDenied, true);
+    assert.doesNotMatch(await readFile(output, "utf8"), /prompt|documentText|responseBody|bytesBase64/i);
+    const manifest = await json(context.paths.manifest);
+    manifest.activation.blockers = [...manifest.activation.blockers, "unexpected-blocker"];
+    await writeFile(context.paths.manifest, canonicalJson(manifest));
+    await assert.rejects(
+      generateDistributedPreflight({ requestPath: context.paths.request, outputPath: join(context.directory, "wrong-candidate.json") }),
+      /CANDIDATE_MANIFEST_CONTRACT_MISMATCH/,
+    );
+    manifest.activation.blockers.pop();
+    await writeFile(context.paths.manifest, canonicalJson(manifest));
+    const profile = await json(context.paths.profile);
+    const originalProfile = structuredClone(profile);
+    profile.status = "release-approved";
+    profile.activation = { allowed: true, blockers: [] };
+    await writeFile(context.paths.profile, canonicalJson(profile));
+    await assert.rejects(
+      generateDistributedPreflight({ requestPath: context.paths.request, outputPath: join(context.directory, "promoted-profile.json") }),
+      /CANDIDATE_PROFILE_CONTRACT_MISMATCH/,
+    );
+    await writeFile(context.paths.profile, canonicalJson(originalProfile));
+    const request = await json(context.paths.request);
+    request.releaseBinding.sourceSha = "9".repeat(40);
+    const wrongBindingPath = join(context.directory, "wrong-binding-request.json");
+    await writeFile(wrongBindingPath, canonicalJson(request));
+    await assert.rejects(
+      generateDistributedPreflight({ requestPath: wrongBindingPath, outputPath: join(context.directory, "wrong-binding.json") }),
+      /RELEASE_BINDING_MISMATCH/,
+    );
+    await writeFile(join(context.models, attestation.artifacts[0].artifactId, "root", "weights.bin"), "tampered");
+    await assert.rejects(
+      generateDistributedPreflight({ requestPath: context.paths.request, outputPath: join(context.directory, "tampered.json") }),
+      /ARTIFACT_FILE_DIGEST_MISMATCH/,
+    );
+  } finally {
+    await rm(context.directory, { recursive: true, force: true });
+  }
+});

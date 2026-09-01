@@ -1,0 +1,10 @@
+# Direct compatibility set only. This is not an install lock.
+# Publish remains blocked until a reviewed, hash-complete transitive wheel lock exists.
+numpy==2.3.5
+paddleocr==3.7.0
+paddlepaddle==3.3.1
+pillow==12.3.0
+sentence-transformers==6.0.1
+sentencepiece==0.2.2
+torch==2.13.0
+transformers==5.16.1

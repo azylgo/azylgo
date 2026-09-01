@@ -1,0 +1,3 @@
+# Source is created from `git archive` at the exact confirmed commit.
+.git
+.gcloudignore
