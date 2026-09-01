@@ -1,0 +1,40 @@
+{
+  "schemaVersion": 1,
+  "sourceManifest": "../../private-ai/model-manifest.candidate.json",
+  "releaseMode": "inference-only",
+  "trainingAllowed": false,
+  "fineTuneReady": true,
+  "runtime": {
+    "jurisdiction": "eu",
+    "egress": "default-deny",
+    "state": "not-provisioned",
+    "computeCandidate": {
+      "platform": "gcp-cloud-run",
+      "region": "europe-west4",
+      "gpu": "nvidia-l4",
+      "maximumInstances": 1,
+      "containerConcurrency": 1,
+      "scaleToZero": true,
+      "compatibilityProof": "passed-production-disabled",
+      "compatibilityEvidenceSha256": "b91abae409833432d07db67689194c14b93a13e487eeb341b7a738ae6d6846d6"
+    }
+  },
+  "dataPolicy": {
+    "externalAiAllowed": false,
+    "realDossierEvaluationAllowed": false,
+    "syntheticEvaluationRequired": true
+  },
+  "models": [
+    { "id": "PaddlePaddle/PaddleOCR-VL-1.6", "role": "ocr-layout", "upstreamRevision": "c5630abae1d940eafe0697512a0325494b02ab42", "artifactDigest": "18d2cf089025fd5259c6172b05ce2875b4f091e1825b572568537210b49f0862" },
+    { "id": "google/madlad400-3b-mt", "role": "document-translation", "upstreamRevision": "fa184c675da0b5c9e1c8694fccd4e12e2d422094", "artifactDigest": "78c1734730f94f99175a075bf0027aa7be7c09638095a502c6a509eb821dd685" },
+    { "id": "BAAI/bge-m3", "role": "multilingual-retrieval", "upstreamRevision": "5617a9f61b028005a4858fdac845db406aefb181", "artifactDigest": "d97d4e83377faf480c71eb38fcb31d40bebcafe6457efd8e9962942d49e04804" },
+    { "id": "openai/gpt-oss-20b", "role": "structured-reasoning", "upstreamRevision": "6cee5e81ee83917806bbde320786a8fb61efebee", "artifactDigest": "32395c5d84410744e0b8f0f94f2002050ae7aa9d385ca4a3af723532ce46d234" },
+    { "id": "openai/gpt-oss-20b", "role": "grounded-drafting", "upstreamRevision": "6cee5e81ee83917806bbde320786a8fb61efebee", "artifactDigest": "32395c5d84410744e0b8f0f94f2002050ae7aa9d385ca4a3af723532ce46d234" }
+  ],
+  "deploymentReady": false,
+  "blockingGates": [
+    "provision-isolated-eu-runtime",
+    "verify-default-deny-egress",
+    "pass-synthetic-evaluation"
+  ]
+}

@@ -124,20 +124,20 @@
     "githubWifProvider": "projects/291639796625/locations/global/workloadIdentityPools/azylgo-github-main/providers/azylgo-github-main",
     "cloudBuildSubmitterServiceAccount": "azylgo-image-submit@azylgo-private-ai-20260831.iam.gserviceaccount.com",
     "cloudBuildServiceAccount": "azylgo-image-builder@azylgo-private-ai-20260831.iam.gserviceaccount.com",
-    "phaseBOrchestratorServiceAccount": null,
+    "phaseBOrchestratorServiceAccount": "azylgo-ai-release-proof@azylgo-private-ai-20260831.iam.gserviceaccount.com",
     "cosignKmsKeyVersion": "gcpkms://projects/azylgo-private-ai-20260831/locations/europe-west4/keyRings/azylgo-private-ai-eu/cryptoKeys/image-signing/cryptoKeyVersions/1",
     "cosignPublicKeySha256": "de3da7f7099b80adbb261585c9524cf8c9328c64e2b6bc722e9e96522868b033",
     "releaseEvidenceBucket": "azylgo-private-ai-20260831-release-evidence-eu",
-    "productionGpuProofJob": null,
-    "productionGpuProofServiceAccount": null,
-    "productionGpuProofJobPolicySha256": null,
+    "productionGpuProofJob": "azylgo-private-ai-production-gpu-proof",
+    "productionGpuProofServiceAccount": "azylgo-ai-gpu-proof@azylgo-private-ai-20260831.iam.gserviceaccount.com",
+    "productionGpuProofJobPolicySha256": "e03b10264c2732888ba3de952babad08ed756090799eaf21800a34873ee26c68",
     "distributedPreflightJob": "azylgo-private-ai-distributed-preflight",
     "distributedPreflightServiceAccount": "azylgo-ai-preflight@azylgo-private-ai-20260831.iam.gserviceaccount.com",
-    "distributedPreflightNetworkPolicyEvidenceSha256": null,
-    "distributedNetworkEvidenceObject": null,
-    "distributedNetworkEvidenceSha256": null,
-    "governanceEvidenceObject": null,
-    "governanceEvidenceSha256": null
+    "distributedPreflightNetworkPolicyEvidenceSha256": "8d90eb44a1d3e302471a9ec850150cb3499c45062be5788c0d17a81d0b91d8be",
+    "distributedNetworkEvidenceObject": "gs://azylgo-private-ai-20260831-release-evidence-eu/private-ai-release/bootstrap/network/2026-09-02/8d90eb44a1d3e302471a9ec850150cb3499c45062be5788c0d17a81d0b91d8be/distributed-network-evidence.json#1788302239085855",
+    "distributedNetworkEvidenceSha256": "fef15577dfc2cb2db77cccd32ed355efc4c5ed3cefcbbb91764a8fc524274625",
+    "governanceEvidenceObject": "gs://azylgo-private-ai-20260831-release-evidence-eu/private-ai-release/bootstrap/governance/2026-09-01/32ce59aec7baa11f6c7112816ab44ce55a0691f1d8d06869f9406cdf0149ff70/governance-evidence.json#1788302247015923",
+    "governanceEvidenceSha256": "32ce59aec7baa11f6c7112816ab44ce55a0691f1d8d06869f9406cdf0149ff70"
   },
   "images": {
     "gateway_runtime": {
@@ -291,15 +291,6 @@
   "activation": {
     "allowed": false,
     "blockers": [
-      "PHASE_B_ORCHESTRATOR_SERVICE_ACCOUNT_NOT_PROVISIONED",
-      "PRODUCTION_GPU_PROOF_JOB_NOT_PROVISIONED",
-      "PRODUCTION_GPU_PROOF_SERVICE_ACCOUNT_NOT_PROVISIONED",
-      "PRODUCTION_GPU_PROOF_JOB_POLICY_EVIDENCE_MISSING",
-      "DISTRIBUTED_PREFLIGHT_NETWORK_POLICY_EVIDENCE_MISSING",
-      "DISTRIBUTED_NETWORK_EVIDENCE_OBJECT_NOT_RECORDED",
-      "DISTRIBUTED_NETWORK_EVIDENCE_DIGEST_NOT_RECORDED",
-      "GOVERNANCE_EVIDENCE_OBJECT_NOT_RECORDED",
-      "GOVERNANCE_EVIDENCE_DIGEST_NOT_RECORDED",
       "IMMUTABLE_IMAGE_BUILD_NOT_EXECUTED",
       "PRODUCTION_GPU_PROOF_NOT_EXECUTED",
       "DISTRIBUTED_PREFLIGHT_NOT_EXECUTED"

@@ -88,7 +88,7 @@ test("specialist final image installs only a hash-complete offline wheelhouse", 
   assert.doesNotMatch(finalStage, /apt-get|curl|wget|pip download/);
 });
 
-test("offline plan separates ready Phase A from blocked live Phase B without credentials or mutation", async () => {
+test("offline plan binds ready Phase A and leaves Phase B blocked only on exact Phase-A evidence", async () => {
   const directory = await mkdtemp(join(tmpdir(), "azylgo-image-plan-"));
   try {
     const output = join(directory, "plan.json");
@@ -102,8 +102,7 @@ test("offline plan separates ready Phase A from blocked live Phase B without cre
     assert.equal(plan.status, "phase-a-ready");
     assert.equal(plan.mutationAllowed, false);
     assert.deepEqual(plan.phaseABlockers, []);
-    assert.ok(plan.phaseBBlockers.includes("PHASE_A_EVIDENCE_INPUT_REQUIRED"));
-    assert.ok(plan.phaseBBlockers.includes("PRODUCTION_GPU_PROOF_JOB_NOT_PROVISIONED"));
+    assert.deepEqual(plan.phaseBBlockers, ["PHASE_A_EVIDENCE_INPUT_REQUIRED"]);
     assert.equal(Object.hasOwn(plan, "publishBlockers"), false);
     assert.deepEqual(plan.imageNames, Object.keys((await json(specPath)).images).sort());
   } finally {
