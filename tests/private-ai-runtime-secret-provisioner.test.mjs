@@ -89,6 +89,15 @@ function Assert-PrivatePath {
   }
 }
 
+function Get-RsaKeyBits {
+  param([Parameter(Mandatory = $true)][Security.Cryptography.RSA]$Rsa)
+  $parameters = $Rsa.ExportParameters($false)
+  if ($null -eq $parameters.Modulus -or $parameters.Modulus.Length -eq 0) {
+    throw "MOCK_RSA_PUBLIC_PARAMETERS_INVALID"
+  }
+  return $parameters.Modulus.Length * 8
+}
+
 function Assert-CertificateAuthority {
   param([Parameter(Mandatory = $true)][string]$Path)
   $text = [IO.File]::ReadAllText($Path, [Text.Encoding]::UTF8)
@@ -103,7 +112,7 @@ function Assert-CertificateAuthority {
     }
     $rsa = [Security.Cryptography.X509Certificates.RSACertificateExtensions]::GetRSAPublicKey($certificate)
     try {
-      if ($rsa.KeySize -lt 3072) { throw "MOCK_CA_KEY_TOO_SMALL" }
+      if ((Get-RsaKeyBits $rsa) -lt 3072) { throw "MOCK_CA_KEY_TOO_SMALL" }
     }
     finally { $rsa.Dispose() }
   }
@@ -153,7 +162,7 @@ function Assert-RsaPrivateKey {
   $rsa = [Security.Cryptography.RSA]::Create()
   try {
     $rsa.ImportFromPem($text)
-    if ($rsa.KeySize -lt 3072) { throw "MOCK_RSA_KEY_TOO_SMALL" }
+    if ((Get-RsaKeyBits $rsa) -lt 3072) { throw "MOCK_RSA_KEY_TOO_SMALL" }
     if (-not [string]::IsNullOrEmpty($CertificatePath)) {
       $certificate = [Security.Cryptography.X509Certificates.X509Certificate2]::CreateFromPem(
         [IO.File]::ReadAllText($CertificatePath, [Text.Encoding]::UTF8)
