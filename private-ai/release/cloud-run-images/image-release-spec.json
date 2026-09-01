@@ -1,0 +1,299 @@
+{
+  "schemaVersion": "azylgo.private-ai.cloud-run-image-release-spec.v2",
+  "releaseId": "cloud-run-images-candidate-2026-09-01",
+  "status": "candidate-disabled",
+  "repository": "azylgo/azylgo",
+  "ref": "refs/heads/main",
+  "region": "europe-west4",
+  "platform": "linux/amd64",
+  "cloudRunProfileId": "gcp-cloud-run-europe-west4-split-l4-v1",
+  "sourceSha": null,
+  "releasePolicy": {
+    "defaultMode": "plan",
+    "mutationModes": ["phase-a", "phase-b"],
+    "phaseAConfirmationPhrase": "BUILD_PRIVATE_AI_IMAGES_PHASE_A",
+    "phaseBConfirmationPhrase": "RUN_PRIVATE_AI_EVIDENCE_PHASE_B",
+    "requireExactSourceSha": true,
+    "requireExactSpecSha256": true,
+    "allowTagsAtRuntime": false,
+    "allowLongLivedServiceAccountKeys": false
+  },
+  "twoPhaseRelease": {
+    "schemaVersion": "azylgo.private-ai.cloud-run-two-phase-release.v1",
+    "phaseA": {
+      "managedCloudBuildCount": 1,
+      "automaticRetryCount": 0,
+      "postBuildEvidenceRequired": false,
+      "evidencePrefix": "private-ai-release/phase-a",
+      "evidenceSchemaVersion": "azylgo.private-ai.cloud-run-phase-a-evidence.v1"
+    },
+    "phaseB": {
+      "managedCloudBuildCount": 0,
+      "automaticRetryCount": 0,
+      "candidatePromotionAllowed": false,
+      "phaseAEvidenceRequired": true,
+      "evidencePrefix": "private-ai-release/phase-b",
+      "evidenceSchemaVersion": "azylgo.private-ai.cloud-run-phase-b-evidence.v1",
+      "gpuProof": {
+        "executionMode": "proof-only",
+        "taskCount": 1,
+        "parallelism": 1,
+        "maxRetries": 0,
+        "gpuModel": "NVIDIA L4",
+        "gpuCount": 1,
+        "contentFreeEvidence": true,
+        "placeholderImage": "us-docker.pkg.dev/cloudrun/container/hello@sha256:4229c16c0c549905376c79943d0c122a728901330d10a080ec8ceb52e3f21f3e"
+      }
+    }
+  },
+  "baseImages": {
+    "node": {
+      "reference": "node:22.13.0-bookworm-slim@sha256:f5a0871ab03b035c58bdb3007c3d177b001c2145c18e81817b71624dcf7d8bff",
+      "runtime": { "node": "22.13.0", "debian": "12" }
+    },
+    "python": {
+      "reference": "python:3.12.11-slim-bookworm@sha256:519591d6871b7bc437060736b9f7456b8731f1499a57e22e6c285135ae657bf7",
+      "runtime": { "python": "3.12.11", "debian": "12" }
+    },
+    "vllm": {
+      "reference": "vllm/vllm-openai:v0.12.0@sha256:f2309d913a07da49ea20b2a694703f4cfcb5ad8e7437ec0f26145479ac01e002",
+      "runtime": { "vllm": "0.12.0", "cuda": "12.9" }
+    },
+    "cloudflared": {
+      "reference": "cloudflare/cloudflared:2026.8.3-amd64@sha256:9be48e4b4e996da851bf78f7782bfab150dd4d8889e469d004802e7d7afb63b1",
+      "runtime": { "cloudflared": "2026.8.3" }
+    }
+  },
+  "specialistRuntime": {
+    "dockerfile": "private-ai/release/cloud-run-images/specialist-runtime.Dockerfile",
+    "context": ".",
+    "requirementsInput": "private-ai/release/cloud-run-images/specialist-runtime.requirements.in",
+    "requirementsLock": "private-ai/release/cloud-run-images/specialist-runtime.requirements.lock",
+    "requirementsLockSha256": "adbd042f8e14f65fa5451b6452f75bb3736eae0d0ac14981024fb59c8368d7f5",
+    "finalInstallNetwork": "none",
+    "requiredDirectPackages": {
+      "numpy": "2.3.5",
+      "paddleocr": "3.7.0",
+      "paddlepaddle": "3.3.1",
+      "pillow": "12.3.0",
+      "sentence-transformers": "6.0.1",
+      "sentencepiece": "0.2.2",
+      "torch": "2.13.0",
+      "transformers": "5.16.1"
+    },
+    "actualRuntimeVersions": null
+  },
+  "toolchain": {
+    "buildx": {
+      "version": "0.21.2",
+      "url": "https://github.com/docker/buildx/releases/download/v0.21.2/buildx-v0.21.2.linux-amd64",
+      "sha256": "b13bee81c3db12a4be7d0b9d042b64d0dd9ed116f7674dfac0ffdf2a71acfe3d"
+    },
+    "buildkit": {
+      "reference": "moby/buildkit:v0.20.0@sha256:a0d92faca92274d3d5326ce911b9ec7bb89e4ce86596de38c836777353f35049"
+    },
+    "cosign": {
+      "version": "3.1.3",
+      "url": "https://github.com/sigstore/cosign/releases/download/v3.1.3/cosign-linux-amd64",
+      "sha256": "4629c757b7618056f8ddd7e2625ae9fdd94c0372a65049520bc7d9df9efc7f71"
+    },
+    "syft": {
+      "version": "1.51.1",
+      "url": "https://github.com/anchore/syft/releases/download/v1.51.1/syft_1.51.1_linux_amd64.tar.gz",
+      "archiveSha256": "8fcb33017a0dc1058298c923c436d19dfa68ae93968e0b423248542e3afb9fc3",
+      "binarySha256": "abca2def61de9952fa06d3977bb1e064818facb9badfce502b450d3d6846a91f"
+    }
+  },
+  "cloudBuildExecution": {
+    "schemaVersion": "azylgo.private-ai.cloud-build-execution-profile.v1",
+    "projectId": "azylgo-private-ai-20260831",
+    "region": "europe-west4",
+    "machineType": "E2_HIGHCPU_32",
+    "diskSizeGb": 500,
+    "timeoutSeconds": 7200,
+    "queueTtlSeconds": 600,
+    "retryCount": 0,
+    "logging": "CLOUD_LOGGING_ONLY",
+    "sourceMode": "git-archive-exact-commit",
+    "executorImage": "cimg/gcp:2026.07.1@sha256:d2dca4da0c46ab4aa0760d14b9260229a40b75ec9842136201ab63af99686526",
+    "evidenceWritePrecondition": "ifGenerationMatch=0"
+  },
+  "bootstrap": {
+    "projectId": "azylgo-private-ai-20260831",
+    "artifactRegistryRepository": "azylgo-private-ai",
+    "githubWifProvider": "projects/291639796625/locations/global/workloadIdentityPools/azylgo-github-main/providers/azylgo-github-main",
+    "cloudBuildSubmitterServiceAccount": "azylgo-image-submit@azylgo-private-ai-20260831.iam.gserviceaccount.com",
+    "cloudBuildServiceAccount": "azylgo-image-builder@azylgo-private-ai-20260831.iam.gserviceaccount.com",
+    "phaseBOrchestratorServiceAccount": "azylgo-ai-release-proof@azylgo-private-ai-20260831.iam.gserviceaccount.com",
+    "cosignKmsKeyVersion": "gcpkms://projects/azylgo-private-ai-20260831/locations/europe-west4/keyRings/azylgo-private-ai-eu/cryptoKeys/image-signing/cryptoKeyVersions/1",
+    "cosignPublicKeySha256": "de3da7f7099b80adbb261585c9524cf8c9328c64e2b6bc722e9e96522868b033",
+    "releaseEvidenceBucket": "azylgo-private-ai-20260831-release-evidence-eu",
+    "productionGpuProofJob": "azylgo-private-ai-production-gpu-proof",
+    "productionGpuProofServiceAccount": "azylgo-ai-gpu-proof@azylgo-private-ai-20260831.iam.gserviceaccount.com",
+    "productionGpuProofJobPolicySha256": "e03b10264c2732888ba3de952babad08ed756090799eaf21800a34873ee26c68",
+    "distributedPreflightJob": "azylgo-private-ai-distributed-preflight",
+    "distributedPreflightServiceAccount": "azylgo-ai-preflight@azylgo-private-ai-20260831.iam.gserviceaccount.com",
+    "distributedPreflightNetworkPolicyEvidenceSha256": "8d90eb44a1d3e302471a9ec850150cb3499c45062be5788c0d17a81d0b91d8be",
+    "distributedNetworkEvidenceObject": "gs://azylgo-private-ai-20260831-release-evidence-eu/private-ai-release/bootstrap/network/2026-09-02/8d90eb44a1d3e302471a9ec850150cb3499c45062be5788c0d17a81d0b91d8be/distributed-network-evidence.json#1788302239085855",
+    "distributedNetworkEvidenceSha256": "fef15577dfc2cb2db77cccd32ed355efc4c5ed3cefcbbb91764a8fc524274625",
+    "governanceEvidenceObject": "gs://azylgo-private-ai-20260831-release-evidence-eu/private-ai-release/bootstrap/governance/2026-09-01/32ce59aec7baa11f6c7112816ab44ce55a0691f1d8d06869f9406cdf0149ff70/governance-evidence.json#1788302247015923",
+    "governanceEvidenceSha256": "32ce59aec7baa11f6c7112816ab44ce55a0691f1d8d06869f9406cdf0149ff70"
+  },
+  "images": {
+    "gateway_runtime": {
+      "target": "gateway-runtime",
+      "mode": "dockerfile",
+      "dockerfile": "private-ai/runtime/Dockerfile",
+      "context": "private-ai/runtime",
+      "buildArgs": { "NODE_IMAGE": "baseImages.node.reference" },
+      "runtimeVersions": { "node": "22.13.0", "azylgo-private-ai-runtime": "1.0.0" }
+    },
+    "boundary_proxy": {
+      "target": "boundary-proxy",
+      "mode": "dockerfile",
+      "dockerfile": "private-ai/infra/gcp-cloud-run/service-proxy/Dockerfile",
+      "context": "private-ai/infra/gcp-cloud-run/service-proxy",
+      "buildArgs": { "NODE_IMAGE": "baseImages.node.reference" },
+      "runtimeVersions": { "node": "22.13.0" }
+    },
+    "secret_bootstrap": {
+      "target": "secret-bootstrap",
+      "mode": "dockerfile",
+      "dockerfile": "private-ai/infra/gcp-cloud-run/secret-bootstrap/Dockerfile",
+      "context": "private-ai/infra/gcp-cloud-run/secret-bootstrap",
+      "buildArgs": { "NODE_IMAGE": "baseImages.node.reference" },
+      "runtimeVersions": { "node": "22.13.0" }
+    },
+    "model_proxy": {
+      "target": "model-proxy",
+      "mode": "dockerfile",
+      "dockerfile": "private-ai/infra/gcp-cloud-run/service-proxy/Dockerfile",
+      "context": "private-ai/infra/gcp-cloud-run/service-proxy",
+      "buildArgs": { "NODE_IMAGE": "baseImages.node.reference" },
+      "runtimeVersions": { "node": "22.13.0" }
+    },
+    "ocr": {
+      "target": "ocr",
+      "mode": "specialist",
+      "dockerfile": "private-ai/runtime/specialist-adapter.Dockerfile",
+      "context": "private-ai/runtime",
+      "buildArgs": { "SPECIALIST_BASE_IMAGE": "buildOutputs.specialistRuntimeBase.digestReference" },
+      "runtimeVersions": { "python": "3.12.11", "numpy": "2.3.5", "paddleocr": "3.7.0", "paddlepaddle": "3.3.1", "pillow": "12.3.0" }
+    },
+    "translation": {
+      "target": "translation",
+      "mode": "specialist",
+      "dockerfile": "private-ai/runtime/specialist-adapter.Dockerfile",
+      "context": "private-ai/runtime",
+      "buildArgs": { "SPECIALIST_BASE_IMAGE": "buildOutputs.specialistRuntimeBase.digestReference" },
+      "runtimeVersions": { "python": "3.12.11", "sentencepiece": "0.2.2", "torch": "2.13.0", "transformers": "5.16.1" }
+    },
+    "retrieval": {
+      "target": "retrieval",
+      "mode": "specialist",
+      "dockerfile": "private-ai/runtime/specialist-adapter.Dockerfile",
+      "context": "private-ai/runtime",
+      "buildArgs": { "SPECIALIST_BASE_IMAGE": "buildOutputs.specialistRuntimeBase.digestReference" },
+      "runtimeVersions": { "python": "3.12.11", "numpy": "2.3.5", "sentence-transformers": "6.0.1", "torch": "2.13.0", "transformers": "5.16.1" }
+    },
+    "gpu_supervisor": {
+      "target": "gpu-supervisor",
+      "mode": "dockerfile",
+      "dockerfile": "private-ai/runtime/gpu-supervisor.Dockerfile",
+      "context": "private-ai/runtime",
+      "buildArgs": { "VLLM_IMAGE": "baseImages.vllm.reference" },
+      "runtimeVersions": { "python": "probe-after-build", "vllm": "0.12.0", "cuda": "12.9" }
+    },
+    "cloudflared": {
+      "target": "cloudflared",
+      "mode": "dockerfile",
+      "dockerfile": "private-ai/release/cloud-run-images/cloudflared.Dockerfile",
+      "context": ".",
+      "buildArgs": { "CLOUDFLARED_IMAGE": "baseImages.cloudflared.reference" },
+      "runtimeVersions": { "cloudflared": "2026.8.3" }
+    }
+  },
+  "buildDependencies": {
+    "specialist_runtime_base": {
+      "target": "specialist-runtime-base",
+      "dockerfile": "private-ai/release/cloud-run-images/specialist-runtime.Dockerfile",
+      "context": ".",
+      "buildArgs": { "PYTHON_IMAGE": "baseImages.python.reference" },
+      "runtimeVersions": {
+        "python": "3.12.11",
+        "numpy": "2.3.5",
+        "paddleocr": "3.7.0",
+        "paddlepaddle": "3.3.1",
+        "pillow": "12.3.0",
+        "sentence-transformers": "6.0.1",
+        "sentencepiece": "0.2.2",
+        "torch": "2.13.0",
+        "transformers": "5.16.1"
+      }
+    },
+    "distributed_preflight": {
+      "target": "distributed-preflight",
+      "dockerfile": "private-ai/release/cloud-run-images/distributed-preflight.Dockerfile",
+      "context": ".",
+      "buildArgs": { "NODE_IMAGE": "baseImages.node.reference" },
+      "runtimeVersions": { "node": "22.13.0" }
+    }
+  },
+  "artifacts": [
+    {
+      "artifactId": "openai-gpt-oss-20b-mxfp4",
+      "roles": ["structured-reasoning", "grounded-drafting"],
+      "modelId": "openai/gpt-oss-20b",
+      "revision": "6cee5e81ee83917806bbde320786a8fb61efebee",
+      "rootDigest": "32395c5d84410744e0b8f0f94f2002050ae7aa9d385ca4a3af723532ce46d234",
+      "objectPath": "staging/staging-20260901-2/model-artifacts/v1/openai-gpt-oss-20b-mxfp4/32395c5d84410744e0b8f0f94f2002050ae7aa9d385ca4a3af723532ce46d234"
+    },
+    {
+      "artifactId": "baai-bge-m3-transformers",
+      "roles": ["multilingual-retrieval"],
+      "modelId": "BAAI/bge-m3",
+      "revision": "5617a9f61b028005a4858fdac845db406aefb181",
+      "rootDigest": "d97d4e83377faf480c71eb38fcb31d40bebcafe6457efd8e9962942d49e04804",
+      "objectPath": "staging/staging-20260901-2/model-artifacts/v1/baai-bge-m3-transformers/d97d4e83377faf480c71eb38fcb31d40bebcafe6457efd8e9962942d49e04804"
+    },
+    {
+      "artifactId": "google-madlad400-3b-mt-transformers",
+      "roles": ["document-translation"],
+      "modelId": "google/madlad400-3b-mt",
+      "revision": "fa184c675da0b5c9e1c8694fccd4e12e2d422094",
+      "rootDigest": "78c1734730f94f99175a075bf0027aa7be7c09638095a502c6a509eb821dd685",
+      "objectPath": "staging/staging-20260901-2/model-artifacts/v1/google-madlad400-3b-mt-transformers/78c1734730f94f99175a075bf0027aa7be7c09638095a502c6a509eb821dd685"
+    },
+    {
+      "artifactId": "paddleocr-vl-1-6-complete",
+      "roles": ["ocr-layout"],
+      "modelId": "PaddlePaddle/PaddleOCR-VL-1.6",
+      "revision": "c5630abae1d940eafe0697512a0325494b02ab42",
+      "rootDigest": "18d2cf089025fd5259c6172b05ce2875b4f091e1825b572568537210b49f0862",
+      "objectPath": "staging/staging-20260901-2/model-artifacts/v1/paddleocr-vl-1-6-complete/18d2cf089025fd5259c6172b05ce2875b4f091e1825b572568537210b49f0862"
+    }
+  ],
+  "artifactStagingEvidence": {
+    "record": "private-ai/artifacts/attempts/staging-20260901-2.success.json",
+    "recordSha256": "85017e4181ea04131aeefb22a62946e4cdfc3e09aefc16fc21cc608ee8a7d2fa",
+    "sourceSpecSha256": "97160b39ebbad6e1d093157302dd343cffbabd344e64f65051c855af81882a04",
+    "bucket": "azylgo-private-ai-models-eu-20260831",
+    "remoteEvidenceGeneration": "1788270751415528",
+    "remoteEvidenceSha256": "db5c80493faea92a5c8d93945dc0e3f58a9c914b693a4a3bf4a2c36cee6be908"
+  },
+  "evidenceExpectations": {
+    "imageReference": "europe-west4-docker.pkg.dev/<project>/<repository>/<target>@sha256:<digest>",
+    "sbom": { "format": "spdx-json", "digest": "sha256", "attachedAsCosignAttestation": true },
+    "signature": { "format": "cosign-bundle", "algorithm": "gcp-kms-managed", "verifyBeforeAttestation": true },
+    "provenance": { "format": "slsa-provenance", "buildKitMode": "max" },
+    "runtimeProbe": { "network": "none", "actualVersionsWrittenOnlyAfterBuild": true }
+  },
+  "activation": {
+    "allowed": false,
+    "blockers": [
+      "IMMUTABLE_IMAGE_BUILD_NOT_EXECUTED",
+      "PRODUCTION_GPU_PROOF_NOT_EXECUTED",
+      "DISTRIBUTED_PREFLIGHT_NOT_EXECUTED"
+    ]
+  }
+}

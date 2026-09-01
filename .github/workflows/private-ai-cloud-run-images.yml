@@ -1,0 +1,365 @@
+name: Private AI Cloud Run two-phase image release
+
+on:
+  workflow_dispatch:
+    inputs:
+      operation:
+        description: Plan is read-only; Phase A builds once; Phase B consumes exact Phase-A evidence and runs one-shot proofs.
+        required: true
+        type: choice
+        default: plan
+        options: [plan, phase-a, phase-b]
+      confirm_source_sha:
+        description: Exact 40-character main commit.
+        required: false
+        type: string
+      confirm_spec_sha256:
+        description: Exact canonical image-release-spec SHA-256 from the plan artifact.
+        required: false
+        type: string
+      confirm_phrase:
+        description: Exact phase confirmation phrase from the reviewed spec.
+        required: false
+        type: string
+      phase_a_index_object:
+        description: Phase B only - exact generation-qualified gs://.../phase-a-evidence.json#GENERATION.
+        required: false
+        type: string
+      phase_a_index_sha256:
+        description: Phase B only - exact raw SHA-256 of the Phase-A evidence index.
+        required: false
+        type: string
+
+permissions: {}
+
+concurrency:
+  group: private-ai-cloud-run-images-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  RELEASE_SPEC: private-ai/release/cloud-run-images/image-release-spec.json
+
+jobs:
+  plan:
+    name: Offline two-phase release plan
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - name: Require the canonical repository and main ref
+        shell: bash
+        run: |
+          test "${GITHUB_REPOSITORY}" = "azylgo/azylgo"
+          test "${GITHUB_REF}" = "refs/heads/main"
+          test "${GITHUB_EVENT_NAME}" = "workflow_dispatch"
+      - name: Check out the exact triggering commit
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Generate content-free plan without cloud credentials
+        run: >-
+          node private-ai/release/cloud-run-images/validate-image-release-spec.mjs plan
+          --spec "${RELEASE_SPEC}" --source-sha "${GITHUB_SHA}"
+          --repository-root "${GITHUB_WORKSPACE}" --output private-ai-image-plan.json
+      - name: Preserve the reviewed plan
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: private-ai-image-plan-${{ github.sha }}
+          path: private-ai-image-plan.json
+          if-no-files-found: error
+          retention-days: 14
+
+  confirm_phase_a:
+    name: Exact Phase-A confirmation
+    if: inputs.operation == 'phase-a'
+    needs: plan
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    outputs:
+      project_id: ${{ steps.values.outputs.project_id }}
+      cloud_build_region: ${{ steps.values.outputs.cloud_build_region }}
+      wif_provider: ${{ steps.values.outputs.wif_provider }}
+      submitter_service_account: ${{ steps.values.outputs.submitter_service_account }}
+      release_evidence_bucket: ${{ steps.values.outputs.release_evidence_bucket }}
+    steps:
+      - name: Check out the exact triggering commit
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Confirm Phase A before any identity token is issued
+        run: >-
+          node private-ai/release/cloud-run-images/validate-image-release-spec.mjs confirm-phase-a
+          --spec "${RELEASE_SPEC}" --source-sha "${GITHUB_SHA}"
+          --confirm-source-sha "${{ inputs.confirm_source_sha }}"
+          --confirm-spec-sha256 "${{ inputs.confirm_spec_sha256 }}"
+          --confirm-phrase "${{ inputs.confirm_phrase }}"
+          --repository-root "${GITHUB_WORKSPACE}" --output confirmed-phase-a.json
+      - name: Emit validated Phase-A bootstrap values
+        id: values
+        shell: bash
+        run: node private-ai/release/cloud-run-images/emit-workflow-values.mjs "${RELEASE_SPEC}" phase-a >> "${GITHUB_OUTPUT}"
+      - name: Preserve exact Phase-A plan
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: private-ai-confirmed-phase-a-${{ github.sha }}
+          path: confirmed-phase-a.json
+          if-no-files-found: error
+          retention-days: 14
+
+  phase_a:
+    name: Phase A - one managed build, sign and offline probe
+    if: inputs.operation == 'phase-a'
+    needs: confirm_phase_a
+    runs-on: ubuntu-24.04
+    environment: private-ai-image-release-phase-a
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Check out the exact confirmed commit
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Restore exact Phase-A plan
+        uses: actions/download-artifact@fa0a91b85d4f404e444e00e005971372dc801d16 # v4.1.8
+        with:
+          name: private-ai-confirmed-phase-a-${{ github.sha }}
+          path: release-confirmation
+      - name: Verify repository and ref before WIF
+        shell: bash
+        run: |
+          test "${GITHUB_REPOSITORY}" = "azylgo/azylgo"
+          test "${GITHUB_REF}" = "refs/heads/main"
+          test "${GITHUB_EVENT_NAME}" = "workflow_dispatch"
+      - name: Authenticate keylessly as the build submitter only
+        uses: google-github-actions/auth@ba79af03959ebeac9769e648f473a284504d9193 # v2.1.10
+        with:
+          workload_identity_provider: ${{ needs.confirm_phase_a.outputs.wif_provider }}
+          service_account: ${{ needs.confirm_phase_a.outputs.submitter_service_account }}
+          create_credentials_file: true
+          export_environment_variables: true
+      - name: Install exact gcloud
+        uses: google-github-actions/setup-gcloud@6189d56e4096ee891640bb02ac264be376592d6a # v2.1.2
+        with:
+          version: 543.0.0
+          project_id: ${{ needs.confirm_phase_a.outputs.project_id }}
+      - name: Materialize exact tracked-source Cloud Build request
+        shell: bash
+        run: |
+          SOURCE_ROOT="${RUNNER_TEMP}/private-ai-cloud-build-source"
+          test ! -e "${SOURCE_ROOT}"
+          install -d -m 0700 "${SOURCE_ROOT}" "${SOURCE_ROOT}/release-confirmation" cloud-build-control-evidence
+          git archive --format=tar "${GITHUB_SHA}" | tar --extract --file=- --directory "${SOURCE_ROOT}"
+          install -m 0600 release-confirmation/confirmed-phase-a.json "${SOURCE_ROOT}/release-confirmation/confirmed-plan.json"
+          node private-ai/release/cloud-run-images/materialize-managed-cloud-build.mjs \
+            --spec "${RELEASE_SPEC}" --confirmed-plan "release-confirmation/confirmed-plan.json" \
+            --repository-root "${SOURCE_ROOT}" --source-sha "${GITHUB_SHA}" \
+            --output "${SOURCE_ROOT}/private-ai/release/cloud-run-images/managed-cloud-build.json"
+          install -m 0600 "${SOURCE_ROOT}/private-ai/release/cloud-run-images/managed-cloud-build.json" \
+            cloud-build-control-evidence/managed-cloud-build.json
+          echo "CLOUD_BUILD_SOURCE_ROOT=${SOURCE_ROOT}" >> "${GITHUB_ENV}"
+      - name: Submit exactly one bounded Phase-A build and verify it
+        shell: bash
+        env:
+          CLOUD_BUILD_PROJECT: ${{ needs.confirm_phase_a.outputs.project_id }}
+          CLOUD_BUILD_REGION: ${{ needs.confirm_phase_a.outputs.cloud_build_region }}
+          RELEASE_EVIDENCE_BUCKET: ${{ needs.confirm_phase_a.outputs.release_evidence_bucket }}
+          CONFIRMED_SPEC_SHA256: ${{ inputs.confirm_spec_sha256 }}
+        run: |
+          pushd "${CLOUD_BUILD_SOURCE_ROOT}"
+          BUILD_ID="$(gcloud builds submit . \
+            --config private-ai/release/cloud-run-images/managed-cloud-build.json \
+            --ignore-file private-ai/release/cloud-run-images/cloud-build-source.ignore \
+            --project "${CLOUD_BUILD_PROJECT}" --region "${CLOUD_BUILD_REGION}" \
+            --async --format='value(id)')"
+          popd
+          test -n "${BUILD_ID}"
+          printf '%s\n' "${BUILD_ID}" > cloud-build-control-evidence/cloud-build-id.txt
+          set +e
+          gcloud builds log "${BUILD_ID}" --stream --project "${CLOUD_BUILD_PROJECT}" \
+            --region "${CLOUD_BUILD_REGION}"
+          BUILD_LOG_EXIT="$?"
+          set -e
+          printf '%s\n' "${BUILD_LOG_EXIT}" > cloud-build-control-evidence/cloud-build-log-exit.txt
+          gcloud builds describe "${BUILD_ID}" --project "${CLOUD_BUILD_PROJECT}" \
+            --region "${CLOUD_BUILD_REGION}" --format=json > cloud-build-control-evidence/cloud-build-terminal.json
+          node private-ai/release/cloud-run-images/verify-managed-cloud-build-result.mjs \
+            --spec "${RELEASE_SPEC}" --build cloud-build-control-evidence/cloud-build-terminal.json \
+            --source-sha "${GITHUB_SHA}" --build-id "${BUILD_ID}" \
+            --output cloud-build-control-evidence/cloud-build-terminal-evidence.json
+          INDEX_BASE="gs://${RELEASE_EVIDENCE_BUCKET}/private-ai-release/phase-a/${GITHUB_SHA}/${CONFIRMED_SPEC_SHA256}/${BUILD_ID}/phase-a-evidence.json"
+          INDEX_GENERATION="$(gcloud storage objects describe "${INDEX_BASE}" --format='value(generation)')"
+          test -n "${INDEX_GENERATION}"
+          INDEX_OBJECT="${INDEX_BASE}#${INDEX_GENERATION}"
+          gcloud storage cp "${INDEX_OBJECT}" cloud-build-control-evidence/phase-a-evidence.json
+          INDEX_SHA256="$(sha256sum cloud-build-control-evidence/phase-a-evidence.json | cut -d' ' -f1)"
+          node private-ai/release/cloud-run-images/verify-phase-a-evidence.mjs \
+            --spec "${RELEASE_SPEC}" --index cloud-build-control-evidence/phase-a-evidence.json \
+            --expected-index-object "${INDEX_OBJECT}" --expected-index-sha256 "${INDEX_SHA256}" \
+            --source-sha "${GITHUB_SHA}" --output cloud-build-control-evidence/phase-a-header.json
+          install -d -m 0700 cloud-build-control-evidence/phase-a-objects
+          node -e 'const fs=require("fs"),x=JSON.parse(fs.readFileSync(process.argv[1],"utf8"));fs.writeFileSync(process.argv[2],x.objects.map(v=>`${v.object}\t${v.sha256}\t${v.relativePath}`).join("\n")+"\n",{flag:"wx",mode:0o600})' \
+            cloud-build-control-evidence/phase-a-header.json cloud-build-control-evidence/phase-a-objects.tsv
+          while IFS=$'\t' read -r OBJECT EXPECTED_SHA RELATIVE_PATH; do
+            TARGET="cloud-build-control-evidence/phase-a-objects/${RELATIVE_PATH}"
+            install -d -m 0700 "$(dirname "${TARGET}")"
+            gcloud storage cp "${OBJECT}" "${TARGET}"
+            test "$(sha256sum "${TARGET}" | cut -d' ' -f1)" = "${EXPECTED_SHA}"
+          done < cloud-build-control-evidence/phase-a-objects.tsv
+          node private-ai/release/cloud-run-images/verify-phase-a-evidence.mjs \
+            --spec "${RELEASE_SPEC}" --index cloud-build-control-evidence/phase-a-evidence.json \
+            --build-set cloud-build-control-evidence/phase-a-objects/build-set.json \
+            --evidence-root cloud-build-control-evidence/phase-a-objects \
+            --expected-index-object "${INDEX_OBJECT}" --expected-index-sha256 "${INDEX_SHA256}" \
+            --source-sha "${GITHUB_SHA}" --output cloud-build-control-evidence/phase-a-verification.json
+      - name: Preserve immutable Phase-A control evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: private-ai-phase-a-${{ github.sha }}-${{ github.run_attempt }}
+          path: cloud-build-control-evidence/
+          if-no-files-found: error
+          retention-days: 30
+
+  confirm_phase_b:
+    name: Exact Phase-B confirmation
+    if: inputs.operation == 'phase-b'
+    needs: plan
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    outputs:
+      project_id: ${{ steps.values.outputs.project_id }}
+      region: ${{ steps.values.outputs.cloud_build_region }}
+      wif_provider: ${{ steps.values.outputs.wif_provider }}
+      phase_b_service_account: ${{ steps.values.outputs.phase_b_service_account }}
+    steps:
+      - name: Check out the exact triggering commit
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Confirm Phase B before any identity token is issued
+        run: >-
+          node private-ai/release/cloud-run-images/validate-image-release-spec.mjs confirm-phase-b
+          --spec "${RELEASE_SPEC}" --source-sha "${GITHUB_SHA}"
+          --confirm-source-sha "${{ inputs.confirm_source_sha }}"
+          --confirm-spec-sha256 "${{ inputs.confirm_spec_sha256 }}"
+          --confirm-phrase "${{ inputs.confirm_phrase }}"
+          --repository-root "${GITHUB_WORKSPACE}" --output confirmed-phase-b.json
+      - name: Emit validated Phase-B bootstrap values
+        id: values
+        shell: bash
+        run: node private-ai/release/cloud-run-images/emit-workflow-values.mjs "${RELEASE_SPEC}" phase-b >> "${GITHUB_OUTPUT}"
+      - name: Preserve exact Phase-B plan
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: private-ai-confirmed-phase-b-${{ github.sha }}
+          path: confirmed-phase-b.json
+          if-no-files-found: error
+          retention-days: 14
+
+  phase_b:
+    name: Phase B - one-shot GPU proof and distributed preflight
+    if: inputs.operation == 'phase-b'
+    needs: confirm_phase_b
+    runs-on: ubuntu-24.04
+    environment: private-ai-image-release-phase-b
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Check out the exact confirmed commit
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Restore exact Phase-B confirmation
+        uses: actions/download-artifact@fa0a91b85d4f404e444e00e005971372dc801d16 # v4.1.8
+        with:
+          name: private-ai-confirmed-phase-b-${{ github.sha }}
+          path: release-confirmation
+      - name: Validate Phase-A input syntax before WIF
+        shell: bash
+        run: |
+          test "${GITHUB_REPOSITORY}" = "azylgo/azylgo"
+          test "${GITHUB_REF}" = "refs/heads/main"
+          [[ "${{ inputs.phase_a_index_object }}" =~ ^gs://.+\.json#[1-9][0-9]*$ ]]
+          [[ "${{ inputs.phase_a_index_sha256 }}" =~ ^[a-f0-9]{64}$ ]]
+      - name: Authenticate keylessly as the Phase-B orchestrator only
+        uses: google-github-actions/auth@ba79af03959ebeac9769e648f473a284504d9193 # v2.1.10
+        with:
+          workload_identity_provider: ${{ needs.confirm_phase_b.outputs.wif_provider }}
+          service_account: ${{ needs.confirm_phase_b.outputs.phase_b_service_account }}
+          create_credentials_file: true
+          export_environment_variables: true
+      - name: Install exact gcloud
+        uses: google-github-actions/setup-gcloud@6189d56e4096ee891640bb02ac264be376592d6a # v2.1.2
+        with:
+          version: 543.0.0
+          project_id: ${{ needs.confirm_phase_b.outputs.project_id }}
+      - name: Download and recursively verify immutable Phase-A evidence
+        shell: bash
+        run: |
+          install -d -m 0700 phase-b-control-evidence
+          gcloud storage cp "${{ inputs.phase_a_index_object }}" phase-b-control-evidence/phase-a-evidence.json
+          node private-ai/release/cloud-run-images/verify-phase-a-evidence.mjs \
+            --spec "${RELEASE_SPEC}" --index phase-b-control-evidence/phase-a-evidence.json \
+            --expected-index-object "${{ inputs.phase_a_index_object }}" \
+            --expected-index-sha256 "${{ inputs.phase_a_index_sha256 }}" \
+            --source-sha "${GITHUB_SHA}" --output phase-b-control-evidence/phase-a-header.json
+          install -d -m 0700 phase-b-control-evidence/phase-a-objects
+          node -e 'const fs=require("fs"),x=JSON.parse(fs.readFileSync(process.argv[1],"utf8"));fs.writeFileSync(process.argv[2],x.objects.map(v=>`${v.object}\t${v.sha256}\t${v.relativePath}`).join("\n")+"\n",{flag:"wx",mode:0o600})' \
+            phase-b-control-evidence/phase-a-header.json phase-b-control-evidence/phase-a-objects.tsv
+          while IFS=$'\t' read -r OBJECT EXPECTED_SHA RELATIVE_PATH; do
+            TARGET="phase-b-control-evidence/phase-a-objects/${RELATIVE_PATH}"
+            install -d -m 0700 "$(dirname "${TARGET}")"
+            gcloud storage cp "${OBJECT}" "${TARGET}"
+            test "$(sha256sum "${TARGET}" | cut -d' ' -f1)" = "${EXPECTED_SHA}"
+          done < phase-b-control-evidence/phase-a-objects.tsv
+          node private-ai/release/cloud-run-images/verify-phase-a-evidence.mjs \
+            --spec "${RELEASE_SPEC}" --index phase-b-control-evidence/phase-a-evidence.json \
+            --build-set phase-b-control-evidence/phase-a-objects/build-set.json \
+            --evidence-root phase-b-control-evidence/phase-a-objects \
+            --expected-index-object "${{ inputs.phase_a_index_object }}" \
+            --expected-index-sha256 "${{ inputs.phase_a_index_sha256 }}" \
+            --source-sha "${GITHUB_SHA}" --output phase-b-control-evidence/phase-a-verification.json
+      - name: Materialize exact Phase-B execution contract
+        shell: bash
+        env:
+          CONFIRMED_SPEC_SHA256: ${{ inputs.confirm_spec_sha256 }}
+          PHASE_A_INDEX_SHA256: ${{ inputs.phase_a_index_sha256 }}
+        run: |
+          EXECUTION_ID="${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          EVIDENCE_PREFIX="private-ai-release/phase-b/${GITHUB_SHA}/${CONFIRMED_SPEC_SHA256}/${PHASE_A_INDEX_SHA256}"
+          node private-ai/release/cloud-run-images/materialize-phase-b-release.mjs \
+            --spec "${RELEASE_SPEC}" --confirmed-plan release-confirmation/confirmed-phase-b.json \
+            --phase-a-verification phase-b-control-evidence/phase-a-verification.json \
+            --phase-a-index phase-b-control-evidence/phase-a-evidence.json \
+            --build-set phase-b-control-evidence/phase-a-objects/build-set.json \
+            --repository-root "${GITHUB_WORKSPACE}" --source-sha "${GITHUB_SHA}" \
+            --execution-id "${EXECUTION_ID}" --evidence-prefix "${EVIDENCE_PREFIX}" \
+            --output phase-b-control-evidence/phase-b-plan.json
+      - name: Execute Phase B once with no rebuild and no automatic retry
+        shell: bash
+        run: >-
+          node private-ai/release/cloud-run-images/run-phase-b-release.mjs
+          --spec "${RELEASE_SPEC}"
+          --phase-b-plan phase-b-control-evidence/phase-b-plan.json
+          --phase-a-verification phase-b-control-evidence/phase-a-verification.json
+          --phase-a-index phase-b-control-evidence/phase-a-evidence.json
+          --build-set phase-b-control-evidence/phase-a-objects/build-set.json
+          --repository-root "${GITHUB_WORKSPACE}"
+          --output-directory phase-b-control-evidence/final
+      - name: Preserve content-free Phase-B control evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: private-ai-phase-b-${{ github.sha }}-${{ github.run_attempt }}
+          path: phase-b-control-evidence/
+          if-no-files-found: error
+          retention-days: 30

@@ -1,0 +1,11 @@
+{
+  "location": "EU",
+  "name": "azylgo-private-ai-models-eu-20260831",
+  "public_access_prevention": "enforced",
+  "soft_delete_policy": {
+    "retention_duration": "0s"
+  },
+  "storage_url": "gs://azylgo-private-ai-models-eu-20260831/",
+  "uniform_bucket_level_access": true,
+  "versioning_enabled": false
+}

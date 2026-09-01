@@ -1,0 +1,65 @@
+# Safe default: this file describes reviewed inputs but creates nothing.
+provision_resources         = false
+provision_runtime_candidate = false
+activate_runtime            = false
+
+project_id = "azylgo-private-ai-20260831"
+
+# Foundation-only inputs. Terraform creates the regional CMEK and this dedicated state bucket.
+state_bucket_name = "azylgo-private-ai-state-eu-20260901"
+
+# Gate-A inputs. Every runtime image is an exact Artifact Registry digest; tags are rejected.
+artifact_bucket_name          = "azylgo-private-ai-models-eu-20260831"
+runtime_manifest_bucket_name = "disabled-until-reviewed"
+runtime_manifest_object_path = "disabled"
+runtime_image_source_sha      = ""
+phase_b_evidence_object       = ""
+phase_b_evidence_sha256       = ""
+artifact_paths = {
+  active_manifest         = "release/disabled/model-manifest.json"
+  distributed_attestation = "release/disabled/distributed-preflight.json"
+  ocr                     = "release/disabled/models/ocr"
+  translation             = "release/disabled/models/translation"
+  retrieval               = "release/disabled/models/retrieval"
+  gpu                     = "release/disabled/models/gpt-oss-20b"
+}
+
+images = {
+  gateway_runtime  = "disabled"
+  boundary_proxy   = "disabled"
+  secret_bootstrap = "disabled"
+  model_proxy      = "disabled"
+  ocr              = "disabled"
+  translation      = "disabled"
+  retrieval        = "disabled"
+  gpu_supervisor   = "disabled"
+  cloudflared      = "disabled"
+}
+
+# Numeric versions only. Payloads are added out-of-band and never enter Terraform.
+secret_versions = {
+  gateway_tls_cert     = { secret_id = "azylgo-private-ai-gateway-tls-cert", version = "0" }
+  gateway_tls_ca       = { secret_id = "azylgo-private-ai-gateway-tls-ca", version = "0" }
+  gateway_tls_key      = { secret_id = "azylgo-private-ai-gateway-tls-key", version = "0" }
+  input_unwrap_key     = { secret_id = "azylgo-private-ai-input-unwrap-key", version = "0" }
+  internal_model_token = { secret_id = "azylgo-private-ai-internal-model-token", version = "0" }
+  tunnel_hmac          = { secret_id = "azylgo-private-ai-tunnel-hmac", version = "0" }
+  tunnel_token         = { secret_id = "azylgo-cloudflare-tunnel-token", version = "0" }
+}
+
+# Gate-B evidence. Keep empty until every named file exists, has been independently
+# reviewed, and profile.release.json is separately promoted to release-approved.
+evidence_digests = {
+  profile_contract       = ""
+  runtime_compatibility  = ""
+  image_signatures       = ""
+  artifact_locks         = ""
+  distributed_preflight  = ""
+  gcs_cas_store          = ""
+  private_routing_tls    = ""
+  hmac_replay            = ""
+  no_egress              = ""
+  scale_to_zero_recovery = ""
+  multilingual_eval      = ""
+  dpia_approval          = ""
+}

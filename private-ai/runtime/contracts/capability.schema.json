@@ -1,0 +1,43 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://azylgo.pl/schemas/private-ai/runtime-capability.v1.json",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "protocolVersion", "available", "mode", "trainingAllowed", "acceptsDossierContent", "manifestId", "manifestDigest", "deploymentDigest", "transportProfile", "inputEncryption"],
+  "properties": {
+    "schemaVersion": { "const": "azylgo.private-ai.capability.v1" },
+    "protocolVersion": { "const": "private-ai-runtime-v1" },
+    "available": { "const": true },
+    "mode": { "const": "inference-only" },
+    "trainingAllowed": { "const": false },
+    "acceptsDossierContent": { "const": true },
+    "manifestId": { "type": "string", "minLength": 1, "maxLength": 160 },
+    "manifestDigest": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+    "deploymentDigest": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+    "transportProfile": { "enum": ["mtls", "private-tunnel-hmac"] },
+    "inputEncryption": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["keyId", "keyAlgorithm", "contentAlgorithm", "publicKeyJwk", "maximumCiphertextBytes"],
+      "properties": {
+        "keyId": { "type": "string", "pattern": "^[A-Za-z0-9_.:-]{20,128}$" },
+        "keyAlgorithm": { "const": "RSA-OAEP-256" },
+        "contentAlgorithm": { "const": "A256GCM" },
+        "maximumCiphertextBytes": { "type": "integer", "minimum": 1048576, "maximum": 536870912 },
+        "publicKeyJwk": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kty", "n", "e", "alg", "use", "kid"],
+          "properties": {
+            "kty": { "const": "RSA" },
+            "n": { "type": "string", "minLength": 500 },
+            "e": { "type": "string", "minLength": 1 },
+            "alg": { "const": "RSA-OAEP-256" },
+            "use": { "const": "enc" },
+            "kid": { "type": "string", "pattern": "^[A-Za-z0-9_.:-]{20,128}$" }
+          }
+        }
+      }
+    }
+  }
+}

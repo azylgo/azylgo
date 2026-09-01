@@ -1,0 +1,331 @@
+name: azylgo-private-ai
+
+services:
+  activation-preflight:
+    image: ${AZYLGO_RUNTIME_IMAGE:?set an immutable runtime image reference with @sha256}
+    command:
+      - src/preflight-cli.mjs
+      - --manifest
+      - /config/model-manifest.json
+      - --attestation
+      - /activation/preflight.json
+    environment:
+      AZYLGO_RUNTIME_MODE: inference-only
+      AZYLGO_TRAINING_ALLOWED: "false"
+      AZYLGO_GATEWAY_BIND_IP: ${AZYLGO_GATEWAY_BIND_IP:?set a private bind address}
+      AZYLGO_RUNTIME_IMAGE: ${AZYLGO_RUNTIME_IMAGE:?set an immutable runtime image reference with @sha256}
+      AZYLGO_OCR_IMAGE: ${AZYLGO_OCR_IMAGE:?set an immutable OCR image reference with @sha256}
+      AZYLGO_TRANSLATION_IMAGE: ${AZYLGO_TRANSLATION_IMAGE:?set an immutable translation image reference with @sha256}
+      AZYLGO_RETRIEVAL_IMAGE: ${AZYLGO_RETRIEVAL_IMAGE:?set an immutable retrieval image reference with @sha256}
+      AZYLGO_GPU_SUPERVISOR_IMAGE: ${AZYLGO_GPU_SUPERVISOR_IMAGE:?set an immutable GPU supervisor image reference with @sha256}
+      AZYLGO_DEPLOYMENT_PROFILE: gcp-g2-single-l4-24gb
+      AZYLGO_TRANSPORT_PROFILE: ${AZYLGO_TRANSPORT_PROFILE:?choose mtls or private-tunnel-hmac}
+      AZYLGO_HMAC_SECRET_PATH: ${AZYLGO_HMAC_SECRET_PATH:-}
+      AZYLGO_TLS_CA_PATH: ${AZYLGO_TLS_CA_PATH:-}
+      AZYLGO_CLIENT_FINGERPRINTS_PATH: ${AZYLGO_CLIENT_FINGERPRINTS_PATH:-}
+      NVIDIA_VISIBLE_DEVICES: all
+      NVIDIA_DRIVER_CAPABILITIES: utility
+      AZYLGO_OCR_MODEL_DIR: /models/ocr
+      AZYLGO_TRANSLATION_MODEL_DIR: /models/translation
+      AZYLGO_RETRIEVAL_MODEL_DIR: /models/retrieval
+      AZYLGO_GPU_MODEL_DIR: /models/gpt-oss-20b
+    network_mode: none
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    deploy:
+      resources:
+        reservations:
+          devices: [{ driver: nvidia, count: all, capabilities: [gpu] }]
+    volumes:
+      - type: bind
+        source: ${AZYLGO_ACTIVE_MANIFEST_FILE:?set the reviewed active manifest path}
+        target: /config/model-manifest.json
+        read_only: true
+      - type: bind
+        source: ${AZYLGO_OCR_MODEL_DIR:?set the pinned OCR artifact directory}
+        target: /models/ocr
+        read_only: true
+      - type: bind
+        source: ${AZYLGO_TRANSLATION_MODEL_DIR:?set the pinned translation artifact directory}
+        target: /models/translation
+        read_only: true
+      - type: bind
+        source: ${AZYLGO_RETRIEVAL_MODEL_DIR:?set the pinned retrieval artifact directory}
+        target: /models/retrieval
+        read_only: true
+      - type: bind
+        source: ${AZYLGO_GPU_MODEL_DIR:?set the pinned gpt-oss-20b artifact directory}
+        target: /models/gpt-oss-20b
+        read_only: true
+      - activation:/activation
+
+  gateway:
+    image: ${AZYLGO_RUNTIME_IMAGE:?set an immutable runtime image reference with @sha256}
+    restart: unless-stopped
+    depends_on:
+      activation-preflight: { condition: service_completed_successfully }
+      ocr: { condition: service_started }
+      translation: { condition: service_started }
+      retrieval: { condition: service_started }
+      gpu-supervisor: { condition: service_started }
+    environment:
+      AZYLGO_RUNTIME_MODE: inference-only
+      AZYLGO_TRAINING_ALLOWED: "false"
+      AZYLGO_MANIFEST_PATH: /config/model-manifest.json
+      AZYLGO_PREFLIGHT_ATTESTATION_PATH: /activation/preflight.json
+      AZYLGO_BIND_HOST: 0.0.0.0
+      AZYLGO_PORT: "8443"
+      AZYLGO_HEALTH_PORT: "9090"
+      AZYLGO_METADATA_DIRECTORY: /var/lib/azylgo-private-ai
+      AZYLGO_SCRATCH_DIRECTORY: /run/azylgo/private-ai
+      AZYLGO_TLS_CERT_PATH: /run/secrets/gateway_tls_cert
+      AZYLGO_TLS_KEY_PATH: /run/secrets/gateway_tls_key
+      AZYLGO_TRANSPORT_PROFILE: ${AZYLGO_TRANSPORT_PROFILE:?choose mtls or private-tunnel-hmac}
+      AZYLGO_HMAC_SECRET_PATH: ${AZYLGO_HMAC_SECRET_PATH:-}
+      AZYLGO_TLS_CA_PATH: ${AZYLGO_TLS_CA_PATH:-}
+      AZYLGO_INPUT_UNWRAP_KEY_PATH: /run/secrets/input_unwrap_key
+      AZYLGO_INPUT_KEY_ID: ${AZYLGO_INPUT_KEY_ID:?set the versioned input wrapping key id}
+      AZYLGO_INTERNAL_TOKEN_PATH: /run/secrets/internal_model_token
+      AZYLGO_CLIENT_FINGERPRINTS_PATH: ${AZYLGO_CLIENT_FINGERPRINTS_PATH:-}
+      AZYLGO_INTERNAL_MODEL_HOSTS: ocr,translation,retrieval,gpu-supervisor
+      AZYLGO_OCR_ENDPOINT: http://ocr:8080
+      AZYLGO_TRANSLATION_ENDPOINT: http://translation:8080
+      AZYLGO_RETRIEVAL_ENDPOINT: http://retrieval:8080
+      AZYLGO_REASONING_ENDPOINT: http://gpu-supervisor:8000
+      AZYLGO_DRAFTING_ENDPOINT: http://gpu-supervisor:8000
+      AZYLGO_MODEL_STARTUP_TIMEOUT_MS: ${AZYLGO_MODEL_STARTUP_TIMEOUT_MS:-1800000}
+      AZYLGO_JOB_DEADLINE_MS: ${AZYLGO_JOB_DEADLINE_MS:-1200000}
+      AZYLGO_MAX_QUEUE_DEPTH: ${AZYLGO_MAX_QUEUE_DEPTH:-50}
+      AZYLGO_RESULT_TTL_MS: ${AZYLGO_RESULT_TTL_MS:-900000}
+      AZYLGO_STAGED_INPUT_TTL_MS: ${AZYLGO_STAGED_INPUT_TTL_MS:-300000}
+    ports:
+      - name: private-https
+        target: 8443
+        published: "8443"
+        host_ip: ${AZYLGO_GATEWAY_BIND_IP:?set a private bind address}
+        protocol: tcp
+    networks: [model-internal]
+    read_only: true
+    user: "10001:10001"
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    pids_limit: 256
+    tmpfs:
+      - /run/azylgo/private-ai:rw,noexec,nosuid,nodev,size=536870912,uid=10001,gid=10001,mode=0700
+      - /tmp:rw,noexec,nosuid,nodev,size=67108864,uid=10001,gid=10001,mode=0700
+    volumes:
+      - type: bind
+        source: ${AZYLGO_ACTIVE_MANIFEST_FILE:?set the reviewed active manifest path}
+        target: /config/model-manifest.json
+        read_only: true
+      - activation:/activation:ro
+      - metadata:/var/lib/azylgo-private-ai
+      - type: bind
+        source: ${AZYLGO_TRANSPORT_AUTH_DIRECTORY:?set the directory containing exactly the selected transport credentials}
+        target: /run/secrets/transport-auth
+        read_only: true
+      - type: bind
+        source: ${AZYLGO_GATEWAY_TLS_CERT_FILE:?set the gateway certificate file}
+        target: /run/secrets/gateway_tls_cert
+        read_only: true
+      - type: bind
+        source: ${AZYLGO_GATEWAY_TLS_KEY_FILE:?set the gateway private key file}
+        target: /run/secrets/gateway_tls_key
+        read_only: true
+      - type: bind
+        source: ${AZYLGO_INPUT_UNWRAP_KEY_FILE:?set the input unwrap private key file}
+        target: /run/secrets/input_unwrap_key
+        read_only: true
+      - type: bind
+        source: ${AZYLGO_INTERNAL_MODEL_TOKEN_FILE:?set the internal model token file}
+        target: /run/secrets/internal_model_token
+        read_only: true
+    healthcheck:
+      test: [CMD, node, -e, "fetch('http://127.0.0.1:9090/health/ready').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 4
+      start_period: 35m
+
+  ocr:
+    image: ${AZYLGO_OCR_IMAGE:?set an immutable OCR image reference with @sha256}
+    command: [--role, ocr-layout]
+    restart: unless-stopped
+    depends_on: { activation-preflight: { condition: service_completed_successfully } }
+    environment:
+      AZYLGO_ADAPTER_MODE: inference-only
+      AZYLGO_TRAINING_ALLOWED: "false"
+      AZYLGO_MODEL_ROLE: ocr-layout
+      AZYLGO_MODEL_PATH: /models/ocr
+      AZYLGO_MODEL_ID: PaddlePaddle/PaddleOCR-VL-1.6
+      AZYLGO_MANIFEST_PATH: /config/model-manifest.json
+      AZYLGO_INTERNAL_TOKEN_PATH: /run/secrets/internal_model_token
+      HF_HUB_OFFLINE: "1"
+      TRANSFORMERS_OFFLINE: "1"
+      HF_DATASETS_OFFLINE: "1"
+      HF_HUB_DISABLE_TELEMETRY: "1"
+      PADDLE_PDX_DISABLE_MODEL_SOURCE_CHECK: "1"
+      DO_NOT_TRACK: "1"
+      HOME: /tmp
+      HF_HOME: /tmp/hf
+      XDG_CACHE_HOME: /tmp
+      CUDA_VISIBLE_DEVICES: ""
+      AZYLGO_EXECUTION_DEVICE: cpu
+      AZYLGO_JOB_DEADLINE_MS: ${AZYLGO_JOB_DEADLINE_MS:-1200000}
+    expose: ["8080"]
+    networks: [model-internal]
+    read_only: true
+    user: "10001:10001"
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    pids_limit: 1024
+    tmpfs: [/tmp:rw,noexec,nosuid,nodev,size=1073741824]
+    volumes:
+      - ${AZYLGO_OCR_MODEL_DIR:?set the pinned OCR artifact directory}:/models/ocr:ro
+      - ${AZYLGO_ACTIVE_MANIFEST_FILE:?set the reviewed active manifest path}:/config/model-manifest.json:ro
+      - ${AZYLGO_INTERNAL_MODEL_TOKEN_FILE:?set the internal model token file}:/run/secrets/internal_model_token:ro
+    healthcheck:
+      test: [CMD, python3, -m, azylgo_specialists.healthcheck]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 30m
+
+  translation:
+    image: ${AZYLGO_TRANSLATION_IMAGE:?set an immutable translation image reference with @sha256}
+    command: [--role, document-translation]
+    restart: unless-stopped
+    depends_on: { activation-preflight: { condition: service_completed_successfully } }
+    environment:
+      AZYLGO_ADAPTER_MODE: inference-only
+      AZYLGO_TRAINING_ALLOWED: "false"
+      AZYLGO_MODEL_ROLE: document-translation
+      AZYLGO_MODEL_PATH: /models/translation
+      AZYLGO_MODEL_ID: google/madlad400-3b-mt
+      AZYLGO_MANIFEST_PATH: /config/model-manifest.json
+      AZYLGO_INTERNAL_TOKEN_PATH: /run/secrets/internal_model_token
+      HF_HUB_OFFLINE: "1"
+      TRANSFORMERS_OFFLINE: "1"
+      HF_DATASETS_OFFLINE: "1"
+      HF_HUB_DISABLE_TELEMETRY: "1"
+      DO_NOT_TRACK: "1"
+      HOME: /tmp
+      HF_HOME: /tmp/hf
+      XDG_CACHE_HOME: /tmp
+      CUDA_VISIBLE_DEVICES: ""
+      AZYLGO_EXECUTION_DEVICE: cpu
+      AZYLGO_JOB_DEADLINE_MS: ${AZYLGO_JOB_DEADLINE_MS:-1200000}
+    expose: ["8080"]
+    networks: [model-internal]
+    read_only: true
+    user: "10001:10001"
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    pids_limit: 1024
+    tmpfs: [/tmp:rw,noexec,nosuid,nodev,size=1073741824]
+    volumes:
+      - ${AZYLGO_TRANSLATION_MODEL_DIR:?set the pinned translation artifact directory}:/models/translation:ro
+      - ${AZYLGO_ACTIVE_MANIFEST_FILE:?set the reviewed active manifest path}:/config/model-manifest.json:ro
+      - ${AZYLGO_INTERNAL_MODEL_TOKEN_FILE:?set the internal model token file}:/run/secrets/internal_model_token:ro
+    healthcheck:
+      test: [CMD, python3, -m, azylgo_specialists.healthcheck]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 20m
+
+  retrieval:
+    image: ${AZYLGO_RETRIEVAL_IMAGE:?set an immutable retrieval image reference with @sha256}
+    command: [--role, multilingual-retrieval]
+    restart: unless-stopped
+    depends_on: { activation-preflight: { condition: service_completed_successfully } }
+    environment:
+      AZYLGO_ADAPTER_MODE: inference-only
+      AZYLGO_TRAINING_ALLOWED: "false"
+      AZYLGO_MODEL_ROLE: multilingual-retrieval
+      AZYLGO_MODEL_PATH: /models/retrieval
+      AZYLGO_MODEL_ID: BAAI/bge-m3
+      AZYLGO_MANIFEST_PATH: /config/model-manifest.json
+      AZYLGO_INTERNAL_TOKEN_PATH: /run/secrets/internal_model_token
+      HF_HUB_OFFLINE: "1"
+      TRANSFORMERS_OFFLINE: "1"
+      HF_DATASETS_OFFLINE: "1"
+      HF_HUB_DISABLE_TELEMETRY: "1"
+      DO_NOT_TRACK: "1"
+      HOME: /tmp
+      HF_HOME: /tmp/hf
+      XDG_CACHE_HOME: /tmp
+      CUDA_VISIBLE_DEVICES: ""
+      AZYLGO_EXECUTION_DEVICE: cpu
+      AZYLGO_JOB_DEADLINE_MS: ${AZYLGO_JOB_DEADLINE_MS:-1200000}
+    expose: ["8080"]
+    networks: [model-internal]
+    read_only: true
+    user: "10001:10001"
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    pids_limit: 1024
+    tmpfs: [/tmp:rw,noexec,nosuid,nodev,size=1073741824]
+    volumes:
+      - ${AZYLGO_RETRIEVAL_MODEL_DIR:?set the pinned retrieval artifact directory}:/models/retrieval:ro
+      - ${AZYLGO_ACTIVE_MANIFEST_FILE:?set the reviewed active manifest path}:/config/model-manifest.json:ro
+      - ${AZYLGO_INTERNAL_MODEL_TOKEN_FILE:?set the internal model token file}:/run/secrets/internal_model_token:ro
+    healthcheck:
+      test: [CMD, python3, -m, azylgo_specialists.healthcheck]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 10m
+
+  gpu-supervisor:
+    image: ${AZYLGO_GPU_SUPERVISOR_IMAGE:?set an immutable GPU supervisor image reference with @sha256}
+    restart: unless-stopped
+    depends_on: { activation-preflight: { condition: service_completed_successfully } }
+    environment:
+      AZYLGO_INTERNAL_TOKEN_PATH: /run/secrets/internal_model_token
+      AZYLGO_GPU_MODEL_PATH: /models/gpt-oss-20b
+      AZYLGO_GPU_MAX_MODEL_LEN: ${AZYLGO_GPU_MAX_MODEL_LEN:-8192}
+      AZYLGO_GPU_MEMORY_UTILIZATION: ${AZYLGO_GPU_MEMORY_UTILIZATION:-0.80}
+      AZYLGO_JOB_DEADLINE_MS: ${AZYLGO_JOB_DEADLINE_MS:-1200000}
+      AZYLGO_VLLM_STARTUP_TIMEOUT_SECONDS: ${AZYLGO_VLLM_STARTUP_TIMEOUT_SECONDS:-900}
+      HF_HUB_OFFLINE: "1"
+      TRANSFORMERS_OFFLINE: "1"
+      VLLM_NO_USAGE_STATS: "1"
+      VLLM_LOGGING_LEVEL: WARNING
+      DO_NOT_TRACK: "1"
+      CUDA_VISIBLE_DEVICES: "0"
+      NVIDIA_DRIVER_CAPABILITIES: compute,utility
+    expose: ["8000"]
+    networks: [model-internal]
+    read_only: true
+    user: "10001:10001"
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    pids_limit: 4096
+    shm_size: 16gb
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,size=4294967296
+      - /home/runtime/.cache:rw,nosuid,nodev,size=2147483648
+    volumes:
+      - ${AZYLGO_GPU_MODEL_DIR:?set the pinned gpt-oss-20b artifact directory}:/models/gpt-oss-20b:ro
+      - ${AZYLGO_INTERNAL_MODEL_TOKEN_FILE:?set the internal model token file}:/run/secrets/internal_model_token:ro
+    deploy:
+      resources:
+        reservations:
+          devices: [{ driver: nvidia, device_ids: ["${AZYLGO_GPU_ID:?set the single NVIDIA L4 GPU id}"], capabilities: [gpu] }]
+    healthcheck:
+      test: [CMD, python3, -c, "import os,pathlib,urllib.request; t=pathlib.Path(os.environ['AZYLGO_INTERNAL_TOKEN_PATH']).read_text().strip(); r=urllib.request.Request('http://127.0.0.1:8000/health/ready',headers={'authorization':'Bearer '+t,'x-azylgo-runtime-protocol':'private-ai-runtime-v1'}); urllib.request.urlopen(r,timeout=5).read()"]
+      interval: 15s
+      timeout: 5s
+      retries: 4
+      start_period: 30m
+
+networks:
+  model-internal:
+    internal: true
+    driver: bridge
+
+volumes:
+  activation: {}
+  metadata: {}

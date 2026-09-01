@@ -1,0 +1,78 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://azylgo.pl/schemas/private-ai/runtime-observation.v1.json",
+  "title": "Measured private AI runtime observation",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "source", "simulation", "observationId", "observedAt", "manifestDigest", "deploymentDigest", "profile", "images", "readiness", "collectorTranscriptSha256"],
+  "properties": {
+    "schemaVersion": {"const": "azylgo.private-ai.runtime-observation.v1"},
+    "source": {"const": "live-measurement"},
+    "simulation": {"const": false},
+    "observationId": {"type": "string", "pattern": "^[A-Za-z0-9_-]{20,120}$"},
+    "observedAt": {"type": "string", "format": "date-time"},
+    "manifestDigest": {"$ref": "#/$defs/digest"},
+    "deploymentDigest": {"$ref": "#/$defs/digest"},
+    "collectorTranscriptSha256": {"$ref": "#/$defs/digest"},
+    "profile": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["profileId", "platform", "resourceType", "region", "gpuModel", "gpuCount", "totalVramMiB", "publicInbound", "runtimeEgress", "containerConcurrency", "maximumInstances"],
+      "properties": {
+        "profileId": {"type": "string", "minLength": 3, "maxLength": 160},
+        "platform": {"type": "string", "minLength": 2, "maxLength": 80},
+        "resourceType": {"type": "string", "minLength": 2, "maxLength": 80},
+        "region": {"type": "string", "minLength": 2, "maxLength": 80},
+        "gpuModel": {"type": "string", "minLength": 2, "maxLength": 80},
+        "gpuCount": {"type": "integer", "minimum": 1, "maximum": 8},
+        "totalVramMiB": {"type": "integer", "minimum": 1},
+        "publicInbound": {"const": false},
+        "runtimeEgress": {"const": "deny-all"},
+        "containerConcurrency": {"type": "integer", "minimum": 1, "maximum": 1000},
+        "maximumInstances": {"type": "integer", "minimum": 1, "maximum": 1000}
+      }
+    },
+    "images": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["AZYLGO_RUNTIME_IMAGE", "AZYLGO_OCR_IMAGE", "AZYLGO_TRANSLATION_IMAGE", "AZYLGO_RETRIEVAL_IMAGE", "AZYLGO_GPU_SUPERVISOR_IMAGE"],
+      "properties": {
+        "AZYLGO_RUNTIME_IMAGE": {"$ref": "#/$defs/image"},
+        "AZYLGO_OCR_IMAGE": {"$ref": "#/$defs/image"},
+        "AZYLGO_TRANSLATION_IMAGE": {"$ref": "#/$defs/image"},
+        "AZYLGO_RETRIEVAL_IMAGE": {"$ref": "#/$defs/image"},
+        "AZYLGO_GPU_SUPERVISOR_IMAGE": {"$ref": "#/$defs/image"}
+      }
+    },
+    "readiness": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["allReady", "roles"],
+      "properties": {
+        "allReady": {"const": true},
+        "roles": {
+          "type": "array",
+          "minItems": 5,
+          "maxItems": 5,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["role", "modelId", "modelRevision", "artifactDigest", "ready", "observedLatencyMs"],
+            "properties": {
+              "role": {"enum": ["ocr-layout", "document-translation", "multilingual-retrieval", "structured-reasoning", "grounded-drafting"]},
+              "modelId": {"type": "string", "minLength": 3, "maxLength": 200},
+              "modelRevision": {"type": "string", "pattern": "^[a-f0-9]{40,64}$"},
+              "artifactDigest": {"$ref": "#/$defs/digest"},
+              "ready": {"const": true},
+              "observedLatencyMs": {"type": "integer", "minimum": 0, "maximum": 600000}
+            }
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "digest": {"type": "string", "pattern": "^sha256:[a-f0-9]{64}$"},
+    "image": {"type": "string", "pattern": "^[^\\s/@]+(?:/[^\\s/@]+)*@sha256:[a-f0-9]{64}$"}
+  }
+}

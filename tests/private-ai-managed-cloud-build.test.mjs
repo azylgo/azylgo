@@ -1,0 +1,117 @@
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import test from "node:test";
+
+import {
+  cloudBuildExecutionProfileDigest,
+  materializeCloudBuildConfig,
+  validateCloudBuildExecutionProfile,
+} from "../private-ai/release/cloud-run-images/cloud-build-execution-profile.mjs";
+import { verifyManagedCloudBuildResult } from "../private-ai/release/cloud-run-images/verify-managed-cloud-build-result.mjs";
+
+const root = new URL("../", import.meta.url);
+const read = async (path) => readFile(new URL(path, root), "utf8");
+
+test("private-AI image publication uses one exact managed regional Cloud Build profile", async () => {
+  const [specBytes, workflow, emitter, publisher, entrypoint, docs] = await Promise.all([
+    read("private-ai/release/cloud-run-images/image-release-spec.json"),
+    read(".github/workflows/private-ai-cloud-run-images.yml"),
+    read("private-ai/release/cloud-run-images/emit-workflow-values.mjs"),
+    read("private-ai/release/cloud-run-images/publish-immutable-images.mjs"),
+    read("private-ai/release/cloud-run-images/run-managed-cloud-build-release.mjs"),
+    read("docs/private-ai-managed-cloud-build.md"),
+  ]);
+  const spec = JSON.parse(specBytes);
+  assert.equal(spec.schemaVersion, "azylgo.private-ai.cloud-run-image-release-spec.v2");
+  assert.deepEqual(spec.cloudBuildExecution, {
+    schemaVersion: "azylgo.private-ai.cloud-build-execution-profile.v1",
+    projectId: "azylgo-private-ai-20260831",
+    region: "europe-west4",
+    machineType: "E2_HIGHCPU_32",
+    diskSizeGb: 500,
+    timeoutSeconds: 7200,
+    queueTtlSeconds: 600,
+    retryCount: 0,
+    logging: "CLOUD_LOGGING_ONLY",
+    sourceMode: "git-archive-exact-commit",
+    executorImage: "cimg/gcp:2026.07.1@sha256:d2dca4da0c46ab4aa0760d14b9260229a40b75ec9842136201ab63af99686526",
+    evidenceWritePrecondition: "ifGenerationMatch=0",
+  });
+  assert.equal(Object.hasOwn(spec.bootstrap, "builderRunnerLabel"), false);
+  assert.equal(Object.hasOwn(spec.bootstrap, "builderRunnerImageSha256"), false);
+  assert.equal(Object.hasOwn(spec.bootstrap, "imageBuilderServiceAccount"), false);
+  assert.equal(spec.bootstrap.cloudBuildSubmitterServiceAccount,
+    "azylgo-image-submit@azylgo-private-ai-20260831.iam.gserviceaccount.com");
+  assert.equal(spec.bootstrap.cloudBuildServiceAccount,
+    "azylgo-image-builder@azylgo-private-ai-20260831.iam.gserviceaccount.com");
+  assert.equal(spec.activation.blockers.includes("CLOUD_BUILD_SUBMITTER_SERVICE_ACCOUNT_NOT_PROVISIONED"), false);
+  assert.equal(spec.activation.blockers.includes("CLOUD_BUILD_SERVICE_ACCOUNT_NOT_PROVISIONED"), false);
+  assert.equal(spec.activation.blockers.includes("CLOUD_BUILD_EXECUTOR_IMAGE_DIGEST_NOT_RECORDED"), false);
+  assert.equal(spec.activation.blockers.some((code) => code.includes("RUNNER")), false);
+  assert.equal(specBytes.includes("2.5.2"), false);
+  assert.equal(spec.specialistRuntime.requiredDirectPackages.numpy, "2.3.5");
+
+  assert.match(workflow, /runs-on: ubuntu-24\.04/);
+  assert.match(workflow, /service_account: \$\{\{ needs\.confirm_phase_a\.outputs\.submitter_service_account \}\}/);
+  assert.match(workflow, /git archive --format=tar/);
+  assert.match(workflow, /materialize-managed-cloud-build\.mjs/);
+  assert.equal((workflow.match(/gcloud builds submit/g) || []).length, 1);
+  assert.match(workflow, /options: \[plan, phase-a, phase-b\]/);
+  assert.match(workflow, /Authenticate keylessly as the Phase-B orchestrator only/);
+  assert.doesNotMatch(workflow, /self-hosted|AZYLGO_RUNNER_IMAGE_SHA256|builder_service_account/);
+  assert.match(emitter, /cloudBuildSubmitterServiceAccount/);
+  assert.match(emitter, /cloudBuildServiceAccount/);
+  assert.match(emitter, /phaseBOrchestratorServiceAccount/);
+  assert.doesNotMatch(emitter, /runner_image|imageBuilderServiceAccount/);
+  assert.match(publisher, /cloud-run-image-build-set\.v2/);
+  assert.match(publisher, /builderExecution/);
+  assert.match(publisher, /AZYLGO_CLOUD_BUILD_EXECUTION_PROFILE_SHA256/);
+  assert.doesNotMatch(publisher, /runnerImageSha256/);
+  assert.ok((entrypoint.match(/--if-generation-match=0/g) || []).length >= 1);
+  assert.doesNotMatch(entrypoint, /service-account-key|key-file|retry build|gcloud builds submit|gcloud["'], \["run"/);
+  assert.doesNotMatch(entrypoint, /productionGpuEvidence|distributedNetworkEvidence|governanceEvidence|activeManifestObject/);
+  assert.match(docs, /create-only GCS evidence writes using `ifGenerationMatch=0`/);
+
+  const provisioned = structuredClone(spec);
+  provisioned.bootstrap.cloudBuildSubmitterServiceAccount =
+    "azylgo-ai-build-submit@azylgo-private-ai-20260831.iam.gserviceaccount.com";
+  provisioned.bootstrap.cloudBuildServiceAccount =
+    "azylgo-ai-image-build@azylgo-private-ai-20260831.iam.gserviceaccount.com";
+  provisioned.cloudBuildExecution.executorImage =
+    `europe-west4-docker.pkg.dev/azylgo-private-ai-20260831/release/cloud-build-executor:v1@sha256:${"a".repeat(64)}`;
+  const sourceSha = "b".repeat(40);
+  const config = materializeCloudBuildConfig({ spec: provisioned, sourceSha });
+  assert.equal(config.steps.length, 1);
+  assert.equal(config.steps[0].name, provisioned.cloudBuildExecution.executorImage);
+  assert.equal(config.serviceAccount,
+    `projects/${provisioned.bootstrap.projectId}/serviceAccounts/${provisioned.bootstrap.cloudBuildServiceAccount}`);
+  assert.equal(config.options.machineType, "E2_HIGHCPU_32");
+  assert.equal(config.options.diskSizeGb, 500);
+  assert.equal(config.timeout, "7200s");
+  assert.equal(config.queueTtl, "600s");
+  assert.ok(config.steps[0].env.includes(`GITHUB_SHA=${sourceSha}`));
+  assert.match(cloudBuildExecutionProfileDigest(provisioned), /^[a-f0-9]{64}$/);
+
+  const buildId = "f44768d3-772b-4412-a45d-baca60a23a52";
+  const evidence = verifyManagedCloudBuildResult({
+    spec: provisioned,
+    sourceSha,
+    buildId,
+    build: {
+      ...config,
+      id: buildId,
+      projectId: provisioned.bootstrap.projectId,
+      status: "SUCCESS",
+      createTime: "2026-09-01T01:00:00Z",
+      finishTime: "2026-09-01T01:30:00Z",
+    },
+  });
+  assert.equal(evidence.status, "verified");
+  assert.equal(evidence.activationAllowedByThisRecordAlone, false);
+  assert.equal(evidence.executionProfileSha256, cloudBuildExecutionProfileDigest(provisioned));
+
+  const invalid = structuredClone(provisioned);
+  invalid.bootstrap.cloudBuildServiceAccount = invalid.bootstrap.cloudBuildSubmitterServiceAccount;
+  assert.throws(() => validateCloudBuildExecutionProfile(invalid, { requireProvisioned: true }),
+    /CLOUD_BUILD_SERVICE_ACCOUNTS_MUST_BE_DISTINCT/);
+});

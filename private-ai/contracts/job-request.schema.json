@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://azylgo.pl/schemas/private-ai/job-request.v1.json",
+  "title": "AzylGo private AI job request",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "jobId", "attemptId", "operation", "manifestId", "inputRef", "inputDigest", "idempotencyKey"],
+  "properties": {
+    "schemaVersion": { "const": "azylgo.private-ai.job.v1" },
+    "jobId": { "type": "string", "pattern": "^[A-Za-z0-9_-]{20,120}$" },
+    "attemptId": { "type": "string", "pattern": "^[A-Za-z0-9_-]{20,120}$" },
+    "operation": {
+      "enum": ["ocr-layout", "translate", "extract-facts", "detect-contradictions", "retrieve-law", "draft", "policy-classify"]
+    },
+    "manifestId": { "type": "string", "minLength": 1, "maxLength": 160 },
+    "inputRef": { "type": "string", "pattern": "^private://job-input/[A-Za-z0-9_-]{20,120}$" },
+    "inputDigest": { "type": "string", "pattern": "^sha256:[a-f0-9]{64}$" },
+    "idempotencyKey": { "type": "string", "minLength": 20, "maxLength": 160 },
+    "sourceLanguage": { "type": "string", "minLength": 2, "maxLength": 35 },
+    "targetLanguage": { "type": "string", "minLength": 2, "maxLength": 35 }
+  }
+}

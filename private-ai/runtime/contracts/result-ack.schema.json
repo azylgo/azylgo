@@ -1,0 +1,13 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://azylgo.pl/schemas/private-ai/runtime-result-ack.v1.json",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "jobId", "attemptId", "resultDigest"],
+  "properties": {
+    "schemaVersion": { "const": "azylgo.private-ai.result-ack.v1" },
+    "jobId": { "type": "string", "pattern": "^[A-Za-z0-9_-]{20,120}$" },
+    "attemptId": { "type": "string", "pattern": "^[A-Za-z0-9_-]{20,120}$" },
+    "resultDigest": { "type": "string", "pattern": "^sha256:[a-f0-9]{64}$" }
+  }
+}

@@ -1,0 +1,72 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://azylgo.pl/schemas/private-ai/grounded-result.v1.json",
+  "title": "AzylGo grounded private AI result",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "jobId", "attemptId", "manifestId", "inputDigest", "claims", "unknowns", "resultDigest"],
+  "properties": {
+    "schemaVersion": { "const": "azylgo.private-ai.result.v1" },
+    "jobId": { "type": "string", "pattern": "^[A-Za-z0-9_-]{20,120}$" },
+    "attemptId": { "type": "string", "pattern": "^[A-Za-z0-9_-]{20,120}$" },
+    "manifestId": { "type": "string", "minLength": 1, "maxLength": 160 },
+    "inputDigest": { "type": "string", "pattern": "^sha256:[a-f0-9]{64}$" },
+    "resultDigest": { "type": "string", "pattern": "^sha256:[a-f0-9]{64}$" },
+    "claims": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["claimId", "value", "certainty", "sourceAnchors"],
+        "properties": {
+          "claimId": { "type": "string", "minLength": 1, "maxLength": 160 },
+          "value": {},
+          "certainty": { "enum": ["observed", "inferred", "uncertain"] },
+          "sourceAnchors": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["documentVersionId", "page", "sourceDigest"],
+              "properties": {
+                "documentVersionId": { "type": "string", "minLength": 1, "maxLength": 160 },
+                "page": { "type": "integer", "minimum": 1 },
+                "sourceDigest": { "type": "string", "pattern": "^sha256:[a-f0-9]{64}$" },
+                "textStart": { "type": "integer", "minimum": 0 },
+                "textEnd": { "type": "integer", "minimum": 1 },
+                "region": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["x", "y", "width", "height"],
+                  "properties": {
+                    "x": { "type": "number", "minimum": 0, "maximum": 1 },
+                    "y": { "type": "number", "minimum": 0, "maximum": 1 },
+                    "width": { "type": "number", "exclusiveMinimum": 0, "maximum": 1 },
+                    "height": { "type": "number", "exclusiveMinimum": 0, "maximum": 1 }
+                  }
+                }
+              },
+              "oneOf": [
+                { "required": ["textStart", "textEnd"] },
+                { "required": ["region"] }
+              ]
+            }
+          }
+        }
+      }
+    },
+    "unknowns": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["field", "reasonCode"],
+        "properties": {
+          "field": { "type": "string", "minLength": 1, "maxLength": 160 },
+          "reasonCode": { "enum": ["not-in-source", "ambiguous", "illegible", "conflicting-sources", "unsupported-language"] }
+        }
+      }
+    }
+  }
+}

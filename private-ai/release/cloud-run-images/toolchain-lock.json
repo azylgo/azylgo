@@ -1,0 +1,127 @@
+{
+  "schemaVersion": "azylgo.private-ai.image-toolchain-lock.v1",
+  "verifiedOn": "2026-09-01",
+  "platform": "linux/amd64",
+  "tools": {
+    "buildx": {
+      "version": "0.21.2",
+      "asset": "buildx-v0.21.2.linux-amd64",
+      "url": "https://github.com/docker/buildx/releases/download/v0.21.2/buildx-v0.21.2.linux-amd64",
+      "sizeBytes": 67010712,
+      "sha256": "b13bee81c3db12a4be7d0b9d042b64d0dd9ed116f7674dfac0ffdf2a71acfe3d",
+      "officialChecksums": {
+        "url": "https://github.com/docker/buildx/releases/download/v0.21.2/checksums.txt",
+        "sizeBytes": 4027,
+        "sha256": "398effeac4958153999f122172838004b809e4a73310128a2d4dfe3240c5b55d",
+        "assetSha256": "b13bee81c3db12a4be7d0b9d042b64d0dd9ed116f7674dfac0ffdf2a71acfe3d"
+      },
+      "verification": [
+        "independent-local-sha256",
+        "official-checksums-entry-match"
+      ]
+    },
+    "cosign": {
+      "version": "3.1.3",
+      "asset": "cosign-linux-amd64",
+      "url": "https://github.com/sigstore/cosign/releases/download/v3.1.3/cosign-linux-amd64",
+      "sizeBytes": 141178250,
+      "sha256": "4629c757b7618056f8ddd7e2625ae9fdd94c0372a65049520bc7d9df9efc7f71",
+      "sigstoreBundle": {
+        "url": "https://github.com/sigstore/cosign/releases/download/v3.1.3/cosign-linux-amd64.sigstore.json",
+        "sizeBytes": 6406,
+        "sha256": "e16547fbee348eb23bd7e5a4d542b540395faea2e7bb1d18da01bbc3cc74d57d",
+        "certificateIdentity": "keyless@projectsigstore.iam.gserviceaccount.com",
+        "certificateOidcIssuer": "https://accounts.google.com"
+      },
+      "verification": [
+        "github-release-asset-digest-match",
+        "independent-local-sha256",
+        "sigstore-bundle-verified"
+      ]
+    },
+    "syft": {
+      "version": "1.51.1",
+      "archive": "syft_1.51.1_linux_amd64.tar.gz",
+      "url": "https://github.com/anchore/syft/releases/download/v1.51.1/syft_1.51.1_linux_amd64.tar.gz",
+      "sizeBytes": 29203595,
+      "archiveSha256": "8fcb33017a0dc1058298c923c436d19dfa68ae93968e0b423248542e3afb9fc3",
+      "binarySizeBytes": 87220386,
+      "binarySha256": "abca2def61de9952fa06d3977bb1e064818facb9badfce502b450d3d6846a91f",
+      "officialChecksums": {
+        "url": "https://github.com/anchore/syft/releases/download/v1.51.1/syft_1.51.1_checksums.txt",
+        "sizeBytes": 2690,
+        "sha256": "105346699e7cb694afa37a21e2386432df6278c99f71331c24b1e0bb0f38cc75",
+        "assetSha256": "8fcb33017a0dc1058298c923c436d19dfa68ae93968e0b423248542e3afb9fc3",
+        "certificateUrl": "https://github.com/anchore/syft/releases/download/v1.51.1/syft_1.51.1_checksums.txt.pem",
+        "certificateSha256": "23ad7eac1612fe53d77a58d414423b2e9064c557d214d81b8e83595caa0c14db",
+        "signatureUrl": "https://github.com/anchore/syft/releases/download/v1.51.1/syft_1.51.1_checksums.txt.sig",
+        "signatureSha256": "327121fcb70d67edb79c4b36602cbd7c7cab43cc8387543f40f49967f3103913",
+        "certificateIdentity": "https://github.com/anchore/syft/.github/workflows/release.yaml@refs/heads/main",
+        "certificateOidcIssuer": "https://token.actions.githubusercontent.com"
+      },
+      "verification": [
+        "github-release-asset-digest-match",
+        "independent-local-archive-sha256",
+        "signed-checksums-verified",
+        "independent-extracted-binary-sha256"
+      ]
+    }
+  },
+  "executorImage": {
+    "reference": "cimg/gcp:2026.07.1@sha256:d2dca4da0c46ab4aa0760d14b9260229a40b75ec9842136201ab63af99686526",
+    "publisher": "circleci",
+    "platform": "linux/amd64",
+    "manifestMediaType": "application/vnd.docker.distribution.manifest.v2+json",
+    "manifestDigest": "sha256:d2dca4da0c46ab4aa0760d14b9260229a40b75ec9842136201ab63af99686526",
+    "manifestSizeBytes": 2853,
+    "configDigest": "sha256:a18cf03733b648df58ecf7bb7c9e21c4377aadaa34849467c499a2becb99141c",
+    "configSizeBytes": 13351,
+    "compressedLayerSizeBytes": 891289916,
+    "layerCount": 12,
+    "created": "2026-07-01T16:03:13.192355331Z",
+    "runtimeEvidence": {
+      "node": "immutable config history installs Node LTS under /usr/local and links /usr/local/bin/node",
+      "gcloud": "immutable config history installs google-cloud-cli and executes gcloud --version",
+      "docker": "immutable config history installs docker-ce-cli 28.1.1 and executes docker --version",
+      "tar": "immutable config history installs tar"
+    },
+    "verification": [
+      "docker-hub-linux-amd64-tag-digest-match",
+      "registry-docker-content-digest-match",
+      "manifest-bytes-sha256-match",
+      "config-bytes-sha256-match",
+      "immutable-config-history-runtime-inspection"
+    ],
+    "sources": [
+      "https://hub.docker.com/r/cimg/gcp/tags?name=2026.07.1",
+      "https://github.com/CircleCI-Public/cimg-gcp",
+      "https://github.com/CircleCI-Public/cimg-base"
+    ]
+  },
+  "buildkitImage": {
+    "version": "0.20.0",
+    "reference": "moby/buildkit:v0.20.0@sha256:a0d92faca92274d3d5326ce911b9ec7bb89e4ce86596de38c836777353f35049",
+    "platform": "linux/amd64",
+    "indexDigest": "sha256:2c59b0a95f5b2dc103814d69f695a61f131e75f3150ab58ea8afecd75e3d1f9a",
+    "platformManifestDigest": "sha256:a0d92faca92274d3d5326ce911b9ec7bb89e4ce86596de38c836777353f35049",
+    "buildxModuleVersion": "github.com/moby/buildkit v0.20.0",
+    "verification": [
+      "buildx-v0.21.2-go-mod-version-match",
+      "docker-registry-index-bytes-sha256-match",
+      "docker-registry-linux-amd64-child-bytes-sha256-match"
+    ],
+    "sources": [
+      "https://github.com/docker/buildx/blob/v0.21.2/go.mod",
+      "https://registry-1.docker.io/v2/moby/buildkit/manifests/v0.20.0"
+    ]
+  },
+  "specialistWheelLock": {
+    "platform": "CPython 3.12 linux/amd64",
+    "requirementsInput": "private-ai/release/cloud-run-images/specialist-runtime.requirements.in",
+    "requirementsInputSha256": "0d34dc51b82ea79e9792d2d515d59ac49dbcb30ea92132fc36d29a6d024abb40",
+    "requirementsLock": "private-ai/release/cloud-run-images/specialist-runtime.requirements.lock",
+    "requirementsLockSha256": "adbd042f8e14f65fa5451b6452f75bb3736eae0d0ac14981024fb59c8368d7f5",
+    "wheelCount": 89,
+    "wheelBytes": 936675714
+  }
+}

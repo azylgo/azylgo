@@ -1,0 +1,79 @@
+{
+  "schemaVersion": "azylgo.private-ai.artifact-staging-success.v1",
+  "attemptId": "staging-20260901-2",
+  "projectId": "azylgo-private-ai-20260831",
+  "projectNumber": "291639796625",
+  "sourceSpecSha256": "97160b39ebbad6e1d093157302dd343cffbabd344e64f65051c855af81882a04",
+  "generatedAt": "2026-09-01T15:46:54.305271+02:00",
+  "terminalStatus": "ok",
+  "terminalCode": "OK",
+  "artifactCount": 4,
+  "artifactBytes": 29927727735,
+  "artifacts": [
+    {
+      "artifactId": "openai-gpt-oss-20b-mxfp4",
+      "bytes": 13789263104,
+      "fileCount": 13,
+      "modelId": "openai/gpt-oss-20b",
+      "revision": "6cee5e81ee83917806bbde320786a8fb61efebee",
+      "rootDigest": "32395c5d84410744e0b8f0f94f2002050ae7aa9d385ca4a3af723532ce46d234"
+    },
+    {
+      "artifactId": "baai-bge-m3-transformers",
+      "bytes": 2293331623,
+      "fileCount": 11,
+      "modelId": "BAAI/bge-m3",
+      "revision": "5617a9f61b028005a4858fdac845db406aefb181",
+      "rootDigest": "d97d4e83377faf480c71eb38fcb31d40bebcafe6457efd8e9962942d49e04804"
+    },
+    {
+      "artifactId": "google-madlad400-3b-mt-transformers",
+      "bytes": 11782656552,
+      "fileCount": 9,
+      "modelId": "google/madlad400-3b-mt",
+      "revision": "fa184c675da0b5c9e1c8694fccd4e12e2d422094",
+      "rootDigest": "78c1734730f94f99175a075bf0027aa7be7c09638095a502c6a509eb821dd685"
+    },
+    {
+      "artifactId": "paddleocr-vl-1-6-complete",
+      "bytes": 2062476456,
+      "fileCount": 22,
+      "modelId": "PaddlePaddle/PaddleOCR-VL-1.6",
+      "revision": "c5630abae1d940eafe0697512a0325494b02ab42",
+      "rootDigest": "18d2cf089025fd5259c6172b05ce2875b4f091e1825b572568537210b49f0862"
+    }
+  ],
+  "gcs": {
+    "artifactAndLockObjectCount": 59,
+    "bucket": "azylgo-private-ai-models-eu-20260831",
+    "evidenceBytes": 23881,
+    "evidenceCrc32c": "oTv0Zw==",
+    "evidenceGeneration": "1788270751415528",
+    "evidenceMd5": "KRbCE8WIpOhpfdTyOjsvrw==",
+    "evidenceMetageneration": "1",
+    "evidenceObject": "_evidence/staging-20260901-2.json",
+    "evidenceSha256": "db5c80493faea92a5c8d93945dc0e3f58a9c914b693a4a3bf4a2c36cee6be908",
+    "prefix": "staging/staging-20260901-2/model-artifacts/v1"
+  },
+  "bucketControls": {
+    "location": "EU",
+    "projectNumber": "291639796625",
+    "publicAccessPrevention": "enforced",
+    "retentionLocked": false,
+    "retentionSeconds": "2592000",
+    "softDeleteSeconds": "604800",
+    "uniformBucketLevelAccess": true,
+    "versioning": true
+  },
+  "finalInventory": {
+    "disk": 0,
+    "querySucceeded": true,
+    "serviceAccount": 0,
+    "temporaryObjectCreatorBinding": 0,
+    "vm": 0
+  },
+  "cleanupVerified": true,
+  "localOrchestratorEvidenceSha256": "567ae3d4a4a399166d8253fbe903d2c2afa3f2e49a8feda3e3be453fee5d8aa7",
+  "localMarkerSha256": "fe1a7cbfec72d6564894b6fe4ed617e096adfffa343b583125a87d7d834b867a",
+  "automaticRetryAllowed": false
+}
