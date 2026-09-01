@@ -164,7 +164,7 @@ resource "google_service_account_iam_member" "github_image_release_wif" {
 
   service_account_id = google_service_account.image_release_submitter[0].name
   role               = "roles/iam.workloadIdentityUser"
-  member             = "principalSet://iam.googleapis.com/${google_iam_workload_identity_pool.github[0].name}/attribute.repository/${local.github_repo}"
+  member             = "principal://iam.googleapis.com/${google_iam_workload_identity_pool.github[0].name}/subject/${local.github_environment_subjects.image_release_phase_a}"
 }
 
 resource "google_service_account_iam_member" "github_phase_b_wif" {
@@ -172,7 +172,7 @@ resource "google_service_account_iam_member" "github_phase_b_wif" {
 
   service_account_id = google_service_account.phase_b_orchestrator[0].name
   role               = "roles/iam.workloadIdentityUser"
-  member             = "principalSet://iam.googleapis.com/${google_iam_workload_identity_pool.github[0].name}/attribute.repository/${local.github_repo}"
+  member             = "principal://iam.googleapis.com/${google_iam_workload_identity_pool.github[0].name}/subject/${local.github_environment_subjects.image_release_phase_b}"
 }
 
 resource "google_project_iam_member" "image_release_submitter_builds" {
