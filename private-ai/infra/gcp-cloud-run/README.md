@@ -107,12 +107,19 @@ These shared integration points are intentionally outside this infrastructure mo
 
 ## Keyless GitHub-to-GCP handoff
 
-Foundation provisioning creates one Workload Identity Pool provider and one minimal service account. The provider accepts only all of these OIDC claims:
+Foundation provisioning creates one Workload Identity Pool provider and one minimal service account. GitHub environments replace the branch-shaped OIDC subject, so the provider accepts only one of these exact environment subjects:
 
-- `sub == repo:azylgo/azylgo:ref:refs/heads/main`;
+- `sub == repo:azylgo/azylgo:environment:private-ai-image-release-phase-a`;
+- `sub == repo:azylgo/azylgo:environment:private-ai-image-release-phase-b`;
+- `sub == repo:azylgo/azylgo:environment:production`.
+
+Every accepted subject must also satisfy all of these independent claims:
+
 - `repository == azylgo/azylgo`;
 - `repository_owner == azylgo`;
 - `ref == refs/heads/main`.
+
+Each subject has one exact `principal://.../subject/...` service-account binding: Phase A can impersonate only the image-build submitter, Phase B only the Phase-B orchestrator, and `production` only the Cloudflare secret importer. There is no repository-wide `principalSet` binding, so one protected environment cannot borrow another environment's authority.
 
 The service account receives only `roles/secretmanager.secretVersionAdder` on these two fixed secret containers:
 

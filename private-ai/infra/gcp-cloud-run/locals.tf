@@ -16,6 +16,14 @@ locals {
   release_evidence_bucket_name = "${var.project_id}-release-evidence-eu"
   github_repo                  = "azylgo/azylgo"
   github_ref                   = "refs/heads/main"
+  github_environment_subjects = {
+    image_release_phase_a = "repo:${local.github_repo}:environment:private-ai-image-release-phase-a"
+    image_release_phase_b = "repo:${local.github_repo}:environment:private-ai-image-release-phase-b"
+    production            = "repo:${local.github_repo}:environment:production"
+  }
+  github_subject_condition = join(" || ", [
+    for subject in values(local.github_environment_subjects) : "assertion.sub == '${subject}'"
+  ])
 
   deployment_profile = jsondecode(file("${path.module}/profile.release.json"))
   runtime_profile_gate_satisfied = var.activate_runtime ? (

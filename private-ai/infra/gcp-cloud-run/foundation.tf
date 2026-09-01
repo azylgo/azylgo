@@ -250,7 +250,7 @@ resource "google_iam_workload_identity_pool_provider" "github" {
     "attribute.ref"        = "assertion.ref"
   }
 
-  attribute_condition = "assertion.sub == 'repo:${local.github_repo}:ref:${local.github_ref}' && assertion.repository == '${local.github_repo}' && assertion.repository_owner == 'azylgo' && assertion.ref == '${local.github_ref}'"
+  attribute_condition = "(${local.github_subject_condition}) && assertion.repository == '${local.github_repo}' && assertion.repository_owner == 'azylgo' && assertion.ref == '${local.github_ref}'"
 
   oidc {
     issuer_uri = "https://token.actions.githubusercontent.com/"
@@ -262,5 +262,5 @@ resource "google_service_account_iam_member" "github_wif" {
 
   service_account_id = google_service_account.github_secret_importer[0].name
   role               = "roles/iam.workloadIdentityUser"
-  member             = "principalSet://iam.googleapis.com/${google_iam_workload_identity_pool.github[0].name}/attribute.repository/${local.github_repo}"
+  member             = "principal://iam.googleapis.com/${google_iam_workload_identity_pool.github[0].name}/subject/${local.github_environment_subjects.production}"
 }
