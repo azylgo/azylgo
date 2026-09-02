@@ -14,12 +14,17 @@ locals {
   origin_hostname              = "private-ai-origin.azylgo.pl"
   metadata_object_prefix       = "private-ai-runtime/v1"
   release_evidence_bucket_name = "${var.project_id}-release-evidence-eu"
-  github_repo                  = "azylgo/azylgo"
+  github_repo_owner            = "azylgo"
+  github_repo_name             = "azylgo"
+  github_repository_owner_id   = "311873853"
+  github_repository_id         = "1319572211"
+  github_repo                  = "${local.github_repo_owner}/${local.github_repo_name}"
+  github_immutable_repo        = "${local.github_repo_owner}@${local.github_repository_owner_id}/${local.github_repo_name}@${local.github_repository_id}"
   github_ref                   = "refs/heads/main"
   github_environment_subjects = {
-    image_release_phase_a = "repo:${local.github_repo}:environment:private-ai-image-release-phase-a"
-    image_release_phase_b = "repo:${local.github_repo}:environment:private-ai-image-release-phase-b"
-    production            = "repo:${local.github_repo}:environment:production"
+    image_release_phase_a = "repo:${local.github_immutable_repo}:environment:private-ai-image-release-phase-a"
+    image_release_phase_b = "repo:${local.github_immutable_repo}:environment:private-ai-image-release-phase-b"
+    production            = "repo:${local.github_immutable_repo}:environment:production"
   }
   github_subject_condition = join(" || ", [
     for subject in values(local.github_environment_subjects) : "assertion.sub == '${subject}'"

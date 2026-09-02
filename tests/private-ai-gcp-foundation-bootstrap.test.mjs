@@ -106,8 +106,10 @@ test("provision blocks destructive replacement and permits only exact IAM author
   assert.match(wrapper, /github_image_release_wif\[0\]/);
   assert.match(wrapper, /github_phase_b_wif\[0\]/);
   assert.match(wrapper, /github_wif\[0\]/);
-  assert.match(wrapper, /principalSet:\/\/\$pool\/attribute\.repository\/azylgo\/azylgo/);
+  assert.match(wrapper, /principal:\/\/\$pool\/subject\/\$\(\$allowed\[\$address\]\.legacySubject\)/);
   assert.match(wrapper, /principal:\/\/\$pool\/subject\/\$\(\$allowed\[\$address\]\.subject\)/);
+  assert.match(wrapper, /legacySubject\s+=\s+"repo:azylgo\/azylgo:environment:private-ai-image-release-phase-a"/);
+  assert.match(wrapper, /subject\s+=\s+"repo:azylgo@311873853\/azylgo@1319572211:environment:private-ai-image-release-phase-a"/);
   assert.match(wrapper, /private-ai-image-release-phase-a/);
   assert.match(wrapper, /private-ai-image-release-phase-b/);
   assert.match(wrapper, /environment:production/);
@@ -116,9 +118,9 @@ test("provision blocks destructive replacement and permits only exact IAM author
   assert.match(wrapper, /\$ExpectedProjectNumber = "291639796625"/);
   assert.match(wrapper, /deleteOrReplace\s*=\s*"forbiddenExceptExactAuthorityMigrations"/);
   assert.match(wrapper, /exactGithubWifSubjectRestriction = \[ordered\]@\{/);
-  assert.match(wrapper, /from = "principalSet:\/\/iam\.googleapis\.com\/projects\/\$ExpectedProjectNumber\/locations\/global\/workloadIdentityPools\/azylgo-github-main\/attribute\.repository\/azylgo\/azylgo"/);
   assert.equal((wrapper.match(/serviceAccountId = "projects\/\$ProjectId\/serviceAccounts\/azylgo-(?:image-submit|ai-release-proof|cf-secret-import)@\$ProjectId\.iam\.gserviceaccount\.com"/g) ?? []).length, 3);
-  assert.equal((wrapper.match(/to = "principal:\/\/iam\.googleapis\.com\/projects\/\$ExpectedProjectNumber\/locations\/global\/workloadIdentityPools\/azylgo-github-main\/subject\/repo:azylgo\/azylgo:environment:(?:private-ai-image-release-phase-a|private-ai-image-release-phase-b|production)"/g) ?? []).length, 3);
+  assert.equal((wrapper.match(/from = "principal:\/\/iam\.googleapis\.com\/projects\/\$ExpectedProjectNumber\/locations\/global\/workloadIdentityPools\/azylgo-github-main\/subject\/repo:azylgo\/azylgo:environment:(?:private-ai-image-release-phase-a|private-ai-image-release-phase-b|production)"/g) ?? []).length, 3);
+  assert.equal((wrapper.match(/to = "principal:\/\/iam\.googleapis\.com\/projects\/\$ExpectedProjectNumber\/locations\/global\/workloadIdentityPools\/azylgo-github-main\/subject\/repo:azylgo@311873853\/azylgo@1319572211:environment:(?:private-ai-image-release-phase-a|private-ai-image-release-phase-b|production)"/g) ?? []).length, 3);
   assert.match(wrapper, /\[string\]\$project\.projectNumber -cne \$ExpectedProjectNumber/);
   assert.match(wrapper, /-ProjectNumber \$State\.projectNumber/);
   assert.match(wrapper, /"show", "-json", \$PlanFile/);
