@@ -9,6 +9,7 @@ const workflowUrl = new URL(
 const docsUrl = new URL("../docs/private-ai-cloudflare-gcp-handoff.md", import.meta.url);
 
 function jobSlice(source, name, nextName) {
+  source = source.replace(/\r\n?/g, "\n");
   const start = source.indexOf(`\n  ${name}:\n`);
   assert.notEqual(start, -1, `${name} job is missing`);
   const end = nextName ? source.indexOf(`\n  ${nextName}:\n`, start + 1) : source.length;
