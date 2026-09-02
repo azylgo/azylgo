@@ -225,10 +225,10 @@ async function main() {
   const dynamicEnvironmentKeys = Object.keys(phaseB.gpuProof.dynamicEnvironment).sort();
   run("gcloud", ["run", "jobs", "update", phaseB.gpuProof.job,
     "--project", spec.bootstrap.projectId, "--region", spec.region,
-    "--service-account", phaseB.gpuProof.serviceAccount, "--tasks", "1", "--parallelism", "1", "--max-retries", "0",
+    "--service-account", phaseB.gpuProof.serviceAccount, "--tasks", "1", "--parallelism", "1", "--max-retries", "0", "--quiet",
     "--container", "gpu-proof", "--image", phaseB.gpuProof.image,
     "--args=--one-shot-proof", `--remove-env-vars=${dynamicEnvironmentKeys.join(",")}`,
-    `--update-env-vars=${environmentFlag(phaseB.gpuProof.dynamicEnvironment)}`, "--quiet"],
+    `--update-env-vars=${environmentFlag(phaseB.gpuProof.dynamicEnvironment)}`],
   { code: "GPU_JOB_UPDATE_FAILED" });
   const gpuJobAfter = run("gcloud", ["run", "jobs", "describe", phaseB.gpuProof.job,
     "--project", spec.bootstrap.projectId, "--region", spec.region, "--format=json"], { code: "GPU_JOB_POST_UPDATE_DESCRIBE_FAILED" });
@@ -257,9 +257,9 @@ async function main() {
 
   run("gcloud", ["run", "jobs", "update", phaseB.gpuProof.job,
     "--project", spec.bootstrap.projectId, "--region", spec.region,
-    "--service-account", phaseB.gpuProof.serviceAccount, "--tasks", "1", "--parallelism", "1", "--max-retries", "0",
+    "--service-account", phaseB.gpuProof.serviceAccount, "--tasks", "1", "--parallelism", "1", "--max-retries", "0", "--quiet",
     "--container", "gpu-proof", "--image", phaseB.gpuProof.placeholderImage,
-    "--args=--one-shot-proof", `--remove-env-vars=${dynamicEnvironmentKeys.join(",")}`, "--quiet"],
+    "--args=--one-shot-proof", `--remove-env-vars=${dynamicEnvironmentKeys.join(",")}`],
   { code: "GPU_JOB_SCRUB_FAILED" });
   const gpuJobScrubbed = JSON.parse(run("gcloud", ["run", "jobs", "describe", phaseB.gpuProof.job,
     "--project", spec.bootstrap.projectId, "--region", spec.region, "--format=json"], { code: "GPU_JOB_SCRUB_DESCRIBE_FAILED" }));
