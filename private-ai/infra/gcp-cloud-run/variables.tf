@@ -117,17 +117,32 @@ variable "runtime_candidate_stage_receipt_sha256" {
   }
 }
 
+variable "runtime_review_sha" {
+  description = "Exact immutable R Git commit whose reviewed workflows produced the 12 real activation records and promotion request."
+  type        = string
+  default     = ""
+
+  validation {
+    condition = !var.activate_runtime || (
+      can(regex("^[a-f0-9]{40}$", var.runtime_review_sha)) &&
+      var.runtime_review_sha != var.runtime_image_source_sha
+    )
+    error_message = "activate_runtime requires a distinct exact 40-character lowercase R review SHA."
+  }
+}
+
 variable "runtime_promotion_sha" {
-  description = "Exact reviewed S1 Git commit that staged the production-active runtime manifest. It must differ from the S0 runtime image source SHA."
+  description = "Exact P Git commit containing the deterministic production artifacts. It must differ from both S0 and R."
   type        = string
   default     = ""
 
   validation {
     condition = !var.activate_runtime || (
       can(regex("^[a-f0-9]{40}$", var.runtime_promotion_sha)) &&
-      var.runtime_promotion_sha != var.runtime_image_source_sha
+      var.runtime_promotion_sha != var.runtime_image_source_sha &&
+      var.runtime_promotion_sha != var.runtime_review_sha
     )
-    error_message = "activate_runtime requires a distinct exact 40-character lowercase S1 promotion SHA."
+    error_message = "activate_runtime requires a distinct exact 40-character lowercase P promotion SHA."
   }
 }
 
@@ -154,16 +169,16 @@ variable "runtime_production_manifest_raw_sha256" {
 }
 
 variable "runtime_production_manifest_object" {
-  description = "Exact generation-qualified stage-production manifest object, bound to S0, S1 and its canonical digest. Runtime services mount the corresponding immutable object name only after activation."
+  description = "Exact generation-qualified stage-production manifest object, bound to S0, R, P and its canonical digest. Runtime services mount the corresponding immutable object name only after activation."
   type        = string
   default     = ""
 
   validation {
     condition = !var.activate_runtime || can(regex(
-      "^gs://azylgo-private-ai-20260831-runtime-manifest-eu/runtime-candidates/${var.runtime_image_source_sha}/promotions/${var.runtime_promotion_sha}/${var.runtime_production_manifest_canonical_sha256}/model-manifest\\.production\\.json#[1-9][0-9]*$",
+      "^gs://azylgo-private-ai-20260831-runtime-manifest-eu/runtime-candidates/${var.runtime_image_source_sha}/reviews/${var.runtime_review_sha}/promotions/${var.runtime_promotion_sha}/${var.runtime_production_manifest_canonical_sha256}/model-manifest\\.production\\.json#[1-9][0-9]*$",
       var.runtime_production_manifest_object,
     ))
-    error_message = "activate_runtime requires the exact generation-qualified S0/S1 production manifest object."
+    error_message = "activate_runtime requires the exact generation-qualified S0/R/P production manifest object."
   }
 }
 
@@ -179,16 +194,16 @@ variable "runtime_stage_production_receipt_sha256" {
 }
 
 variable "runtime_stage_production_receipt_object" {
-  description = "Exact generation-qualified stage-production receipt whose immutable path binds S0, S1, workflow run/attempt and raw receipt digest."
+  description = "Exact generation-qualified stage-production receipt whose immutable path binds S0, R, P, workflow run/attempt and raw receipt digest."
   type        = string
   default     = ""
 
   validation {
     condition = !var.activate_runtime || can(regex(
-      "^gs://azylgo-private-ai-20260831-runtime-manifest-eu/runtime-candidates/${var.runtime_image_source_sha}/promotions/${var.runtime_promotion_sha}/release-controller/stage-production/[1-9][0-9]*/[1-9][0-9]*/${var.runtime_stage_production_receipt_sha256}/receipt\\.json#[1-9][0-9]*$",
+      "^gs://azylgo-private-ai-20260831-runtime-manifest-eu/runtime-candidates/${var.runtime_image_source_sha}/reviews/${var.runtime_review_sha}/promotions/${var.runtime_promotion_sha}/release-controller/stage-production/[1-9][0-9]*/[1-9][0-9]*/${var.runtime_stage_production_receipt_sha256}/receipt\\.json#[1-9][0-9]*$",
       var.runtime_stage_production_receipt_object,
     ))
-    error_message = "activate_runtime requires the exact generation-qualified S0/S1 stage-production receipt object with its raw digest in the path."
+    error_message = "activate_runtime requires the exact generation-qualified S0/R/P stage-production receipt object with its raw digest in the path."
   }
 }
 

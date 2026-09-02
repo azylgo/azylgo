@@ -9,14 +9,19 @@ import test from "node:test";
 import { canonicalJson, sha256Hex } from "../private-ai/release/cloud-run-images/phase-evidence-contract.mjs";
 import {
   EXECUTION_INTENT_SCHEMA,
+  PRIVATE_AI_APPLICATION_PROFILE,
+  PRIVATE_AI_GOVERNANCE_RECORD_PATH,
+  PRIVATE_AI_PRIVACY_POLICY_PATH,
   PROMOTION_REQUEST_SCHEMA,
   REVIEWED_EVIDENCE_CLAIMS,
   REVIEWED_EVIDENCE_CONTRACTS,
   STAGE_CANDIDATE_RECEIPT_SCHEMA,
+  STAGE_PRODUCTION_RECEIPT_SCHEMA,
   TERRAFORM_EVIDENCE_KEYS,
   VERIFY_EVIDENCE_RECEIPT_SCHEMA,
   WORKER_EVIDENCE_INPUTS,
   canonicalSha256,
+  materializePromotionArtifacts,
   materializePromotionBundle,
   materializeS0Preflight,
   materializeStageCandidate,
@@ -24,17 +29,24 @@ import {
   validateCanonicalPhaseBChain,
   validateExecutionIntent,
   validateJobContractReceipt,
+  validateRuntimePromotionSpec,
   validateS0BaseCandidate,
+  validateS1GovernanceRecord,
+  validateStageProductionReceipt,
+  validateVerificationReceipt,
 } from "../private-ai/release/cloud-run-runtime/runtime-release-contract.mjs";
 import {
   GcsRecords,
+  assertCommitChain,
   assertRuntimeEvidenceJob,
   assertTerminalExecution,
   expectedRuntimeEvidenceEnvironment,
 } from "../private-ai/release/cloud-run-runtime/runtime-release-controller.mjs";
+import { GcsCreateOnlyAlreadyExistsError } from "../private-ai/release/gcs-create-only.mjs";
 
 const sourceSha = "a".repeat(40);
-const promotionSha = "b".repeat(40);
+const reviewSha = "b".repeat(40);
+const promotionSha = "c".repeat(40);
 const manifestBucket = "azylgo-private-ai-20260831-runtime-manifest-eu";
 const releaseBucket = "azylgo-private-ai-20260831-release-evidence-eu";
 
@@ -85,6 +97,17 @@ function fakeGcsRunner(store) {
       return JSON.stringify({ bucket: match[1], name: match[2], generation: existing.generation });
     }
     throw new Error(`unexpected fake gcloud invocation: ${args.join(" ")}`);
+  };
+}
+
+function fakeGcsCreateOnly(store) {
+  let nextGeneration = 100;
+  return async ({ bytes, object }) => {
+    if (store.has(object)) throw new GcsCreateOnlyAlreadyExistsError();
+    const generation = String(nextGeneration += 1);
+    store.set(object, { bytes: Buffer.from(bytes), generation });
+    const match = /^gs:\/\/([^/]+)\/(.+)$/u.exec(object);
+    return Object.freeze({ object: `${object}#${generation}`, bucket: match[1], name: match[2], generation });
   };
 }
 
@@ -196,7 +219,7 @@ test("S0 preflight rejects enrichment gaps and records reviewed immutable source
   );
 });
 
-test("S0 unit inputs are immutable fixtures while stage-production retains exact checked-in S1 gates", async () => {
+test("S0 unit inputs are immutable fixtures while stage-production retains exact checked-in P gates", async () => {
   const [testText, controllerText, fixtureCandidate] = await Promise.all([
     readFile(new URL(import.meta.url), "utf8"),
     readFile(new URL("../private-ai/release/cloud-run-runtime/runtime-release-controller.mjs", import.meta.url), "utf8"),
@@ -207,9 +230,9 @@ test("S0 unit inputs are immutable fixtures while stage-production retains exact
   assert.doesNotMatch(testText, /readFile\(new URL\("\.\.\/private-ai\/model-manifest\.candidate\.json"/u);
   assert.equal(fixtureCandidate.status, "candidate-disabled");
   assert.equal(fixtureCandidate.activation.allowed, false);
-  assert.match(controllerText, /S1_MANIFEST_NOT_EXACT_PROMOTION/u);
-  assert.match(controllerText, /S1_PROFILE_NOT_EXACT_PROMOTION/u);
-  assert.match(controllerText, /S1_BOUNDARY_NOT_EXACT_PROMOTION/u);
+  assert.match(controllerText, /P_MANIFEST_NOT_EXACT_PROMOTION/u);
+  assert.match(controllerText, /P_PROFILE_NOT_EXACT_PROMOTION/u);
+  assert.match(controllerText, /P_BOUNDARY_NOT_EXACT_PROMOTION/u);
 });
 
 test("stage-candidate adds only exact isolatedEvidence and preserves the S0 base digest", async () => {
@@ -494,7 +517,9 @@ test("run-evidence commits a fixed-path create-only one-shot intent before its s
   const tempRoot = await mkdtemp(join(tmpdir(), "azylgo-runtime-intent-"));
   try {
     const store = new Map();
-    const records = new GcsRecords({ runCommand: fakeGcsRunner(store), tempRoot });
+    const records = new GcsRecords({
+      runCommand: fakeGcsRunner(store), tempRoot, createOnlyUpload: fakeGcsCreateOnly(store),
+    });
     const object = `gs://${manifestBucket}/runtime-candidates/${sourceSha}/${jobContractReference.sha256}/runtime-evidence-execution-intent.json`;
     const upload = await records.uploadJson(intent, object, "EXECUTION_INTENT");
     const intentReference = { object: upload.object, sha256: upload.rawSha256 };
@@ -506,13 +531,13 @@ test("run-evidence commits a fixed-path create-only one-shot intent before its s
     });
     await assert.rejects(
       records.uploadJson(intent, object, "EXECUTION_INTENT"),
-      /412 precondition failed/u,
+      /GCS_CREATE_ONLY_ALREADY_EXISTS/u,
     );
     const wrongAttempt = structuredClone(intent);
     wrongAttempt.workflow.runAttempt = "2";
     await assert.rejects(
       records.uploadJson(wrongAttempt, object, "EXECUTION_INTENT"),
-      /412 precondition failed/u,
+      /GCS_CREATE_ONLY_ALREADY_EXISTS/u,
     );
   } finally {
     await rm(tempRoot, { recursive: true, force: true });
@@ -534,7 +559,9 @@ test("deterministic release objects resume only by byte-exact verification while
   const tempRoot = await mkdtemp(join(tmpdir(), "azylgo-runtime-resume-"));
   try {
     const store = new Map();
-    const records = new GcsRecords({ runCommand: fakeGcsRunner(store), tempRoot });
+    const records = new GcsRecords({
+      runCommand: fakeGcsRunner(store), tempRoot, createOnlyUpload: fakeGcsCreateOnly(store),
+    });
     const object = `gs://${manifestBucket}/runtime-candidates/${sourceSha}/${digest("deterministic")}/model-manifest.json`;
     const first = await records.uploadDeterministicJson({ status: "candidate-disabled", sourceSha }, object, "CANDIDATE_MANIFEST");
     const resumed = await records.uploadDeterministicJson({ sourceSha, status: "candidate-disabled" }, object, "CANDIDATE_MANIFEST");
@@ -545,6 +572,21 @@ test("deterministic release objects resume only by byte-exact verification while
       records.uploadDeterministicJson({ status: "production-active", sourceSha }, object, "CANDIDATE_MANIFEST"),
       /CANDIDATE_MANIFEST_EXISTING_OBJECT_CONFLICT/u,
     );
+
+    let gcloudCalls = 0;
+    const failClosed = new GcsRecords({
+      tempRoot,
+      runCommand: () => {
+        gcloudCalls += 1;
+        throw new Error("unexpected describe or readback");
+      },
+      createOnlyUpload: async () => { throw new Error("GCS_CREATE_ONLY_HTTP_500"); },
+    });
+    await assert.rejects(
+      failClosed.uploadDeterministicJson({ sourceSha, status: "candidate-disabled" }, object, "CANDIDATE_MANIFEST"),
+      /GCS_CREATE_ONLY_HTTP_500/u,
+    );
+    assert.equal(gcloudCalls, 0);
   } finally {
     await rm(tempRoot, { recursive: true, force: true });
   }
@@ -558,6 +600,55 @@ test("deterministic release objects resume only by byte-exact verification while
   );
   assert.match(receiptText, /records\.uploadBytes\(bytes, object, "RECEIPT"\)/u);
   assert.doesNotMatch(receiptText, /uploadDeterministic/u);
+});
+
+test("R accepts the immutable old-S0 v1 verification receipt with its historical four blockers", () => {
+  const historical = {
+    schemaVersion: VERIFY_EVIDENCE_RECEIPT_SCHEMA,
+    status: "verified",
+    sourceSha,
+    activationAllowedByThisRecordAlone: false,
+    servingAllowed: false,
+    realDossierDataAllowed: false,
+    runEvidenceReceipt: ref(`runtime-candidates/${sourceSha}/run-evidence/receipt.json`, "run"),
+    stageCandidateReceipt: ref(`runtime-candidates/${sourceSha}/stage-candidate-receipt.json`, "stage"),
+    jobContractReceipt: ref(`runtime-candidates/${sourceSha}/job-contract/receipt.json`, "job"),
+    runtimeEvidence: ref(`runtime-candidates/${sourceSha}/runtime-evidence/evidence.json`, "runtime"),
+    verifiedBindings: {
+      source: true,
+      phaseB: true,
+      candidateManifest: true,
+      candidateProfile: true,
+      launchDescriptor: true,
+      jobPolicy: true,
+      executionTerminalSuccess: true,
+      outputGeneration: true,
+      outputRawSha256: true,
+    },
+    workflow: workflow(sourceSha),
+    mutations: {
+      nonReceiptCloudMutationsPerformed: false,
+      receiptCreateOnly: true,
+      receiptReadbackVerified: true,
+    },
+    remainingActivationRequirements: [
+      "APPLIED_TOPOLOGY_REVIEW_REQUIRED",
+      "INDEPENDENT_ACTIVATION_REVIEW_REQUIRED",
+      "NETWORK_POLICY_ENFORCEMENT_EVIDENCE_REQUIRED",
+      "RESET_SAFE_REPLAY_EVIDENCE_REQUIRED",
+    ],
+    contentFree: true,
+  };
+  assert.equal(validateVerificationReceipt(historical, { sourceSha }), historical);
+  const retroactivelyChanged = structuredClone(historical);
+  retroactivelyChanged.remainingActivationRequirements.push(
+    "TWELVE_REAL_REVIEWED_ACTIVATION_RECORDS_REQUIRED",
+    "APPROVED_DPIA_AND_OPERATIONS_GATES_REQUIRED",
+  );
+  assert.throws(
+    () => validateVerificationReceipt(retroactivelyChanged, { sourceSha }),
+    /VERIFY_EVIDENCE_REMAINING_GATES_INVALID/u,
+  );
 });
 
 test("promotion deterministically maps 12 verified Terraform records into 8 Worker digests", async () => {
@@ -606,7 +697,7 @@ test("promotion deterministically maps 12 verified Terraform records into 8 Work
     ref: "refs/heads/main",
     eventName: "workflow_dispatch",
     workflow: ".github/workflows/private-ai-runtime-evidence-review.yml",
-    workflowSha: promotionSha,
+    workflowSha: reviewSha,
     runId: "987654321",
     runAttempt: "1",
     environment: "private-ai-image-release-phase-b",
@@ -622,20 +713,31 @@ test("promotion deterministically maps 12 verified Terraform records into 8 Work
       evidenceKey: key,
       status: "verified",
       sourceSha,
-      promotionSha,
+      reviewSha,
       activationAllowedByThisRecordAlone: false,
       workflow: evidenceWorkflow,
       producer: {
-        kind: "github-evidence-workflow",
+        kind: key === "dpia_approval" ? "human-governance-recorder" : "github-evidence-workflow",
         identitySha256: digest(`producer:${key}`),
         implementationSha256: digest(`implementation:${key}`),
         recordedAt: "2026-09-02T10:00:00.000Z",
       },
+      ...(key === "dpia_approval" ? {
+        repositoryGovernance: {
+          path: PRIVATE_AI_GOVERNANCE_RECORD_PATH,
+          rawSha256: digest("governance-v2"),
+          schemaVersion: "azylgo.private-ai.dpia-operations-approval.v2",
+          privacyPolicy: {
+            path: PRIVATE_AI_PRIVACY_POLICY_PATH,
+            rawSha256: digest("privacy-policy-pl"),
+          },
+        },
+      } : {}),
       observations: claims,
       contentFree: true,
     };
     const measurementReference = {
-      object: `gs://${manifestBucket}/runtime-candidates/${sourceSha}/measurements/${key}.json#${200 + index}`,
+      object: `gs://${manifestBucket}/runtime-candidates/${sourceSha}/reviews/${reviewSha}/measurements/${key}/${sha256Hex(canonicalJson(measurement) + "\n")}/measurement.json#${200 + index}`,
       sha256: sha256Hex(canonicalJson(measurement) + "\n"),
     };
     const reviewed = {
@@ -643,7 +745,7 @@ test("promotion deterministically maps 12 verified Terraform records into 8 Work
       evidenceKey: key,
       status: "verified",
       sourceSha,
-      promotionSha,
+      reviewSha,
       activationAllowedByThisRecordAlone: false,
       contentFree: true,
       bindings: {
@@ -656,7 +758,8 @@ test("promotion deterministically maps 12 verified Terraform records into 8 Work
         kind: "protected-environment-review",
         environment: "private-ai-image-release-phase-b",
         decision: "approved",
-        subjectSha256: digest(`reviewer:${key}`),
+        identitySha256: digest(`reviewer:${key}`),
+        subjectSha256: measurementReference.sha256,
         reviewedAt: "2026-09-02T11:00:00.000Z",
       },
       underlyingEvidence: {
@@ -666,7 +769,7 @@ test("promotion deterministically maps 12 verified Terraform records into 8 Work
       claims,
     };
     evidence[key] = {
-      object: `gs://${manifestBucket}/runtime-candidates/${sourceSha}/reviewed/${key}.json#${100 + index}`,
+      object: `gs://${manifestBucket}/runtime-candidates/${sourceSha}/reviews/${reviewSha}/reviewed/${key}/${sha256Hex(canonicalJson(reviewed) + "\n")}/reviewed-evidence.json#${100 + index}`,
       sha256: sha256Hex(canonicalJson(reviewed) + "\n"),
     };
     reviewedEvidence[key] = reviewed;
@@ -676,16 +779,22 @@ test("promotion deterministically maps 12 verified Terraform records into 8 Work
     schemaVersion: PROMOTION_REQUEST_SCHEMA,
     status: "reviewed",
     sourceSha,
-    promotionSha,
+    reviewSha,
     activationAllowedByThisRecordAlone: false,
     stageCandidateReceipt: stageReference,
     verificationReceipt: verificationReference,
     evidence,
+    workflow: evidenceWorkflow,
   };
+  const requestRawSha256 = sha256Hex(canonicalJson(request) + "\n");
   const promotionArgs = {
     request,
-    requestReference: ref(`runtime-candidates/${sourceSha}/promotion/request.json`, "promotion-request"),
+    requestReference: {
+      object: `gs://${manifestBucket}/runtime-candidates/${sourceSha}/reviews/${reviewSha}/${requestRawSha256}/promotion-request.json#301`,
+      sha256: requestRawSha256,
+    },
     sourceSha,
+    reviewSha,
     promotionSha,
     stageReceipt,
     stageReceiptReference: stageReference,
@@ -698,15 +807,75 @@ test("promotion deterministically maps 12 verified Terraform records into 8 Work
     candidateProfile: profile,
   };
   const result = materializePromotionBundle(promotionArgs);
+  const artifacts = materializePromotionArtifacts(promotionArgs);
   assert.deepEqual(Object.keys(result.bundle.terraformEvidence), TERRAFORM_EVIDENCE_KEYS);
   assert.deepEqual(Object.keys(result.bundle.workerEvidence), Object.keys(WORKER_EVIDENCE_INPUTS));
   assert.equal(result.manifest.value.status, "production-active");
   assert.equal(result.profile.value.status, "release-approved");
   assert.equal(result.boundary.value.deploymentReady, true);
+  assert.equal(result.boundary.value.dataPolicy.realDossierEvaluationAllowed, true);
+  assert.equal(result.boundary.value.dataPolicy.privateAiApplicationProfile, PRIVATE_AI_APPLICATION_PROFILE);
+  assert.equal(result.boundary.value.dataPolicy.governanceApprovalSha256, digest("governance-v2"));
+  assert.equal(result.boundary.value.dataPolicy.privacyPolicySha256, digest("privacy-policy-pl"));
+  assert.equal(artifacts.plan.reviewSha, reviewSha);
+  assert.equal(Object.hasOwn(artifacts.plan, "promotionSha"), false);
+  assert.equal(JSON.stringify([
+    artifacts.manifest.value,
+    artifacts.profile.value,
+    artifacts.boundary.value,
+  ]).includes(promotionSha), false);
+  assert.equal(result.bundle.reviewSha, reviewSha);
+  assert.equal(result.bundle.promotionSha, promotionSha);
   assert.notEqual(result.bundle.workerEvidence.noEgressTestDigest, evidence.no_egress.sha256);
   assert.deepEqual(
     result.bundle.workerEvidenceProjections.noEgressTestDigest.inputs,
     [{ terraformEvidenceKey: "no_egress", object: evidence.no_egress.object, rawSha256: evidence.no_egress.sha256 }],
+  );
+  const productionPrefix = `runtime-candidates/${sourceSha}/reviews/${reviewSha}/promotions/${promotionSha}`;
+  const productionObject = (name, artifact, generation) => ({
+    object: `gs://${manifestBucket}/${productionPrefix}/${artifact.canonicalSha256}/${name}#${generation}`,
+    rawSha256: sha256Hex(`${canonicalJson(artifact.value)}\n`),
+    canonicalSha256: artifact.canonicalSha256,
+  });
+  const bundleRawSha256 = sha256Hex(`${canonicalJson(result.bundle)}\n`);
+  const stageProductionReceipt = {
+    schemaVersion: STAGE_PRODUCTION_RECEIPT_SCHEMA,
+    status: "verified",
+    sourceSha,
+    reviewSha,
+    promotionSha,
+    activationAllowedByThisRecordAlone: false,
+    request: promotionArgs.requestReference,
+    stageCandidateReceipt: stageReference,
+    verificationReceipt: verificationReference,
+    promotionBundle: {
+      object: `gs://${manifestBucket}/${productionPrefix}/${canonicalSha256(result.bundle)}/promotion-bundle.json#401`,
+      sha256: bundleRawSha256,
+    },
+    production: {
+      manifest: productionObject("model-manifest.production.json", result.manifest, 402),
+      profile: productionObject("profile.release.json", result.profile, 403),
+      boundary: productionObject("private-ai-model-manifest.json", result.boundary, 404),
+    },
+    workflow: workflow(promotionSha),
+    mutations: { createOrVerifyExactExisting: true, objectsCreatedOrVerified: 4, readbackVerified: true },
+    contentFree: true,
+  };
+  const stageProductionArgs = {
+    sourceSha,
+    reviewSha,
+    promotionSha,
+    bundle: result.bundle,
+    requestReference: promotionArgs.requestReference,
+    stageReceiptReference: stageReference,
+    verificationReceiptReference: verificationReference,
+  };
+  assert.equal(validateStageProductionReceipt(stageProductionReceipt, stageProductionArgs), stageProductionReceipt);
+  const wrongBundleReference = structuredClone(stageProductionReceipt);
+  wrongBundleReference.promotionBundle.sha256 = digest("unrelated-bundle");
+  assert.throws(
+    () => validateStageProductionReceipt(wrongBundleReference, stageProductionArgs),
+    /STAGE_PRODUCTION_BUNDLE_REFERENCE_INVALID/u,
   );
   const arbitrary = structuredClone(request);
   arbitrary.workerEvidence = { noEgressTestDigest: "f".repeat(64) };
@@ -720,10 +889,10 @@ test("promotion deterministically maps 12 verified Terraform records into 8 Work
     () => materializePromotionBundle({ ...promotionArgs, reviewedEvidence: claimsOnly }),
     /REVIEWED_EVIDENCE_SCHEMA_INVALID:profile_contract/u,
   );
-  const wrongS1Workflow = structuredClone(reviewedEvidence);
-  wrongS1Workflow.runtime_compatibility.workflow.workflowSha = sourceSha;
+  const wrongReviewWorkflow = structuredClone(reviewedEvidence);
+  wrongReviewWorkflow.runtime_compatibility.workflow.workflowSha = sourceSha;
   assert.throws(
-    () => materializePromotionBundle({ ...promotionArgs, reviewedEvidence: wrongS1Workflow }),
+    () => materializePromotionBundle({ ...promotionArgs, reviewedEvidence: wrongReviewWorkflow }),
     /REVIEWED_EVIDENCE_WORKFLOW:[a-z_]+_INVALID/u,
   );
   const unreviewed = structuredClone(reviewedEvidence);
@@ -732,18 +901,164 @@ test("promotion deterministically maps 12 verified Terraform records into 8 Work
     () => materializePromotionBundle({ ...promotionArgs, reviewedEvidence: unreviewed }),
     /REVIEWED_EVIDENCE_REVIEWER_INVALID:dpia_approval/u,
   );
-  const contentBearingMeasurement = structuredClone(reviewedEvidenceMeasurements.private_routing_tls.value);
-  contentBearingMeasurement.workflow.workflow = ".github/workflows/requestbody.yml";
-  const contentBearingReference = {
+  const wrongReviewSubject = structuredClone(reviewedEvidence);
+  wrongReviewSubject.scale_to_zero_recovery.reviewer.subjectSha256 = digest("different-measurement");
+  assert.throws(
+    () => materializePromotionBundle({ ...promotionArgs, reviewedEvidence: wrongReviewSubject }),
+    /REVIEWED_EVIDENCE_REVIEWER_INVALID:scale_to_zero_recovery/u,
+  );
+  const anonymousReviewer = structuredClone(reviewedEvidence);
+  delete anonymousReviewer.no_egress.reviewer.identitySha256;
+  assert.throws(
+    () => materializePromotionBundle({ ...promotionArgs, reviewedEvidence: anonymousReviewer }),
+    /REVIEWED_EVIDENCE_REVIEWER_SCHEMA_INVALID:no_egress/u,
+  );
+  const selfReviewed = structuredClone(reviewedEvidence);
+  selfReviewed.no_egress.reviewer.identitySha256 =
+    reviewedEvidenceMeasurements.no_egress.value.producer.identitySha256;
+  assert.throws(
+    () => materializePromotionBundle({ ...promotionArgs, reviewedEvidence: selfReviewed }),
+    /REVIEWED_EVIDENCE_REVIEWER_INVALID:no_egress/u,
+  );
+  const humanTechnicalClaim = structuredClone(reviewedEvidenceMeasurements);
+  humanTechnicalClaim.no_egress.value.producer.kind = "human-governance-recorder";
+  assert.throws(
+    () => materializePromotionBundle({
+      ...promotionArgs,
+      reviewedEvidenceMeasurements: humanTechnicalClaim,
+    }),
+    /ACTIVATION_MEASUREMENT_PRODUCER_INVALID:no_egress/u,
+  );
+  const automatedDpia = structuredClone(reviewedEvidenceMeasurements);
+  automatedDpia.dpia_approval.value.producer.kind = "github-evidence-workflow";
+  assert.throws(
+    () => materializePromotionBundle({ ...promotionArgs, reviewedEvidenceMeasurements: automatedDpia }),
+    /ACTIVATION_MEASUREMENT_DPIA_PRODUCER_INVALID/u,
+  );
+  const unboundDpia = structuredClone(reviewedEvidenceMeasurements);
+  unboundDpia.dpia_approval.value.repositoryGovernance.path = "private-ai/governance/unreviewed.json";
+  assert.throws(
+    () => materializePromotionBundle({ ...promotionArgs, reviewedEvidenceMeasurements: unboundDpia }),
+    /ACTIVATION_MEASUREMENT_DPIA_GOVERNANCE_INVALID/u,
+  );
+  const wrongProducerWorkflow = structuredClone(reviewedEvidenceMeasurements.private_routing_tls.value);
+  wrongProducerWorkflow.workflow.workflow = ".github/workflows/requestbody.yml";
+  const wrongProducerWorkflowReference = {
     object: reviewedEvidenceMeasurements.private_routing_tls.reference.object,
-    sha256: sha256Hex(`${canonicalJson(contentBearingMeasurement)}\n`),
+    sha256: sha256Hex(`${canonicalJson(wrongProducerWorkflow)}\n`),
   };
-  assert.throws(() => validateActivationMeasurement(contentBearingMeasurement, {
+  assert.throws(() => validateActivationMeasurement(wrongProducerWorkflow, {
     key: "private_routing_tls",
     sourceSha,
+    reviewSha,
+    measurementReference: wrongProducerWorkflowReference,
+  }), /ACTIVATION_MEASUREMENT_WORKFLOW:private_routing_tls_INVALID/u);
+});
+
+test("R governance binding rejects the historical v1 record and stale privacy-policy bytes", async () => {
+  const [approvalSource, policyBytes] = await Promise.all([
+    readFile(new URL("../private-ai/governance/dpia-and-operational-approval.2026-09-01.json", import.meta.url), "utf8"),
+    readFile(new URL("../app/content/privacy-policy-pl.ts", import.meta.url)),
+  ]);
+  const historical = JSON.parse(approvalSource);
+  assert.throws(
+    () => validateS1GovernanceRecord(historical, policyBytes),
+    /PRIVATE_AI_S1_GOVERNANCE_REAPPROVAL_REQUIRED/u,
+  );
+
+  // This is a validator-only shape test, not a production approval or reviewed evidence record.
+  const v2Shape = structuredClone(historical);
+  v2Shape.schemaVersion = "azylgo.private-ai.dpia-operations-approval.v2";
+  v2Shape.approval.signatureType = "repository-record-bound-by-review-evidence-at-review-commit";
+  v2Shape.approval.independentReviewClaimed = false;
+  v2Shape.processing.realDossierEvaluationAllowed = true;
+  v2Shape.processing.privateAiApplicationProfile = PRIVATE_AI_APPLICATION_PROFILE;
+  v2Shape.processing.transparencyReferences = [PRIVATE_AI_PRIVACY_POLICY_PATH, "docs/architecture/private-ai.md"];
+  v2Shape.processing.transparencySha256 = sha256Hex(policyBytes);
+  assert.equal(validateS1GovernanceRecord(v2Shape, policyBytes), v2Shape);
+
+  const missingOperationalControls = structuredClone(v2Shape);
+  delete missingOperationalControls.mandatoryControls;
+  delete missingOperationalControls.operations.incidentResponse;
+  delete missingOperationalControls.operations.keyRotation;
+  delete missingOperationalControls.operations.rollback;
+  assert.throws(
+    () => validateS1GovernanceRecord(missingOperationalControls, policyBytes),
+    /PRIVATE_AI_S1_GOVERNANCE_REAPPROVAL_REQUIRED/u,
+  );
+
+  const falselyIndependent = structuredClone(v2Shape);
+  falselyIndependent.approval.independentReviewClaimed = true;
+  assert.throws(
+    () => validateS1GovernanceRecord(falselyIndependent, policyBytes),
+    /PRIVATE_AI_S1_GOVERNANCE_REAPPROVAL_REQUIRED/u,
+  );
+
+  const stalePolicyBinding = structuredClone(v2Shape);
+  stalePolicyBinding.processing.transparencySha256 = digest("stale-policy");
+  assert.throws(
+    () => validateS1GovernanceRecord(stalePolicyBinding, policyBytes),
+    /PRIVATE_AI_S1_GOVERNANCE_REAPPROVAL_REQUIRED/u,
+  );
+});
+
+test("v2 promotion spec and controller require an ordered S0-R-P ancestry without broader GitHub permissions", async () => {
+  const [spec, workflowText] = await Promise.all([
+    readFile(new URL("../private-ai/release/cloud-run-runtime/runtime-promotion-spec.json", import.meta.url), "utf8").then(JSON.parse),
+    readFile(new URL("../.github/workflows/private-ai-runtime-release.yml", import.meta.url), "utf8"),
+  ]);
+  validateRuntimePromotionSpec(spec);
+  assert.deepEqual(spec.commitChain.order, ["sourceSha", "reviewSha", "promotionSha"]);
+  assert.deepEqual(spec.runtimeInputBlockers, [
+    "TWELVE_REAL_REVIEWED_ACTIVATION_RECORDS_REQUIRED",
+    "APPROVED_DPIA_AND_OPERATIONS_GATES_REQUIRED",
+  ]);
+  assert.equal(spec.evidence.reviewWorkflow, ".github/workflows/private-ai-runtime-evidence-review.yml");
+  assert.equal(spec.evidence.reviewerIdentityBound, true);
+  assert.equal(spec.governance.schemaVersion, "azylgo.private-ai.dpia-operations-approval.v2");
+  assert.equal(spec.governance.privateAiApplicationProfile, "S1-sealed-document-analysis");
+  assert.equal(spec.governance.realDossierEvaluationAllowed, true);
+  assert.match(workflowText, /fetch-depth: 0/u);
+  assert.match(workflowText, /git merge-base --is-ancestor "\$\{INPUT_S0_SHA\}" "\$\{INPUT_REVIEW_SHA\}"/u);
+  assert.match(workflowText, /git merge-base --is-ancestor "\$\{INPUT_REVIEW_SHA\}" "\$\{INPUT_PROMOTION_SHA\}"/u);
+  assert.match(workflowText, /permissions:\s*\n\s*contents: read\s*\n\s*id-token: write/u);
+  assert.doesNotMatch(workflowText, /contents: write/u);
+
+  const calls = [];
+  const exactPromotionDiff = [
+    "M\tinfra/cloudflare/private-ai-model-manifest.json",
+    "M\tprivate-ai/infra/gcp-cloud-run/profile.release.json",
+    "M\tprivate-ai/model-manifest.candidate.json",
+  ].join("\n");
+  const runGitCommand = (args) => {
+    calls.push(args);
+    if (args[0] === "rev-parse") return { status: 0, stdout: `${promotionSha}\n` };
+    if (args[0] === "diff") return { status: 0, stdout: exactPromotionDiff };
+    return { status: 0, stdout: "" };
+  };
+  assert.deepEqual(assertCommitChain({
+    sourceSha, reviewSha, promotionSha, repositoryRoot: "/repo", runGitCommand,
+  }), { sourceSha, reviewSha, promotionSha, verified: true });
+  assert.equal(calls.filter((args) => args[0] === "merge-base").length, 2);
+  assert.throws(() => assertCommitChain({
+    sourceSha,
+    reviewSha,
     promotionSha,
-    measurementReference: contentBearingReference,
-  }), /ACTIVATION_MEASUREMENT_NOT_CONTENT_FREE:private_routing_tls/u);
+    repositoryRoot: "/repo",
+    runGitCommand: (args) => args[0] === "merge-base" && args.at(-2) === reviewSha
+      ? { status: 1, stdout: "" }
+      : args[0] === "rev-parse" ? { status: 0, stdout: `${promotionSha}\n` }
+        : args[0] === "diff" ? { status: 0, stdout: exactPromotionDiff } : { status: 0, stdout: "" },
+  }), /REVIEW_NOT_ANCESTOR_OF_PROMOTION/u);
+  assert.throws(() => assertCommitChain({
+    sourceSha,
+    reviewSha,
+    promotionSha,
+    repositoryRoot: "/repo",
+    runGitCommand: (args) => args[0] === "rev-parse"
+      ? { status: 0, stdout: `${promotionSha}\n` }
+      : args[0] === "diff" ? { status: 0, stdout: `${exactPromotionDiff}\nM\tREADME.md` } : { status: 0, stdout: "" },
+  }), /PROMOTION_COMMIT_CONTAINS_NON_ARTIFACT_CHANGES/u);
 });
 
 test("workflow and executor pin authority and contain one non-overridden execute call", async () => {
@@ -756,7 +1071,8 @@ test("workflow and executor pin authority and contain one non-overridden execute
   assert.match(workflowText, /environment: private-ai-image-release-phase-b/);
   assert.match(workflowText, /test "\$\{GITHUB_REF\}" = "refs\/heads\/main"/u);
   assert.match(workflowText, /test "\$\{GITHUB_SHA\}" = "\$\{INPUT_S0_SHA\}"/u);
-  assert.match(workflowText, /test "\$\{GITHUB_SHA\}" = "\$\{INPUT_S1_SHA\}"/u);
+  assert.match(workflowText, /test "\$\{GITHUB_SHA\}" = "\$\{INPUT_REVIEW_SHA\}"/u);
+  assert.match(workflowText, /test "\$\{GITHUB_SHA\}" = "\$\{INPUT_PROMOTION_SHA\}"/u);
   assert.doesNotMatch(workflowText, /\$\{\{\s*runner\.temp\s*\}\}/u);
   assert.match(workflowText, /emit-workflow-values\.mjs "\$\{RELEASE_SPEC\}" phase-b/u);
   assert.match(workflowText, /verify-github-oidc-claims\.mjs/u);

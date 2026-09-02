@@ -157,18 +157,18 @@ test("activation wrapper binds a saved plan, exact candidates, twelve authority 
   assert.doesNotMatch(wrapper, /services", "enable"/);
 });
 
-test("activation is bound to an exact S0-S1 production manifest generation and stage-production receipt", async () => {
+test("activation is bound to an exact S0-R-P production manifest generation and stage-production receipt", async () => {
   const [variables, locals, services, outputs, wrapper] = await Promise.all([
     source("variables.tf"), source("locals.tf"), source("services.tf"), source("outputs.tf"),
     source("bootstrap-foundation.ps1"),
   ]);
   for (const name of [
-    "runtime_promotion_sha", "runtime_production_manifest_object",
+    "runtime_review_sha", "runtime_promotion_sha", "runtime_production_manifest_object",
     "runtime_production_manifest_raw_sha256", "runtime_production_manifest_canonical_sha256",
     "runtime_stage_production_receipt_object", "runtime_stage_production_receipt_sha256",
   ]) assert.match(variables, new RegExp('variable "' + name + '"'));
-  assert.ok(variables.includes("runtime-candidates/${var.runtime_image_source_sha}/promotions/${var.runtime_promotion_sha}/${var.runtime_production_manifest_canonical_sha256}/model-manifest\\\\.production\\\\.json#[1-9][0-9]*"));
-  assert.ok(variables.includes("release-controller/stage-production/[1-9][0-9]*/[1-9][0-9]*/${var.runtime_stage_production_receipt_sha256}/receipt\\\\.json#[1-9][0-9]*"));
+  assert.ok(variables.includes("runtime-candidates/${var.runtime_image_source_sha}/reviews/${var.runtime_review_sha}/promotions/${var.runtime_promotion_sha}/${var.runtime_production_manifest_canonical_sha256}/model-manifest\\\\.production\\\\.json#[1-9][0-9]*"));
+  assert.ok(variables.includes("reviews/${var.runtime_review_sha}/promotions/${var.runtime_promotion_sha}/release-controller/stage-production/[1-9][0-9]*/[1-9][0-9]*/${var.runtime_stage_production_receipt_sha256}/receipt\\\\.json#[1-9][0-9]*"));
   assert.match(locals, /runtime_effective_manifest_object_path\s+=\s+var\.activate_runtime \? local\.runtime_production_manifest_object_path : var\.runtime_manifest_object_path/);
   assert.ok(locals.includes('runtime_manifest_path                   = "/runtime-manifest/${local.runtime_effective_manifest_object_path}"'));
   assert.match(services, /name\s+=\s+"AZYLGO_MANIFEST_PATH"[\s\S]{0,100}value = local\.runtime_manifest_path/);
@@ -177,7 +177,8 @@ test("activation is bound to an exact S0-S1 production manifest generation and s
   assert.match(outputs, /stageProductionReceipt = var\.activate_runtime/);
   assert.match(wrapper, /function Assert-ActivationPromotionContract/);
   assert.match(wrapper, /ACTIVATION_PROMOTION_RAW_SHA256_MISMATCH/);
-  assert.match(wrapper, /azylgo\.private-ai\.runtime-stage-production-receipt\.v1/);
+  assert.match(wrapper, /azylgo\.private-ai\.runtime-stage-production-receipt\.v2/);
+  assert.match(wrapper, /receipt\.reviewSha -cne \$reviewSha/);
   assert.match(wrapper, /receipt\.production\.manifest\.object -cne \$manifestObject/);
   assert.match(wrapper, /workflow\.workflowSha -cne \$promotionSha/);
   assert.match(wrapper, /Test-ExactJsonProperties \$receipt\.mutations @\([\s\S]*?"createOrVerifyExactExisting", "objectsCreatedOrVerified", "readbackVerified"/);

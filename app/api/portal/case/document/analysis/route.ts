@@ -1,36 +1,48 @@
 import { env } from "cloudflare:workers";
 import { NextResponse } from "next/server";
 import {
-  completeCaseDocumentAnalysis,
   failCaseDocumentAnalysis,
   getCaseDocumentAnalysisText,
+  getPortalCase,
   portalBucket,
   PortalActionError,
   startCaseDocumentAnalysis,
 } from "../../../../../../db/portal";
 import { assertR1LegacyRouteAccess } from "../../../../../../db/v118";
+import { MAX_ANALYSIS_FILE_BYTES } from "../../../../../../lib/document-analysis";
 import {
-  analyzeDocumentWithAi,
-  encodeAnalysisFilename,
-  MAX_ANALYSIS_FILE_BYTES,
-  parseDocumentAnalysisResult,
-  signDocumentAnalysisRequest,
-  type DocumentAnalysisResult,
-} from "../../../../../../lib/document-analysis";
+  PRIVATE_AI_PDF_UNSUPPORTED,
+  PRIVATE_AI_IMAGE_TOO_LARGE,
+  PRIVATE_AI_IMAGE_UNSUPPORTED,
+  MAX_PRIVATE_AI_IMAGE_BYTES,
+  isPrivateAiSupportedImage,
+  normalizePrivateAiContentType,
+  privateAiFailureReason,
+} from "../../../../../../lib/private-ai-document-analysis";
 import { getPortalUser } from "../../../../../../lib/portal-auth";
+import {
+  ensurePrivateAiDocumentAnalysisWorkflow,
+  healTerminalPrivateAiWorkflowAdmission,
+  type PrivateAiWorkflowBinding,
+} from "../../../../../../lib/private-ai-workflow-dispatch";
 
 export const dynamic = "force-dynamic";
 
 type AnalysisRuntimeEnv = CloudflareEnv & {
-  AI?: Ai;
-  AZYLGO_ANALYSIS_PRIVATE_JWK?: string;
-  AZYLGO_ANALYSIS_WORKER_URL?: string;
+  PRIVATE_AI_DOCUMENT_ANALYSIS?: PrivateAiWorkflowBinding;
 };
 
-class AnalysisUnavailableError extends Error {}
+const MAX_REQUEST_BYTES = 4_096;
+
+function response(value: unknown, status = 200) {
+  return NextResponse.json(value, {
+    status,
+    headers: { "cache-control": "private, no-store, max-age=0" },
+  });
+}
 
 function jsonError(message: string, status = 400) {
-  return NextResponse.json({ error: message }, { status });
+  return response({ error: message }, status);
 }
 
 function isSameOrigin(request: Request) {
@@ -39,8 +51,54 @@ function isSameOrigin(request: Request) {
   return origin === new URL(request.url).origin && (!fetchSite || fetchSite === "same-origin");
 }
 
-function validId(value: string) {
-  return /^[a-zA-Z0-9-]{8,64}$/.test(value);
+function validId(value: unknown): value is string {
+  return typeof value === "string" && /^[a-zA-Z0-9-]{8,64}$/.test(value);
+}
+
+async function boundedJson(request: Request) {
+  const declaredLength = Number(request.headers.get("content-length") ?? 0);
+  if (Number.isFinite(declaredLength) && declaredLength > MAX_REQUEST_BYTES) {
+    throw new PortalActionError("Żądanie jest zbyt duże.", 413);
+  }
+  if (!request.body) throw new PortalActionError("Nieprawidłowe dane.", 400);
+
+  const reader = request.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > MAX_REQUEST_BYTES) {
+        await reader.cancel();
+        throw new PortalActionError("Żądanie jest zbyt duże.", 413);
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+
+  const bytes = new Uint8Array(total);
+  try {
+    let offset = 0;
+    for (const chunk of chunks) {
+      bytes.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+    const value: unknown = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+    if (!value || typeof value !== "object" || Array.isArray(value)) {
+      throw new PortalActionError("Nieprawidłowe dane.", 400);
+    }
+    return value as Record<string, unknown>;
+  } catch (error) {
+    if (error instanceof PortalActionError) throw error;
+    throw new PortalActionError("Nieprawidłowe dane.", 400);
+  } finally {
+    bytes.fill(0);
+    for (const chunk of chunks) chunk.fill(0);
+  }
 }
 
 function safeFilename(value: string) {
@@ -52,143 +110,108 @@ function encodedFilename(value: string) {
   return encodeURIComponent(value).replace(/[!'()*]/g, (character) => `%${character.charCodeAt(0).toString(16).toUpperCase()}`);
 }
 
-function runtimeEnv() {
-  return env as AnalysisRuntimeEnv;
-}
-
-function privateJwk(value: string | undefined): JsonWebKey | null {
-  if (!value) return null;
-  try {
-    const parsed: unknown = JSON.parse(value);
-    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return null;
-    const candidate = parsed as Record<string, unknown>;
-    if (candidate.kty !== "EC" || candidate.crv !== "P-256" || typeof candidate.d !== "string") return null;
-    return candidate;
-  } catch {
-    return null;
-  }
-}
-
-async function analyzeThroughOwnedWorker(
-  body: ArrayBuffer,
-  contentType: string,
-  filename: string,
-  analysisEnv: AnalysisRuntimeEnv,
-): Promise<DocumentAnalysisResult> {
-  const key = privateJwk(analysisEnv.AZYLGO_ANALYSIS_PRIVATE_JWK);
-  const endpointValue = analysisEnv.AZYLGO_ANALYSIS_WORKER_URL;
-  if (!key || !endpointValue) throw new AnalysisUnavailableError("Brak bezpiecznego kanału analizy.");
-
-  let endpoint: URL;
-  try {
-    endpoint = new URL(endpointValue);
-  } catch {
-    throw new AnalysisUnavailableError("Nieprawidłowy adres usługi analizy.");
-  }
-  if (endpoint.protocol !== "https:" || endpoint.pathname !== "/api/internal/document-analysis") {
-    throw new AnalysisUnavailableError("Nieprawidłowy adres usługi analizy.");
-  }
-
-  const timestamp = String(Math.floor(Date.now() / 1000));
-  const nonce = crypto.randomUUID().replace(/-/g, "");
-  const filenameHeader = encodeAnalysisFilename(filename);
-  const signature = await signDocumentAnalysisRequest({ body, contentType, filenameHeader, timestamp, nonce }, key);
-  let response: Response;
-  try {
-    response = await fetch(endpoint, {
-      method: "POST",
-      headers: {
-        "content-type": contentType,
-        "x-azylgo-filename": filenameHeader,
-        "x-azylgo-timestamp": timestamp,
-        "x-azylgo-nonce": nonce,
-        "x-azylgo-signature": signature,
-      },
-      body,
-      signal: AbortSignal.timeout(90_000),
-    });
-  } catch {
-    throw new AnalysisUnavailableError("Usługa analizy jest chwilowo niedostępna.");
-  }
-  if (!response.ok) {
-    throw new AnalysisUnavailableError("Usługa analizy nie przyjęła dokumentu.");
-  }
-  const contentLength = Number(response.headers.get("content-length") ?? 0);
-  if (Number.isFinite(contentLength) && contentLength > 2 * 1024 * 1024) {
-    throw new AnalysisUnavailableError("Odpowiedź usługi analizy jest zbyt duża.");
-  }
-  const parsed: unknown = await response.json();
-  const result = parseDocumentAnalysisResult(parsed, filename);
-  if (!result) throw new AnalysisUnavailableError("Usługa zwróciła nieprawidłowy wynik.");
-  return result;
-}
-
-async function runAnalysis(body: ArrayBuffer, contentType: string, filename: string) {
-  const analysisEnv = runtimeEnv();
-  if (analysisEnv.AI) return analyzeDocumentWithAi(analysisEnv.AI, { body, contentType, filename });
-  return analyzeThroughOwnedWorker(body, contentType, filename, analysisEnv);
+async function closePendingAnalysis(
+  user: NonNullable<Awaited<ReturnType<typeof getPortalUser>>>,
+  documentId: string,
+  provider: string,
+  code: string,
+) {
+  await failCaseDocumentAnalysis(user, documentId, "unavailable", privateAiFailureReason(code), provider);
 }
 
 export async function POST(request: Request) {
   if (!isSameOrigin(request)) return jsonError("Odrzucono żądanie spoza AzylGo.", 403);
   const user = await getPortalUser();
   if (!user) return jsonError("Zaloguj się do AzylGo.", 401);
-  if (!request.headers.get("content-type")?.toLowerCase().startsWith("application/json")) {
+  if (request.headers.get("content-type")?.split(";", 1)[0].trim().toLowerCase() !== "application/json") {
     return jsonError("Nieprawidłowy format żądania.", 415);
   }
-  const requestLength = Number(request.headers.get("content-length") ?? 0);
-  if (Number.isFinite(requestLength) && requestLength > 4_096) return jsonError("Żądanie jest zbyt duże.", 413);
 
   let documentId = "";
+  let provider = "";
+  let attemptStarted = false;
   try {
     await assertR1LegacyRouteAccess(user);
-    const payload: unknown = await request.json();
-    if (typeof payload !== "object" || payload === null || Array.isArray(payload)) return jsonError("Nieprawidłowe dane.");
-    const candidate = (payload as Record<string, unknown>).documentId;
-    documentId = typeof candidate === "string" ? candidate.slice(0, 64) : "";
-    if (!validId(documentId)) return jsonError("Nieprawidłowy identyfikator dokumentu.");
+    const payload = await boundedJson(request);
+    if (Object.keys(payload).length !== 1 || !Object.hasOwn(payload, "documentId")) {
+      return jsonError("Nieprawidłowe dane.");
+    }
+    if (!validId(payload.documentId)) return jsonError("Nieprawidłowy identyfikator dokumentu.");
+    documentId = payload.documentId;
 
-    const document = await startCaseDocumentAnalysis(user, documentId);
+    const { document, admission } = await startCaseDocumentAnalysis(user, documentId);
+    const token = admission.token;
+    provider = admission.provider;
+    attemptStarted = admission.state === "started";
     if (document.sizeBytes <= 0 || document.sizeBytes > MAX_ANALYSIS_FILE_BYTES) {
       throw new PortalActionError("Dokument ma nieprawidłowy rozmiar.", 413);
     }
-    const object = await portalBucket().get(document.objectKey);
-    if (!object) throw new PortalActionError("Plik nie istnieje w prywatnym magazynie.", 404);
-    const body = await object.arrayBuffer();
-    if (body.byteLength !== document.sizeBytes || body.byteLength > MAX_ANALYSIS_FILE_BYTES) {
-      throw new PortalActionError("Nie udało się bezpiecznie odczytać dokumentu.", 409);
+    if (normalizePrivateAiContentType(document.contentType) === "application/pdf") {
+      await closePendingAnalysis(user, documentId, provider, PRIVATE_AI_PDF_UNSUPPORTED);
+      return response({
+        error: "Analiza PDF nie jest jeszcze obsługiwana. Dokument pozostał zapisany i wymaga sprawdzenia ręcznego.",
+        code: PRIVATE_AI_PDF_UNSUPPORTED,
+        state: await getPortalCase(user, document.caseId),
+      }, 415);
+    }
+    if (!isPrivateAiSupportedImage(document.contentType)) {
+      await closePendingAnalysis(user, documentId, provider, PRIVATE_AI_IMAGE_UNSUPPORTED);
+      return response({
+        error: "Ten format obrazu nie jest obsługiwany. Dokument pozostał zapisany i wymaga sprawdzenia ręcznego.",
+        code: PRIVATE_AI_IMAGE_UNSUPPORTED,
+        state: await getPortalCase(user, document.caseId),
+      }, 415);
+    }
+    if (document.sizeBytes > MAX_PRIVATE_AI_IMAGE_BYTES) {
+      await closePendingAnalysis(user, documentId, provider, PRIVATE_AI_IMAGE_TOO_LARGE);
+      return response({
+        error: "To zdjęcie jest zbyt duże do bezpiecznej analizy. Dokument pozostał zapisany; zmniejsz plik poniżej 4 MB albo sprawdź go ręcznie.",
+        code: PRIVATE_AI_IMAGE_TOO_LARGE,
+        state: await getPortalCase(user, document.caseId),
+      }, 413);
     }
 
-    const result = await runAnalysis(body, document.contentType, document.originalFilename);
-    const extractedObjectKey = `case-analysis/${document.profileId}/${document.caseId}/${document.id}/ocr.md`;
-    await portalBucket().put(extractedObjectKey, result.extractedText, {
-      httpMetadata: { contentType: "text/markdown; charset=utf-8" },
-      customMetadata: { caseId: document.caseId, profileId: document.profileId, documentId: document.id },
-    });
-    return NextResponse.json(await completeCaseDocumentAnalysis(user, document.id, {
-      provider: result.provider,
-      extractedObjectKey,
-      extractedText: result.extractedText,
-      analysis: result.analysis,
-    }));
+    const workflow = (env as AnalysisRuntimeEnv).PRIVATE_AI_DOCUMENT_ANALYSIS;
+    if (!workflow) {
+      if (attemptStarted) await closePendingAnalysis(user, documentId, provider, "PRIVATE_AI_WORKFLOW_BINDING_MISSING");
+      return response({
+        error: "Analiza jest chwilowo niedostępna. Dokument pozostał bezpiecznie zapisany.",
+        state: await getPortalCase(user, document.caseId),
+      }, 503);
+    }
+    const dispatch = await ensurePrivateAiDocumentAnalysisWorkflow(workflow, { kind: "case", documentId, token });
+    if (await healTerminalPrivateAiWorkflowAdmission(
+      dispatch,
+      (code) => closePendingAnalysis(user, documentId, provider, code),
+    )) {
+      return response({
+        error: "Poprzednia analiza zakończyła się bez publikacji. Spróbuj ponownie.",
+        state: await getPortalCase(user, document.caseId),
+      }, 503);
+    }
+    if (dispatch.state === "unavailable") {
+      if (attemptStarted) await closePendingAnalysis(user, documentId, provider, "PRIVATE_AI_WORKFLOW_CREATE_FAILED");
+      return response({
+        error: "Nie udało się rozpocząć analizy. Dokument pozostał bezpiecznie zapisany.",
+        state: await getPortalCase(user, document.caseId),
+      }, 503);
+    }
+    return response({
+      operationId: token,
+      code: admission.state === "existing" ? "PRIVATE_AI_ANALYSIS_IN_PROGRESS" : undefined,
+      state: await getPortalCase(user, document.caseId),
+    }, 202);
   } catch (error) {
-    if (documentId && validId(documentId)) {
+    if (attemptStarted && documentId && provider) {
       try {
-        const unavailable = error instanceof AnalysisUnavailableError;
-        await failCaseDocumentAnalysis(
-          user,
-          documentId,
-          unavailable ? "unavailable" : "failed",
-          unavailable ? "Analiza jest chwilowo niedostępna. Spróbuj ponownie później." : "Analiza nie powiodła się. Spróbuj ponownie lub sprawdź dokument ręcznie.",
-        );
+        await closePendingAnalysis(user, documentId, provider, "PRIVATE_AI_REQUEST_FAILED");
       } catch {
-        // The original safe error is returned even if status persistence is unavailable.
+        // The original safe response remains authoritative.
       }
     }
     if (error instanceof PortalActionError) return jsonError(error.message, error.status);
-    if (error instanceof AnalysisUnavailableError) return jsonError("Analiza jest chwilowo niedostępna. Spróbuj ponownie później.", 503);
     console.error(JSON.stringify({ message: "portal.case.document.analysis_failed" }));
-    return jsonError("Nie udało się przeanalizować dokumentu. Sprawdź plik i spróbuj ponownie.", 503);
+    return jsonError("Nie udało się rozpocząć analizy. Dokument pozostał bezpiecznie zapisany.", 503);
   }
 }
 

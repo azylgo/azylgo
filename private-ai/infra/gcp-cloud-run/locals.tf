@@ -99,6 +99,7 @@ locals {
     },
     var.activate_runtime ? tomap({
       AZYLGO_RUNTIME_SOURCE_SHA                      = var.runtime_image_source_sha
+      AZYLGO_RUNTIME_REVIEW_SHA                      = var.runtime_review_sha
       AZYLGO_RUNTIME_PROMOTION_SHA                   = var.runtime_promotion_sha
       AZYLGO_RUNTIME_MANIFEST_RAW_SHA256             = var.runtime_production_manifest_raw_sha256
       AZYLGO_RUNTIME_STAGE_PRODUCTION_RECEIPT_OBJECT = var.runtime_stage_production_receipt_object

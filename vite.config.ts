@@ -35,9 +35,21 @@ const localBindingConfig = {
 const productionBindingConfig = {
   main: "./worker/index.ts",
   compatibility_date: "2026-08-01",
-  triggers: { crons: ["17 * * * *"] },
-  ai: { binding: "AI" },
+  triggers: { crons: ["17 * * * *", "*/5 * * * *"] },
   images: { binding: "IMAGES" },
+  services: [
+    {
+      binding: "PRIVATE_AI_SERVICE",
+      service: "azylgo-private-ai-eu",
+    },
+  ],
+  workflows: [
+    {
+      name: "azylgo-private-ai-document-analysis",
+      binding: "PRIVATE_AI_DOCUMENT_ANALYSIS",
+      class_name: "PrivateAiDocumentAnalysisWorkflow",
+    },
+  ],
   d1_databases: [
     {
       binding: "DB",
@@ -76,9 +88,14 @@ export default defineConfig(async () => {
         viteEnvironment: { name: "rsc", childEnvironments: ["ssr"] },
         inspectorPort: false,
         remoteBindings: false,
-        config: isCloudflareWorkersBuild
-          ? productionBindingConfig
-          : localBindingConfig,
+        config: (config) => {
+          Object.assign(
+            config,
+            isCloudflareWorkersBuild
+              ? productionBindingConfig
+              : localBindingConfig,
+          );
+        },
       }),
     ],
   };

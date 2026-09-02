@@ -168,3 +168,21 @@ Consequences:
 - the landing states that AzylGo is for people already in Poland and does not organize entry, transport, border crossing or help at the border;
 - lawyers, representatives, foundations and organizations receive a dedicated product explanation and registration route;
 - a professional role claim does not verify credentials or grant access to a client's data without separate authorization.
+
+## D-012 — Dossier analysis uses only the private AzylGo AI plane
+
+**Date:** 2026-09-02
+**Status:** accepted
+
+Document analysis that can see dossier content runs asynchronously through the
+private, self-hosted AzylGo AI service in the EU. It has no hosted model or external
+fallback.
+
+Consequences:
+
+- the interface reports a real background-processing state and says that leaving the page is safe;
+- every automatic result remains explicitly subject to human review;
+- JPG, PNG and WEBP may be analyzed only after the user's deliberate action;
+- PDF files remain stored but automatic PDF analysis is shown as unsupported and requiring manual review;
+- privacy copy names the private network and self-hosted EU processing boundary instead of Workers AI;
+- a missing capability, binding or valid sealed-protocol response fails closed without publishing partial facts.

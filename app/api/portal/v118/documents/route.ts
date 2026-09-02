@@ -3,9 +3,13 @@ import {
   getV118UploadTarget,
   getV118WorkspaceState,
 } from "../../../../../db/v118";
-import { registerV118ProfileDocumentAtomically } from "../../../../../db/v118-upload";
+import {
+  registerV118ProfileDocumentAtomically,
+  v118ProfileDocumentRegistrationState,
+} from "../../../../../db/v118-upload";
 import { portalBucket, PortalActionError } from "../../../../../db/portal";
 import { getPortalUser } from "../../../../../lib/portal-auth";
+import { compensatePrivateUpload } from "../../../../../lib/private-upload-compensation";
 import { isV118Enabled } from "../../../../../lib/v118-feature";
 
 export const dynamic = "force-dynamic";
@@ -74,7 +78,7 @@ export async function POST(request: Request) {
   const declared = Number(request.headers.get("content-length") ?? 0);
   if (Number.isFinite(declared) && declared > MAX_MULTIPART_BYTES) return jsonError("Jeden plik może mieć najwyżej 12 MB.", 413);
 
-  let objectKey = "";
+  let pendingUpload: { id: string; profileId: string; sessionId: string; objectKey: string } | null = null;
   try {
     const formData = await request.formData();
     const profileId = text(formData.get("profileId"), 64);
@@ -92,11 +96,13 @@ export async function POST(request: Request) {
     if (!contentType) return jsonError("Dozwolone są prawdziwe pliki PDF, JPG, PNG lub WEBP.", 415);
     const fileDigest = await digest(file);
     const documentId = crypto.randomUUID();
-    objectKey = `profile-inbox/${profileId}/${sessionId}/${documentId}`;
-    await portalBucket().put(objectKey, file, {
+    const objectKey = `profile-inbox/${profileId}/${sessionId}/${documentId}`;
+    pendingUpload = { id: documentId, profileId, sessionId, objectKey };
+    const stored = await portalBucket().put(objectKey, file, {
       httpMetadata: { contentType },
       customMetadata: { profileId, sessionId, digest: fileDigest },
     });
+    if (!stored?.version) throw new Error("V118_DOCUMENT_R2_VERSION_MISSING");
     const registered = await registerV118ProfileDocumentAtomically(user, {
       id: documentId,
       profileId,
@@ -106,18 +112,18 @@ export async function POST(request: Request) {
       contentType,
       sizeBytes: file.size,
       digest: fileDigest,
+      objectVersion: stored.version,
     });
     return response({
       state: await getV118WorkspaceState(user),
       uploaded: registered,
     });
   } catch (error) {
-    if (objectKey) {
-      try {
-        await portalBucket().delete(objectKey);
-      } catch {
-        // The database registration error remains the authoritative response.
-      }
+    if (pendingUpload) {
+      await compensatePrivateUpload(
+        () => v118ProfileDocumentRegistrationState(user, pendingUpload as NonNullable<typeof pendingUpload>),
+        () => portalBucket().delete((pendingUpload as NonNullable<typeof pendingUpload>).objectKey),
+      );
     }
     if (error instanceof PortalActionError) return jsonError(error.message, error.status);
     console.error(JSON.stringify({ message: "v118.document_upload_failed" }));

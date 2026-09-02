@@ -38,7 +38,7 @@ jobs:
       AZYLGO_PII_KEY_ID: "life_to_law_2026_08"
       AZYLGO_PRODUCT_VERSION: "v1"
       AZYLGO_PACKAGE_VERSION: "1.0.0"
-      AZYLGO_SCHEMA_VERSION: "0025"
+      AZYLGO_SCHEMA_VERSION: "0026"
       AZYLGO_AUTH_EMAIL_SENDER: "no-reply@auth.azylgo.pl"
       AZYLGO_DEPLOY_START_DEADLINE_SECONDS: "3600"
 
@@ -131,6 +131,20 @@ jobs:
             npm run lint
           node scripts/select-cloudflare-deploy-credential.mjs run none -- \
             npm run test:unit
+
+      - name: Wait for the exact private AI Worker and capability before any production mutation
+        id: private_ai_readiness
+        timeout-minutes: 20
+        shell: bash
+        run: |
+          set -euo pipefail
+          node scripts/select-cloudflare-deploy-credential.mjs run deploy -- \
+            node scripts/verify-private-ai-main-readiness.mjs \
+              --wrangler-path node_modules/wrangler/bin/wrangler.js \
+              --temp-dir "${RUNNER_TEMP}/private-ai-main-readiness-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" \
+              --expected-source-sha "${GITHUB_SHA}" \
+              --timeout-ms 900000 \
+              --output "${RUNNER_TEMP}/azylgo-release-evidence/private-ai-main-readiness.json"
 
       - name: Open the bounded production mutation window
         timeout-minutes: 1
@@ -298,10 +312,18 @@ jobs:
           ]) {
             delete config[key];
           }
-          config.triggers = { crons: ["17 * * * *"] };
+          config.triggers = { crons: ["17 * * * *", "*/5 * * * *"] };
           config.assets = { directory: "../client", binding: "ASSETS" };
           config.images = { binding: "IMAGES" };
-          config.ai = { binding: "AI" };
+          config.services = [{
+            binding: "PRIVATE_AI_SERVICE",
+            service: "azylgo-private-ai-eu",
+          }];
+          config.workflows = [{
+            name: "azylgo-private-ai-document-analysis",
+            binding: "PRIVATE_AI_DOCUMENT_ANALYSIS",
+            class_name: "PrivateAiDocumentAnalysisWorkflow",
+          }];
           config.d1_databases = [{
             binding: "DB",
             database_name: process.env.CLOUDFLARE_D1_DATABASE_NAME,
@@ -530,6 +552,7 @@ jobs:
             "0023_intake_r1_procedure_unknown.sql",
             "0024_life_to_law_idempotency.sql",
             "0025_intake_procedure_rollback_bridge.sql",
+            "0026_private_ai_analysis_receipts.sql",
           ];
           const outputPath = String(process.env.D1_PENDING_MIGRATIONS_PATH || "").trim();
           if (!outputPath) {
@@ -774,9 +797,21 @@ jobs:
             binding?.name === "AUTH_EMAIL"
             && binding?.type === "send_email"
           ));
-          const aiBindings = bindings.filter((binding) => (
-            binding?.name === "AI"
-            && binding?.type === "ai"
+          const privateAiServiceBindings = bindings.filter((binding) => (
+            binding?.name === "PRIVATE_AI_SERVICE"
+            && binding?.type === "service"
+            && binding?.service === "azylgo-private-ai-eu"
+          ));
+          const privateAiWorkflowBindings = bindings.filter((binding) => (
+            binding?.name === "PRIVATE_AI_DOCUMENT_ANALYSIS"
+            && binding?.type === "workflow"
+            && binding?.workflow_name === "azylgo-private-ai-document-analysis"
+            && binding?.class_name === "PrivateAiDocumentAnalysisWorkflow"
+          ));
+          const allServiceBindings = bindings.filter((binding) => binding?.type === "service");
+          const allWorkflowBindings = bindings.filter((binding) => binding?.type === "workflow");
+          const hostedAiBindings = bindings.filter((binding) => (
+            binding?.type === "ai" || binding?.name === "AI"
           ));
           const emailBinding = emailBindings[0];
           if (
@@ -790,8 +825,14 @@ jobs:
           ) {
             throw new Error("Production PII binding verification failed.");
           }
-          if (aiBindings.length !== 1) {
-            throw new Error("Production Workers AI binding verification failed.");
+          if (
+            privateAiServiceBindings.length !== 1
+            || privateAiWorkflowBindings.length !== 1
+            || allServiceBindings.length !== 1
+            || allWorkflowBindings.length !== 1
+            || hostedAiBindings.length !== 0
+          ) {
+            throw new Error("Production private AI service/workflow binding verification failed.");
           }
           if (
             emailBindings.length !== 1
@@ -806,7 +847,8 @@ jobs:
             verifiedBindings: [
               ...expectedPiiBindings.map(({ binding }) => `${binding}:secrets_store_secret`),
               "AUTH_EMAIL:send_email",
-              "AI:ai",
+              "PRIVATE_AI_SERVICE:service:azylgo-private-ai-eu",
+              "PRIVATE_AI_DOCUMENT_ANALYSIS:workflow:azylgo-private-ai-document-analysis",
             ],
             previousPiiRotationPreserved: expectedPiiBindings.some(
               ({ binding }) => binding === "INTAKE_PII_KEY_PREVIOUS",

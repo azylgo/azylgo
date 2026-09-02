@@ -53,6 +53,14 @@ async function activeRelease() {
     model.runtime.gpuResidentMiB = gpu ? 15_000 : 0;
   }
   boundary.runtime.state = "provisioned";
+  boundary.dataPolicy = {
+    externalAiAllowed: false,
+    realDossierEvaluationAllowed: true,
+    privateAiApplicationProfile: "S1-sealed-document-analysis",
+    governanceApprovalSha256: "b".repeat(64),
+    privacyPolicySha256: "c".repeat(64),
+    syntheticEvaluationRequired: true,
+  };
   boundary.deploymentReady = true;
   boundary.blockingGates = [];
   profile.status = "release-approved";
@@ -91,6 +99,16 @@ test("exact active manifests render only the isolated Worker bindings", async ()
   assert.equal(plan.activationEligible, true);
   assert.deepEqual(plan.blockers, []);
   assert.equal(plan.vpcServiceId, SERVICE_ID);
+  const missingGovernanceBinding = structuredClone(release);
+  delete missingGovernanceBinding.boundary.dataPolicy.governanceApprovalSha256;
+  const ungovernedPlan = buildPrivateAiWorkerPlan({
+    ...missingGovernanceBinding,
+    sourceSha: SOURCE_SHA,
+    vpcServiceId: SERVICE_ID,
+    secretsStoreId: STORE_ID,
+  });
+  assert.equal(ungovernedPlan.activationEligible, false);
+  assert.ok(ungovernedPlan.blockers.includes("CLOUDFLARE_BOUNDARY_NOT_READY"));
   for (const rejectedServiceId of [
     "11111111-1111-8111-8111-111111111111",
     "not-a-cloudflare-uuid",

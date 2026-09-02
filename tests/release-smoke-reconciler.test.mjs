@@ -641,7 +641,7 @@ test("cron OAuth cleanup preserves the bounded legacy Apple row while the live p
   assert.match(liveVerifier, /rowExpiresAt <= startedAt \+ \(12 \* 60_000\)/);
 });
 
-test("production runtime exposes no cleanup endpoint and schedules the sole bounded cron", async () => {
+test("production runtime exposes no cleanup endpoint and schedules bounded purpose-specific crons", async () => {
   const [worker, wrangler, vite, baseline] = await Promise.all([
     read("../worker/index.ts"),
     read("../wrangler.jsonc"),
@@ -651,7 +651,9 @@ test("production runtime exposes no cleanup endpoint and schedules the sole boun
   assert.match(worker, /async scheduled\(controller: ScheduledController, env: Env\)/);
   assert.match(worker, /await reconcileStaleReleaseSmoke\(/);
   assert.doesNotMatch(worker, /release-smoke-cleanup|reconcile-release-smoke/);
-  assert.deepEqual(JSON.parse(wrangler).triggers, { crons: ["17 * * * *"] });
-  assert.match(vite, /triggers:\s*\{\s*crons:\s*\["17 \* \* \* \*"\]/);
+  assert.deepEqual(JSON.parse(wrangler).triggers, { crons: ["17 * * * *", "*/5 * * * *"] });
+  assert.match(vite, /triggers:\s*\{\s*crons:\s*\["17 \* \* \* \*", "\*\/5 \* \* \* \*"\]/);
   assert.match(baseline, /EXPECTED_RELEASE_SMOKE_CRON = "17 \* \* \* \*"/);
+  assert.match(baseline, /EXPECTED_PRIVATE_AI_ACK_CRON = "\*\/5 \* \* \* \*"/);
+  assert.match(worker, /controller\.cron === PRIVATE_AI_ACK_RECONCILE_CRON[\s\S]*minimumAgeMinutes: 1/);
 });

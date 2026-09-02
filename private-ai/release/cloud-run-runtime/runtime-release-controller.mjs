@@ -6,18 +6,22 @@ import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
-import { HMAC_AUTH_VERSION } from "../../runtime/src/request-auth.mjs";
 import { canonicalJson, parseQualifiedGcsObject, sha256Hex } from "../cloud-run-images/phase-evidence-contract.mjs";
 import {
   JOB_CONTRACT_RECEIPT_SCHEMA,
   EXECUTION_INTENT_SCHEMA,
+  PRIVATE_AI_GOVERNANCE_RECORD_PATH,
+  PRIVATE_AI_PRIVACY_POLICY_PATH,
+  RUNTIME_EVIDENCE_REVIEW_WORKFLOW,
   RUN_EVIDENCE_RECEIPT_SCHEMA,
   REVIEWED_EVIDENCE_CONTRACTS,
   STAGE_CANDIDATE_RECEIPT_SCHEMA,
   STAGE_PRODUCTION_RECEIPT_SCHEMA,
+  S0_VERIFICATION_REMAINING_REQUIREMENTS,
   TERRAFORM_EVIDENCE_KEYS,
   VERIFY_EVIDENCE_RECEIPT_SCHEMA,
   canonicalSha256,
+  materializePromotionArtifacts,
   materializePromotionBundle,
   materializeS0Preflight,
   materializeStageCandidate,
@@ -30,12 +34,18 @@ import {
   validatePromotionRequest,
   validateRunEvidenceReceipt,
   validateRuntimeEvidence,
+  validateRuntimePromotionSpec,
+  validateS1GovernanceRecord,
   validateStageCandidateReceipt,
   validateStageProductionReceipt,
   validateVerificationReceipt,
   validateWorkflowBinding,
 } from "./runtime-release-contract.mjs";
 import { validateReleaseSpec } from "../cloud-run-images/validate-image-release-spec.mjs";
+import {
+  isGcsCreateOnlyAlreadyExists,
+  uploadGcsBytesCreateOnly,
+} from "../gcs-create-only.mjs";
 
 const GIT_SHA = /^[a-f0-9]{40}$/;
 const SHA256 = /^[a-f0-9]{64}$/;
@@ -43,11 +53,17 @@ const GENERATION = /^[1-9][0-9]*$/;
 const UNQUALIFIED_GCS = /^gs:\/\/([a-z0-9][a-z0-9._-]{1,61}[a-z0-9])\/([A-Za-z0-9._/-]+)$/;
 const RUNTIME_MANIFEST_BUCKET = "azylgo-private-ai-20260831-runtime-manifest-eu";
 const RELEASE_EVIDENCE_BUCKET = "azylgo-private-ai-20260831-release-evidence-eu";
+const PROMOTION_ARTIFACT_PATHS = Object.freeze([
+  "infra/cloudflare/private-ai-model-manifest.json",
+  "private-ai/infra/gcp-cloud-run/profile.release.json",
+  "private-ai/model-manifest.candidate.json",
+]);
 const OPERATIONS = new Set([
   "prepare-s0-candidate",
   "stage-candidate",
   "run-evidence",
   "verify-receipt",
+  "prepare-promotion-artifacts",
   "stage-production",
 ]);
 const CONFIRMATIONS = Object.freeze({
@@ -55,13 +71,11 @@ const CONFIRMATIONS = Object.freeze({
   "stage-candidate": "STAGE_PRIVATE_AI_RUNTIME_CANDIDATE",
   "run-evidence": "RUN_PRIVATE_AI_RUNTIME_EVIDENCE",
   "verify-receipt": "VERIFY_PRIVATE_AI_RUNTIME_EVIDENCE",
+  "prepare-promotion-artifacts": "PREPARE_PRIVATE_AI_RUNTIME_PROMOTION_ARTIFACTS",
   "stage-production": "STAGE_PRIVATE_AI_RUNTIME_PRODUCTION",
 });
 const REMAINING_ACTIVATION_REQUIREMENTS = Object.freeze([
-  "APPLIED_TOPOLOGY_REVIEW_REQUIRED",
-  "INDEPENDENT_ACTIVATION_REVIEW_REQUIRED",
-  "NETWORK_POLICY_ENFORCEMENT_EVIDENCE_REQUIRED",
-  "RESET_SAFE_REPLAY_EVIDENCE_REQUIRED",
+  ...S0_VERIFICATION_REMAINING_REQUIREMENTS,
 ]);
 
 function fail(code) {
@@ -88,17 +102,25 @@ function parseArguments(values) {
     if (Object.hasOwn(args, key)) fail(`DUPLICATE_ARGUMENT:${key}`);
     args[key] = values[index + 1];
   }
-  const allowed = new Set(["operation", "s0", "s1", "input-object", "input-sha256", "output-directory", "confirm"]);
+  const allowed = new Set([
+    "operation", "s0", "review", "promotion", "input-object", "input-sha256", "output-directory", "confirm",
+  ]);
   if (Object.keys(args).some((key) => !allowed.has(key))) fail("USAGE");
   for (const key of ["operation", "s0", "output-directory", "confirm"]) if (!args[key]) fail("USAGE");
   if (!OPERATIONS.has(args.operation) || args.confirm !== CONFIRMATIONS[args.operation]) {
     fail("OPERATION_NOT_CONFIRMED");
   }
   if (!GIT_SHA.test(args.s0 || "")) fail("S0_SHA_INVALID");
+  if (args.operation === "prepare-promotion-artifacts" || args.operation === "stage-production") {
+    if (!GIT_SHA.test(args.review || "") || args.review === args.s0) fail("REVIEW_SHA_INVALID");
+  } else if (args.review) {
+    fail("REVIEW_SHA_NOT_ALLOWED_FOR_S0_OPERATION");
+  }
   if (args.operation === "stage-production") {
-    if (!GIT_SHA.test(args.s1 || "") || args.s1 === args.s0) fail("S1_SHA_INVALID");
-  } else if (args.s1) {
-    fail("S1_NOT_ALLOWED_FOR_S0_OPERATION");
+    if (!GIT_SHA.test(args.promotion || "")
+      || new Set([args.s0, args.review, args.promotion]).size !== 3) fail("PROMOTION_SHA_INVALID");
+  } else if (args.promotion) {
+    fail("PROMOTION_SHA_NOT_ALLOWED_FOR_NON_PRODUCTION_OPERATION");
   }
   if (args.operation !== "prepare-s0-candidate") {
     if (!args["input-object"] || !SHA256.test(args["input-sha256"] || "")) fail("INPUT_REFERENCE_REQUIRED");
@@ -131,6 +153,106 @@ function defaultCommand(command, args) {
   });
   if (result.status !== 0) fail(`COMMAND_FAILED:${command}:${args.slice(0, 4).join(":")}`);
   return String(result.stdout || "").trim();
+}
+
+function defaultGitCommand(args, cwd) {
+  const result = spawnSync("git", args, {
+    cwd,
+    encoding: args[0] === "show" ? null : "utf8",
+    maxBuffer: 4 * 1024 * 1024,
+    windowsHide: true,
+  });
+  return Object.freeze({
+    status: result.status,
+    stdout: result.stdout ?? (args[0] === "show" ? Buffer.alloc(0) : ""),
+  });
+}
+
+function gitSuccess(runGitCommand, args, repositoryRoot, code) {
+  const result = runGitCommand(args, repositoryRoot);
+  if (result?.status !== 0) fail(code);
+  return result.stdout;
+}
+
+export function assertCommitChain({
+  sourceSha,
+  reviewSha,
+  promotionSha = undefined,
+  repositoryRoot,
+  runGitCommand = defaultGitCommand,
+}) {
+  if (!GIT_SHA.test(sourceSha || "") || !GIT_SHA.test(reviewSha || "")
+    || sourceSha === reviewSha || (promotionSha !== undefined
+      && (!GIT_SHA.test(promotionSha) || new Set([sourceSha, reviewSha, promotionSha]).size !== 3))) {
+    fail("PROMOTION_COMMIT_CHAIN_INVALID");
+  }
+  for (const [name, sha] of [["S0", sourceSha], ["REVIEW", reviewSha], ["PROMOTION", promotionSha]]) {
+    if (sha !== undefined) gitSuccess(runGitCommand, ["cat-file", "-e", `${sha}^{commit}`], repositoryRoot,
+      `${name}_COMMIT_NOT_AVAILABLE`);
+  }
+  gitSuccess(runGitCommand, ["merge-base", "--is-ancestor", sourceSha, reviewSha], repositoryRoot,
+    "S0_NOT_ANCESTOR_OF_REVIEW");
+  if (promotionSha !== undefined) {
+    gitSuccess(runGitCommand, ["merge-base", "--is-ancestor", reviewSha, promotionSha], repositoryRoot,
+      "REVIEW_NOT_ANCESTOR_OF_PROMOTION");
+    const actualChanges = String(gitSuccess(runGitCommand,
+      ["diff", "--name-status", "--no-renames", reviewSha, promotionSha], repositoryRoot,
+      "PROMOTION_DIFF_READ_FAILED")).trim();
+    const expectedChanges = PROMOTION_ARTIFACT_PATHS.map((path) => `M\t${path}`).join("\n");
+    if (actualChanges !== expectedChanges) fail("PROMOTION_COMMIT_CONTAINS_NON_ARTIFACT_CHANGES");
+  }
+  const expectedHead = promotionSha ?? reviewSha;
+  const head = String(gitSuccess(runGitCommand, ["rev-parse", "--verify", "HEAD"], repositoryRoot,
+    "GIT_HEAD_READ_FAILED")).trim();
+  if (head !== expectedHead) fail("WORKFLOW_HEAD_COMMIT_MISMATCH");
+  return Object.freeze({ sourceSha, reviewSha, promotionSha: promotionSha ?? null, verified: true });
+}
+
+function verifyReviewWorkflowImplementations({ request, reviewedEvidence, reviewedEvidenceMeasurements, reviewSha, repositoryRoot, runGitCommand }) {
+  const cache = new Map();
+  const requestWorkflow = request?.workflow?.workflow;
+  if (requestWorkflow !== RUNTIME_EVIDENCE_REVIEW_WORKFLOW) {
+    fail("PROMOTION_REQUEST_WORKFLOW_PATH_INVALID");
+  }
+  gitSuccess(runGitCommand, ["show", `${reviewSha}:${requestWorkflow}`], repositoryRoot,
+    "PROMOTION_REQUEST_WORKFLOW_NOT_PRESENT_AT_REVIEW_SHA");
+  for (const key of TERRAFORM_EVIDENCE_KEYS) {
+    const reviewed = reviewedEvidence[key];
+    const measurement = reviewedEvidenceMeasurements[key]?.value;
+    for (const workflow of [reviewed?.workflow?.workflow, measurement?.workflow?.workflow]) {
+      if (workflow !== RUNTIME_EVIDENCE_REVIEW_WORKFLOW) {
+        fail(`REVIEW_WORKFLOW_PATH_INVALID:${key}`);
+      }
+      if (!cache.has(workflow)) {
+        const bytes = gitSuccess(runGitCommand, ["show", `${reviewSha}:${workflow}`], repositoryRoot,
+          `REVIEW_WORKFLOW_NOT_PRESENT_AT_REVIEW_SHA:${key}`);
+        cache.set(workflow, Buffer.from(bytes));
+      }
+    }
+    const implementationSha256 = sha256Hex(cache.get(measurement.workflow.workflow));
+    if (measurement.producer.implementationSha256 !== implementationSha256) {
+      fail(`REVIEW_WORKFLOW_IMPLEMENTATION_MISMATCH:${key}`);
+    }
+    if (key === "dpia_approval") {
+      const governanceBytes = Buffer.from(gitSuccess(runGitCommand,
+        ["show", `${reviewSha}:${PRIVATE_AI_GOVERNANCE_RECORD_PATH}`], repositoryRoot,
+        "S1_GOVERNANCE_RECORD_NOT_PRESENT_AT_REVIEW_SHA"));
+      const policyBytes = Buffer.from(gitSuccess(runGitCommand,
+        ["show", `${reviewSha}:${PRIVATE_AI_PRIVACY_POLICY_PATH}`], repositoryRoot,
+        "S1_PRIVACY_POLICY_NOT_PRESENT_AT_REVIEW_SHA"));
+      if (measurement.repositoryGovernance.rawSha256 !== sha256Hex(governanceBytes)
+        || measurement.repositoryGovernance.privacyPolicy.rawSha256 !== sha256Hex(policyBytes)) {
+        fail("S1_GOVERNANCE_REPOSITORY_DIGEST_MISMATCH");
+      }
+      let governance;
+      try {
+        governance = JSON.parse(governanceBytes.toString("utf8"));
+      } catch {
+        fail("S1_GOVERNANCE_RECORD_JSON_INVALID");
+      }
+      validateS1GovernanceRecord(governance, policyBytes);
+    }
+  }
 }
 
 function parseJsonOutput(output, code) {
@@ -313,9 +435,10 @@ export function assertTerminalExecution(value, jobContract, expectedExecution = 
 }
 
 export class GcsRecords {
-  constructor({ runCommand, tempRoot }) {
+  constructor({ runCommand, tempRoot, createOnlyUpload = uploadGcsBytesCreateOnly }) {
     this.runCommand = runCommand;
     this.tempRoot = tempRoot;
+    this.createOnlyUpload = createOnlyUpload;
     this.counter = 0;
   }
 
@@ -341,10 +464,8 @@ export class GcsRecords {
 
   async uploadBytes(bytes, object, code) {
     parseUnqualifiedObject(object, `${code}_OBJECT_INVALID`);
-    const path = join(this.tempRoot, `${String(this.counter += 1).padStart(3, "0")}-${code.toLowerCase()}-upload.json`);
-    await writeExclusive(path, bytes);
-    this.runCommand("gcloud", ["storage", "cp", path, object, "--if-generation-match=0"]);
-    const qualified = this.describe(object);
+    const uploaded = await this.createOnlyUpload({ bytes, object });
+    const qualified = uploaded.object;
     const readback = join(this.tempRoot, `${String(this.counter += 1).padStart(3, "0")}-${code.toLowerCase()}-readback.json`);
     this.runCommand("gcloud", ["storage", "cp", qualified, readback]);
     const actual = await readFile(readback);
@@ -358,19 +479,20 @@ export class GcsRecords {
 
   async uploadDeterministicBytes(bytes, object, code) {
     parseUnqualifiedObject(object, `${code}_OBJECT_INVALID`);
-    const path = join(this.tempRoot, `${String(this.counter += 1).padStart(3, "0")}-${code.toLowerCase()}-deterministic.json`);
-    await writeExclusive(path, bytes);
     let created = true;
-    try {
-      this.runCommand("gcloud", ["storage", "cp", path, object, "--if-generation-match=0"]);
-    } catch {
-      created = false;
-    }
     let qualified;
     try {
-      qualified = this.describe(object);
-    } catch {
-      fail(`${code}_CREATE_OR_VERIFY_FAILED`);
+      qualified = (await this.createOnlyUpload({ bytes, object })).object;
+    } catch (error) {
+      if (!isGcsCreateOnlyAlreadyExists(error)) throw error;
+      created = false;
+    }
+    if (!created) {
+      try {
+        qualified = this.describe(object);
+      } catch {
+        fail(`${code}_CREATE_OR_VERIFY_FAILED`);
+      }
     }
     const readback = join(this.tempRoot, `${String(this.counter += 1).padStart(3, "0")}-${code.toLowerCase()}-deterministic-readback.json`);
     this.runCommand("gcloud", ["storage", "cp", qualified, readback]);
@@ -867,18 +989,20 @@ function assertCheckedInArtifact(actual, expected, code) {
   if (canonicalJson(actual) !== canonicalJson(expected)) fail(code);
 }
 
-async function stageProduction({
+async function loadPromotionInputs({
   records,
   inputReference,
   sourceSha,
-  promotionSha,
+  reviewSha,
   repositoryRoot,
-  outputDirectory,
-  workflow,
+  runGitCommand,
 }) {
+  const promotionSpec = await readRepositoryJson(repositoryRoot,
+    "private-ai/release/cloud-run-runtime/runtime-promotion-spec.json", "RUNTIME_PROMOTION_SPEC_JSON_INVALID");
+  validateRuntimePromotionSpec(promotionSpec);
   const requestRecord = await records.download(inputReference, "PROMOTION_REQUEST");
   const request = requestRecord.value;
-  validatePromotionRequest(request, { sourceSha, promotionSha });
+  validatePromotionRequest(request, { sourceSha, reviewSha });
   const verificationRecord = await records.download(request.verificationReceipt, "VERIFICATION_RECEIPT");
   const verification = verificationRecord.value;
   validateVerificationReceipt(verification, { sourceSha, reference: request.verificationReceipt });
@@ -906,11 +1030,11 @@ async function stageProduction({
     const measurementRecord = await records.download(measurementReference, `MEASUREMENT_${key.toUpperCase()}`);
     reviewedEvidenceMeasurements[key] = { value: measurementRecord.value, reference: measurementReference };
   }
-  const materialized = materializePromotionBundle({
+  const promotionArgs = {
     request,
     requestReference: inputReference,
     sourceSha,
-    promotionSha,
+    reviewSha,
     stageReceipt: runChain.jobChain.stageChain.stage,
     stageReceiptReference: runChain.jobChain.stageChain.stageReference,
     verificationReceipt: verification,
@@ -920,16 +1044,67 @@ async function stageProduction({
     reviewedEvidenceMeasurements,
     stagedManifest: runChain.jobChain.stageChain.manifest.value,
     candidateProfile: runChain.jobChain.stageChain.profile,
+  };
+  const materialized = materializePromotionArtifacts(promotionArgs);
+  verifyReviewWorkflowImplementations({
+    request,
+    reviewedEvidence,
+    reviewedEvidenceMeasurements,
+    reviewSha,
+    repositoryRoot,
+    runGitCommand,
   });
-  const [checkedManifest, checkedProfile, checkedBoundary] = await Promise.all([
-    readRepositoryJson(repositoryRoot, "private-ai/model-manifest.candidate.json", "S1_MANIFEST_JSON_INVALID"),
-    readRepositoryJson(repositoryRoot, "private-ai/infra/gcp-cloud-run/profile.release.json", "S1_PROFILE_JSON_INVALID"),
-    readRepositoryJson(repositoryRoot, "infra/cloudflare/private-ai-model-manifest.json", "S1_BOUNDARY_JSON_INVALID"),
+  return Object.freeze({
+    promotionArgs,
+    materialized,
+  });
+}
+
+async function preparePromotionArtifacts({
+  records,
+  inputReference,
+  sourceSha,
+  reviewSha,
+  repositoryRoot,
+  outputDirectory,
+  runGitCommand,
+}) {
+  const prepared = await loadPromotionInputs({
+    records, inputReference, sourceSha, reviewSha, repositoryRoot, runGitCommand,
+  });
+  await Promise.all([
+    writeExclusive(join(outputDirectory, "model-manifest.production.json"), canonicalBytes(prepared.materialized.manifest.value)),
+    writeExclusive(join(outputDirectory, "profile.release.production.json"), canonicalBytes(prepared.materialized.profile.value)),
+    writeExclusive(join(outputDirectory, "private-ai-model-manifest.production.json"), canonicalBytes(prepared.materialized.boundary.value)),
+    writeExclusive(join(outputDirectory, "promotion-artifact-plan.json"), canonicalBytes(prepared.materialized.plan)),
   ]);
-  assertCheckedInArtifact(checkedManifest, materialized.manifest.value, "S1_MANIFEST_NOT_EXACT_PROMOTION");
-  assertCheckedInArtifact(checkedProfile, materialized.profile.value, "S1_PROFILE_NOT_EXACT_PROMOTION");
-  assertCheckedInArtifact(checkedBoundary, materialized.boundary.value, "S1_BOUNDARY_NOT_EXACT_PROMOTION");
-  const prefix = `runtime-candidates/${sourceSha}/promotions/${promotionSha}`;
+  return Object.freeze({ result: prepared.materialized.plan });
+}
+
+async function stageProduction({
+  records,
+  inputReference,
+  sourceSha,
+  reviewSha,
+  promotionSha,
+  repositoryRoot,
+  outputDirectory,
+  workflow,
+  runGitCommand,
+}) {
+  const prepared = await loadPromotionInputs({
+    records, inputReference, sourceSha, reviewSha, repositoryRoot, runGitCommand,
+  });
+  const materialized = materializePromotionBundle({ ...prepared.promotionArgs, promotionSha });
+  const [checkedManifest, checkedProfile, checkedBoundary] = await Promise.all([
+    readRepositoryJson(repositoryRoot, "private-ai/model-manifest.candidate.json", "P_MANIFEST_JSON_INVALID"),
+    readRepositoryJson(repositoryRoot, "private-ai/infra/gcp-cloud-run/profile.release.json", "P_PROFILE_JSON_INVALID"),
+    readRepositoryJson(repositoryRoot, "infra/cloudflare/private-ai-model-manifest.json", "P_BOUNDARY_JSON_INVALID"),
+  ]);
+  assertCheckedInArtifact(checkedManifest, materialized.manifest.value, "P_MANIFEST_NOT_EXACT_PROMOTION");
+  assertCheckedInArtifact(checkedProfile, materialized.profile.value, "P_PROFILE_NOT_EXACT_PROMOTION");
+  assertCheckedInArtifact(checkedBoundary, materialized.boundary.value, "P_BOUNDARY_NOT_EXACT_PROMOTION");
+  const prefix = `runtime-candidates/${sourceSha}/reviews/${reviewSha}/promotions/${promotionSha}`;
   const manifestPath = `${prefix}/${materialized.manifest.canonicalSha256}/model-manifest.production.json`;
   const profilePath = `${prefix}/${materialized.profile.canonicalSha256}/profile.release.json`;
   const boundaryPath = `${prefix}/${materialized.boundary.canonicalSha256}/private-ai-model-manifest.json`;
@@ -944,11 +1119,12 @@ async function stageProduction({
     schemaVersion: STAGE_PRODUCTION_RECEIPT_SCHEMA,
     status: "verified",
     sourceSha,
+    reviewSha,
     promotionSha,
     activationAllowedByThisRecordAlone: false,
     request: inputReference,
-    stageCandidateReceipt: runChain.jobChain.stageChain.stageReference,
-    verificationReceipt: request.verificationReceipt,
+    stageCandidateReceipt: prepared.promotionArgs.stageReceiptReference,
+    verificationReceipt: prepared.promotionArgs.verificationReceiptReference,
     promotionBundle: promotionBundleReference,
     production: {
       manifest: { object: manifestUpload.object, rawSha256: manifestUpload.rawSha256, canonicalSha256: materialized.manifest.canonicalSha256 },
@@ -961,11 +1137,12 @@ async function stageProduction({
   };
   validateStageProductionReceipt(receipt, {
     sourceSha,
+    reviewSha,
     promotionSha,
     bundle: materialized.bundle,
     requestReference: inputReference,
-    stageReceiptReference: runChain.jobChain.stageChain.stageReference,
-    verificationReceiptReference: request.verificationReceipt,
+    stageReceiptReference: prepared.promotionArgs.stageReceiptReference,
+    verificationReceiptReference: prepared.promotionArgs.verificationReceiptReference,
   });
   await writeExclusive(join(outputDirectory, "promotion-bundle.json"), canonicalBytes(materialized.bundle));
   return publishReceipt({
@@ -984,9 +1161,22 @@ export async function runController({
   environment = process.env,
   repositoryRoot = process.cwd(),
   runCommand = defaultCommand,
+  runGitCommand = defaultGitCommand,
+  createOnlyUpload = uploadGcsBytesCreateOnly,
 }) {
-  const expectedWorkflowSha = args.operation === "stage-production" ? args.s1 : args.s0;
+  const expectedWorkflowSha = args.operation === "stage-production"
+    ? args.promotion
+    : args.operation === "prepare-promotion-artifacts" ? args.review : args.s0;
   const workflow = workflowBinding(environment, expectedWorkflowSha);
+  if (args.operation === "prepare-promotion-artifacts" || args.operation === "stage-production") {
+    assertCommitChain({
+      sourceSha: args.s0,
+      reviewSha: args.review,
+      promotionSha: args.operation === "stage-production" ? args.promotion : undefined,
+      repositoryRoot,
+      runGitCommand,
+    });
+  }
   const outputDirectory = resolve(args["output-directory"]);
   await mkdir(outputDirectory, { recursive: false, mode: 0o700 });
   if (args.operation === "prepare-s0-candidate") {
@@ -994,7 +1184,7 @@ export async function runController({
   }
   const inputReference = reference(args["input-object"], args["input-sha256"]);
   const tempRoot = await mkdtemp(join(tmpdir(), "azylgo-runtime-release-"));
-  const records = new GcsRecords({ runCommand, tempRoot });
+  const records = new GcsRecords({ runCommand, tempRoot, createOnlyUpload });
   try {
     if (args.operation === "stage-candidate") return await stageCandidate({
       records, inputReference, sourceSha: args.s0, repositoryRoot, outputDirectory, workflow,
@@ -1005,14 +1195,25 @@ export async function runController({
     if (args.operation === "verify-receipt") return await verifyReceipt({
       records, runCommand, inputReference, sourceSha: args.s0, repositoryRoot, outputDirectory, workflow,
     });
+    if (args.operation === "prepare-promotion-artifacts") return await preparePromotionArtifacts({
+      records,
+      inputReference,
+      sourceSha: args.s0,
+      reviewSha: args.review,
+      repositoryRoot,
+      outputDirectory,
+      runGitCommand,
+    });
     return await stageProduction({
       records,
       inputReference,
       sourceSha: args.s0,
-      promotionSha: args.s1,
+      reviewSha: args.review,
+      promotionSha: args.promotion,
       repositoryRoot,
       outputDirectory,
       workflow,
+      runGitCommand,
     });
   } finally {
     await rm(tempRoot, { recursive: true, force: true });

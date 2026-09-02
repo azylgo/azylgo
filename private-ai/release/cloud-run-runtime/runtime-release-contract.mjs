@@ -22,10 +22,31 @@ export const JOB_CONTRACT_RECEIPT_SCHEMA = "azylgo.private-ai.runtime-evidence-j
 export const EXECUTION_INTENT_SCHEMA = "azylgo.private-ai.runtime-evidence-execution-intent.v1";
 export const RUN_EVIDENCE_RECEIPT_SCHEMA = "azylgo.private-ai.runtime-run-evidence-receipt.v1";
 export const VERIFY_EVIDENCE_RECEIPT_SCHEMA = "azylgo.private-ai.runtime-verify-evidence-receipt.v1";
-export const PROMOTION_REQUEST_SCHEMA = "azylgo.private-ai.runtime-promotion-request.v1";
-export const REVIEWED_EVIDENCE_SCHEMA = "azylgo.private-ai.reviewed-activation-evidence.v1";
-export const PROMOTION_BUNDLE_SCHEMA = "azylgo.private-ai.runtime-promotion-bundle.v1";
-export const STAGE_PRODUCTION_RECEIPT_SCHEMA = "azylgo.private-ai.runtime-stage-production-receipt.v1";
+export const RUNTIME_PROMOTION_SPEC_SCHEMA = "azylgo.private-ai.runtime-promotion-spec.v2";
+export const PROMOTION_REQUEST_SCHEMA = "azylgo.private-ai.runtime-promotion-request.v2";
+export const REVIEWED_EVIDENCE_SCHEMA = "azylgo.private-ai.reviewed-activation-evidence.v2";
+export const PROMOTION_ARTIFACT_PLAN_SCHEMA = "azylgo.private-ai.runtime-promotion-artifact-plan.v2";
+export const PROMOTION_BUNDLE_SCHEMA = "azylgo.private-ai.runtime-promotion-bundle.v2";
+export const STAGE_PRODUCTION_RECEIPT_SCHEMA = "azylgo.private-ai.runtime-stage-production-receipt.v2";
+export const RUNTIME_EVIDENCE_REVIEW_WORKFLOW = ".github/workflows/private-ai-runtime-evidence-review.yml";
+export const PRIVATE_AI_GOVERNANCE_RECORD_PATH = "private-ai/governance/dpia-and-operational-approval.2026-09-01.json";
+export const PRIVATE_AI_PRIVACY_POLICY_PATH = "app/content/privacy-policy-pl.ts";
+export const PRIVATE_AI_APPLICATION_PROFILE = "S1-sealed-document-analysis";
+
+export const RUNTIME_PROMOTION_INPUT_BLOCKERS = Object.freeze([
+  "TWELVE_REAL_REVIEWED_ACTIVATION_RECORDS_REQUIRED",
+  "APPROVED_DPIA_AND_OPERATIONS_GATES_REQUIRED",
+]);
+
+// This list is part of the immutable v1 receipt emitted by an S0 checkout.
+// Promotion-only gates are deliberately enforced by the later R-bound
+// promotion contract rather than retroactively changing the S0 receipt.
+export const S0_VERIFICATION_REMAINING_REQUIREMENTS = Object.freeze([
+  "APPLIED_TOPOLOGY_REVIEW_REQUIRED",
+  "INDEPENDENT_ACTIVATION_REVIEW_REQUIRED",
+  "NETWORK_POLICY_ENFORCEMENT_EVIDENCE_REQUIRED",
+  "RESET_SAFE_REPLAY_EVIDENCE_REQUIRED",
+]);
 
 export const S0_RUNTIME_FIELD_SOURCES = Object.freeze({
   "models.ocr-layout.runtime": Object.freeze({
@@ -150,12 +171,123 @@ export const REVIEWED_EVIDENCE_CONTRACTS = Object.freeze(Object.fromEntries(
   TERRAFORM_EVIDENCE_KEYS.map((key) => {
     const slug = key.replaceAll("_", "-");
     return [key, Object.freeze({
-      reviewedSchemaVersion: `azylgo.private-ai.reviewed-activation-evidence.${slug}.v1`,
-      measurementSchemaVersion: `azylgo.private-ai.activation-measurement.${slug}.v1`,
+      reviewedSchemaVersion: `azylgo.private-ai.reviewed-activation-evidence.${slug}.v2`,
+      measurementSchemaVersion: `azylgo.private-ai.activation-measurement.${slug}.v2`,
       claims: REVIEWED_CLAIMS[key],
     })];
   }),
 ));
+
+const RUNTIME_PROMOTION_SPEC_COMMIT_CHAIN = Object.freeze({
+  sourceRole: "S0-immutable-runtime-candidate",
+  reviewRole: "R-immutable-review-implementation",
+  promotionRole: "P-production-artifacts",
+  order: Object.freeze(["sourceSha", "reviewSha", "promotionSha"]),
+  ancestryVerifier: "git-merge-base-is-ancestor",
+  checkoutFetchDepth: 0,
+  promotionChangedPaths: Object.freeze([
+    "infra/cloudflare/private-ai-model-manifest.json",
+    "private-ai/infra/gcp-cloud-run/profile.release.json",
+    "private-ai/model-manifest.candidate.json",
+  ]),
+});
+
+const RUNTIME_PROMOTION_SPEC_GOVERNANCE = Object.freeze({
+  recordPath: PRIVATE_AI_GOVERNANCE_RECORD_PATH,
+  schemaVersion: "azylgo.private-ai.dpia-operations-approval.v2",
+  privacyPolicyPath: PRIVATE_AI_PRIVACY_POLICY_PATH,
+  privateAiApplicationProfile: PRIVATE_AI_APPLICATION_PROFILE,
+  realDossierEvaluationAllowed: true,
+  legalCounselOpinionClaimed: false,
+});
+
+const S1_GOVERNANCE_ACTIVATION_CONDITIONS = Object.freeze([
+  "all-container-signatures-and-sboms-verified",
+  "synthetic-multilingual-evaluation-passed",
+  "live-no-egress-and-scale-from-zero-recovery-passed",
+  "certificate-and-private-routing-evidence-passed",
+  "one-independent-release-review-passed",
+]);
+
+const S1_GOVERNANCE_RISK_IDS = Object.freeze([
+  "R1-data-exfiltration",
+  "R2-inaccurate-or-invented-output",
+  "R3-cross-dossier-access",
+  "R4-sensitive-data-retained-too-long",
+  "R5-model-or-image-supply-chain-substitution",
+  "R6-service-unavailability-or-cost-runaway",
+]);
+
+const S1_GOVERNANCE_REQUIRED_CONTROLS = Object.freeze({
+  dataBoundary: Object.freeze([
+    "eu-only-storage-and-compute",
+    "no-public-runtime-inbound",
+    "deny-default-general-egress",
+    "no-hosted-ai-provider-binding-on-content-workers",
+  ]),
+  contentHandling: Object.freeze([
+    "sealed-ciphertext-at-cloudflare-boundary",
+    "bounded-memory-backed-plaintext-scratch",
+    "logs-and-metrics-contain-no-document-text-prompt-or-result-body",
+  ]),
+  integrity: Object.freeze([
+    "immutable-digest-pinned-signed-images",
+    "hmac-timestamp-attempt-and-replay-validation",
+    "gcs-generation-precondition-cas",
+    "source-anchored-output-and-human-review",
+  ]),
+  access: Object.freeze([
+    "least-privilege-service-identities",
+    "purpose-bound-jit-dossier-access",
+    "audit-on-sensitive-read-and-mutation",
+  ]),
+  retentionAndPurge: Object.freeze([
+    "runtime-current-metadata-maximum-30-days",
+    "dossier-deletion-executor-with-identity-verification-and-legal-hold",
+    "audit-archive-accepts-only-pseudonymous-metadata-never-dossier-content",
+  ]),
+});
+
+export function validateRuntimePromotionSpec(value) {
+  requireExactKeys(value, [
+    "schemaVersion", "repository", "ref", "workflow", "protectedEnvironment",
+    "commitChain", "evidence", "governance", "runtimeInputBlockers",
+  ], "RUNTIME_PROMOTION_SPEC_SCHEMA_INVALID");
+  if (value.schemaVersion !== RUNTIME_PROMOTION_SPEC_SCHEMA
+    || value.repository !== "azylgo/azylgo" || value.ref !== "refs/heads/main"
+    || value.workflow !== ".github/workflows/private-ai-runtime-release.yml"
+    || value.protectedEnvironment !== "private-ai-image-release-phase-b") {
+    fail("RUNTIME_PROMOTION_SPEC_INVALID");
+  }
+  requireExactKeys(value.commitChain, [
+    "sourceRole", "reviewRole", "promotionRole", "order", "ancestryVerifier", "checkoutFetchDepth",
+    "promotionChangedPaths",
+  ], "RUNTIME_PROMOTION_COMMIT_CHAIN_SCHEMA_INVALID");
+  if (canonicalJson(value.commitChain) !== canonicalJson(RUNTIME_PROMOTION_SPEC_COMMIT_CHAIN)) {
+    fail("RUNTIME_PROMOTION_COMMIT_CHAIN_INVALID");
+  }
+  requireExactKeys(value.evidence, [
+    "requiredCount", "keys", "generationQualified", "claimsOnlyAllowed",
+    "reviewWorkflow", "reviewWorkflowRequiredAtReviewSha", "producerImplementationBoundToReviewSha",
+    "reviewerIdentityBound",
+  ], "RUNTIME_PROMOTION_EVIDENCE_POLICY_SCHEMA_INVALID");
+  if (value.evidence.requiredCount !== TERRAFORM_EVIDENCE_KEYS.length
+    || canonicalJson(value.evidence.keys) !== canonicalJson(TERRAFORM_EVIDENCE_KEYS)
+    || value.evidence.generationQualified !== true || value.evidence.claimsOnlyAllowed !== false
+    || value.evidence.reviewWorkflow !== RUNTIME_EVIDENCE_REVIEW_WORKFLOW
+    || value.evidence.reviewWorkflowRequiredAtReviewSha !== true
+    || value.evidence.producerImplementationBoundToReviewSha !== true
+    || value.evidence.reviewerIdentityBound !== true
+    || canonicalJson(value.runtimeInputBlockers) !== canonicalJson(RUNTIME_PROMOTION_INPUT_BLOCKERS)) {
+    fail("RUNTIME_PROMOTION_EVIDENCE_POLICY_INVALID");
+  }
+  requireExactKeys(value.governance, Object.keys(RUNTIME_PROMOTION_SPEC_GOVERNANCE),
+    "RUNTIME_PROMOTION_GOVERNANCE_SCHEMA_INVALID");
+  if (canonicalJson(value.governance) !== canonicalJson(RUNTIME_PROMOTION_SPEC_GOVERNANCE)) {
+    fail("RUNTIME_PROMOTION_GOVERNANCE_INVALID");
+  }
+  return value;
+}
 
 const ACTIVATION_ONLY_BLOCKERS = new Set([
   "MANIFEST_NOT_ACTIVE",
@@ -174,6 +306,7 @@ const SERVICE_ACCOUNT = /^[a-z][a-z0-9-]{4,28}[a-z0-9]@[a-z][a-z0-9-]{4,28}[a-z0
 const IMAGE = /^europe-west4-docker\.pkg\.dev\/[a-z][a-z0-9-]{4,28}[a-z0-9]\/[a-z0-9._-]+\/[a-z0-9._/-]+@sha256:[a-f0-9]{64}$/;
 const GENERATION = /^[1-9][0-9]*$/;
 const RUN_ID = /^[1-9][0-9]{0,19}$/;
+const RUNTIME_MANIFEST_BUCKET = "azylgo-private-ai-20260831-runtime-manifest-eu";
 
 function fail(code) {
   throw new Error(code);
@@ -234,6 +367,14 @@ export function validateObjectReference(value, code = "OBJECT_REFERENCE_INVALID"
 function unqualified(value) {
   const parsed = parseQualifiedGcsObject(value, "OBJECT_REFERENCE_INVALID");
   return `gs://${parsed.bucket}/${parsed.name}`;
+}
+
+function validateReviewScopedReference(value, { sourceSha, reviewSha, suffix, code }) {
+  validateObjectReference(value, code);
+  const parsed = parseQualifiedGcsObject(value.object, code);
+  const expected = `runtime-candidates/${sourceSha}/reviews/${reviewSha}/${suffix}`;
+  if (parsed.bucket !== RUNTIME_MANIFEST_BUCKET || parsed.name !== expected) fail(code);
+  return value;
 }
 
 function validateContentFree(value, code) {
@@ -976,11 +1117,8 @@ export function validateVerificationReceipt(value, { sourceSha, reference = unde
     "VERIFY_EVIDENCE_MUTATION_SCHEMA_INVALID");
   if (value.mutations.nonReceiptCloudMutationsPerformed !== false || value.mutations.receiptCreateOnly !== true
     || value.mutations.receiptReadbackVerified !== true) fail("VERIFY_EVIDENCE_MUTATION_INVALID");
-  const required = [
-    "APPLIED_TOPOLOGY_REVIEW_REQUIRED", "INDEPENDENT_ACTIVATION_REVIEW_REQUIRED",
-    "NETWORK_POLICY_ENFORCEMENT_EVIDENCE_REQUIRED", "RESET_SAFE_REPLAY_EVIDENCE_REQUIRED",
-  ];
-  if (canonicalJson(value.remainingActivationRequirements) !== canonicalJson(required)) {
+  if (canonicalJson(value.remainingActivationRequirements)
+    !== canonicalJson(S0_VERIFICATION_REMAINING_REQUIREMENTS)) {
     fail("VERIFY_EVIDENCE_REMAINING_GATES_INVALID");
   }
   if (reference !== undefined) validateObjectReference(reference, "VERIFY_EVIDENCE_RECEIPT_REFERENCE_INVALID");
@@ -988,16 +1126,122 @@ export function validateVerificationReceipt(value, { sourceSha, reference = unde
   return value;
 }
 
-function validateEvidenceWorkflowProvenance(value, promotionSha, code) {
+function validateEvidenceWorkflowProvenance(value, reviewSha, code) {
   requireExactKeys(value, [
     "repository", "ref", "eventName", "workflow", "workflowSha", "runId", "runAttempt", "environment",
   ], `${code}_SCHEMA_INVALID`);
   if (value.repository !== "azylgo/azylgo" || value.ref !== "refs/heads/main"
     || value.eventName !== "workflow_dispatch"
-    || !/^\.github\/workflows\/[a-z0-9][a-z0-9._-]{2,120}\.ya?ml$/.test(value.workflow || "")
-    || value.workflowSha !== promotionSha || !RUN_ID.test(String(value.runId || ""))
+    || value.workflow !== RUNTIME_EVIDENCE_REVIEW_WORKFLOW
+    || value.workflowSha !== reviewSha || !RUN_ID.test(String(value.runId || ""))
     || !RUN_ID.test(String(value.runAttempt || ""))
     || value.environment !== "private-ai-image-release-phase-b") fail(`${code}_INVALID`);
+  return value;
+}
+
+function validateRepositoryGovernanceBinding(value, code) {
+  requireExactKeys(value, ["path", "rawSha256", "schemaVersion", "privacyPolicy"], `${code}_SCHEMA_INVALID`);
+  requireExactKeys(value.privacyPolicy, ["path", "rawSha256"], `${code}_PRIVACY_POLICY_SCHEMA_INVALID`);
+  if (value.path !== PRIVATE_AI_GOVERNANCE_RECORD_PATH
+    || value.schemaVersion !== RUNTIME_PROMOTION_SPEC_GOVERNANCE.schemaVersion
+    || !SHA256.test(value.rawSha256 || "")
+    || value.privacyPolicy.path !== PRIVATE_AI_PRIVACY_POLICY_PATH
+    || !SHA256.test(value.privacyPolicy.rawSha256 || "")) fail(`${code}_INVALID`);
+  return value;
+}
+
+export function validateS1GovernanceRecord(value, policyBytes) {
+  const stringArray = (candidate, minimum) => Array.isArray(candidate)
+    && candidate.length >= minimum
+    && new Set(candidate).size === candidate.length
+    && candidate.every((item) => typeof item === "string" && item.trim().length > 0);
+  const containsEvery = (candidate, required) => stringArray(candidate, required.length)
+    && required.every((item) => candidate.includes(item));
+  const bytesValid = Buffer.isBuffer(policyBytes) || policyBytes instanceof Uint8Array;
+  const rootValid = exactKeys(value, [
+    "schemaVersion", "recordId", "decision", "approvedAt", "approval", "processing",
+    "necessityAndProportionality", "mandatoryControls", "riskAssessment", "operations",
+    "residualRiskDecision",
+  ]);
+  const approvalValid = exactKeys(value?.approval, [
+    "controller", "signerRole", "authoritySource", "signatureType", "legalCounselOpinionClaimed",
+    "independentReviewClaimed", "scope",
+  ]);
+  const processingValid = exactKeys(value?.processing, [
+    "purposes", "dataSubjects", "dataCategories", "legalBasisRecordedInProductNotice",
+    "automatedLegalDecisionMaking", "modelTrainingFromDossierContent",
+    "externalHostedAiReceivesDossierContent", "realDossierEvaluationAllowed",
+    "privateAiApplicationProfile", "humanConfirmationRequiredForConsequentialOutput",
+    "transparencyReferences", "transparencySha256",
+  ]);
+  const necessityValid = exactKeys(value?.necessityAndProportionality, [
+    "necessity", "proportionality", "lessIntrusiveAlternatives",
+  ]);
+  const mandatoryControlsValid = exactKeys(value?.mandatoryControls,
+    Object.keys(S1_GOVERNANCE_REQUIRED_CONTROLS))
+    && Object.entries(S1_GOVERNANCE_REQUIRED_CONTROLS)
+      .every(([key, required]) => containsEvery(value.mandatoryControls[key], required));
+  const risks = Array.isArray(value?.riskAssessment) ? value.riskAssessment : [];
+  const risksValid = risks.length === S1_GOVERNANCE_RISK_IDS.length
+    && canonicalJson(risks.map((risk) => risk?.id).sort()) === canonicalJson([...S1_GOVERNANCE_RISK_IDS].sort())
+    && risks.every((risk) => exactKeys(risk, ["id", "inherentRisk", "controls", "residualRisk", "accepted"])
+      && new Set(["critical", "high", "medium"]).has(risk.inherentRisk)
+      && stringArray(risk.controls, 3)
+      && new Set(["low", "medium"]).has(risk.residualRisk)
+      && risk.accepted === true);
+  const operationsValid = exactKeys(value?.operations, [
+    "onCallOwner", "privacyIncidentOwner", "costOwner", "costDecision", "incidentResponse",
+    "keyRotation", "rollback", "activationConditions",
+  ])
+    && [value.operations.onCallOwner, value.operations.privacyIncidentOwner,
+      value.operations.costOwner, value.operations.costDecision]
+      .every((item) => typeof item === "string" && item.trim().length > 0)
+    && stringArray(value.operations.incidentResponse, 5)
+    && stringArray(value.operations.keyRotation, 5)
+    && stringArray(value.operations.rollback, 4)
+    && canonicalJson(value.operations.activationConditions) === canonicalJson(S1_GOVERNANCE_ACTIVATION_CONDITIONS);
+  const residualRiskValid = exactKeys(value?.residualRiskDecision, ["accepted", "reason", "reassessmentTriggers"])
+    && value.residualRiskDecision.accepted === true
+    && typeof value.residualRiskDecision.reason === "string"
+    && value.residualRiskDecision.reason.trim().length > 0
+    && stringArray(value.residualRiskDecision.reassessmentTriggers, 6);
+  if (!rootValid || !approvalValid || !processingValid || !necessityValid
+    || !mandatoryControlsValid || !risksValid || !operationsValid || !residualRiskValid
+    || value.schemaVersion !== RUNTIME_PROMOTION_SPEC_GOVERNANCE.schemaVersion
+    || typeof value.recordId !== "string" || value.recordId.trim().length < 8 || value.recordId.length > 160
+    || value.decision !== "approved-with-mandatory-controls"
+    || typeof value.approvedAt !== "string"
+    || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/.test(value.approvedAt)
+    || !Number.isFinite(Date.parse(value.approvedAt))
+    || value.approval.controller !== "AzylGo"
+    || value.approval.signerRole !== "data-controller-and-production-owner"
+    || !/^explicit-production-release-authorization-in-owner-controlled-codex-session-\d{4}-\d{2}-\d{2}$/
+      .test(value.approval.authoritySource)
+    || value.approval.signatureType !== "repository-record-bound-by-review-evidence-at-review-commit"
+    || value.approval.legalCounselOpinionClaimed !== false
+    || value.approval.independentReviewClaimed !== false
+    || value.approval.scope !== "inference-only-private-ai-production-v1"
+    || !stringArray(value.processing.purposes, 5)
+    || !stringArray(value.processing.dataSubjects, 3)
+    || !stringArray(value.processing.dataCategories, 5)
+    || !stringArray(value.processing.legalBasisRecordedInProductNotice, 3)
+    || value.processing.automatedLegalDecisionMaking !== false
+    || value.processing.modelTrainingFromDossierContent !== false
+    || value.processing.externalHostedAiReceivesDossierContent !== false
+    || value.processing.realDossierEvaluationAllowed !== true
+    || value.processing.privateAiApplicationProfile !== PRIVATE_AI_APPLICATION_PROFILE
+    || value.processing.humanConfirmationRequiredForConsequentialOutput !== true
+    || !stringArray(value.processing.transparencyReferences, 2)
+    || canonicalJson([...value.processing.transparencyReferences].sort())
+      !== canonicalJson([PRIVATE_AI_PRIVACY_POLICY_PATH, "docs/architecture/private-ai.md"].sort())
+    || !bytesValid || value.processing.transparencySha256 !== rawSha256(policyBytes)
+    || typeof value.necessityAndProportionality.necessity !== "string"
+    || value.necessityAndProportionality.necessity.trim().length < 20
+    || typeof value.necessityAndProportionality.proportionality !== "string"
+    || value.necessityAndProportionality.proportionality.trim().length < 20
+    || !stringArray(value.necessityAndProportionality.lessIntrusiveAlternatives, 3)) {
+    fail("PRIVATE_AI_S1_GOVERNANCE_REAPPROVAL_REQUIRED");
+  }
   return value;
 }
 
@@ -1010,28 +1254,38 @@ function validateStrictActivationContentFree(value, code) {
 export function validateActivationMeasurement(value, {
   key,
   sourceSha,
-  promotionSha,
+  reviewSha,
   measurementReference,
 }) {
   const contract = REVIEWED_EVIDENCE_CONTRACTS[key];
   if (!contract) fail(`ACTIVATION_MEASUREMENT_KEY_INVALID:${key}`);
-  requireExactKeys(value, [
-    "schemaVersion", "evidenceKey", "status", "sourceSha", "promotionSha",
+  const measurementKeys = [
+    "schemaVersion", "evidenceKey", "status", "sourceSha", "reviewSha",
     "activationAllowedByThisRecordAlone", "workflow", "producer", "observations", "contentFree",
-  ], `ACTIVATION_MEASUREMENT_SCHEMA_INVALID:${key}`);
+  ];
+  if (key === "dpia_approval") measurementKeys.push("repositoryGovernance");
+  requireExactKeys(value, measurementKeys, `ACTIVATION_MEASUREMENT_SCHEMA_INVALID:${key}`);
   if (value.schemaVersion !== contract.measurementSchemaVersion || value.evidenceKey !== key
-    || value.status !== "verified" || value.sourceSha !== sourceSha || value.promotionSha !== promotionSha
-    || sourceSha === promotionSha || value.activationAllowedByThisRecordAlone !== false
+    || value.status !== "verified" || value.sourceSha !== sourceSha || value.reviewSha !== reviewSha
+    || sourceSha === reviewSha || value.activationAllowedByThisRecordAlone !== false
     || value.contentFree !== true) fail(`ACTIVATION_MEASUREMENT_INVALID:${key}`);
-  validateEvidenceWorkflowProvenance(value.workflow, promotionSha, `ACTIVATION_MEASUREMENT_WORKFLOW:${key}`);
+  validateEvidenceWorkflowProvenance(value.workflow, reviewSha, `ACTIVATION_MEASUREMENT_WORKFLOW:${key}`);
   requireExactKeys(value.producer, ["kind", "identitySha256", "implementationSha256", "recordedAt"],
     `ACTIVATION_MEASUREMENT_PRODUCER_SCHEMA_INVALID:${key}`);
-  if (!new Set(["cloud-runtime-observer", "github-evidence-workflow", "human-governance-recorder"])
-    .has(value.producer.kind)
+  if (key === "dpia_approval" && value.producer.kind !== "human-governance-recorder") {
+    fail("ACTIVATION_MEASUREMENT_DPIA_PRODUCER_INVALID");
+  }
+  const allowedProducerKinds = key === "dpia_approval"
+    ? new Set(["human-governance-recorder"])
+    : new Set(["cloud-runtime-observer", "github-evidence-workflow"]);
+  if (!allowedProducerKinds.has(value.producer.kind)
     || !SHA256.test(value.producer.identitySha256 || "")
     || !SHA256.test(value.producer.implementationSha256 || "")
     || !Number.isFinite(Date.parse(value.producer.recordedAt || ""))) {
     fail(`ACTIVATION_MEASUREMENT_PRODUCER_INVALID:${key}`);
+  }
+  if (key === "dpia_approval") {
+    validateRepositoryGovernanceBinding(value.repositoryGovernance, "ACTIVATION_MEASUREMENT_DPIA_GOVERNANCE");
   }
   if (!exactKeys(value.observations, contract.claims)
     || contract.claims.some((claim) => value.observations[claim] !== true)) {
@@ -1048,7 +1302,7 @@ export function validateActivationMeasurement(value, {
 export function validateReviewedEvidenceRecord(value, {
   key,
   sourceSha,
-  promotionSha,
+  reviewSha,
   phaseB,
   runtimeEvidence,
   verificationReceipt,
@@ -1058,13 +1312,13 @@ export function validateReviewedEvidenceRecord(value, {
   const contract = REVIEWED_EVIDENCE_CONTRACTS[key];
   if (!contract) fail(`REVIEWED_EVIDENCE_KEY_INVALID:${key}`);
   requireExactKeys(value, [
-    "schemaVersion", "evidenceKey", "status", "sourceSha", "promotionSha",
+    "schemaVersion", "evidenceKey", "status", "sourceSha", "reviewSha",
     "activationAllowedByThisRecordAlone", "contentFree", "bindings", "workflow", "reviewer",
     "underlyingEvidence", "claims",
   ], `REVIEWED_EVIDENCE_SCHEMA_INVALID:${key}`);
   if (value.schemaVersion !== contract.reviewedSchemaVersion || value.evidenceKey !== key
-    || value.status !== "verified" || value.sourceSha !== sourceSha || value.promotionSha !== promotionSha
-    || sourceSha === promotionSha || value.activationAllowedByThisRecordAlone !== false
+    || value.status !== "verified" || value.sourceSha !== sourceSha || value.reviewSha !== reviewSha
+    || sourceSha === reviewSha || value.activationAllowedByThisRecordAlone !== false
     || value.contentFree !== true) fail(`REVIEWED_EVIDENCE_INVALID:${key}`);
   requireExactKeys(value.bindings, ["phaseB", "runtimeEvidence", "verificationReceipt"],
     `REVIEWED_EVIDENCE_BINDINGS_SCHEMA_INVALID:${key}`);
@@ -1073,12 +1327,14 @@ export function validateReviewedEvidenceRecord(value, {
     || canonicalJson(value.bindings.verificationReceipt) !== canonicalJson(verificationReceipt)) {
     fail(`REVIEWED_EVIDENCE_BINDINGS_INVALID:${key}`);
   }
-  validateEvidenceWorkflowProvenance(value.workflow, promotionSha, `REVIEWED_EVIDENCE_WORKFLOW:${key}`);
-  requireExactKeys(value.reviewer, ["kind", "environment", "decision", "subjectSha256", "reviewedAt"],
+  validateEvidenceWorkflowProvenance(value.workflow, reviewSha, `REVIEWED_EVIDENCE_WORKFLOW:${key}`);
+  requireExactKeys(value.reviewer, ["kind", "environment", "decision", "identitySha256", "subjectSha256", "reviewedAt"],
     `REVIEWED_EVIDENCE_REVIEWER_SCHEMA_INVALID:${key}`);
   if (value.reviewer.kind !== "protected-environment-review"
     || value.reviewer.environment !== "private-ai-image-release-phase-b"
-    || value.reviewer.decision !== "approved" || !SHA256.test(value.reviewer.subjectSha256 || "")
+    || value.reviewer.decision !== "approved" || !SHA256.test(value.reviewer.identitySha256 || "")
+    || value.reviewer.identitySha256 === measurement?.producer?.identitySha256
+    || value.reviewer.subjectSha256 !== measurementReference?.sha256
     || !Number.isFinite(Date.parse(value.reviewer.reviewedAt || ""))) {
     fail(`REVIEWED_EVIDENCE_REVIEWER_INVALID:${key}`);
   }
@@ -1094,7 +1350,7 @@ export function validateReviewedEvidenceRecord(value, {
   validateActivationMeasurement(measurement, {
     key,
     sourceSha,
-    promotionSha,
+    reviewSha,
     measurementReference,
   });
   if (Date.parse(value.reviewer.reviewedAt) < Date.parse(measurement.producer.recordedAt)) {
@@ -1109,26 +1365,28 @@ export function validateReviewedEvidenceRecord(value, {
   return value;
 }
 
-export function validatePromotionRequest(value, { sourceSha, promotionSha }) {
+export function validatePromotionRequest(value, { sourceSha, reviewSha }) {
   requireExactKeys(value, [
-    "schemaVersion", "status", "sourceSha", "promotionSha", "activationAllowedByThisRecordAlone",
-    "stageCandidateReceipt", "verificationReceipt", "evidence",
+    "schemaVersion", "status", "sourceSha", "reviewSha", "activationAllowedByThisRecordAlone",
+    "stageCandidateReceipt", "verificationReceipt", "evidence", "workflow",
   ], "PROMOTION_REQUEST_SCHEMA_INVALID");
   if (value.schemaVersion !== PROMOTION_REQUEST_SCHEMA || value.status !== "reviewed"
-    || value.sourceSha !== sourceSha || value.promotionSha !== promotionSha || sourceSha === promotionSha
+    || value.sourceSha !== sourceSha || value.reviewSha !== reviewSha || sourceSha === reviewSha
     || value.activationAllowedByThisRecordAlone !== false) fail("PROMOTION_REQUEST_INVALID");
   validateObjectReference(value.stageCandidateReceipt, "PROMOTION_STAGE_REFERENCE_INVALID");
   validateObjectReference(value.verificationReceipt, "PROMOTION_VERIFICATION_REFERENCE_INVALID");
   requireExactKeys(value.evidence, TERRAFORM_EVIDENCE_KEYS, "PROMOTION_EVIDENCE_SET_INVALID");
   for (const key of TERRAFORM_EVIDENCE_KEYS) validateObjectReference(value.evidence[key], `PROMOTION_EVIDENCE_REFERENCE_INVALID:${key}`);
+  validateEvidenceWorkflowProvenance(value.workflow, reviewSha, "PROMOTION_REQUEST_WORKFLOW");
   return value;
 }
 
-function workerEvidenceProjection(key, sourceSha, inputs, evidenceReferences) {
+function workerEvidenceProjection(key, sourceSha, reviewSha, inputs, evidenceReferences) {
   const projection = {
     schemaVersion: "azylgo.private-ai.worker-evidence-projection.v1",
     key,
     sourceSha,
+    reviewSha,
     inputs: inputs.map((input) => ({
       terraformEvidenceKey: input,
       object: evidenceReferences[input].object,
@@ -1146,7 +1404,7 @@ function expectedProductionProfile(candidateProfile) {
   };
 }
 
-function expectedProductionBoundary(manifest, compatibilityDigest) {
+function expectedProductionBoundary(manifest, compatibilityDigest, governanceBinding) {
   return {
     schemaVersion: 1,
     sourceManifest: "../../private-ai/model-manifest.candidate.json",
@@ -1170,7 +1428,10 @@ function expectedProductionBoundary(manifest, compatibilityDigest) {
     },
     dataPolicy: {
       externalAiAllowed: false,
-      realDossierEvaluationAllowed: false,
+      realDossierEvaluationAllowed: true,
+      privateAiApplicationProfile: PRIVATE_AI_APPLICATION_PROFILE,
+      governanceApprovalSha256: governanceBinding.rawSha256,
+      privacyPolicySha256: governanceBinding.privacyPolicy.rawSha256,
       syntheticEvaluationRequired: true,
     },
     models: manifest.models.map((model) => ({
@@ -1199,7 +1460,10 @@ function validateProductionBoundary(boundary, manifest) {
   if (boundary?.schemaVersion !== 1 || boundary.releaseMode !== "inference-only"
     || boundary.trainingAllowed !== false || boundary.runtime?.jurisdiction !== "eu"
     || boundary.runtime?.egress !== "default-deny" || boundary.runtime?.state !== "provisioned"
-    || boundary.dataPolicy?.externalAiAllowed !== false || boundary.dataPolicy?.realDossierEvaluationAllowed !== false
+    || boundary.dataPolicy?.externalAiAllowed !== false || boundary.dataPolicy?.realDossierEvaluationAllowed !== true
+    || boundary.dataPolicy?.privateAiApplicationProfile !== PRIVATE_AI_APPLICATION_PROFILE
+    || !SHA256.test(boundary.dataPolicy?.governanceApprovalSha256 || "")
+    || !SHA256.test(boundary.dataPolicy?.privacyPolicySha256 || "")
     || boundary.deploymentReady !== true || !Array.isArray(boundary.blockingGates) || boundary.blockingGates.length !== 0
     || !SHA256.test(boundary.runtime?.computeCandidate?.compatibilityEvidenceSha256 || "")
     || !Array.isArray(boundary.models) || boundary.models.length !== manifest.models.length) {
@@ -1207,11 +1471,11 @@ function validateProductionBoundary(boundary, manifest) {
   }
 }
 
-export function materializePromotionBundle({
+export function materializePromotionArtifacts({
   request,
   requestReference,
   sourceSha,
-  promotionSha,
+  reviewSha,
   stageReceipt,
   stageReceiptReference,
   verificationReceipt,
@@ -1223,9 +1487,17 @@ export function materializePromotionBundle({
   candidateProfile,
 }) {
   requireSourceSha(sourceSha);
-  requireSourceSha(promotionSha, "PROMOTION_SHA_INVALID");
-  validatePromotionRequest(request, { sourceSha, promotionSha });
-  validateObjectReference(requestReference, "PROMOTION_REQUEST_REFERENCE_INVALID");
+  requireSourceSha(reviewSha, "REVIEW_SHA_INVALID");
+  validatePromotionRequest(request, { sourceSha, reviewSha });
+  validateReviewScopedReference(requestReference, {
+    sourceSha,
+    reviewSha,
+    suffix: `${requestReference?.sha256}/promotion-request.json`,
+    code: "PROMOTION_REQUEST_REFERENCE_INVALID",
+  });
+  if (requestReference.sha256 !== rawSha256(Buffer.from(canonicalJson(request) + "\n"))) {
+    fail("PROMOTION_REQUEST_RAW_SHA256_MISMATCH");
+  }
   validateStageCandidateReceipt(stageReceipt, { sourceSha, receiptReference: stageReceiptReference });
   validateVerificationReceipt(verificationReceipt, { sourceSha, reference: verificationReceiptReference });
   if (canonicalJson(request.stageCandidateReceipt) !== canonicalJson(stageReceiptReference)
@@ -1235,22 +1507,38 @@ export function materializePromotionBundle({
   }
   for (const key of TERRAFORM_EVIDENCE_KEYS) {
     if (!reviewedEvidence[key]) fail(`PROMOTION_EVIDENCE_MISSING:${key}`);
+    validateReviewScopedReference(request.evidence[key], {
+      sourceSha,
+      reviewSha,
+      suffix: `reviewed/${key}/${request.evidence[key].sha256}/reviewed-evidence.json`,
+      code: `PROMOTION_EVIDENCE_REFERENCE_SCOPE_INVALID:${key}`,
+    });
+    const measurementReference = reviewedEvidenceMeasurements?.[key]?.reference;
+    validateReviewScopedReference(measurementReference, {
+      sourceSha,
+      reviewSha,
+      suffix: `measurements/${key}/${measurementReference?.sha256}/measurement.json`,
+      code: `PROMOTION_MEASUREMENT_REFERENCE_SCOPE_INVALID:${key}`,
+    });
     validateReviewedEvidenceRecord(reviewedEvidence[key], {
       key,
       sourceSha,
-      promotionSha,
+      reviewSha,
       phaseB: stageReceipt.phaseB,
       runtimeEvidence: runtimeEvidenceReference,
       verificationReceipt: verificationReceiptReference,
       measurement: reviewedEvidenceMeasurements?.[key]?.value,
       measurementReference: reviewedEvidenceMeasurements?.[key]?.reference,
     });
+    if (request.evidence[key].sha256 !== rawSha256(Buffer.from(canonicalJson(reviewedEvidence[key]) + "\n"))) {
+      fail(`PROMOTION_EVIDENCE_RAW_SHA256_MISMATCH:${key}`);
+    }
   }
   const terraformEvidence = Object.fromEntries(TERRAFORM_EVIDENCE_KEYS.map((key) => [key, request.evidence[key].sha256]));
   const workerProjections = {};
   const workerEvidence = {};
   for (const [key, inputs] of Object.entries(WORKER_EVIDENCE_INPUTS)) {
-    const materialized = workerEvidenceProjection(key, sourceSha, inputs, request.evidence);
+    const materialized = workerEvidenceProjection(key, sourceSha, reviewSha, inputs, request.evidence);
     workerProjections[key] = materialized.projection;
     workerEvidence[key] = materialized.sha256;
   }
@@ -1262,18 +1550,19 @@ export function materializePromotionBundle({
   validateActiveManifest(manifest);
   const profile = expectedProductionProfile(candidateProfile);
   validateProductionProfile(profile);
-  const boundary = expectedProductionBoundary(manifest, terraformEvidence.runtime_compatibility);
+  const governanceBinding = reviewedEvidenceMeasurements.dpia_approval.value.repositoryGovernance;
+  const boundary = expectedProductionBoundary(manifest, terraformEvidence.runtime_compatibility, governanceBinding);
   validateProductionBoundary(boundary, manifest);
   const artifacts = {
     manifest: { value: manifest, canonicalSha256: canonicalSha256(manifest) },
     profile: { value: profile, canonicalSha256: canonicalSha256(profile) },
     boundary: { value: boundary, canonicalSha256: canonicalSha256(boundary) },
   };
-  const bundle = {
-    schemaVersion: PROMOTION_BUNDLE_SCHEMA,
-    status: "verified",
+  const plan = {
+    schemaVersion: PROMOTION_ARTIFACT_PLAN_SCHEMA,
+    status: "ready-for-production-artifact-commit",
     sourceSha,
-    promotionSha,
+    reviewSha,
     activationAllowedByThisRecordAlone: false,
     request: requestReference,
     stageCandidateReceipt: stageReceiptReference,
@@ -1287,22 +1576,67 @@ export function materializePromotionBundle({
       profileCanonicalSha256: artifacts.profile.canonicalSha256,
       boundaryCanonicalSha256: artifacts.boundary.canonicalSha256,
     },
+    targetPaths: {
+      manifest: "private-ai/model-manifest.candidate.json",
+      profile: "private-ai/infra/gcp-cloud-run/profile.release.json",
+      boundary: "infra/cloudflare/private-ai-model-manifest.json",
+    },
+    requiredEvidence: {
+      count: TERRAFORM_EVIDENCE_KEYS.length,
+      keys: [...TERRAFORM_EVIDENCE_KEYS],
+      allRecordsVerified: true,
+      dpiaAndOperationsApproved: true,
+    },
+    contentFree: true,
+  };
+  validateContentFree(plan, "PROMOTION_ARTIFACT_PLAN_NOT_CONTENT_FREE");
+  return Object.freeze({ ...artifacts, plan: Object.freeze(plan) });
+}
+
+export function materializePromotionBundle(args) {
+  const promotionSha = requireSourceSha(args.promotionSha, "PROMOTION_SHA_INVALID");
+  const reviewSha = requireSourceSha(args.reviewSha, "REVIEW_SHA_INVALID");
+  if (promotionSha === args.sourceSha || promotionSha === reviewSha) fail("PROMOTION_COMMIT_CHAIN_INVALID");
+  const materialized = materializePromotionArtifacts(args);
+  const bundle = {
+    schemaVersion: PROMOTION_BUNDLE_SCHEMA,
+    status: "verified",
+    sourceSha: args.sourceSha,
+    reviewSha,
+    promotionSha,
+    activationAllowedByThisRecordAlone: false,
+    artifactPlanSha256: canonicalSha256(materialized.plan),
+    request: materialized.plan.request,
+    stageCandidateReceipt: materialized.plan.stageCandidateReceipt,
+    verificationReceipt: materialized.plan.verificationReceipt,
+    runtimeEvidence: materialized.plan.runtimeEvidence,
+    terraformEvidence: materialized.plan.terraformEvidence,
+    workerEvidence: materialized.plan.workerEvidence,
+    workerEvidenceProjections: materialized.plan.workerEvidenceProjections,
+    artifacts: materialized.plan.artifacts,
     contentFree: true,
   };
   validateContentFree(bundle, "PROMOTION_BUNDLE_NOT_CONTENT_FREE");
-  return Object.freeze({ ...artifacts, bundle: Object.freeze(bundle) });
+  return Object.freeze({
+    manifest: materialized.manifest,
+    profile: materialized.profile,
+    boundary: materialized.boundary,
+    plan: materialized.plan,
+    bundle: Object.freeze(bundle),
+  });
 }
 
 function validateProductionObject(value, canonicalDigest, expectedPath, code) {
   requireExactKeys(value, ["object", "rawSha256", "canonicalSha256"], code);
   const parsed = parseQualifiedGcsObject(value.object, code);
   if (value.canonicalSha256 !== canonicalDigest || !SHA256.test(value.rawSha256 || "")
-    || parsed.name !== expectedPath) fail(code);
+    || parsed.bucket !== RUNTIME_MANIFEST_BUCKET || parsed.name !== expectedPath) fail(code);
   return value;
 }
 
 export function validateStageProductionReceipt(value, {
   sourceSha,
+  reviewSha,
   promotionSha,
   bundle,
   requestReference,
@@ -1310,12 +1644,13 @@ export function validateStageProductionReceipt(value, {
   verificationReceiptReference,
 } = {}) {
   requireExactKeys(value, [
-    "schemaVersion", "status", "sourceSha", "promotionSha", "activationAllowedByThisRecordAlone",
+    "schemaVersion", "status", "sourceSha", "reviewSha", "promotionSha", "activationAllowedByThisRecordAlone",
     "request", "stageCandidateReceipt", "verificationReceipt", "promotionBundle", "production",
     "workflow", "mutations", "contentFree",
   ], "STAGE_PRODUCTION_RECEIPT_SCHEMA_INVALID");
   if (value.schemaVersion !== STAGE_PRODUCTION_RECEIPT_SCHEMA || value.status !== "verified"
-    || value.sourceSha !== sourceSha || value.promotionSha !== promotionSha || sourceSha === promotionSha
+    || value.sourceSha !== sourceSha || value.reviewSha !== reviewSha || value.promotionSha !== promotionSha
+    || new Set([sourceSha, reviewSha, promotionSha]).size !== 3
     || value.activationAllowedByThisRecordAlone !== false || value.contentFree !== true) {
     fail("STAGE_PRODUCTION_RECEIPT_INVALID");
   }
@@ -1327,8 +1662,19 @@ export function validateStageProductionReceipt(value, {
     || canonicalJson(value.verificationReceipt) !== canonicalJson(verificationReceiptReference)) {
     fail("STAGE_PRODUCTION_CHAIN_INVALID");
   }
+  if (bundle.sourceSha !== sourceSha || bundle.reviewSha !== reviewSha || bundle.promotionSha !== promotionSha) {
+    fail("STAGE_PRODUCTION_BUNDLE_COMMIT_CHAIN_INVALID");
+  }
+  const prefix = `runtime-candidates/${sourceSha}/reviews/${reviewSha}/promotions/${promotionSha}`;
+  const bundleDigest = canonicalSha256(bundle);
+  const parsedBundleObject = parseQualifiedGcsObject(value.promotionBundle.object,
+    "STAGE_PRODUCTION_BUNDLE_REFERENCE_INVALID");
+  if (value.promotionBundle.sha256 !== rawSha256(Buffer.from(`${canonicalJson(bundle)}\n`))
+    || parsedBundleObject.bucket !== RUNTIME_MANIFEST_BUCKET
+    || parsedBundleObject.name !== `${prefix}/${bundleDigest}/promotion-bundle.json`) {
+    fail("STAGE_PRODUCTION_BUNDLE_REFERENCE_INVALID");
+  }
   requireExactKeys(value.production, ["manifest", "profile", "boundary"], "STAGE_PRODUCTION_OBJECTS_SCHEMA_INVALID");
-  const prefix = `runtime-candidates/${sourceSha}/promotions/${promotionSha}`;
   validateProductionObject(value.production.manifest, bundle.artifacts.manifestCanonicalSha256,
     `${prefix}/${bundle.artifacts.manifestCanonicalSha256}/model-manifest.production.json`,
     "STAGE_PRODUCTION_MANIFEST_INVALID");

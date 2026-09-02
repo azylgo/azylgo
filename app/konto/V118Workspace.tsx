@@ -1,10 +1,11 @@
 "use client";
 
 import Link from "next/link";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { v118Pl } from "../content/v118-pl";
 import type { PortalDashboard } from "../../db/portal";
 import type { V118ProfileDocument, V118WorkspaceState } from "../../db/v118";
+import { privateAiFailureAllowsRetry } from "../../lib/private-ai-document-analysis";
 import V118DocumentBundles from "./V118DocumentBundles";
 import V118DocumentSubjects from "./V118DocumentSubjects";
 import styles from "./V118.module.css";
@@ -23,6 +24,8 @@ function safeDate(value: string) {
 }
 
 function documentStatus(document: V118ProfileDocument) {
+  if (document.failureCode === "PRIVATE_AI_PDF_UNSUPPORTED") return c.pdfManualReview;
+  if (document.failureCode === "PRIVATE_AI_IMAGE_TOO_LARGE") return c.largeImageManualReview;
   if (document.analysisStatus === "processing") return c.analyzing;
   if (document.analysisStatus === "needs_review") return c.analysisNeedsReview;
   if (document.analysisStatus === "failed") return c.analysisFailed;
@@ -50,11 +53,15 @@ export default function V118Workspace({
   const [state, setState] = useState(initialState);
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
   const [uploadProgress, setUploadProgress] = useState("");
   const errorRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const analysisPollRef = useRef<AbortController | null>(null);
   const action = c.nextActions[state.nextAction];
   const profile = dashboard.profiles.find((item) => item.id === state.profileId) ?? dashboard.profiles[0];
+
+  useEffect(() => () => analysisPollRef.current?.abort(), []);
 
   function showError(message: string) {
     setError(message);
@@ -71,11 +78,11 @@ export default function V118Workspace({
         body: JSON.stringify({ action: actionName, ...payload }),
       });
       const data = await response.json() as V118WorkspaceState & { error?: string };
-      if (!response.ok) throw new Error(data.error || "Nie udało się wykonać operacji.");
+      if (!response.ok) throw new Error(data.error || c.generalError);
       setState(data);
       return data;
     } catch (requestError) {
-      showError(requestError instanceof Error ? requestError.message : "Nie udało się wykonać operacji.");
+      showError(requestError instanceof Error ? requestError.message : c.generalError);
       return null;
     } finally {
       setBusy("");
@@ -119,20 +126,60 @@ export default function V118Workspace({
   async function analyze(documentId: string) {
     setBusy(`analyze-${documentId}`);
     setError("");
+    setNotice("");
     try {
       const response = await fetch("/api/portal/v118/documents/analysis", {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ documentId }),
       });
-      const data = await response.json() as V118WorkspaceState & { error?: string };
-      if (!response.ok) throw new Error(data.error || c.analysisFailed);
-      setState(data);
+      const data = await response.json() as {
+        operationId?: string;
+        code?: string;
+        error?: string;
+        state?: V118WorkspaceState;
+      };
+      if (!response.ok) {
+        if (data.state) setState(data.state);
+        throw new Error(data.error || c.analysisFailed);
+      }
+      if (!data.state) throw new Error(c.analysisFailed);
+      setState(data.state);
+      if (response.status === 202) {
+        setNotice(c.analysisPending);
+        analysisPollRef.current?.abort();
+        const controller = new AbortController();
+        analysisPollRef.current = controller;
+        void pollAnalysis(documentId, controller);
+      }
     } catch (requestError) {
       showError(requestError instanceof Error ? requestError.message : c.analysisFailed);
       await refresh();
     } finally {
       setBusy("");
+    }
+  }
+
+  async function pollAnalysis(documentId: string, controller: AbortController) {
+    try {
+      for (let attempt = 0; attempt < 120; attempt += 1) {
+        await new Promise((resolve) => window.setTimeout(resolve, 5_000));
+        if (controller.signal.aborted) return;
+        const response = await fetch("/api/portal/v118", { cache: "no-store", signal: controller.signal });
+        const refreshed = await response.json() as V118WorkspaceState & { error?: string };
+        if (!response.ok) throw new Error(refreshed.error || c.refreshError);
+        setState(refreshed);
+        const document = refreshed.documents.find((item) => item.id === documentId);
+        if (!document || document.analysisStatus !== "processing") {
+          setNotice("");
+          return;
+        }
+      }
+      setNotice(c.analysisPollingStopped);
+    } catch {
+      if (!controller.signal.aborted) setNotice(c.analysisPollingStopped);
+    } finally {
+      if (analysisPollRef.current === controller) analysisPollRef.current = null;
     }
   }
 
@@ -145,10 +192,10 @@ export default function V118Workspace({
     try {
       const response = await fetch("/api/portal/v118", { cache: "no-store" });
       const data = await response.json() as V118WorkspaceState & { error?: string };
-      if (!response.ok) throw new Error(data.error || "Nie udało się odświeżyć stanu.");
+      if (!response.ok) throw new Error(data.error || c.refreshError);
       setState(data);
     } catch (requestError) {
-      showError(requestError instanceof Error ? requestError.message : "Nie udało się odświeżyć stanu.");
+      showError(requestError instanceof Error ? requestError.message : c.refreshError);
     }
   }
 
@@ -173,6 +220,7 @@ export default function V118Workspace({
       )}
 
       <div ref={errorRef} tabIndex={-1} className={error ? styles.error : styles.hiddenMessage} role="alert">{error}</div>
+      <div className={notice ? styles.notice : styles.hiddenMessage} role="status">{notice}</div>
 
       <section className={styles.mapSection} id="case-map">
         <header>
@@ -241,10 +289,13 @@ export default function V118Workspace({
                   {document.duplicateOfDocumentId && <em>{c.duplicate}</em>}
                   {document.detectedType && <small>{document.detectedType.replaceAll("_", " ")}{document.authority ? ` · ${document.authority}` : ""}{document.caseNumber ? ` · ${document.caseNumber}` : ""}</small>}
                   {document.summary && <p>{document.summary}</p>}
+                  {document.failureCode === "PRIVATE_AI_PDF_UNSUPPORTED" && <p className={styles.warning}>{c.pdfManualReview}</p>}
+                  {document.failureCode === "PRIVATE_AI_IMAGE_TOO_LARGE" && <p className={styles.warning}>{c.largeImageManualReview}</p>}
                   {document.missingPageWarnings.map((warning) => <p className={styles.warning} key={warning}>! {warning}</p>)}
                 </div>
                 <div className={styles.documentActions}>
-                  {document.analysisStatus !== "processing" && document.analysisStatus !== "needs_review" && (
+                  {document.analysisStatus !== "processing" && document.analysisStatus !== "needs_review"
+                    && privateAiFailureAllowsRetry(document.failureCode) && (
                     <button type="button" onClick={() => analyze(document.id)} disabled={Boolean(busy)}>{busy === `analyze-${document.id}` ? c.analyzing : c.analyze}</button>
                   )}
                   <button type="button" onClick={() => removeDocument(document.id)} disabled={Boolean(busy)}>{c.delete}</button>

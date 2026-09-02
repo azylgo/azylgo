@@ -25,7 +25,7 @@ const CURRENT_RELEASE_VERSION_ID = "22222222-2222-4222-8222-222222222222";
 const FOREIGN_VERSION_ID = "33333333-3333-4333-8333-333333333333";
 const CURRENT_BUILD_SHA = "a".repeat(40);
 const CURRENT_RELEASE_TAG = "v1";
-const CURRENT_RELEASE_MESSAGE = `AzylGo v1 package 1.0.0 schema 0025 ${CURRENT_BUILD_SHA}`;
+const CURRENT_RELEASE_MESSAGE = `AzylGo v1 package 1.0.0 schema 0026 ${CURRENT_BUILD_SHA}`;
 
 function activeDeployment({ versionId = BASELINE_VERSION_ID, percentage = 100 } = {}) {
   return { versions: [{ version_id: versionId, percentage }] };
@@ -660,7 +660,7 @@ test("v1 has one production deploy workflow and no competing legacy path", async
 });
 
 test("production workflow uses the exact v1 release gates and status contract", async () => {
-  const workflow = await readFile(workflowUrl, "utf8");
+  const workflow = (await readFile(workflowUrl, "utf8")).replace(/\r\n?/g, "\n");
 
   assert.match(workflow, /^name: Deploy AzylGo production$/m);
   assert.match(workflow, /group: cloudflare-production/);
@@ -672,7 +672,7 @@ test("production workflow uses the exact v1 release gates and status contract", 
   assert.match(workflow, /statuses: write/);
   assert.match(workflow, /AZYLGO_PRODUCT_VERSION: "v1"/);
   assert.match(workflow, /AZYLGO_PACKAGE_VERSION: "1\.0\.0"/);
-  assert.match(workflow, /AZYLGO_SCHEMA_VERSION: "0025"/);
+  assert.match(workflow, /AZYLGO_SCHEMA_VERSION: "0026"/);
   assert.match(workflow, /npm run check:i18n/);
   assert.match(workflow, /node scripts\/verify-release\.mjs/);
   assert.match(workflow, /npm run build/);
@@ -687,8 +687,11 @@ test("production workflow uses the exact v1 release gates and status contract", 
   assert.match(workflow, /--tag "\$\{AZYLGO_PRODUCT_VERSION\}"/);
   assert.match(workflow, /--arg context "azylgo\/production"/);
   assert.match(workflow, /node scripts\/ensure-cloudflare-email-sending\.mjs/);
-  assert.match(workflow, /config\.ai = \{ binding: "AI" \}/);
-  assert.match(workflow, /binding\?\.type === "ai"/);
+  assert.doesNotMatch(workflow, /config\.ai = \{ binding: "AI" \}/);
+  assert.match(workflow, /binding\?\.type === "service"/);
+  assert.match(workflow, /binding\?\.type === "workflow"/);
+  assert.match(workflow, /PRIVATE_AI_SERVICE/);
+  assert.match(workflow, /PRIVATE_AI_DOCUMENT_ANALYSIS/);
   assert.doesNotMatch(workflow, /--keep-vars/);
   assert.match(workflow, /statuses\/\$\{GITHUB_SHA\}/);
   assert.doesNotMatch(workflow, /production-life-to-law|temporary-non-eu-production/);
@@ -835,12 +838,14 @@ test("production D1 gate accepts only an approved pending migration suffix", asy
   const migration0023 = "0023_intake_r1_procedure_unknown.sql";
   const migration0024 = "0024_life_to_law_idempotency.sql";
   const migration0025 = "0025_intake_procedure_rollback_bridge.sql";
+  const migration0026 = "0026_private_ai_analysis_receipts.sql";
 
   for (const migrations of [
     [],
-    [migration0025],
-    [migration0024, migration0025],
-    [migration0023, migration0024, migration0025],
+    [migration0026],
+    [migration0025, migration0026],
+    [migration0024, migration0025, migration0026],
+    [migration0023, migration0024, migration0025, migration0026],
   ]) {
     const result = await runPendingMigrationGate(gateScript, migrations);
     assert.equal(
@@ -853,12 +858,13 @@ test("production D1 gate accepts only an approved pending migration suffix", asy
   }
 
   const rejectedCases = [
-    ["0026_unreviewed.sql"],
+    ["0027_unreviewed.sql"],
     [migration0025, migration0024],
-    ["0022_historical_backlog.sql", migration0023, migration0024, migration0025],
+    ["0022_historical_backlog.sql", migration0023, migration0024, migration0025, migration0026],
     [migration0023, migration0025],
     [migration0023, migration0024],
     [migration0024],
+    [migration0025],
   ];
   for (const migrations of rejectedCases) {
     const result = await runPendingMigrationGate(gateScript, migrations);

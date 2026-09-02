@@ -86,6 +86,44 @@ test("grounded results bind every claim to an immutable input span", () => {
   assert.throws(() => validateGroundedResultEnvelope({ ...result, resultDigest: "sha256:" + "0".repeat(64) }, request, validatedBundle), {
     code: "RESULT_DIGEST_MISMATCH",
   });
+
+  assert.throws(() => buildGroundedResult(request, validatedBundle, {
+    ...output,
+    claims: [{
+      ...output.claims[0],
+      sourceAnchors: [{
+        documentVersionId: "doc-version-1",
+        page: 1,
+        sourceDigest,
+        region: { x: 0, y: 0, width: 1, height: 1 },
+      }],
+    }],
+  }), { code: "SOURCE_ANCHOR_MODALITY_MISMATCH" });
+
+  const documentAnalysisBundle = validateInputBundle({
+    ...bundle,
+    task: { field: "document.analysis", instructionsKey: "document.analysis.v1" },
+  });
+  const documentClaim = {
+    claimId: "document.title",
+    value: "Decyzja",
+    certainty: "observed",
+    sourceAnchors: [{
+      documentVersionId: "doc-version-1",
+      page: 1,
+      sourceDigest,
+      textStart: 0,
+      textEnd: 3,
+    }],
+  };
+  assert.throws(() => buildGroundedResult(request, documentAnalysisBundle, {
+    claims: [{ ...documentClaim, value: {} }],
+    unknowns: [],
+  }), { code: "INVALID_DOCUMENT_ANALYSIS_VALUE" });
+  assert.throws(() => buildGroundedResult(request, documentAnalysisBundle, {
+    claims: [documentClaim],
+    unknowns: [{ field: "document.title", reasonCode: "ambiguous" }],
+  }), { code: "INVALID_DOCUMENT_ANALYSIS_UNKNOWN" });
 });
 
 test("sealed input authenticates job identity, digest and ciphertext", () => {

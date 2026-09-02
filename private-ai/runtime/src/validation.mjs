@@ -21,6 +21,15 @@ const UNKNOWN_REASONS = new Set([
   "conflicting-sources",
   "unsupported-language",
 ]);
+const DOCUMENT_ANALYSIS_CLAIMS = new Set([
+  "document.type", "document.title", "document.authority", "document.case_number", "document.date",
+  "document.deadline_text", "document.summary", "document.missing_page_warnings",
+  "document.important_dates", "document.warnings",
+]);
+const DOCUMENT_TYPES = new Set([
+  "negative_decision", "positive_decision", "summons", "detention_order", "return_decision",
+  "interview_protocol", "identity_document", "medical_document", "letter", "other", "unknown",
+]);
 
 function plainObject(value, code = "INVALID_REQUEST") {
   if (value === null || typeof value !== "object" || Array.isArray(value) || Object.getPrototypeOf(value) !== Object.prototype) {
@@ -36,6 +45,54 @@ function exactKeys(value, allowed, code = "INVALID_REQUEST") {
 function stringValue(value, min, max, code = "INVALID_REQUEST") {
   if (typeof value !== "string" || value.length < min || value.length > max) throw new RuntimeError(code, 422);
   return value;
+}
+
+function exactTrimmedString(value, maximum) {
+  if (typeof value !== "string" || value.length < 1 || value.length > maximum || value !== value.trim()) {
+    throw new RuntimeError("INVALID_DOCUMENT_ANALYSIS_VALUE", 422);
+  }
+  return value;
+}
+
+function exactStringArray(value, maximumItems = 12, maximumLength = 500) {
+  if (!Array.isArray(value) || value.length > maximumItems) {
+    throw new RuntimeError("INVALID_DOCUMENT_ANALYSIS_VALUE", 422);
+  }
+  for (const item of value) exactTrimmedString(item, maximumLength);
+}
+
+function validateDocumentAnalysisValue(claimId, value) {
+  if (!DOCUMENT_ANALYSIS_CLAIMS.has(claimId)) throw new RuntimeError("INVALID_DOCUMENT_ANALYSIS_CLAIM", 422);
+  if (claimId === "document.type") {
+    if (!DOCUMENT_TYPES.has(value)) throw new RuntimeError("INVALID_DOCUMENT_ANALYSIS_VALUE", 422);
+    return;
+  }
+  if (claimId === "document.title" || claimId === "document.authority") return void exactTrimmedString(value, 300);
+  if (claimId === "document.case_number") return void exactTrimmedString(value, 180);
+  if (claimId === "document.deadline_text") return void exactTrimmedString(value, 1_000);
+  if (claimId === "document.summary") return void exactTrimmedString(value, 4_000);
+  if (claimId === "document.date") {
+    const date = exactTrimmedString(value, 10);
+    const timestamp = Date.parse(date + "T00:00:00Z");
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !Number.isFinite(timestamp)
+      || new Date(timestamp).toISOString().slice(0, 10) !== date) {
+      throw new RuntimeError("INVALID_DOCUMENT_ANALYSIS_VALUE", 422);
+    }
+    return;
+  }
+  if (claimId === "document.missing_page_warnings" || claimId === "document.warnings") {
+    exactStringArray(value);
+    return;
+  }
+  if (!Array.isArray(value) || value.length > 20) throw new RuntimeError("INVALID_DOCUMENT_ANALYSIS_VALUE", 422);
+  for (const item of value) {
+    plainObject(item, "INVALID_DOCUMENT_ANALYSIS_VALUE");
+    const keys = Object.keys(item).sort();
+    if (keys.join("|") !== "date|label|sourceText") throw new RuntimeError("INVALID_DOCUMENT_ANALYSIS_VALUE", 422);
+    exactTrimmedString(item.date, 40);
+    exactTrimmedString(item.label, 180);
+    exactTrimmedString(item.sourceText, 500);
+  }
 }
 
 function digestValue(value, code = "INVALID_REQUEST") {
@@ -149,6 +206,9 @@ function validateAnchor(anchor, sources) {
   const hasText = anchor.textStart !== undefined || anchor.textEnd !== undefined;
   const hasRegion = anchor.region !== undefined;
   if (hasText === hasRegion) throw new RuntimeError("INVALID_SOURCE_ANCHOR", 422);
+  if ((typeof source.text === "string" && !hasText) || (typeof source.bytesBase64 === "string" && !hasRegion)) {
+    throw new RuntimeError("SOURCE_ANCHOR_MODALITY_MISMATCH", 422);
+  }
   if (hasText) {
     if (!Number.isSafeInteger(anchor.textStart) || !Number.isSafeInteger(anchor.textEnd)
       || anchor.textStart < 0 || anchor.textEnd <= anchor.textStart) {
@@ -176,6 +236,7 @@ export function validateModelOutput(input, bundle) {
   if (!Array.isArray(value.claims) || value.claims.length > 5000) throw new RuntimeError("INVALID_MODEL_OUTPUT", 422);
   if (!Array.isArray(value.unknowns) || value.unknowns.length > 1000) throw new RuntimeError("INVALID_MODEL_OUTPUT", 422);
   const sources = sourceIndex(bundle);
+  const documentAnalysis = bundle.task?.field === "document.analysis";
   const claimIds = new Set();
   for (const claim of value.claims) {
     plainObject(claim, "INVALID_MODEL_OUTPUT");
@@ -183,6 +244,7 @@ export function validateModelOutput(input, bundle) {
     stringValue(claim.claimId, 1, 160, "INVALID_MODEL_OUTPUT");
     if (claimIds.has(claim.claimId)) throw new RuntimeError("DUPLICATE_CLAIM_ID", 422);
     claimIds.add(claim.claimId);
+    if (documentAnalysis) validateDocumentAnalysisValue(claim.claimId, claim.value);
     if (!CERTAINTY.has(claim.certainty)) throw new RuntimeError("INVALID_MODEL_OUTPUT", 422);
     if (!Array.isArray(claim.sourceAnchors) || claim.sourceAnchors.length < 1 || claim.sourceAnchors.length > 100) {
       throw new RuntimeError("UNGROUNDED_MODEL_OUTPUT", 422);
@@ -195,6 +257,9 @@ export function validateModelOutput(input, bundle) {
     plainObject(unknown, "INVALID_MODEL_OUTPUT");
     exactKeys(unknown, new Set(["field", "reasonCode"]), "INVALID_MODEL_OUTPUT");
     stringValue(unknown.field, 1, 160, "INVALID_MODEL_OUTPUT");
+    if (documentAnalysis && (!DOCUMENT_ANALYSIS_CLAIMS.has(unknown.field) || claimIds.has(unknown.field))) {
+      throw new RuntimeError("INVALID_DOCUMENT_ANALYSIS_UNKNOWN", 422);
+    }
     if (!UNKNOWN_REASONS.has(unknown.reasonCode)) throw new RuntimeError("INVALID_MODEL_OUTPUT", 422);
     if (unknownFields.has(unknown.field)) throw new RuntimeError("DUPLICATE_UNKNOWN_FIELD", 422);
     unknownFields.add(unknown.field);

@@ -152,6 +152,7 @@ output "runtime_candidate_contract" {
     runtimeStage                  = local.runtime_stage
     runtimeEntrypoint             = local.runtime_entrypoint
     imageSourceSha                = var.provision_runtime_candidate ? var.runtime_image_source_sha : null
+    reviewSha                     = var.activate_runtime ? var.runtime_review_sha : null
     promotionSha                  = var.activate_runtime ? var.runtime_promotion_sha : null
     manifest = var.provision_runtime_candidate ? {
       bucket                    = var.runtime_manifest_bucket_name
