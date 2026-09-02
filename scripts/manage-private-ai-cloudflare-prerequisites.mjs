@@ -188,14 +188,15 @@ export function verifyGcpDnsAuthorization(value, spec) {
     "Tracked GCP DNS-authorization record is invalid.");
   invariant(value.record.type === "CNAME", "GCP DNS authorization must be CNAME.");
   const rawName = String(value.record.name || "");
-  const exactSuffix = `.${expected.certificateHostname}.`;
-  const authorizationLabel = rawName.endsWith(exactSuffix)
-    ? rawName.slice(0, -exactSuffix.length)
+  const name = exactDnsName(rawName, "GCP DNS-authorization record name");
+  const exactSuffix = `.${expected.certificateHostname}`;
+  const authorizationLabel = name.endsWith(exactSuffix)
+    ? name.slice(0, -exactSuffix.length)
     : "";
   invariant(rawName === rawName.trim().toLowerCase()
+    && (rawName === name || rawName === `${name}.`)
     && /^_acme-challenge_[a-z0-9]+$/.test(authorizationLabel),
     "GCP DNS authorization is outside the exact certificate-hostname validation namespace.");
-  const name = exactDnsName(rawName, "GCP DNS-authorization record name");
   const data = exactDnsName(value.record.data, "GCP DNS-authorization record target");
   invariant(data.endsWith(".authorize.certificatemanager.goog"),
     "GCP DNS authorization is not a Certificate Manager target.");
