@@ -176,9 +176,10 @@ jobs:
         run: |
           SOURCE_ROOT="${RUNNER_TEMP}/private-ai-cloud-build-source"
           test ! -e "${SOURCE_ROOT}"
-          install -d -m 0700 "${SOURCE_ROOT}" "${SOURCE_ROOT}/release-confirmation" cloud-build-control-evidence
+          install -d -m 0700 "${SOURCE_ROOT}" cloud-build-control-evidence
+          install -d -m 0755 "${SOURCE_ROOT}/release-confirmation"
           git archive --format=tar "${GITHUB_SHA}" | tar --extract --file=- --directory "${SOURCE_ROOT}"
-          install -m 0600 release-confirmation/confirmed-phase-a.json "${SOURCE_ROOT}/release-confirmation/confirmed-plan.json"
+          install -m 0644 release-confirmation/confirmed-phase-a.json "${SOURCE_ROOT}/release-confirmation/confirmed-plan.json"
           node private-ai/release/cloud-run-images/materialize-managed-cloud-build.mjs \
             --spec "${RELEASE_SPEC}" --confirmed-plan "release-confirmation/confirmed-plan.json" \
             --repository-root "${SOURCE_ROOT}" --source-sha "${GITHUB_SHA}" \
