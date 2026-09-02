@@ -148,8 +148,8 @@ test("one absolute job deadline aborts model I/O and fails the bound attempt", a
     },
   });
   await orchestrator.submit(deadlineRequest);
-  const stateDeadline = Date.now() + 10_000;
-  while (Date.now() < stateDeadline) {
+  const stateDeadline = performance.now() + 10_000;
+  while (performance.now() < stateDeadline) {
     if ((await store.findByJobId(deadlineRequest.jobId)).status === "failed") break;
     await new Promise((resolve) => setTimeout(resolve, 10));
   }
