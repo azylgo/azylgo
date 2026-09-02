@@ -968,6 +968,37 @@ jobs:
             node scripts/manage-cloudflare-release-smoke-route.mjs cleanup \
             | tee "${RUNNER_TEMP}/azylgo-release-evidence/live-auth-mail-route-cleanup.json"
 
+      - name: Verify the live portal document-analysis path end to end
+        id: document_analysis_e2e
+        if: ${{ steps.live_auth_flow.outcome == 'success' && steps.live_auth_route_cleanup.outcome == 'success' }}
+        timeout-minutes: 25
+        shell: bash
+        env:
+          AZYLGO_RELEASE_SMOKE_STATE_PATH: ${{ runner.temp }}/azylgo-release-private/live-auth.json
+          AZYLGO_DOCUMENT_ANALYSIS_E2E_STATE_PATH: ${{ runner.temp }}/azylgo-release-private/document-analysis.json
+          AZYLGO_DOCUMENT_ANALYSIS_E2E_EVIDENCE_PATH: ${{ runner.temp }}/azylgo-release-evidence/document-analysis-run.json
+          AZYLGO_DOCUMENT_ANALYSIS_E2E_TIMEOUT_MS: "900000"
+        run: |
+          set -euo pipefail
+          node scripts/select-cloudflare-deploy-credential.mjs run deploy -- \
+            node scripts/verify-production-document-analysis-e2e.mjs run \
+            | tee "${RUNNER_TEMP}/azylgo-release-evidence/document-analysis-run.stdout.json"
+
+      - name: Remove the synthetic document-analysis fixture
+        id: document_analysis_cleanup
+        if: ${{ always() && steps.live_auth_flow.outcome == 'success' }}
+        timeout-minutes: 10
+        shell: bash
+        env:
+          AZYLGO_RELEASE_SMOKE_STATE_PATH: ${{ runner.temp }}/azylgo-release-private/live-auth.json
+          AZYLGO_DOCUMENT_ANALYSIS_E2E_STATE_PATH: ${{ runner.temp }}/azylgo-release-private/document-analysis.json
+          AZYLGO_DOCUMENT_ANALYSIS_CLEANUP_EVIDENCE_PATH: ${{ runner.temp }}/azylgo-release-evidence/document-analysis-cleanup.json
+        run: |
+          set -euo pipefail
+          node scripts/select-cloudflare-deploy-credential.mjs run deploy -- \
+            node scripts/verify-production-document-analysis-e2e.mjs cleanup \
+            | tee "${RUNNER_TEMP}/azylgo-release-evidence/document-analysis-cleanup.stdout.json"
+
       - name: Expire the signed identity and close the late-write window
         id: live_auth_quiescence
         if: ${{ always() && steps.live_auth_prepare.outcome == 'success' }}
@@ -1021,9 +1052,31 @@ jobs:
           node scripts/select-cloudflare-deploy-credential.mjs run none -- \
             node --input-type=module <<'NODE'
           import { readFile } from "node:fs/promises";
+          import {
+            assertProductionDocumentAnalysisCleanupEvidence,
+            assertProductionDocumentAnalysisEvidence,
+          } from "./scripts/verify-production-document-analysis-e2e.mjs";
 
           const path = process.env.AZYLGO_AUTH_SMOKE_EVIDENCE_PATH;
           const evidence = JSON.parse(await readFile(path, "utf8"));
+          const documentAnalysisEvidence = JSON.parse(await readFile(
+            `${process.env.RUNNER_TEMP}/azylgo-release-evidence/document-analysis-run.json`,
+            "utf8",
+          ));
+          const documentAnalysisCleanupEvidence = JSON.parse(await readFile(
+            `${process.env.RUNNER_TEMP}/azylgo-release-evidence/document-analysis-cleanup.json`,
+            "utf8",
+          ));
+          assertProductionDocumentAnalysisEvidence(documentAnalysisEvidence, {
+            buildSha: process.env.GITHUB_SHA,
+            release: process.env.AZYLGO_PRODUCT_VERSION,
+          });
+          assertProductionDocumentAnalysisCleanupEvidence(documentAnalysisCleanupEvidence, {
+            buildSha: process.env.GITHUB_SHA,
+          });
+          if (documentAnalysisCleanupEvidence.fixtureReachedVerifiedState !== true) {
+            throw new Error("The verified production document-analysis fixture was not cleaned exactly.");
+          }
           const expectedChecks = [
             "registration-request-accepted",
             "verification-message-captured",
@@ -1058,6 +1111,8 @@ jobs:
             echo "### Auth and onboarding production gate"
             echo
             echo "Passed the live production signup, Cloudflare e-mail, confirmation, OAuth-client and mandatory-onboarding flow."
+            echo "A synthetic no-PII image passed the live portal upload, private analysis, result, D1/R2 receipt and acknowledgement path."
+            echo "The exact synthetic document, extracted result, analysis rows, case and profile were removed and verified absent."
             echo "The synthetic live account, one Google OAuth state, rate-limit changes, R2 capture and temporary mail route were removed and verified absent."
             echo "A deterministic exact-artifact test also passed with ephemeral bindings as defense in depth."
           } >> "${GITHUB_STEP_SUMMARY}"
@@ -1090,6 +1145,20 @@ jobs:
           node scripts/select-cloudflare-deploy-credential.mjs run none --
           node scripts/verify-production-rollback-identity.mjs verify
 
+      - name: Retry scoped document-analysis cleanup after rollback
+        id: document_analysis_recovery
+        if: ${{ always() && steps.live_auth_flow.outcome == 'success' && steps.document_analysis_cleanup.outcome == 'failure' }}
+        timeout-minutes: 10
+        shell: bash
+        env:
+          AZYLGO_RELEASE_SMOKE_STATE_PATH: ${{ runner.temp }}/azylgo-release-private/live-auth.json
+          AZYLGO_DOCUMENT_ANALYSIS_E2E_STATE_PATH: ${{ runner.temp }}/azylgo-release-private/document-analysis.json
+        run: |
+          set -euo pipefail
+          node scripts/select-cloudflare-deploy-credential.mjs run deploy -- \
+            node scripts/verify-production-document-analysis-e2e.mjs recover \
+            | tee "${RUNNER_TEMP}/azylgo-release-evidence/document-analysis-recovery.stdout.json"
+
       - name: Retry temporary mail-route removal after failed primary cleanup
         id: live_auth_route_recovery
         if: ${{ always() && steps.live_auth_prepare.outcome == 'success' && steps.live_auth_cleanup.outcome == 'failure' }}
@@ -1118,7 +1187,7 @@ jobs:
 
       - name: Prove scoped live-auth cleanup after rollback
         id: live_auth_recovery
-        if: ${{ always() && steps.live_auth_prepare.outcome == 'success' && steps.live_auth_cleanup.outcome == 'failure' && steps.live_auth_quiescence_recovery.outcome == 'success' }}
+        if: ${{ always() && steps.live_auth_prepare.outcome == 'success' && steps.live_auth_cleanup.outcome == 'failure' && steps.live_auth_quiescence_recovery.outcome == 'success' && (steps.document_analysis_cleanup.outcome != 'failure' || steps.document_analysis_recovery.outcome == 'success') }}
         timeout-minutes: 10
         shell: bash
         env:
@@ -1239,6 +1308,10 @@ jobs:
           import { readFile } from "node:fs/promises";
           import { assertProductionPublicAuthSurfaceEvidence } from "./scripts/verify-production-public-auth-surface.mjs";
           import {
+            assertProductionDocumentAnalysisCleanupEvidence,
+            assertProductionDocumentAnalysisEvidence,
+          } from "./scripts/verify-production-document-analysis-e2e.mjs";
+          import {
             assertProductionLiveAuthCleanupEvidence,
             assertProductionLiveAuthEvidence,
           } from "./scripts/verify-production-live-auth-flow.mjs";
@@ -1255,12 +1328,18 @@ jobs:
             + "/azylgo-production-evidence/live-auth-mail-route-cleanup.json";
           const liveAuthQuiescencePath = process.env.RUNNER_TEMP
             + "/azylgo-production-evidence/live-auth-quiescence.json";
+          const documentAnalysisPath = process.env.RUNNER_TEMP
+            + "/azylgo-production-evidence/document-analysis-run.json";
+          const documentAnalysisCleanupPath = process.env.RUNNER_TEMP
+            + "/azylgo-production-evidence/document-analysis-cleanup.json";
           const evidence = JSON.parse(await readFile(authPath, "utf8"));
           const publicAuthEvidence = JSON.parse(await readFile(publicAuthPath, "utf8"));
           const liveAuthEvidence = JSON.parse(await readFile(liveAuthPath, "utf8"));
           const liveAuthCleanupEvidence = JSON.parse(await readFile(liveAuthCleanupPath, "utf8"));
           const liveAuthRouteCleanupEvidence = JSON.parse(await readFile(liveAuthRouteCleanupPath, "utf8"));
           const liveAuthQuiescenceEvidence = JSON.parse(await readFile(liveAuthQuiescencePath, "utf8"));
+          const documentAnalysisEvidence = JSON.parse(await readFile(documentAnalysisPath, "utf8"));
+          const documentAnalysisCleanupEvidence = JSON.parse(await readFile(documentAnalysisCleanupPath, "utf8"));
           assertProductionPublicAuthSurfaceEvidence(publicAuthEvidence, {
             buildSha: process.env.AZYLGO_EXPECTED_BUILD_SHA,
             release: "v1",
@@ -1272,9 +1351,17 @@ jobs:
           assertProductionLiveAuthCleanupEvidence(liveAuthCleanupEvidence, {
             buildSha: process.env.AZYLGO_EXPECTED_BUILD_SHA,
           });
+          assertProductionDocumentAnalysisEvidence(documentAnalysisEvidence, {
+            buildSha: process.env.AZYLGO_EXPECTED_BUILD_SHA,
+            release: "v1",
+          });
+          assertProductionDocumentAnalysisCleanupEvidence(documentAnalysisCleanupEvidence, {
+            buildSha: process.env.AZYLGO_EXPECTED_BUILD_SHA,
+          });
           if (
             liveAuthCleanupEvidence.priorAccountState !== "verified-onboarding"
             || liveAuthCleanupEvidence.oauthStateRowsDeleted !== 1
+            || documentAnalysisCleanupEvidence.fixtureReachedVerifiedState !== true
             || liveAuthRouteCleanupEvidence?.ok !== true
             || liveAuthRouteCleanupEvidence?.mode !== "cleanup"
             || liveAuthRouteCleanupEvidence?.status !== "clean"
@@ -1330,6 +1417,8 @@ jobs:
             publicAuthEvidenceKind: publicAuthEvidence.kind,
             liveAuthEvidenceKind: liveAuthEvidence.kind,
             liveAuthCleanupEvidenceKind: liveAuthCleanupEvidence.kind,
+            documentAnalysisEvidenceKind: documentAnalysisEvidence.kind,
+            documentAnalysisCleanupEvidenceKind: documentAnalysisCleanupEvidence.kind,
             liveAuthRouteCleanupStatus: liveAuthRouteCleanupEvidence.status,
             liveAuthQuiescenceEvidenceKind: liveAuthQuiescenceEvidence.kind,
           }));

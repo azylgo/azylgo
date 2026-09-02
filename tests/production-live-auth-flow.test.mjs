@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
+import { readFile } from "node:fs/promises";
 import test from "node:test";
 
 import {
@@ -26,6 +27,12 @@ import {
 
 const buildSha = "a".repeat(40);
 const secret = "release-smoke-secret-for-tests-" + "s".repeat(32);
+
+test("production session handoff stays only in runner-private state", async () => {
+  const source = await readFile(new URL("../scripts/verify-production-live-auth-flow.mjs", import.meta.url), "utf8");
+  assert.match(source, /privateState\.state\.sessionCookie = cookie;/);
+  assert.doesNotMatch(source, /add-mask::\$\{cookie\}|stdout\.write\(`[^`]*\$\{cookie\}/);
+});
 
 function json(value, status = 200, headers = {}) {
   return new Response(JSON.stringify(value), {
@@ -147,6 +154,7 @@ test("live production flow uses real auth mutations but never follows provider n
     throw new Error(`Unexpected request ${url.pathname}`);
   };
   const persisted = [];
+  const persistedSessions = [];
   const capturePhases = [];
   const evidence = await verifyProductionLiveAuthFlow({
     state,
@@ -174,6 +182,7 @@ test("live production flow uses real auth mutations but never follows provider n
       };
     },
     persistState: async (value) => persisted.push(structuredClone(value.oauthStates)),
+    persistSession: async (value) => persistedSessions.push(value),
   });
 
   assert.equal(evidence.kind, LIVE_AUTH_EVIDENCE_KIND);
@@ -184,6 +193,7 @@ test("live production flow uses real auth mutations but never follows provider n
     {},
     { google: "g".repeat(32) },
   ]);
+  assert.deepEqual(persistedSessions, ["__Secure-azylgo.session_token=session-secret"]);
   assert.deepEqual(requests.map(({ url }) => url.pathname), [
     "/api/auth/sign-up/email",
     "/api/auth/send-verification-email",
