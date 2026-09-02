@@ -4,7 +4,7 @@ ALTER TABLE `case_documents` ADD COLUMN `object_version` text NOT NULL DEFAULT '
 --> statement-breakpoint
 ALTER TABLE `v118_profile_documents` ADD COLUMN `object_version` text NOT NULL DEFAULT '';
 --> statement-breakpoint
-ALTER TABLE `v118_profile_documents` ADD COLUMN `analysis_requested_by_account_id` text;
+ALTER TABLE `v118_profile_documents` ADD COLUMN `analysis_requested_by_account_id` text REFERENCES `accounts`(`id`);
 --> statement-breakpoint
 ALTER TABLE `case_document_analyses` ADD COLUMN `extracted_object_version` text;
 --> statement-breakpoint

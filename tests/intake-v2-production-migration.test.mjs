@@ -123,6 +123,14 @@ test("0020 applies after the complete v1.27 chain and is idempotent", async (t) 
     ],
   );
   assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(), []);
+  assert.ok(
+    db.prepare("PRAGMA foreign_key_list(v118_profile_documents)").all().some((foreignKey) => (
+      foreignKey.table === "accounts"
+      && foreignKey.from === "analysis_requested_by_account_id"
+      && foreignKey.to === "id"
+    )),
+    "0026 analysis requester must retain the Drizzle accounts foreign key",
+  );
   assert.deepEqual(
     db.prepare("SELECT version FROM intake_r1_schema_migrations ORDER BY version")
       .all().map((row) => row.version),
@@ -571,5 +579,6 @@ test("0020, runtime bootstrap, journal, and Drizzle registration remain aligned"
   }
   assert.match(v118Schema, /analysisRequestedByAccountId: text\("analysis_requested_by_account_id"\)/);
   assert.match(privateAiMigration, /`attempt_number` integer NOT NULL/);
+  assert.match(privateAiMigration, /`analysis_requested_by_account_id` text REFERENCES `accounts`\(`id`\)/);
   assert.match(portalSchema, /attemptNumber: integer\("attempt_number"\)\.notNull\(\)/);
 });
