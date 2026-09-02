@@ -1,0 +1,378 @@
+name: Bootstrap private AI Cloudflare prerequisites
+
+on:
+  workflow_dispatch:
+    inputs:
+      operation:
+        description: Live GET-checked plan/preflight/check, digest-confirmed provision, or journal-confirmed rollback
+        required: true
+        default: preflight
+        type: choice
+        options:
+          - plan
+          - preflight
+          - check
+          - provision
+          - rollback
+      confirmation_digest:
+        description: Exact plan digest for provision or journal digest for rollback
+        required: false
+        type: string
+      rollback_run_id:
+        description: Prior provision run ID containing the immutable rollback journal
+        required: false
+        type: string
+      rollback_run_attempt:
+        description: Exact prior provision run attempt
+        required: false
+        type: string
+      rollback_source_sha:
+        description: Exact 40-hex source commit recorded by the prior provision run
+        required: false
+        type: string
+      rollback_artifact_id:
+        description: Exact numeric immutable artifact ID from the prior provision run
+        required: false
+        type: string
+
+permissions: {}
+
+concurrency:
+  group: private-ai-cloudflare-prerequisites
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    name: Live GET-checked private-AI prerequisite plan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    environment:
+      name: production
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      plan_digest: ${{ steps.plan.outputs.plan_digest }}
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      AZYLGO_SECRETS_STORE_ID: ${{ vars.AZYLGO_SECRETS_STORE_ID || vars.CLOUDFLARE_SECRETS_STORE_ID }}
+      REQUESTED_OPERATION: ${{ inputs.operation }}
+      ROLLBACK_RUN_ID: ${{ inputs.rollback_run_id }}
+      ROLLBACK_RUN_ATTEMPT: ${{ inputs.rollback_run_attempt }}
+      ROLLBACK_SOURCE_SHA: ${{ inputs.rollback_source_sha }}
+      ROLLBACK_ARTIFACT_ID: ${{ inputs.rollback_artifact_id }}
+    steps:
+      - name: Require the canonical repository, main ref and manual event
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "${GITHUB_REPOSITORY}" = "azylgo/azylgo"
+          test "${GITHUB_REF}" = "refs/heads/main"
+          test "${GITHUB_EVENT_NAME}" = "workflow_dispatch"
+          if [[ "${REQUESTED_OPERATION}" == "rollback" ]]; then
+            [[ "${ROLLBACK_RUN_ID}" =~ ^[1-9][0-9]{0,19}$ ]]
+            [[ "${ROLLBACK_RUN_ATTEMPT}" =~ ^[1-9][0-9]{0,5}$ ]]
+            [[ "${ROLLBACK_SOURCE_SHA}" =~ ^[a-f0-9]{40}$ ]]
+            [[ "${ROLLBACK_ARTIFACT_ID}" =~ ^[1-9][0-9]{0,19}$ ]]
+          fi
+
+      - name: Check out the trusted workflow verifier
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Verify the rollback source before executing its code
+        if: inputs.operation == 'rollback'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          set +x
+          node --input-type=module -e '
+            import { verifyPrivateAiPrerequisiteRollbackSourceMetadata } from "./scripts/manage-private-ai-cloudflare-prerequisites.mjs";
+            const headers = {
+              accept: "application/vnd.github+json",
+              authorization: "Bearer " + process.env.GH_TOKEN,
+              "x-github-api-version": "2022-11-28",
+            };
+            const base = "https://api.github.com/repos/" + process.env.GITHUB_REPOSITORY;
+            async function get(path) {
+              const response = await fetch(base + path, {
+                headers,
+                redirect: "error",
+                signal: AbortSignal.timeout(20_000),
+              });
+              if (!response.ok) throw new Error("PRIVATE_AI_ROLLBACK_SOURCE_LOOKUP_FAILED");
+              return response.json();
+            }
+            const run = await get("/actions/runs/" + process.env.ROLLBACK_RUN_ID
+              + "/attempts/" + process.env.ROLLBACK_RUN_ATTEMPT);
+            const artifact = await get("/actions/artifacts/" + process.env.ROLLBACK_ARTIFACT_ID);
+            verifyPrivateAiPrerequisiteRollbackSourceMetadata({
+              run,
+              artifact,
+              sourceRunId: process.env.ROLLBACK_RUN_ID,
+              sourceRunAttempt: process.env.ROLLBACK_RUN_ATTEMPT,
+              sourceSha: process.env.ROLLBACK_SOURCE_SHA,
+              artifactId: process.env.ROLLBACK_ARTIFACT_ID,
+            });
+          '
+
+      - name: Check out the exact verified rollback source commit
+        if: inputs.operation == 'rollback'
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ inputs.rollback_source_sha }}
+          persist-credentials: false
+
+      - name: Build the deterministic plan and prove public-origin absence
+        id: plan
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "${CLOUDFLARE_API_TOKEN}"
+          test -n "${AZYLGO_SECRETS_STORE_ID}"
+          evidence_dir="${RUNNER_TEMP}/private-ai-cloudflare-prerequisites-plan"
+          mkdir -p "${evidence_dir}"
+          node scripts/manage-private-ai-cloudflare-prerequisites.mjs plan --evidence-out "${evidence_dir}/plan.json"
+          plan_digest="$(node --input-type=module -e '
+            import { readFileSync } from "node:fs";
+            const value = JSON.parse(readFileSync(process.argv[1], "utf8"));
+            if (value?.result !== "pass"
+              || value?.mutationsPerformed !== false
+              || value?.sensitiveValuesRecorded !== false
+              || !/^[a-f0-9]{64}$/.test(value?.planDigest || "")) {
+              throw new Error("PRIVATE_AI_CLOUDFLARE_PREREQUISITE_PLAN_INVALID");
+            }
+            process.stdout.write(value.planDigest);
+          ' "${evidence_dir}/plan.json")"
+          printf 'plan_digest=%s\n' "${plan_digest}" >> "${GITHUB_OUTPUT}"
+          printf '### Private-AI Cloudflare prerequisite plan\n\n- Digest: `%s`\n- Mutations: `false`\n' "${plan_digest}" >> "${GITHUB_STEP_SUMMARY}"
+
+      - name: Upload immutable plan evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: private-ai-cloudflare-prerequisites-plan-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/private-ai-cloudflare-prerequisites-plan/
+          if-no-files-found: error
+          retention-days: 30
+
+  execute:
+    name: ${{ inputs.operation }} exact private-AI prerequisites
+    if: inputs.operation != 'plan'
+    needs: plan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    environment:
+      name: production
+    permissions:
+      actions: read
+      contents: read
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      AZYLGO_SECRETS_STORE_ID: ${{ vars.AZYLGO_SECRETS_STORE_ID || vars.CLOUDFLARE_SECRETS_STORE_ID }}
+      REQUESTED_OPERATION: ${{ inputs.operation }}
+      CONFIRMATION_DIGEST: ${{ inputs.confirmation_digest }}
+      PLAN_DIGEST: ${{ needs.plan.outputs.plan_digest }}
+      ROLLBACK_RUN_ID: ${{ inputs.rollback_run_id }}
+      ROLLBACK_RUN_ATTEMPT: ${{ inputs.rollback_run_attempt }}
+      ROLLBACK_SOURCE_SHA: ${{ inputs.rollback_source_sha }}
+      ROLLBACK_ARTIFACT_ID: ${{ inputs.rollback_artifact_id }}
+      CLOUDFLARE_ACCOUNT_ID: 1838cabc3da8f0c0a3cc1df697d60ec3
+    steps:
+      - name: Bind runner-private evidence and rollback-source paths
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -d "${RUNNER_TEMP}"
+          [[ "${RUNNER_TEMP}" != *$'\n'* && "${RUNNER_TEMP}" != *$'\r'* ]]
+          printf 'EVIDENCE_DIR=%s\n' "${RUNNER_TEMP}/private-ai-cloudflare-prerequisites" >> "${GITHUB_ENV}"
+          printf 'SOURCE_DIR=%s\n' "${RUNNER_TEMP}/private-ai-cloudflare-prerequisites-prior" >> "${GITHUB_ENV}"
+
+      - name: Require the canonical repository, main ref and manual event
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "${GITHUB_REPOSITORY}" = "azylgo/azylgo"
+          test "${GITHUB_REF}" = "refs/heads/main"
+          test "${GITHUB_EVENT_NAME}" = "workflow_dispatch"
+          test -n "${CLOUDFLARE_API_TOKEN}"
+          test -n "${AZYLGO_SECRETS_STORE_ID}"
+          [[ "${PLAN_DIGEST}" =~ ^[a-f0-9]{64}$ ]]
+          case "${REQUESTED_OPERATION}" in
+            preflight|check)
+              test -z "${CONFIRMATION_DIGEST}"
+              test -z "${ROLLBACK_RUN_ID}"
+              test -z "${ROLLBACK_RUN_ATTEMPT}"
+              test -z "${ROLLBACK_SOURCE_SHA}"
+              test -z "${ROLLBACK_ARTIFACT_ID}"
+              ;;
+            provision)
+              test "${CONFIRMATION_DIGEST}" = "${PLAN_DIGEST}"
+              test -z "${ROLLBACK_RUN_ID}"
+              test -z "${ROLLBACK_RUN_ATTEMPT}"
+              test -z "${ROLLBACK_SOURCE_SHA}"
+              test -z "${ROLLBACK_ARTIFACT_ID}"
+              ;;
+            rollback)
+              [[ "${CONFIRMATION_DIGEST}" =~ ^[a-f0-9]{64}$ ]]
+              [[ "${ROLLBACK_RUN_ID}" =~ ^[1-9][0-9]{0,19}$ ]]
+              [[ "${ROLLBACK_RUN_ATTEMPT}" =~ ^[1-9][0-9]{0,5}$ ]]
+              [[ "${ROLLBACK_SOURCE_SHA}" =~ ^[a-f0-9]{40}$ ]]
+              [[ "${ROLLBACK_ARTIFACT_ID}" =~ ^[1-9][0-9]{0,19}$ ]]
+              ;;
+            *)
+              echo "Unsupported private-AI Cloudflare prerequisite operation." >&2
+              exit 1
+              ;;
+          esac
+
+      - name: Check out the trusted workflow verifier
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Verify the exact completed source run and immutable artifact ID
+        id: source_metadata
+        if: inputs.operation == 'rollback'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          set +x
+          node --input-type=module -e '
+            import { appendFileSync } from "node:fs";
+            import { verifyPrivateAiPrerequisiteRollbackSourceMetadata } from "./scripts/manage-private-ai-cloudflare-prerequisites.mjs";
+            const headers = {
+              accept: "application/vnd.github+json",
+              authorization: "Bearer " + process.env.GH_TOKEN,
+              "x-github-api-version": "2022-11-28",
+            };
+            const base = "https://api.github.com/repos/" + process.env.GITHUB_REPOSITORY;
+            async function get(path) {
+              const response = await fetch(base + path, {
+                headers,
+                redirect: "error",
+                signal: AbortSignal.timeout(20_000),
+              });
+              if (!response.ok) throw new Error("PRIVATE_AI_ROLLBACK_SOURCE_LOOKUP_FAILED");
+              return response.json();
+            }
+            const run = await get("/actions/runs/" + process.env.ROLLBACK_RUN_ID
+              + "/attempts/" + process.env.ROLLBACK_RUN_ATTEMPT);
+            const artifact = await get("/actions/artifacts/" + process.env.ROLLBACK_ARTIFACT_ID);
+            const source = verifyPrivateAiPrerequisiteRollbackSourceMetadata({
+              run,
+              artifact,
+              sourceRunId: process.env.ROLLBACK_RUN_ID,
+              sourceRunAttempt: process.env.ROLLBACK_RUN_ATTEMPT,
+              sourceSha: process.env.ROLLBACK_SOURCE_SHA,
+              artifactId: process.env.ROLLBACK_ARTIFACT_ID,
+            });
+            appendFileSync(process.env.GITHUB_OUTPUT,
+              "source_conclusion=" + source.sourceConclusion + "\n");
+          '
+
+      - name: Download only the exact source-run provision artifact
+        if: inputs.operation == 'rollback'
+        uses: actions/download-artifact@fa0a91b85d4f404e444e00e005971372dc801d16 # v4.1.8
+        with:
+          name: private-ai-cloudflare-prerequisites-${{ inputs.rollback_run_id }}-${{ inputs.rollback_run_attempt }}
+          path: ${{ runner.temp }}/private-ai-cloudflare-prerequisites-prior
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+          run-id: ${{ inputs.rollback_run_id }}
+
+      - name: Validate the exact artifact contents and bind source, plan and journal
+        if: inputs.operation == 'rollback'
+        shell: bash
+        env:
+          SOURCE_RUN_CONCLUSION: ${{ steps.source_metadata.outputs.source_conclusion }}
+        run: |
+          set -euo pipefail
+          test ! -e "${EVIDENCE_DIR}"
+          install -d -m 0700 "${EVIDENCE_DIR}"
+          node --input-type=module -e '
+            import { createHash } from "node:crypto";
+            import { lstatSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+            import { join } from "node:path";
+            import { verifyPrivateAiPrerequisiteRollbackArtifact } from "./scripts/manage-private-ai-cloudflare-prerequisites.mjs";
+            const names = readdirSync(process.env.SOURCE_DIR).sort();
+            for (const name of names) {
+              const stat = lstatSync(join(process.env.SOURCE_DIR, name));
+              if (!stat.isFile() || stat.size < 2 || stat.size > 2 * 1024 * 1024) {
+                throw new Error("PRIVATE_AI_ROLLBACK_SOURCE_FILE_INVALID");
+              }
+            }
+            const provisionBytes = readFileSync(join(process.env.SOURCE_DIR, "provision.json"));
+            const journalBytes = readFileSync(join(process.env.SOURCE_DIR, "rollback-journal.json"));
+            const sourceMetadata = {
+              workflow: ".github/workflows/bootstrap-private-ai-cloudflare-prerequisites.yml",
+              sourceRunId: process.env.ROLLBACK_RUN_ID,
+              sourceRunAttempt: process.env.ROLLBACK_RUN_ATTEMPT,
+              sourceSha: process.env.ROLLBACK_SOURCE_SHA,
+              sourceConclusion: process.env.SOURCE_RUN_CONCLUSION,
+              artifactId: process.env.ROLLBACK_ARTIFACT_ID,
+              artifactName: "private-ai-cloudflare-prerequisites-"
+                + process.env.ROLLBACK_RUN_ID + "-" + process.env.ROLLBACK_RUN_ATTEMPT,
+            };
+            const verified = verifyPrivateAiPrerequisiteRollbackArtifact({
+              artifactNames: names,
+              provisionEvidence: JSON.parse(provisionBytes),
+              journal: JSON.parse(journalBytes),
+              sourceMetadata,
+              planDigest: process.env.PLAN_DIGEST,
+              confirmationDigest: process.env.CONFIRMATION_DIGEST,
+              accountId: process.env.CLOUDFLARE_ACCOUNT_ID,
+              secretsStoreId: process.env.AZYLGO_SECRETS_STORE_ID,
+            });
+            const record = {
+              schemaVersion: "azylgo.private-ai.cloudflare-prerequisite-rollback-source.v1",
+              ...verified,
+              provisionEvidenceSha256: createHash("sha256").update(provisionBytes).digest("hex"),
+              journalFileSha256: createHash("sha256").update(journalBytes).digest("hex"),
+              sensitiveValuesRecorded: false,
+              rawProviderPayloadRecorded: false,
+            };
+            writeFileSync(join(process.env.EVIDENCE_DIR, "rollback-source.json"),
+              JSON.stringify(record, null, 2) + "\n", { flag: "wx", mode: 0o600 });
+          '
+
+      - name: Check out the exact verified source commit that produced the journal
+        if: inputs.operation == 'rollback'
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ inputs.rollback_source_sha }}
+          persist-credentials: false
+
+      - name: Run the selected bounded operation
+        shell: bash
+        run: |
+          set -euo pipefail
+          evidence_dir="${EVIDENCE_DIR}"
+          mkdir -p "${evidence_dir}"
+          case "${REQUESTED_OPERATION}" in
+            preflight|check)
+              node scripts/manage-private-ai-cloudflare-prerequisites.mjs "${REQUESTED_OPERATION}" --evidence-out "${evidence_dir}/${REQUESTED_OPERATION}.json"
+              ;;
+            provision)
+              node scripts/manage-private-ai-cloudflare-prerequisites.mjs provision --source-sha "${GITHUB_SHA}" --confirm "${CONFIRMATION_DIGEST}" --evidence-out "${evidence_dir}/provision.json" --journal-out "${evidence_dir}/rollback-journal.json"
+              ;;
+            rollback)
+              node scripts/manage-private-ai-cloudflare-prerequisites.mjs rollback --source-sha "${ROLLBACK_SOURCE_SHA}" --confirm "${CONFIRMATION_DIGEST}" --journal "${SOURCE_DIR}/rollback-journal.json" --evidence-out "${evidence_dir}/rollback.json"
+              ;;
+          esac
+
+      - name: Upload write-once non-secret evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: private-ai-cloudflare-prerequisites-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/private-ai-cloudflare-prerequisites/
+          if-no-files-found: error
+          retention-days: 30

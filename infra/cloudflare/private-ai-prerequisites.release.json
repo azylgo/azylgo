@@ -1,0 +1,61 @@
+{
+  "schemaVersion": "azylgo.cloudflare.private-ai-prerequisites.v1",
+  "apiRoot": "https://api.cloudflare.com/client/v4",
+  "accountId": "1838cabc3da8f0c0a3cc1df697d60ec3",
+  "zoneName": "azylgo.pl",
+  "secretsStoreIdEnvironment": "AZYLGO_SECRETS_STORE_ID",
+  "gcpDnsAuthorization": {
+    "path": "private-ai/infra/gcp-cloud-run/cloudflare-dns-authorization.json",
+    "schemaVersion": "azylgo.gcp.cloudflare-dns-authorization.v1",
+    "projectId": "azylgo-private-ai-20260831",
+    "region": "europe-west4",
+    "certificateHostname": "private-ai-origin.azylgo.pl",
+    "record": {
+      "type": "CNAME",
+      "ttl": 1,
+      "proxied": false,
+      "comment": "GCP Certificate Manager validation only; not an AzylGo origin route"
+    }
+  },
+  "secrets": [
+    {
+      "name": "azylgo-normalized-pdf-callback-hmac",
+      "scopes": ["workers"],
+      "encoding": "base64-prefix-standard-32-bytes",
+      "comment": "AzylGo normalized PDF container callback authentication"
+    },
+    {
+      "name": "azylgo-audit-hmac-key",
+      "scopes": ["workers"],
+      "encoding": "base64url-unpadded-32-bytes-as-text",
+      "comment": "AzylGo append-only audit chain authentication"
+    },
+    {
+      "name": "azylgo-internal-notification-hmac",
+      "scopes": ["workers"],
+      "encoding": "base64url-unpadded-32-bytes-as-text",
+      "comment": "AzylGo internal notification service authentication"
+    }
+  ],
+  "r2": {
+    "bucket": "azylgo-derivatives-eu",
+    "jurisdiction": "eu",
+    "lifecycleRule": {
+      "id": "abort-incomplete-multipart-after-24-hours",
+      "enabled": true,
+      "conditions": { "prefix": "" },
+      "abortMultipartUploadsTransition": {
+        "condition": { "type": "Age", "maxAge": 86400 }
+      }
+    }
+  },
+  "excludedAuthorities": [
+    "secrets-store-creation-or-deletion",
+    "existing-secret-overwrite-or-rotation",
+    "worker-tunnel-or-vpc-service-deployment",
+    "traffic-origin-or-certificate-routing",
+    "gcp-resource-mutation",
+    "unrelated-dns-records",
+    "unrelated-r2-buckets"
+  ]
+}

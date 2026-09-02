@@ -1,0 +1,255 @@
+name: Deploy private AI Cloudflare Worker
+
+on:
+  workflow_dispatch:
+    inputs:
+      operation:
+        description: Plan is read-only; deploy requires the exact plan and governed digests.
+        required: true
+        type: choice
+        default: plan
+        options: [plan, deploy]
+      source_sha:
+        description: Exact 40-character main commit to plan or deploy.
+        required: true
+        type: string
+      confirm_plan_digest:
+        description: Deploy only - exact SHA-256 from the plan artifact.
+        required: false
+        type: string
+      confirm_manifest_sha256:
+        description: Deploy only - exact canonical production-active manifest SHA-256.
+        required: false
+        type: string
+      confirm_boundary_sha256:
+        description: Deploy only - exact canonical Cloudflare boundary manifest SHA-256.
+        required: false
+        type: string
+      confirm_profile_sha256:
+        description: Deploy only - exact canonical release-approved profile SHA-256.
+        required: false
+        type: string
+      confirm_phrase:
+        description: Deploy only - exact phrase DEPLOY_PRIVATE_AI_CLOUDFLARE_WORKER.
+        required: false
+        type: string
+
+permissions: {}
+
+concurrency:
+  group: private-ai-cloudflare-worker-production
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Plan, deploy, service-smoke, and rollback one route-free Worker
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    environment: production
+    permissions:
+      contents: read
+    env:
+      CLOUDFLARE_ACCOUNT_ID: 1838cabc3da8f0c0a3cc1df697d60ec3
+      PRIVATE_AI_VPC_SERVICE_ID: ${{ vars.AZYLGO_PRIVATE_AI_VPC_SERVICE_ID }}
+      PRIVATE_AI_SECRETS_STORE_ID: ${{ vars.AZYLGO_SECRETS_STORE_ID || vars.CLOUDFLARE_SECRETS_STORE_ID }}
+      TEMPLATE_PATH: infra/cloudflare/private-ai.wrangler.jsonc
+      MANIFEST_PATH: private-ai/model-manifest.candidate.json
+      BOUNDARY_PATH: infra/cloudflare/private-ai-model-manifest.json
+      PROFILE_PATH: private-ai/infra/gcp-cloud-run/profile.release.json
+      EVIDENCE_DIR: private-ai-cloudflare-worker-evidence
+      PLAN_PATH: private-ai-cloudflare-worker-evidence/plan.json
+      PREDEPLOY_STATE_PATH: private-ai-cloudflare-worker-evidence/predeploy-state.json
+      PREDEPLOY_MUTATION_PATH: private-ai-cloudflare-worker-evidence/predeploy-public-surface.json
+      POSTDEPLOY_STATE_PATH: private-ai-cloudflare-worker-evidence/postdeploy-live-state.json
+      POSTDEPLOY_MUTATION_PATH: private-ai-cloudflare-worker-evidence/postdeploy-public-surface.json
+      POSTDEPLOY_PATH: private-ai-cloudflare-worker-evidence/postdeploy.json
+      SMOKE_PATH: private-ai-cloudflare-worker-evidence/service-binding-smoke.json
+      ROLLBACK_PATH: private-ai-cloudflare-worker-evidence/rollback.json
+      RENDERED_CONFIG_PATH: infra/cloudflare/private-ai.production.wrangler.jsonc
+    steps:
+      - name: Bind the runner-private Wrangler log path
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -d "${RUNNER_TEMP}"
+          [[ "${RUNNER_TEMP}" != *$'\n'* && "${RUNNER_TEMP}" != *$'\r'* ]]
+          printf 'WRANGLER_LOG_PATH=%s\n' "${RUNNER_TEMP}/private-ai-wrangler.log" >> "${GITHUB_ENV}"
+
+      - name: Require the canonical repository, main ref, and exact source SHA
+        shell: bash
+        env:
+          CONFIRM_SOURCE_SHA: ${{ inputs.source_sha }}
+        run: |
+          set -euo pipefail
+          test "${GITHUB_REPOSITORY}" = "azylgo/azylgo"
+          test "${GITHUB_REF}" = "refs/heads/main"
+          test "${GITHUB_EVENT_NAME}" = "workflow_dispatch"
+          test "${CONFIRM_SOURCE_SHA}" = "${GITHUB_SHA}"
+          test -n "${PRIVATE_AI_VPC_SERVICE_ID}"
+          test -n "${PRIVATE_AI_SECRETS_STORE_ID}"
+
+      - name: Check out the exact triggering commit without persisted credentials
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Use the pinned Node runtime
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22.13.0
+          cache: npm
+
+      - name: Install the locked toolchain without lifecycle scripts
+        run: npm ci --ignore-scripts --no-audit --no-fund
+
+      - name: Create the content-free evidence directory
+        shell: bash
+        run: mkdir "${EVIDENCE_DIR}"
+
+      - name: Run the isolated Worker contract tests
+        run: >-
+          node --experimental-loader ./scripts/cloudflare-test-loader.mjs --test
+          tests/private-ai-boundary-contract.test.mjs
+          tests/private-ai-boundary-config.test.mjs
+          tests/private-ai-cloudflare-worker-deploy.test.mjs
+
+      - name: Produce the content-free release plan
+        run: >-
+          node scripts/render-private-ai-wrangler.mjs plan
+          --template "${TEMPLATE_PATH}"
+          --manifest "${MANIFEST_PATH}"
+          --boundary "${BOUNDARY_PATH}"
+          --profile "${PROFILE_PATH}"
+          --source-sha "${GITHUB_SHA}"
+          --vpc-service-id "${PRIVATE_AI_VPC_SERVICE_ID}"
+          --secrets-store-id "${PRIVATE_AI_SECRETS_STORE_ID}"
+          --output "${PLAN_PATH}"
+
+      - name: Preserve the exact content-free plan
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: private-ai-cloudflare-worker-plan-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: private-ai-cloudflare-worker-evidence/plan.json
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Render the exact production Worker config
+        if: inputs.operation == 'deploy'
+        env:
+          CONFIRM_PLAN_DIGEST: ${{ inputs.confirm_plan_digest }}
+          CONFIRM_MANIFEST_SHA256: ${{ inputs.confirm_manifest_sha256 }}
+          CONFIRM_BOUNDARY_SHA256: ${{ inputs.confirm_boundary_sha256 }}
+          CONFIRM_PROFILE_SHA256: ${{ inputs.confirm_profile_sha256 }}
+          CONFIRM_PHRASE: ${{ inputs.confirm_phrase }}
+        run: >-
+          node scripts/render-private-ai-wrangler.mjs render
+          --template "${TEMPLATE_PATH}"
+          --manifest "${MANIFEST_PATH}"
+          --boundary "${BOUNDARY_PATH}"
+          --profile "${PROFILE_PATH}"
+          --source-sha "${GITHUB_SHA}"
+          --vpc-service-id "${PRIVATE_AI_VPC_SERVICE_ID}"
+          --secrets-store-id "${PRIVATE_AI_SECRETS_STORE_ID}"
+          --output "${RENDERED_CONFIG_PATH}"
+          --confirm-plan-digest "${CONFIRM_PLAN_DIGEST}"
+          --confirm-source-sha "${GITHUB_SHA}"
+          --confirm-manifest-sha256 "${CONFIRM_MANIFEST_SHA256}"
+          --confirm-boundary-sha256 "${CONFIRM_BOUNDARY_SHA256}"
+          --confirm-profile-sha256 "${CONFIRM_PROFILE_SHA256}"
+          --confirm-phrase "${CONFIRM_PHRASE}"
+
+      - name: Generate binding types and perform a local strict dry run
+        if: inputs.operation == 'deploy'
+        shell: bash
+        run: |
+          set -euo pipefail
+          node node_modules/wrangler/bin/wrangler.js types \
+            --config "${RENDERED_CONFIG_PATH}" \
+            --env-interface PrivateAiEnv \
+            "${RUNNER_TEMP}/private-ai-env.d.ts"
+          node node_modules/wrangler/bin/wrangler.js deploy \
+            --config "${RENDERED_CONFIG_PATH}" \
+            --dry-run \
+            --strict \
+            --outdir "${RUNNER_TEMP}/private-ai-worker-bundle"
+
+      - name: Verify the existing live VPC service is private HTTPS with verify_full
+        if: inputs.operation == 'deploy'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: >-
+          node scripts/render-private-ai-wrangler.mjs verify-live-vpc
+          --account-id "${CLOUDFLARE_ACCOUNT_ID}"
+          --vpc-service-id "${PRIVATE_AI_VPC_SERVICE_ID}"
+
+      - name: Capture the exact active deployment and eliminate every public surface
+        id: prepare
+        if: inputs.operation == 'deploy'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: >-
+          node scripts/render-private-ai-wrangler.mjs prepare-live
+          --account-id "${CLOUDFLARE_ACCOUNT_ID}"
+          --output-state "${PREDEPLOY_STATE_PATH}"
+          --output-mutation "${PREDEPLOY_MUTATION_PATH}"
+
+      - name: Deploy exactly one route-free private AI Worker version
+        id: deploy
+        if: inputs.operation == 'deploy'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: >-
+          node node_modules/wrangler/bin/wrangler.js deploy
+          --config "${RENDERED_CONFIG_PATH}"
+          --strict
+          --tag "private-ai-${GITHUB_SHA}"
+          --message "AzylGo private AI ${GITHUB_SHA}"
+
+      - name: Verify the exact new deployment and re-eliminate public-surface drift
+        id: postdeploy
+        if: inputs.operation == 'deploy'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: >-
+          node scripts/render-private-ai-wrangler.mjs verify-postdeploy
+          --account-id "${CLOUDFLARE_ACCOUNT_ID}"
+          --source-sha "${GITHUB_SHA}"
+          --prestate "${PREDEPLOY_STATE_PATH}"
+          --output-state "${POSTDEPLOY_STATE_PATH}"
+          --output-mutation "${POSTDEPLOY_MUTATION_PATH}"
+          --output-poststate "${POSTDEPLOY_PATH}"
+
+      - name: Run the signed production capability smoke through a Service Binding
+        id: smoke
+        if: inputs.operation == 'deploy'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: >-
+          node scripts/render-private-ai-wrangler.mjs service-smoke
+          --wrangler-path node_modules/wrangler/bin/wrangler.js
+          --temp-dir "${RUNNER_TEMP}/private-ai-service-smoke-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          --plan "${PLAN_PATH}"
+          --poststate "${POSTDEPLOY_PATH}"
+          --output "${SMOKE_PATH}"
+
+      - name: Roll back the exact prior deployment or delete an exact failed first deploy
+        id: rollback
+        if: ${{ always() && inputs.operation == 'deploy' && steps.prepare.outcome == 'success' && steps.deploy.outcome != 'skipped' && steps.smoke.outcome != 'success' }}
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: >-
+          node scripts/render-private-ai-wrangler.mjs rollback-live
+          --account-id "${CLOUDFLARE_ACCOUNT_ID}"
+          --source-sha "${GITHUB_SHA}"
+          --prestate "${PREDEPLOY_STATE_PATH}"
+          --output "${ROLLBACK_PATH}"
+
+      - name: Preserve content-free mutation, smoke, and rollback evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: private-ai-cloudflare-worker-evidence-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: private-ai-cloudflare-worker-evidence/*.json
+          if-no-files-found: warn
+          retention-days: 30

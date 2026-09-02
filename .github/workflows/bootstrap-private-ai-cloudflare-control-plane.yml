@@ -1,0 +1,995 @@
+name: Bootstrap private AI Cloudflare control plane
+
+on:
+  workflow_dispatch:
+    inputs:
+      operation:
+        description: Perform a GET-only preflight/check, digest-confirm one provision and GCP handoff, or evidence-bound rollback.
+        required: true
+        type: choice
+        default: preflight
+        options:
+          - preflight
+          - check
+          - provision
+          - rollback
+      origin_ipv4:
+        description: Exact reviewed RFC1918 private-origin IPv4; required for every operation.
+        required: false
+        type: string
+      confirm_plan_digest:
+        description: Provision only - exact SHA-256 printed by a reviewed plan run.
+        required: false
+        type: string
+      rollback_source_run_id:
+        description: Rollback only - exact numeric workflow run ID that produced the provision/failure artifact.
+        required: false
+        type: string
+      rollback_source_run_attempt:
+        description: Rollback only - exact numeric attempt of the source workflow run.
+        required: false
+        type: string
+      rollback_source_sha:
+        description: Rollback only - exact 40-hex source commit recorded by the source run.
+        required: false
+        type: string
+      rollback_artifact_id:
+        description: Rollback only - exact numeric immutable artifact ID from the source run.
+        required: false
+        type: string
+      rollback_confirmation_digest:
+        description: Rollback only - exact rollback confirmation SHA-256 from provision/failure evidence.
+        required: false
+        type: string
+
+permissions: {}
+
+concurrency:
+  group: private-ai-cloudflare-gcp-handoff-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  GCP_PROJECT_ID: azylgo-private-ai-20260831
+  GCP_WIF_PROVIDER: projects/291639796625/locations/global/workloadIdentityPools/azylgo-github-main/providers/azylgo-github-main
+  GCP_SECRET_IMPORTER_SERVICE_ACCOUNT: azylgo-cf-secret-import@azylgo-private-ai-20260831.iam.gserviceaccount.com
+  GCP_TUNNEL_TOKEN_SECRET: azylgo-cloudflare-tunnel-token
+  GCP_TUNNEL_HMAC_SECRET: azylgo-private-ai-tunnel-hmac
+  CLOUDFLARE_ACCOUNT_ID: 1838cabc3da8f0c0a3cc1df697d60ec3
+
+jobs:
+  plan:
+    name: Offline exact Cloudflare plan and confirmation
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      plan_digest: ${{ steps.plan.outputs.plan_digest }}
+    env:
+      AZYLGO_SECRETS_STORE_ID: ${{ vars.AZYLGO_SECRETS_STORE_ID }}
+      ORIGIN_IPV4: ${{ inputs.origin_ipv4 }}
+      CONFIRM_PLAN_DIGEST: ${{ inputs.confirm_plan_digest }}
+      REQUESTED_OPERATION: ${{ inputs.operation }}
+      ROLLBACK_SOURCE_RUN_ID: ${{ inputs.rollback_source_run_id }}
+      ROLLBACK_SOURCE_RUN_ATTEMPT: ${{ inputs.rollback_source_run_attempt }}
+      ROLLBACK_SOURCE_SHA: ${{ inputs.rollback_source_sha }}
+      ROLLBACK_ARTIFACT_ID: ${{ inputs.rollback_artifact_id }}
+      ROLLBACK_CONFIRMATION_DIGEST: ${{ inputs.rollback_confirmation_digest }}
+    steps:
+      - name: Require the canonical repository, main ref and manual event
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "${GITHUB_REPOSITORY}" = "azylgo/azylgo"
+          test "${GITHUB_REF}" = "refs/heads/main"
+          test "${GITHUB_EVENT_NAME}" = "workflow_dispatch"
+          case "${REQUESTED_OPERATION}" in
+            preflight|check|provision|rollback) ;;
+            *) exit 1 ;;
+          esac
+          if [[ "${REQUESTED_OPERATION}" == "rollback" ]]; then
+            [[ "${ROLLBACK_SOURCE_RUN_ID}" =~ ^[1-9][0-9]*$ ]]
+            [[ "${ROLLBACK_SOURCE_RUN_ATTEMPT}" =~ ^[1-9][0-9]*$ ]]
+            [[ "${ROLLBACK_SOURCE_SHA}" =~ ^[a-f0-9]{40}$ ]]
+            [[ "${ROLLBACK_ARTIFACT_ID}" =~ ^[1-9][0-9]*$ ]]
+            [[ "${ROLLBACK_CONFIRMATION_DIGEST}" =~ ^[a-f0-9]{64}$ ]]
+          fi
+
+      - name: Check out the exact triggering commit
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ inputs.operation == 'rollback' && inputs.rollback_source_sha || github.sha }}
+          persist-credentials: false
+
+      - name: Bind the tracked Terraform WIF handoff and calculate one offline plan
+        id: plan
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --input-type=module -e '
+            import { readFileSync } from "node:fs";
+            const spec = JSON.parse(readFileSync("private-ai/release/cloud-run-images/image-release-spec.json", "utf8"));
+            const outputs = readFileSync("private-ai/infra/gcp-cloud-run/outputs.tf", "utf8");
+            if (spec.bootstrap?.projectId !== process.env.GCP_PROJECT_ID
+              || spec.bootstrap?.githubWifProvider !== process.env.GCP_WIF_PROVIDER
+              || !outputs.includes("google_service_account.github_secret_importer[0].email")) {
+              throw new Error("TRACKED_GCP_WIF_HANDOFF_MISMATCH");
+            }
+            const major = Number(process.versions.node.split(".")[0]);
+            if (!Number.isInteger(major) || major < 20) throw new Error("NODE_RUNTIME_TOO_OLD");
+          '
+          test -n "${ORIGIN_IPV4}"
+          test -n "${AZYLGO_SECRETS_STORE_ID}"
+          plan_json="$(node scripts/manage-private-ai-cloudflare-control-plane.mjs plan --origin-ipv4 "${ORIGIN_IPV4}")"
+          plan_digest="$(PLAN_JSON="${plan_json}" node -e '
+            const value = JSON.parse(process.env.PLAN_JSON || "null");
+            if (value?.ok !== true || value.action !== "plan" || value.mutationsPerformed !== false
+              || value.sensitiveValuesRecorded !== false || !/^[a-f0-9]{64}$/.test(value.planDigest || "")) {
+              throw new Error("CLOUDFLARE_PLAN_INVALID");
+            }
+            process.stdout.write(value.planDigest);
+          ')"
+          if [[ "${REQUESTED_OPERATION}" == "provision" ]]; then
+            test "${CONFIRM_PLAN_DIGEST}" = "${plan_digest}"
+          else
+            test -z "${CONFIRM_PLAN_DIGEST}"
+          fi
+          if [[ "${REQUESTED_OPERATION}" != "rollback" ]]; then
+            test -z "${ROLLBACK_SOURCE_RUN_ID}"
+            test -z "${ROLLBACK_SOURCE_RUN_ATTEMPT}"
+            test -z "${ROLLBACK_SOURCE_SHA}"
+            test -z "${ROLLBACK_ARTIFACT_ID}"
+            test -z "${ROLLBACK_CONFIRMATION_DIGEST}"
+          fi
+          echo "plan_digest=${plan_digest}" >> "${GITHUB_OUTPUT}"
+
+  read_only:
+    name: GET-only Cloudflare ${{ inputs.operation }}
+    if: inputs.operation == 'preflight' || inputs.operation == 'check'
+    needs: plan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment:
+      name: production
+    permissions:
+      contents: read
+    env:
+      AZYLGO_SECRETS_STORE_ID: ${{ vars.AZYLGO_SECRETS_STORE_ID }}
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      AZYLGO_PRIVATE_AI_TUNNEL_HMAC_VALUE: ${{ secrets.AZYLGO_PRIVATE_AI_TUNNEL_HMAC_VALUE }}
+      ORIGIN_IPV4: ${{ inputs.origin_ipv4 }}
+      REQUESTED_OPERATION: ${{ inputs.operation }}
+      CONFIRMED_PLAN_DIGEST: ${{ needs.plan.outputs.plan_digest }}
+    steps:
+      - name: Bind runner-private evidence path
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -d "${RUNNER_TEMP}"
+          [[ "${RUNNER_TEMP}" != *$'\n'* && "${RUNNER_TEMP}" != *$'\r'* ]]
+          printf 'EVIDENCE_DIR=%s\n' "${RUNNER_TEMP}/azylgo-private-ai-cloudflare-gcp-evidence" >> "${GITHUB_ENV}"
+
+      - name: Check out the exact planned commit
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Run exactly one bounded GET-only operation
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "${GITHUB_REPOSITORY}" = "azylgo/azylgo"
+          test "${GITHUB_REF}" = "refs/heads/main"
+          test "${REQUESTED_OPERATION}" = "preflight" || test "${REQUESTED_OPERATION}" = "check"
+          test ! -e "${EVIDENCE_DIR}"
+          install -d -m 0700 "${EVIDENCE_DIR}"
+          node scripts/manage-private-ai-cloudflare-control-plane.mjs "${REQUESTED_OPERATION}" \
+            --origin-ipv4 "${ORIGIN_IPV4}" \
+            --evidence-out "${EVIDENCE_DIR}/cloudflare-${REQUESTED_OPERATION}.json"
+          CONTROL_PLANE_EVIDENCE="${EVIDENCE_DIR}/cloudflare-${REQUESTED_OPERATION}.json" \
+            node --input-type=module -e '
+              import { createHash } from "node:crypto";
+              import { readFileSync, writeFileSync } from "node:fs";
+              const bytes = readFileSync(process.env.CONTROL_PLANE_EVIDENCE);
+              const evidence = JSON.parse(bytes);
+              if (evidence.result !== "pass" || evidence.planDigest !== process.env.CONFIRMED_PLAN_DIGEST
+                || evidence.api?.readOnly !== true || JSON.stringify(evidence.api.methods) !== "[\"GET\"]"
+                || evidence.sensitiveValuesRecorded !== false || evidence.rawCloudflarePayloadRecorded !== false) {
+                throw new Error("GET_ONLY_EVIDENCE_INVALID");
+              }
+              const record = {
+                schemaVersion: "azylgo.private-ai.cloudflare-gcp-handoff.v1",
+                operation: process.env.REQUESTED_OPERATION,
+                result: "pass",
+                source: {
+                  repository: process.env.GITHUB_REPOSITORY,
+                  ref: process.env.GITHUB_REF,
+                  sha: process.env.GITHUB_SHA,
+                  workflow: ".github/workflows/bootstrap-private-ai-cloudflare-control-plane.yml",
+                  runId: process.env.GITHUB_RUN_ID,
+                  runAttempt: process.env.GITHUB_RUN_ATTEMPT,
+                },
+                planDigest: process.env.CONFIRMED_PLAN_DIGEST,
+                cloudflareEvidence: {
+                  file: `cloudflare-${process.env.REQUESTED_OPERATION}.json`,
+                  sha256: createHash("sha256").update(bytes).digest("hex"),
+                  apiMethods: ["GET"],
+                },
+                gcpSecretVersions: { tunnelToken: null, tunnelHmac: null },
+                secretPayloadsRecorded: false,
+                rawProviderPayloadRecorded: false,
+              };
+              writeFileSync(`${process.env.EVIDENCE_DIR}/handoff.json`, `${JSON.stringify(record, null, 2)}\n`, {
+                flag: "wx", mode: 0o600,
+              });
+            '
+
+      - name: Upload immutable content-free read evidence
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: private-ai-cloudflare-gcp-${{ inputs.operation }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/azylgo-private-ai-cloudflare-gcp-evidence/
+          if-no-files-found: error
+          retention-days: 30
+
+  provision:
+    name: One confirmed Cloudflare provision and immediate GCP handoff
+    if: inputs.operation == 'provision'
+    needs: plan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment:
+      name: production
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      AZYLGO_SECRETS_STORE_ID: ${{ vars.AZYLGO_SECRETS_STORE_ID }}
+      ORIGIN_IPV4: ${{ inputs.origin_ipv4 }}
+      CONFIRMED_PLAN_DIGEST: ${{ needs.plan.outputs.plan_digest }}
+      REQUEST_CONFIRM_PLAN_DIGEST: ${{ inputs.confirm_plan_digest }}
+    steps:
+      - name: Bind runner-private evidence and secret paths
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -d "${RUNNER_TEMP}"
+          [[ "${RUNNER_TEMP}" != *$'\n'* && "${RUNNER_TEMP}" != *$'\r'* ]]
+          printf 'EVIDENCE_DIR=%s\n' "${RUNNER_TEMP}/azylgo-private-ai-cloudflare-gcp-evidence" >> "${GITHUB_ENV}"
+          printf 'PRIVATE_DIR=%s\n' "${RUNNER_TEMP}/azylgo-private-ai-cloudflare-gcp-private" >> "${GITHUB_ENV}"
+
+      - name: Check out the exact confirmed commit
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Reconfirm canonical identity before requesting WIF
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "${GITHUB_REPOSITORY}" = "azylgo/azylgo"
+          test "${GITHUB_REF}" = "refs/heads/main"
+          test "${GITHUB_EVENT_NAME}" = "workflow_dispatch"
+          test "${REQUEST_CONFIRM_PLAN_DIGEST}" = "${CONFIRMED_PLAN_DIGEST}"
+
+      - name: Authenticate keylessly as the fixed secret-version importer
+        uses: google-github-actions/auth@ba79af03959ebeac9769e648f473a284504d9193 # v2.1.10
+        with:
+          workload_identity_provider: ${{ env.GCP_WIF_PROVIDER }}
+          service_account: ${{ env.GCP_SECRET_IMPORTER_SERVICE_ACCOUNT }}
+          create_credentials_file: true
+          export_environment_variables: true
+
+      - name: Install exact gcloud
+        uses: google-github-actions/setup-gcloud@6189d56e4096ee891640bb02ac264be376592d6a # v2.1.2
+        with:
+          version: 543.0.0
+          project_id: ${{ env.GCP_PROJECT_ID }}
+
+      - name: Preflight once, provision once, then hand off secret files immediately
+        id: handoff
+        shell: bash
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          AZYLGO_PRIVATE_AI_TUNNEL_HMAC_VALUE: ${{ secrets.AZYLGO_PRIVATE_AI_TUNNEL_HMAC_VALUE }}
+        run: |
+          set -euo pipefail
+          set +x
+          umask 077
+          test ! -e "${EVIDENCE_DIR}"
+          test ! -e "${PRIVATE_DIR}"
+          install -d -m 0700 "${EVIDENCE_DIR}" "${PRIVATE_DIR}"
+          token_file="${PRIVATE_DIR}/cloudflared-token"
+          hmac_file="${PRIVATE_DIR}/tunnel-hmac"
+          gcp_version_journal="${EVIDENCE_DIR}/gcp-created-versions.jsonl"
+          GCP_VERSION_JOURNAL="${gcp_version_journal}" node --input-type=module -e '
+            import { closeSync, openSync } from "node:fs";
+            closeSync(openSync(process.env.GCP_VERSION_JOURNAL, "wx", 0o600));
+          '
+          journal_gcp_version() {
+            GCP_VERSION_JOURNAL="${gcp_version_journal}" GCP_SECRET_ID="$1" GCP_VERSION_ID="$2" \
+              GCP_PROJECT_ID_EXPECTED="${GCP_PROJECT_ID}" node --input-type=module -e '
+                import { closeSync, fsyncSync, openSync, writeSync } from "node:fs";
+                const secretId = process.env.GCP_SECRET_ID || "";
+                const version = process.env.GCP_VERSION_ID || "";
+                if (![process.env.GCP_TUNNEL_TOKEN_SECRET, process.env.GCP_TUNNEL_HMAC_SECRET].includes(secretId)
+                  || !/^[1-9][0-9]*$/.test(version)) throw new Error("GCP_VERSION_JOURNAL_ENTRY_INVALID");
+                const fd = openSync(process.env.GCP_VERSION_JOURNAL, "a", 0o600);
+                try {
+                  writeSync(fd, JSON.stringify({ projectId: process.env.GCP_PROJECT_ID_EXPECTED, secretId, version }) + "\n");
+                  fsyncSync(fd);
+                } finally { closeSync(fd); }
+              '
+          }
+          cleanup() {
+            for private_file in "${token_file}" "${hmac_file}"; do
+              if [[ -f "${private_file}" ]]; then
+                chmod 0600 "${private_file}" || true
+                shred -u -- "${private_file}" 2>/dev/null || rm -f -- "${private_file}"
+              fi
+            done
+          }
+          trap cleanup EXIT
+
+          node scripts/manage-private-ai-cloudflare-control-plane.mjs preflight \
+            --origin-ipv4 "${ORIGIN_IPV4}" \
+            --evidence-out "${EVIDENCE_DIR}/cloudflare-preflight.json"
+          hmac_state="$(node -e '
+            const value = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8"));
+            const item = value.resources?.managedSecrets?.find(({ name }) => name === "azylgo-private-ai-tunnel-hmac");
+            if (value.result !== "pass" || value.api?.readOnly !== true
+              || JSON.stringify(value.api.methods) !== "[\"GET\"]" || !item) throw new Error("PREFLIGHT_INVALID");
+            process.stdout.write(item.state);
+          ' "${EVIDENCE_DIR}/cloudflare-preflight.json")"
+          if [[ "${hmac_state}" != "missing" ]]; then
+            echo "Provision is one-shot: the exact bound Cloudflare HMAC already exists or is blocked; use check or evidence-bound rollback." >&2
+            exit 1
+          fi
+
+          node scripts/manage-private-ai-cloudflare-control-plane.mjs provision \
+            --origin-ipv4 "${ORIGIN_IPV4}" \
+            --confirm "${CONFIRMED_PLAN_DIGEST}" \
+            --tunnel-token-out "${token_file}" \
+            --evidence-out "${EVIDENCE_DIR}/cloudflare-provision.json"
+          test -s "${token_file}"
+
+          HMAC_FILE="${hmac_file}" node --input-type=module -e '
+            import { openSync, closeSync, writeFileSync } from "node:fs";
+            const value = process.env.AZYLGO_PRIVATE_AI_TUNNEL_HMAC_VALUE || "";
+            const decoded = Buffer.from(value, "base64url");
+            if (!/^[A-Za-z0-9_-]{43}$/.test(value) || decoded.length !== 32
+              || decoded.toString("base64url") !== value) throw new Error("TUNNEL_HMAC_VALUE_INVALID");
+            const descriptor = openSync(process.env.HMAC_FILE, "wx", 0o600);
+            try { writeFileSync(descriptor, value, { encoding: "utf8" }); } finally { closeSync(descriptor); }
+          '
+          hmac_value_sha256="$(sha256sum "${hmac_file}" | awk '{print $1}')"
+          [[ "${hmac_value_sha256}" =~ ^[a-f0-9]{64}$ ]]
+          PROVISION_FILE="${EVIDENCE_DIR}/cloudflare-provision.json" \
+          HMAC_VALUE_SHA256="${hmac_value_sha256}" node --input-type=module -e '
+            import { readFileSync } from "node:fs";
+            const evidence = JSON.parse(readFileSync(process.env.PROVISION_FILE, "utf8"));
+            const binding = evidence.resources?.managedSecretBindings?.find(
+              ({ name }) => name === "azylgo-private-ai-tunnel-hmac");
+            if (evidence.kind !== "azylgo-private-ai-cloudflare-provision" || evidence.result !== "pass"
+              || evidence.planDigest !== process.env.CONFIRMED_PLAN_DIGEST
+              || binding?.algorithm !== "sha256" || binding?.valueSha256 !== process.env.HMAC_VALUE_SHA256) {
+              throw new Error("CLOUDFLARE_HMAC_BINDING_INVALID");
+            }
+          '
+
+          token_version_resource="$(gcloud secrets versions add "${GCP_TUNNEL_TOKEN_SECRET}" \
+            --project="${GCP_PROJECT_ID}" --data-file="${token_file}" --format='value(name)' --quiet)"
+          token_version="${token_version_resource##*/}"
+          [[ "${token_version}" =~ ^[1-9][0-9]*$ ]]
+          journal_gcp_version "${GCP_TUNNEL_TOKEN_SECRET}" "${token_version}"
+          token_version_state="$(gcloud secrets versions describe "${token_version}" \
+            --secret="${GCP_TUNNEL_TOKEN_SECRET}" --project="${GCP_PROJECT_ID}" --format='value(state)')"
+          test "${token_version_state^^}" = "ENABLED"
+          shred -u -- "${token_file}" 2>/dev/null || rm -f -- "${token_file}"
+          test ! -e "${token_file}"
+
+          hmac_version_resource="$(gcloud secrets versions add "${GCP_TUNNEL_HMAC_SECRET}" \
+            --project="${GCP_PROJECT_ID}" --data-file="${hmac_file}" --format='value(name)' --quiet)"
+          hmac_version="${hmac_version_resource##*/}"
+          [[ "${hmac_version}" =~ ^[1-9][0-9]*$ ]]
+          journal_gcp_version "${GCP_TUNNEL_HMAC_SECRET}" "${hmac_version}"
+          hmac_version_state="$(gcloud secrets versions describe "${hmac_version}" \
+            --secret="${GCP_TUNNEL_HMAC_SECRET}" --project="${GCP_PROJECT_ID}" --format='value(state)')"
+          test "${hmac_version_state^^}" = "ENABLED"
+          shred -u -- "${hmac_file}" 2>/dev/null || rm -f -- "${hmac_file}"
+          test ! -e "${hmac_file}"
+          cleanup
+          trap - EXIT
+          rmdir "${PRIVATE_DIR}"
+          echo "token_version=${token_version}" >> "${GITHUB_OUTPUT}"
+          echo "hmac_version=${hmac_version}" >> "${GITHUB_OUTPUT}"
+          echo "hmac_state=enabled" >> "${GITHUB_OUTPUT}"
+          echo "hmac_value_sha256=${hmac_value_sha256}" >> "${GITHUB_OUTPUT}"
+
+      - name: Materialize content-free provision and numeric-version evidence
+        id: evidence
+        env:
+          TOKEN_VERSION: ${{ steps.handoff.outputs.token_version }}
+          HMAC_VERSION: ${{ steps.handoff.outputs.hmac_version }}
+          HMAC_STATE: ${{ steps.handoff.outputs.hmac_state }}
+          HMAC_VALUE_SHA256: ${{ steps.handoff.outputs.hmac_value_sha256 }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          CONTROL_PLANE_EVIDENCE="${EVIDENCE_DIR}/cloudflare-provision.json" \
+          PREFLIGHT_EVIDENCE="${EVIDENCE_DIR}/cloudflare-preflight.json" \
+            node --input-type=module -e '
+              import { createHash } from "node:crypto";
+              import { readFileSync, writeFileSync } from "node:fs";
+              const provisionBytes = readFileSync(process.env.CONTROL_PLANE_EVIDENCE);
+              const preflightBytes = readFileSync(process.env.PREFLIGHT_EVIDENCE);
+              const gcpJournalBytes = readFileSync(`${process.env.EVIDENCE_DIR}/gcp-created-versions.jsonl`);
+              const provision = JSON.parse(provisionBytes);
+              const preflight = JSON.parse(preflightBytes);
+              const gcpJournal = gcpJournalBytes.toString("utf8").trim().split("\n")
+                .filter(Boolean).map((line) => JSON.parse(line));
+              const cloudflareHmacBinding = provision.resources?.managedSecretBindings?.find(
+                ({ name }) => name === "azylgo-private-ai-tunnel-hmac");
+              for (const version of [process.env.TOKEN_VERSION, process.env.HMAC_VERSION]) {
+                if (!/^[1-9][0-9]*$/.test(version || "")) throw new Error("GCP_SECRET_VERSION_INVALID");
+              }
+              if (JSON.stringify(gcpJournal) !== JSON.stringify([
+                { projectId: process.env.GCP_PROJECT_ID, secretId: process.env.GCP_TUNNEL_TOKEN_SECRET,
+                  version: process.env.TOKEN_VERSION },
+                { projectId: process.env.GCP_PROJECT_ID, secretId: process.env.GCP_TUNNEL_HMAC_SECRET,
+                  version: process.env.HMAC_VERSION },
+              ])) throw new Error("GCP_VERSION_JOURNAL_INVALID");
+              if (process.env.HMAC_STATE !== "enabled"
+                || !/^[a-f0-9]{64}$/.test(process.env.HMAC_VALUE_SHA256 || "")) {
+                throw new Error("GCP_HMAC_VERSION_BINDING_INVALID");
+              }
+              if (provision.result !== "pass" || provision.planDigest !== process.env.CONFIRMED_PLAN_DIGEST
+                || provision.sensitiveValuesRecorded !== false || provision.rawCloudflarePayloadRecorded !== false
+                || cloudflareHmacBinding?.algorithm !== "sha256"
+                || cloudflareHmacBinding?.valueSha256 !== process.env.HMAC_VALUE_SHA256
+                || preflight.result !== "pass" || preflight.api?.readOnly !== true
+                || JSON.stringify(preflight.api.methods) !== "[\"GET\"]") {
+                throw new Error("CLOUDFLARE_PROVISION_EVIDENCE_INVALID");
+              }
+              const record = {
+                schemaVersion: "azylgo.private-ai.cloudflare-gcp-handoff.v1",
+                operation: "provision",
+                result: "pass",
+                source: {
+                  repository: process.env.GITHUB_REPOSITORY,
+                  ref: process.env.GITHUB_REF,
+                  sha: process.env.GITHUB_SHA,
+                  workflow: ".github/workflows/bootstrap-private-ai-cloudflare-control-plane.yml",
+                  runId: process.env.GITHUB_RUN_ID,
+                  runAttempt: process.env.GITHUB_RUN_ATTEMPT,
+                },
+                originIpv4: process.env.ORIGIN_IPV4,
+                planDigest: process.env.CONFIRMED_PLAN_DIGEST,
+                cloudflareEvidence: {
+                  preflight: { file: "cloudflare-preflight.json", sha256: createHash("sha256").update(preflightBytes).digest("hex") },
+                  provision: { file: "cloudflare-provision.json", sha256: createHash("sha256").update(provisionBytes).digest("hex") },
+                },
+                gcp: { projectId: process.env.GCP_PROJECT_ID },
+                gcpVersionJournal: {
+                  file: "gcp-created-versions.jsonl",
+                  sha256: createHash("sha256").update(gcpJournalBytes).digest("hex"),
+                  entries: gcpJournal,
+                },
+                gcpSecretVersions: {
+                  tunnelToken: { secretId: process.env.GCP_TUNNEL_TOKEN_SECRET, version: process.env.TOKEN_VERSION },
+                  tunnelHmac: {
+                    secretId: process.env.GCP_TUNNEL_HMAC_SECRET,
+                    version: process.env.HMAC_VERSION,
+                    state: process.env.HMAC_STATE,
+                    valueSha256: process.env.HMAC_VALUE_SHA256,
+                    disposition: "added-current-protected-value",
+                  },
+                },
+                secretFilesRemoved: true,
+                secretPayloadsRecorded: false,
+                rawProviderPayloadRecorded: false,
+              };
+              writeFileSync(`${process.env.EVIDENCE_DIR}/handoff.json`, `${JSON.stringify(record, null, 2)}\n`, {
+                flag: "wx", mode: 0o600,
+              });
+            '
+
+      - name: Always remove runner-private token and HMAC files
+        if: always()
+        shell: bash
+        run: |
+          set +e
+          for private_file in "${PRIVATE_DIR}/cloudflared-token" "${PRIVATE_DIR}/tunnel-hmac"; do
+            if [[ -f "${private_file}" ]]; then
+              chmod 0600 "${private_file}"
+              shred -u -- "${private_file}" 2>/dev/null || rm -f -- "${private_file}"
+            fi
+          done
+          rmdir "${PRIVATE_DIR}" 2>/dev/null || true
+
+      - name: Materialize write-once sanitized post-mutation handoff failure
+        if: ${{ always() && (steps.handoff.outcome != 'success' || steps.evidence.outcome != 'success') }}
+        shell: bash
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          set -uo pipefail
+          provision_file="${EVIDENCE_DIR}/cloudflare-provision.json"
+          test -f "${provision_file}" || exit 0
+          test ! -e "${EVIDENCE_DIR}/cloudflare-post-mutation-failure.json" || exit 0
+          provision_kind="$(PROVISION_FILE="${provision_file}" node --input-type=module -e '
+            import { readFileSync } from "node:fs";
+            const value = JSON.parse(readFileSync(process.env.PROVISION_FILE, "utf8"));
+            process.stdout.write(String(value.kind || ""));
+          ')"
+          if [[ "${provision_kind}" == "azylgo-private-ai-cloudflare-provision-failure" ]]; then
+            exit 0
+          fi
+          compensation_results="${EVIDENCE_DIR}/gcp-version-compensation.jsonl"
+          GCP_COMPENSATION_RESULTS="${compensation_results}" node --input-type=module -e '
+            import * as fs from "node:fs";
+            fs.closeSync(fs.openSync(process.env.GCP_COMPENSATION_RESULTS, "wx", 0o600));
+          '
+          validated_versions="${EVIDENCE_DIR}/gcp-created-versions.validated"
+          test ! -e "${validated_versions}"
+          if ! GCP_VERSION_JOURNAL="${EVIDENCE_DIR}/gcp-created-versions.jsonl" node --input-type=module -e '
+            import * as fs from "node:fs";
+            if (!fs.existsSync(process.env.GCP_VERSION_JOURNAL)) process.exit(0);
+            const records = fs.readFileSync(process.env.GCP_VERSION_JOURNAL, "utf8").trim().split("\n")
+              .filter(Boolean).map((line) => JSON.parse(line)).reverse();
+            const allowed = new Set([process.env.GCP_TUNNEL_TOKEN_SECRET, process.env.GCP_TUNNEL_HMAC_SECRET]);
+            const seen = new Set();
+            for (const record of records) {
+              const key = `${record.secretId}/${record.version}`;
+              if (record.projectId !== process.env.GCP_PROJECT_ID || !allowed.has(record.secretId)
+                || !/^[1-9][0-9]*$/.test(String(record.version)) || seen.has(key)) {
+                throw new Error("GCP_VERSION_JOURNAL_INVALID");
+              }
+              seen.add(key);
+              process.stdout.write(`${record.secretId}|${record.version}\n`);
+            }
+          ' > "${validated_versions}"; then
+            exit 1
+          fi
+          while IFS='|' read -r secret_id version_id; do
+            [[ -n "${secret_id}" ]] || continue
+            disable_result="failed"
+            destroy_result="failed"
+            if gcloud secrets versions disable "${version_id}" --secret="${secret_id}" \
+              --project="${GCP_PROJECT_ID}" --quiet >/dev/null 2>&1; then
+              disable_result="pass"
+            fi
+            if gcloud secrets versions destroy "${version_id}" --secret="${secret_id}" \
+              --project="${GCP_PROJECT_ID}" --quiet >/dev/null 2>&1; then
+              destroy_result="pass"
+            fi
+            GCP_COMPENSATION_RESULTS="${compensation_results}" GCP_SECRET_ID="${secret_id}" \
+            GCP_VERSION_ID="${version_id}" GCP_DISABLE_RESULT="${disable_result}" \
+            GCP_DESTROY_RESULT="${destroy_result}" node --input-type=module -e '
+              import * as fs from "node:fs";
+              fs.appendFileSync(process.env.GCP_COMPENSATION_RESULTS, JSON.stringify({
+                secretId: process.env.GCP_SECRET_ID,
+                version: process.env.GCP_VERSION_ID,
+                disable: process.env.GCP_DISABLE_RESULT,
+                destroy: process.env.GCP_DESTROY_RESULT,
+              }) + "\n", { encoding: "utf8", mode: 0o600 });
+            '
+          done < "${validated_versions}"
+          rm -f -- "${validated_versions}"
+
+          rollback_evidence="${EVIDENCE_DIR}/cloudflare-automatic-rollback.json"
+          rollback_result="failed"
+          rollback_confirmation="$(PROVISION_FILE="${provision_file}" node --input-type=module -e '
+            import { readFileSync } from "node:fs";
+            const value = JSON.parse(readFileSync(process.env.PROVISION_FILE, "utf8"));
+            if (value.kind !== "azylgo-private-ai-cloudflare-provision" || value.result !== "pass"
+              || value.planDigest !== process.env.CONFIRMED_PLAN_DIGEST
+              || value.mutationJournal?.planDigest !== value.planDigest
+              || !/^[a-f0-9]{64}$/.test(value.rollback?.confirmationDigest || "")) {
+              throw new Error("POST_MUTATION_SOURCE_EVIDENCE_INVALID");
+            }
+            process.stdout.write(value.rollback.confirmationDigest);
+          ')"
+          if node scripts/manage-private-ai-cloudflare-control-plane.mjs rollback \
+            --origin-ipv4 "${ORIGIN_IPV4}" \
+            --provision-evidence "${provision_file}" \
+            --confirm "${rollback_confirmation}" \
+            --evidence-out "${rollback_evidence}"; then
+            rollback_result="pass"
+          fi
+
+          PROVISION_FILE="${provision_file}" GCP_VERSION_JOURNAL="${EVIDENCE_DIR}/gcp-created-versions.jsonl" \
+          GCP_COMPENSATION_RESULTS="${compensation_results}" ROLLBACK_EVIDENCE="${rollback_evidence}" \
+          ROLLBACK_RESULT="${rollback_result}" node --input-type=module -e '
+            import { createHash } from "node:crypto";
+            import { existsSync, readFileSync, writeFileSync } from "node:fs";
+            const bytes = readFileSync(process.env.PROVISION_FILE);
+            const provision = JSON.parse(bytes);
+            if (provision.kind === "azylgo-private-ai-cloudflare-provision-failure"
+              && provision.result === "failed") process.exit(0);
+            if (provision.kind !== "azylgo-private-ai-cloudflare-provision"
+              || provision.result !== "pass"
+              || provision.planDigest !== process.env.CONFIRMED_PLAN_DIGEST
+              || provision.mutationJournal?.planDigest !== process.env.CONFIRMED_PLAN_DIGEST
+              || provision.sensitiveValuesRecorded !== false
+              || provision.rawCloudflarePayloadRecorded !== false) {
+              throw new Error("POST_MUTATION_SOURCE_EVIDENCE_INVALID");
+            }
+            const journal = provision.mutationJournal;
+            const gcpCreatedVersions = existsSync(process.env.GCP_VERSION_JOURNAL)
+              ? readFileSync(process.env.GCP_VERSION_JOURNAL, "utf8").trim().split("\n")
+                .filter(Boolean).map((line) => JSON.parse(line)) : [];
+            const gcpCompensation = readFileSync(process.env.GCP_COMPENSATION_RESULTS, "utf8").trim().split("\n")
+              .filter(Boolean).map((line) => JSON.parse(line));
+            const allowed = new Set([process.env.GCP_TUNNEL_TOKEN_SECRET, process.env.GCP_TUNNEL_HMAC_SECRET]);
+            for (const record of gcpCreatedVersions) {
+              if (record.projectId !== process.env.GCP_PROJECT_ID || !allowed.has(record.secretId)
+                || !/^[1-9][0-9]*$/.test(String(record.version))) throw new Error("GCP_VERSION_JOURNAL_INVALID");
+            }
+            const rollbackEvidence = existsSync(process.env.ROLLBACK_EVIDENCE)
+              ? JSON.parse(readFileSync(process.env.ROLLBACK_EVIDENCE, "utf8")) : null;
+            const failure = {
+              schemaVersion: 1,
+              kind: "azylgo-private-ai-cloudflare-handoff-failure",
+              result: "failed",
+              failureClass: "POST_MUTATION_FAILURE",
+              failureStage: "CROSS_PROVIDER_HANDOFF",
+              source: {
+                repository: process.env.GITHUB_REPOSITORY,
+                ref: process.env.GITHUB_REF,
+                sha: process.env.GITHUB_SHA,
+                workflow: ".github/workflows/bootstrap-private-ai-cloudflare-control-plane.yml",
+                runId: process.env.GITHUB_RUN_ID,
+                runAttempt: process.env.GITHUB_RUN_ATTEMPT,
+              },
+              planDigest: provision.planDigest,
+              provisionEvidence: {
+                file: "cloudflare-provision.json",
+                sha256: createHash("sha256").update(bytes).digest("hex"),
+              },
+              mutationJournal: journal,
+              createdResourceIds: {
+                tunnelId: journal.tunnel.created ? journal.tunnel.id : null,
+                vpcServiceId: journal.vpcService.created ? journal.vpcService.id : null,
+                secretIds: journal.secrets,
+              },
+              gcpCreatedVersions,
+              gcpCompensation,
+              rollback: {
+                confirmationDigest: provision.rollback.confirmationDigest,
+                result: process.env.ROLLBACK_RESULT,
+                evidence: rollbackEvidence,
+                failure: process.env.ROLLBACK_RESULT === "pass" ? null : "SANITIZED_ROLLBACK_FAILURE",
+              },
+              sensitiveValuesRecorded: false,
+              rawCloudflarePayloadRecorded: false,
+            };
+            writeFileSync(process.env.EVIDENCE_DIR + "/cloudflare-post-mutation-failure.json",
+              JSON.stringify(failure, null, 2) + "\n", { flag: "wx", mode: 0o600 });
+          '
+
+      - name: Upload immutable content-free provision handoff
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: private-ai-cloudflare-gcp-provision-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/azylgo-private-ai-cloudflare-gcp-evidence/
+          if-no-files-found: warn
+          retention-days: 30
+
+  rollback:
+    name: Evidence-bound rollback of one exact Cloudflare provision
+    if: inputs.operation == 'rollback'
+    needs: plan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment:
+      name: production
+    permissions:
+      actions: read
+      contents: read
+    env:
+      AZYLGO_SECRETS_STORE_ID: ${{ vars.AZYLGO_SECRETS_STORE_ID }}
+      ORIGIN_IPV4: ${{ inputs.origin_ipv4 }}
+      CONFIRMED_PLAN_DIGEST: ${{ needs.plan.outputs.plan_digest }}
+      SOURCE_RUN_ID: ${{ inputs.rollback_source_run_id }}
+      SOURCE_RUN_ATTEMPT: ${{ inputs.rollback_source_run_attempt }}
+      SOURCE_SHA: ${{ inputs.rollback_source_sha }}
+      SOURCE_ARTIFACT_ID: ${{ inputs.rollback_artifact_id }}
+      ROLLBACK_CONFIRMATION_DIGEST: ${{ inputs.rollback_confirmation_digest }}
+    steps:
+      - name: Bind runner-private rollback paths
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -d "${RUNNER_TEMP}"
+          [[ "${RUNNER_TEMP}" != *$'\n'* && "${RUNNER_TEMP}" != *$'\r'* ]]
+          printf 'SOURCE_DIR=%s\n' "${RUNNER_TEMP}/azylgo-private-ai-cloudflare-rollback-source" >> "${GITHUB_ENV}"
+          printf 'EVIDENCE_DIR=%s\n' "${RUNNER_TEMP}/azylgo-private-ai-cloudflare-rollback-evidence" >> "${GITHUB_ENV}"
+
+      - name: Verify the exact completed source run and immutable artifact ID
+        id: source_metadata
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          set +x
+          test "${GITHUB_REPOSITORY}" = "azylgo/azylgo"
+          test "${GITHUB_REF}" = "refs/heads/main"
+          test "${GITHUB_EVENT_NAME}" = "workflow_dispatch"
+          node --input-type=module -e '
+            import { appendFileSync } from "node:fs";
+            const headers = {
+              accept: "application/vnd.github+json",
+              authorization: "Bearer " + process.env.GH_TOKEN,
+              "x-github-api-version": "2022-11-28",
+            };
+            const base = "https://api.github.com/repos/" + process.env.GITHUB_REPOSITORY;
+            async function get(path) {
+              const response = await fetch(base + path, {
+                headers,
+                redirect: "error",
+                signal: AbortSignal.timeout(20_000),
+              });
+              if (!response.ok) throw new Error("SOURCE_METADATA_LOOKUP_FAILED");
+              return response.json();
+            }
+            const run = await get("/actions/runs/" + process.env.SOURCE_RUN_ID
+              + "/attempts/" + process.env.SOURCE_RUN_ATTEMPT);
+            const workflowPath = ".github/workflows/bootstrap-private-ai-cloudflare-control-plane.yml";
+            const allowedWorkflowPaths = new Set([
+              workflowPath,
+              workflowPath + "@main",
+              workflowPath + "@refs/heads/main",
+            ]);
+            if (String(run.id) !== process.env.SOURCE_RUN_ID
+              || String(run.run_attempt) !== process.env.SOURCE_RUN_ATTEMPT
+              || run.event !== "workflow_dispatch"
+              || run.head_branch !== "main"
+              || run.head_sha !== process.env.SOURCE_SHA
+              || !allowedWorkflowPaths.has(run.path)
+              || run.status !== "completed"
+              || !["success", "failure"].includes(run.conclusion)) {
+              throw new Error("SOURCE_RUN_IDENTITY_MISMATCH");
+            }
+            const artifact = await get("/actions/artifacts/" + process.env.SOURCE_ARTIFACT_ID);
+            const expectedName = "private-ai-cloudflare-gcp-provision-"
+              + process.env.SOURCE_RUN_ID + "-" + process.env.SOURCE_RUN_ATTEMPT;
+            if (String(artifact.id) !== process.env.SOURCE_ARTIFACT_ID
+              || artifact.name !== expectedName
+              || artifact.expired !== false
+              || String(artifact.workflow_run?.id) !== process.env.SOURCE_RUN_ID
+              || artifact.workflow_run?.head_branch !== "main"
+              || artifact.workflow_run?.head_sha !== process.env.SOURCE_SHA) {
+              throw new Error("SOURCE_ARTIFACT_IDENTITY_MISMATCH");
+            }
+            appendFileSync(process.env.GITHUB_OUTPUT, "source_conclusion=" + run.conclusion + "\n");
+          '
+
+      - name: Download only the exact source-run provision artifact
+        uses: actions/download-artifact@fa0a91b85d4f404e444e00e005971372dc801d16 # v4.1.8
+        with:
+          name: private-ai-cloudflare-gcp-provision-${{ inputs.rollback_source_run_id }}-${{ inputs.rollback_source_run_attempt }}
+          path: ${{ runner.temp }}/azylgo-private-ai-cloudflare-rollback-source
+          github-token: ${{ github.token }}
+          repository: azylgo/azylgo
+          run-id: ${{ inputs.rollback_source_run_id }}
+
+      - name: Validate the exact source evidence and bind the rollback journal
+        shell: bash
+        env:
+          SOURCE_RUN_CONCLUSION: ${{ steps.source_metadata.outputs.source_conclusion }}
+        run: |
+          set -euo pipefail
+          test ! -e "${EVIDENCE_DIR}"
+          install -d -m 0700 "${EVIDENCE_DIR}"
+          node --input-type=module -e '
+            import { createHash } from "node:crypto";
+            import { lstatSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+            import { join } from "node:path";
+            const names = readdirSync(process.env.SOURCE_DIR).sort();
+            const allowed = new Set([
+              "cloudflare-preflight.json",
+              "cloudflare-provision.json",
+              "cloudflare-post-mutation-failure.json",
+              "cloudflare-automatic-rollback.json",
+              "gcp-created-versions.jsonl",
+              "gcp-version-compensation.jsonl",
+              "handoff.json",
+            ]);
+            if (!names.includes("cloudflare-provision.json")
+              || names.some((name) => !allowed.has(name))
+              || names.some((name) => !lstatSync(join(process.env.SOURCE_DIR, name)).isFile())) {
+              throw new Error("SOURCE_ARTIFACT_CONTENTS_INVALID");
+            }
+            const provisionBytes = readFileSync(join(process.env.SOURCE_DIR, "cloudflare-provision.json"));
+            if (provisionBytes.length < 2 || provisionBytes.length > 2 * 1024 * 1024) {
+              throw new Error("SOURCE_PROVISION_EVIDENCE_SIZE_INVALID");
+            }
+            const evidence = JSON.parse(provisionBytes);
+            const success = evidence.kind === "azylgo-private-ai-cloudflare-provision" && evidence.result === "pass";
+            const scriptFailure = evidence.kind === "azylgo-private-ai-cloudflare-provision-failure"
+              && evidence.result === "failed" && evidence.failureClass === "POST_MUTATION_FAILURE";
+            const failurePath = join(process.env.SOURCE_DIR, "cloudflare-post-mutation-failure.json");
+            const handoffFailure = names.includes("cloudflare-post-mutation-failure.json")
+              ? JSON.parse(readFileSync(failurePath, "utf8"))
+              : null;
+            const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-[1-7][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i;
+            const journal = evidence.mutationJournal;
+            if ((!success && !scriptFailure)
+              || evidence.planDigest !== process.env.CONFIRMED_PLAN_DIGEST
+              || evidence.rollback?.confirmationDigest !== process.env.ROLLBACK_CONFIRMATION_DIGEST
+              || journal?.schemaVersion !== 1
+              || journal.planDigest !== process.env.CONFIRMED_PLAN_DIGEST
+              || journal.accountId !== process.env.CLOUDFLARE_ACCOUNT_ID
+              || (journal.tunnel?.created === true && !uuid.test(journal.tunnel.id || ""))
+              || (journal.vpcService?.created === true && !uuid.test(journal.vpcService.id || ""))
+              || !Array.isArray(journal.secrets)
+              || journal.secrets.some((item) => !/^[a-f0-9]{32}$/i.test(item?.id || "")
+                || item.name !== "azylgo-private-ai-tunnel-hmac")
+              || evidence.sensitiveValuesRecorded !== false
+              || evidence.rawCloudflarePayloadRecorded !== false) {
+              throw new Error("SOURCE_PROVISION_EVIDENCE_INVALID");
+            }
+            const exactSource = {
+              repository: process.env.GITHUB_REPOSITORY,
+              ref: "refs/heads/main",
+              sha: process.env.SOURCE_SHA,
+              workflow: ".github/workflows/bootstrap-private-ai-cloudflare-control-plane.yml",
+              runId: process.env.SOURCE_RUN_ID,
+              runAttempt: process.env.SOURCE_RUN_ATTEMPT,
+            };
+            const provisionDigest = createHash("sha256").update(provisionBytes).digest("hex");
+            const gcpJournalBytes = names.includes("gcp-created-versions.jsonl")
+              ? readFileSync(join(process.env.SOURCE_DIR, "gcp-created-versions.jsonl")) : Buffer.from("");
+            const gcpJournal = gcpJournalBytes.toString("utf8").trim().split("\n")
+              .filter(Boolean).map((line) => JSON.parse(line));
+            const gcpCompensationFile = names.includes("gcp-version-compensation.jsonl")
+              ? readFileSync(join(process.env.SOURCE_DIR, "gcp-version-compensation.jsonl"), "utf8")
+                .trim().split("\n").filter(Boolean).map((line) => JSON.parse(line)) : [];
+            const automaticRollbackFile = names.includes("cloudflare-automatic-rollback.json")
+              ? JSON.parse(readFileSync(join(process.env.SOURCE_DIR, "cloudflare-automatic-rollback.json"), "utf8"))
+              : null;
+            const gcpAllowed = new Set([process.env.GCP_TUNNEL_TOKEN_SECRET, process.env.GCP_TUNNEL_HMAC_SECRET]);
+            if (gcpJournal.some((item) => item.projectId !== process.env.GCP_PROJECT_ID
+              || !gcpAllowed.has(item.secretId) || !/^[1-9][0-9]*$/.test(String(item.version)))) {
+              throw new Error("SOURCE_GCP_VERSION_JOURNAL_INVALID");
+            }
+            if (scriptFailure) {
+              if (process.env.SOURCE_RUN_CONCLUSION !== "failure"
+                || names.includes("handoff.json") || handoffFailure
+                || JSON.stringify(evidence.source) !== JSON.stringify(exactSource)) {
+                throw new Error("SOURCE_FAILURE_BINDING_INVALID");
+              }
+            } else {
+              if (names.includes("handoff.json")) {
+                const handoff = JSON.parse(readFileSync(join(process.env.SOURCE_DIR, "handoff.json"), "utf8"));
+                if (process.env.SOURCE_RUN_CONCLUSION !== "success" || handoffFailure
+                  || handoff.operation !== "provision" || handoff.result !== "pass"
+                  || JSON.stringify(handoff.source) !== JSON.stringify(exactSource)
+                  || handoff.planDigest !== process.env.CONFIRMED_PLAN_DIGEST
+                  || handoff.cloudflareEvidence?.provision?.sha256 !== provisionDigest
+                  || handoff.gcpVersionJournal?.sha256
+                    !== createHash("sha256").update(gcpJournalBytes).digest("hex")
+                  || JSON.stringify(handoff.gcpVersionJournal?.entries) !== JSON.stringify(gcpJournal)) {
+                  throw new Error("SOURCE_HANDOFF_BINDING_INVALID");
+                }
+              } else if (process.env.SOURCE_RUN_CONCLUSION !== "failure"
+                || handoffFailure?.kind !== "azylgo-private-ai-cloudflare-handoff-failure"
+                || handoffFailure.result !== "failed"
+                || handoffFailure.failureClass !== "POST_MUTATION_FAILURE"
+                || JSON.stringify(handoffFailure.source) !== JSON.stringify(exactSource)
+                || handoffFailure.planDigest !== process.env.CONFIRMED_PLAN_DIGEST
+                 || handoffFailure.provisionEvidence?.sha256 !== provisionDigest
+                 || JSON.stringify(handoffFailure.mutationJournal) !== JSON.stringify(journal)
+                 || JSON.stringify(handoffFailure.gcpCreatedVersions) !== JSON.stringify(gcpJournal)
+                 || !Array.isArray(handoffFailure.gcpCompensation)
+                 || JSON.stringify(handoffFailure.gcpCompensation) !== JSON.stringify(gcpCompensationFile)
+                 || handoffFailure.gcpCompensation.length !== gcpJournal.length
+                 || handoffFailure.gcpCompensation.some((item, index) =>
+                   item.secretId !== gcpJournal[gcpJournal.length - 1 - index]?.secretId
+                   || item.version !== gcpJournal[gcpJournal.length - 1 - index]?.version
+                   || !["pass", "failed"].includes(item.disable)
+                   || !["pass", "failed"].includes(item.destroy))
+                 || handoffFailure.rollback?.confirmationDigest !== process.env.ROLLBACK_CONFIRMATION_DIGEST
+                 || JSON.stringify(handoffFailure.rollback?.evidence) !== JSON.stringify(automaticRollbackFile)
+                || handoffFailure.sensitiveValuesRecorded !== false
+                || handoffFailure.rawCloudflarePayloadRecorded !== false) {
+                throw new Error("SOURCE_POST_MUTATION_FAILURE_BINDING_INVALID");
+              }
+            }
+            const record = {
+              schemaVersion: "azylgo.private-ai.cloudflare-rollback-source.v1",
+              source: exactSource,
+              artifactId: process.env.SOURCE_ARTIFACT_ID,
+              artifactName: "private-ai-cloudflare-gcp-provision-"
+                + process.env.SOURCE_RUN_ID + "-" + process.env.SOURCE_RUN_ATTEMPT,
+              provisionEvidenceKind: evidence.kind,
+              failureEvidenceKind: handoffFailure?.kind ?? (scriptFailure ? evidence.kind : null),
+              provisionEvidenceSha256: provisionDigest,
+              planDigest: evidence.planDigest,
+              rollbackConfirmationDigest: evidence.rollback.confirmationDigest,
+              createdResourceIds: handoffFailure?.createdResourceIds ?? evidence.createdResourceIds ?? {
+                tunnelId: journal.tunnel.created ? journal.tunnel.id : null,
+                vpcServiceId: journal.vpcService.created ? journal.vpcService.id : null,
+                secretIds: journal.secrets,
+              },
+              sensitiveValuesRecorded: false,
+              rawProviderPayloadRecorded: false,
+            };
+            writeFileSync(process.env.EVIDENCE_DIR + "/rollback-source.json",
+              JSON.stringify(record, null, 2) + "\n", { flag: "wx", mode: 0o600 });
+          '
+
+      - name: Check out the exact source commit that produced the journal
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ inputs.rollback_source_sha }}
+          persist-credentials: false
+
+      - name: Execute one exact evidence-bound rollback
+        shell: bash
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          set -euo pipefail
+          set +x
+          node scripts/manage-private-ai-cloudflare-control-plane.mjs rollback \
+            --origin-ipv4 "${ORIGIN_IPV4}" \
+            --provision-evidence "${SOURCE_DIR}/cloudflare-provision.json" \
+            --confirm "${ROLLBACK_CONFIRMATION_DIGEST}" \
+            --evidence-out "${EVIDENCE_DIR}/cloudflare-rollback.json"
+
+      - name: Bind successful rollback evidence to the exact source artifact
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --input-type=module -e '
+            import { createHash } from "node:crypto";
+            import { readFileSync, writeFileSync } from "node:fs";
+            const rollbackBytes = readFileSync(process.env.EVIDENCE_DIR + "/cloudflare-rollback.json");
+            const rollback = JSON.parse(rollbackBytes);
+            const source = JSON.parse(readFileSync(process.env.EVIDENCE_DIR + "/rollback-source.json", "utf8"));
+            if (rollback.kind !== "azylgo-private-ai-cloudflare-rollback"
+              || rollback.result !== "pass"
+              || rollback.planDigest !== process.env.CONFIRMED_PLAN_DIGEST
+              || rollback.rollbackDigest !== process.env.ROLLBACK_CONFIRMATION_DIGEST
+              || rollback.sensitiveValuesRecorded !== false
+              || rollback.rawCloudflarePayloadRecorded !== false) {
+              throw new Error("ROLLBACK_EVIDENCE_INVALID");
+            }
+            const record = {
+              schemaVersion: "azylgo.private-ai.cloudflare-rollback-handoff.v1",
+              operation: "rollback",
+              result: "pass",
+              sourceArtifact: source,
+              execution: {
+                repository: process.env.GITHUB_REPOSITORY,
+                ref: process.env.GITHUB_REF,
+                sha: process.env.GITHUB_SHA,
+                workflow: ".github/workflows/bootstrap-private-ai-cloudflare-control-plane.yml",
+                runId: process.env.GITHUB_RUN_ID,
+                runAttempt: process.env.GITHUB_RUN_ATTEMPT,
+              },
+              rollbackEvidence: {
+                file: "cloudflare-rollback.json",
+                sha256: createHash("sha256").update(rollbackBytes).digest("hex"),
+              },
+              secretPayloadsRecorded: false,
+              rawProviderPayloadRecorded: false,
+            };
+            writeFileSync(process.env.EVIDENCE_DIR + "/handoff.json",
+              JSON.stringify(record, null, 2) + "\n", { flag: "wx", mode: 0o600 });
+          '
+
+      - name: Always upload immutable rollback or rollback-failure evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: private-ai-cloudflare-gcp-rollback-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/azylgo-private-ai-cloudflare-rollback-evidence/
+          if-no-files-found: warn
+          retention-days: 30

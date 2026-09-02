@@ -1,0 +1,14 @@
+{
+  "schemaVersion": "azylgo.private-ai.vpc-service-release.v1",
+  "serviceName": "azylgo-private-ai-runtime",
+  "type": "http",
+  "httpPort": null,
+  "httpsPort": 8443,
+  "workerRequestHostname": "private-ai-origin.azylgo.pl",
+  "certificate": {
+    "verificationMode": "verify_full",
+    "requiredSanMode": "exact-single-dns",
+    "requiredSan": "private-ai-origin.azylgo.pl",
+    "trustedIssuer": "public-ca"
+  }
+}
