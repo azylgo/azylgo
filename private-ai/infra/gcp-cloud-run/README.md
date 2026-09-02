@@ -1,6 +1,6 @@
 # AzylGo private AI on GCP Cloud Run
 
-Status: **foundation provisioned, runtime candidate disabled**. On 2026-09-01 the digest-confirmed foundation plan `eac1f349c0d7f15b486d22887209078e733bb5622d31783eea36d6ebb1efccc4` applied 63 creates, zero updates and zero deletes in `azylgo-private-ai-20260831`; `activate_runtime=false`, so no production model service was activated. `provision_resources=false` and `activate_runtime=false` remain the checked-in defaults. Even if an operator sets `activate_runtime=true`, `profile.release.json` keeps every runtime resource physically locked until the profile is independently reviewed, its blocker list is empty, and `activation.allowed` is explicitly promoted.
+Status: **foundation provisioned, runtime candidate disabled**. On 2026-09-01 the digest-confirmed foundation plan `eac1f349c0d7f15b486d22887209078e733bb5622d31783eea36d6ebb1efccc4` applied 63 creates, zero updates and zero deletes in `azylgo-private-ai-20260831`; `activate_runtime=false`, so no production model service was activated. The stable frontend reservation, managed runtime-manifest bucket and bridge gates described below are source changes and are not claimed as already applied. `provision_resources=false`, `provision_runtime_candidate=false`, `provision_connector_candidate=false` and `activate_runtime=false` remain the checked-in defaults. Even if an operator sets `activate_runtime=true`, `profile.release.json` keeps every runtime resource physically locked until the profile is independently reviewed, its blocker list is empty, and `activation.allowed` is explicitly promoted.
 
 This is a new Cloud Run profile. It is deliberately not the existing GCE profile `gcp-g2-single-l4-24gb` / `g2-standard-32` and must never reuse that profile's evidence.
 
@@ -18,7 +18,7 @@ The current gateway, three CPU models and the one-L4 model do not fit honestly i
 
 All five services use instance-based CPU allocation while an instance exists and startup CPU boost. Request-based allocation is intentionally forbidden: an ingress proxy can listen immediately, but request-based CPU throttling would otherwise stop a sidecar's asynchronous model load after the proxy responded. Minimum instances remain zero, so the five inference services still scale to zero. The GPU service has exactly one L4 and `max_instance_count=1`; there is no second GPU service or hidden failover GPU.
 
-The separate `cloudflared` connector is a GA Cloud Run Worker Pool with Direct VPC egress, manual instance count one and no endpoint. It is the one deliberate always-on component and is billed for its full instance lifetime. It is not described as scale-to-zero. A connector is required for an inbound tunnel without a public origin; operators must include this standing cost in approval.
+The separate `cloudflared` connector is a GA Cloud Run Worker Pool with Direct VPC egress, manual instance count one and no endpoint. `provision_connector_candidate=true` may create it only after Gate A already exists, while the profile remains `candidate-disabled` and `activate_runtime=false`. That gate creates exactly the Worker Pool plus its one required `roles/secretmanager.secretAccessor` binding conditioned to the reviewed numeric tunnel-token version. It does not change a load balancer, DNS record, runtime stage or traffic-activation flag. The connector is the one deliberate always-on component and is billed for its full instance lifetime.
 
 ```text
 Cloudflare Worker (HMAC-signed request)
@@ -56,6 +56,8 @@ GCS artifact mounts are read-only and `HF_HUB_OFFLINE`, `TRANSFORMERS_OFFLINE`, 
 
 ## TLS, HMAC and replay boundary
 
+Foundation reserves the stable regional RFC1918 frontend address before Gate A. The `private_origin_reservation` output is deliberately non-serving at this stage: `reserved=true`, while `forwardingRuleAttached=false`, `connectorAttached=false`, `userTrafficActivated=false` and `publicRouteCreated=false`. The resource keeps the same Terraform address when Gate A later attaches the forwarding rule, so an already managed reservation is not replaced or renumbered by that transition.
+
 The regional internal HTTPS load balancer uses a regional Certificate Manager `PER_PROJECT_RECORD` DNS authorization and a Google-managed publicly trusted certificate whose only requested domain is `private-ai-origin.azylgo.pl`. The target HTTPS proxy cannot be created until the refreshed certificate state is `ACTIVE`. Cloudflare Workers VPC must use:
 
 - hostname/SNI: `private-ai-origin.azylgo.pl`;
@@ -77,6 +79,19 @@ The runtime now has a `gcs-generation-cas-v1` metadata backend. This module sele
 Persistent records contain bounded workflow metadata only: opaque job/attempt identifiers, hashed idempotency and request bindings, manifest/input/result digests, operation, timestamps, lease state, status and error codes. Dossier input bytes and result bodies are never written to GCS. They remain in the bounded `/runtime-scratch` memory volume, are deleted on normal completion/acknowledgement or TTL, and disappear on instance restart. Restart recovery marks interrupted or no-longer-readable results as `RUNTIME_RESTARTED`; the control plane must durably publish a result before acknowledging that exact attempt and digest.
 
 This avoids pretending GCS FUSE has POSIX locking semantics and avoids an always-on Filestore. Local focused tests, including a two-instance CAS conflict case, now pass. They are not production evidence: activation still requires real workload-identity, restricted-Google-API, CMEK, restart, result-publication and scale-to-zero recovery evidence, recorded by the `gcs_cas_store` and recovery evidence digests.
+
+## Foundation-managed immutable runtime manifests
+
+Foundation also owns the fixed `azylgo-private-ai-20260831-runtime-manifest-eu` bucket and its dedicated CMEK. It is regional, uniform-access, public-access-prevented, versioned, soft-delete protected for seven days and protected by a 30-day retention policy. It is separate from both the Terraform-state and runtime generation-CAS buckets.
+
+The Phase-B orchestrator receives one bucket-scoped custom role containing only `storage.objects.create` and `storage.objects.get`, conditioned to `projects/_/buckets/azylgo-private-ai-20260831-runtime-manifest-eu/objects/runtime-candidates/`. It has no list, update, delete or bucket-admin permission. The only controller-written candidate payloads are create-only objects at:
+
+- `runtime-candidates/<S0>/<manifestCanonicalSha256>/model-manifest.json`;
+- `runtime-candidates/<S0>/<profileCanonicalSha256>/profile.release.json`.
+
+Gate A accepts only a generation-qualified, source-bound stage receipt `{object,sha256}`. After the exact candidate saved plan applies, the wrapper publishes and byte-verifies a content-free `azylgo.private-ai.runtime-evidence-job-contract-receipt.v1` object at `runtime-candidates/<S0>/<jobPolicySha256>/runtime-evidence-job-contract.json`. Its launch descriptor reference is generation-qualified and bound to `rawSha256` and the applied saved-plan SHA-256. This receipt proves the deployed Job contract and publication/readback only; it never claims that the Job ran or that runtime evidence passed.
+
+Final activation does not reuse the Gate A candidate manifest. It requires a distinct reviewed S1 and the exact generation-qualified `runtime-candidates/<S0>/promotions/<S1>/<canonicalSha256>/model-manifest.production.json`, its raw and canonical SHA-256 values, and the generation-qualified stage-production receipt whose immutable path contains S0, S1, workflow run/attempt and raw receipt SHA-256. Activation preflight downloads both exact generations read-only, verifies their raw bytes and the receipt's S0/S1/workflow/manifest contract, and only then lets runtime services switch their read-only manifest path from the candidate object to the production object.
 
 ## Current runtime incompatibilities
 
@@ -141,7 +156,7 @@ Never put payloads in Terraform variables, action inputs, command-line literals,
 
 ## Activation sequence
 
-The first local foundation provision was executed once on 2026-09-01 with the exact recorded digest above. Future changed-source plans still follow the same three actions below. A local provision uses a short-lived token from the already authenticated `gcloud` user only in `GOOGLE_OAUTH_ACCESS_TOKEN`, restores the prior process environment in `finally`, and never writes that token to Terraform state or evidence. The provisioned GitHub WIF identities are used for repeatable releases instead of the local bootstrap identity.
+The first local foundation provision was executed once on 2026-09-01 with the exact recorded digest above. Every non-serving foundation, Gate A or connector-candidate transition follows `plan` -> `preflight` -> `provision`; final activation follows the separate `activation-plan` -> `activation-preflight` -> `activate` family. A local mutation uses a short-lived token from the already authenticated `gcloud` user only in `GOOGLE_OAUTH_ACCESS_TOKEN`, restores the prior process environment in `finally`, and never writes that token to Terraform state or evidence. The provisioned GitHub WIF identities are used for repeatable releases instead of the local bootstrap identity.
 
 ### Safe first-run foundation wrapper on Windows
 
@@ -156,7 +171,7 @@ The Terraform backend bucket is not `state_bucket_name`. They must be different:
 
 The backend bucket name must contain `terraform-state` or `tfstate`. If absent, only the digest-confirmed `provision` action may create it. Creation is fixed to `europe-west4`, `STANDARD`, uniform bucket-level access, enforced public-access prevention, seven-day soft delete, object versioning and four exact non-sensitive labels. An existing bucket is reused only when its project number and every reviewed property match; any unreadable or conflicting bucket fails closed.
 
-Prepare an operator-private evidence directory and a reviewed `.tfvars` copied from the example. The file must still contain `provision_resources=false` and `activate_runtime=false`; the wrapper supplies the one-time foundation mutation gate only while creating its saved plan.
+Prepare an operator-private evidence directory and a reviewed `.tfvars` copied from the example. The file must still contain `provision_resources=false` and `activate_runtime=false`; the wrapper supplies those two mutation gates only while creating its saved plan. `provision_runtime_candidate` and `provision_connector_candidate` remain explicit stage selectors in the reviewed file. The connector selector is valid only together with the runtime-candidate selector and only after the Gate A Job already exists in remote state.
 
 ```powershell
 $module = "private-ai/infra/gcp-cloud-run"
@@ -191,7 +206,9 @@ pwsh -File "$module/bootstrap-foundation.ps1" `
   -EvidenceOut (Join-Path $evidence "provision.json")
 ```
 
-`plan` is completely offline. Its digest directly binds the wrapper, every root Terraform file, the provider lockfile, profile, reviewed tfvars hash, project, region, the distinct Terraform-state and runtime-state bucket identities, and the backend prefix. The dedicated runtime-evidence launch-bucket configuration and policy are bound through the module source digest rather than as a third direct bucket-identity field. `preflight` performs only tool/version checks, `terraform fmt -check` and GCP reads. `provision` repeats preflight, creates and hardens the backend bucket only when proven absent, initializes the remote backend in a fresh OS-temporary `TF_DATA_DIR`, validates the module, creates a saved Terraform plan with `provision_resources=true` and `activate_runtime=false`, rejects every delete/replacement or secret-payload field, and applies that exact saved plan. Any root `terraform.tfstate` or `terraform.tfstate.backup` is a conflict: the first-run wrapper refuses to guess or migrate local state.
+`plan` is completely offline. Its digest directly binds the wrapper, every root Terraform file, the provider lockfile, profile, reviewed tfvars hash and stage selectors, project, region, the distinct Terraform-state and runtime-state bucket identities, and the backend prefix. The fixed runtime-manifest and dedicated runtime-evidence launch-bucket contracts are bound through the module source digest. `preflight` performs only tool/version checks, `terraform fmt -check` and GCP reads. `provision` repeats preflight, creates and hardens the backend bucket only when proven absent, initializes the remote backend in a fresh OS-temporary `TF_DATA_DIR`, validates the module, creates a saved Terraform plan with `provision_resources=true`, the reviewed candidate selectors and `activate_runtime=false`, validates its exact allowed changes, and applies only that saved plan. Any root `terraform.tfstate` or `terraform.tfstate.backup` is a conflict: the wrapper refuses to guess or migrate local state.
+
+`activation-plan` is also offline and produces a distinct source/input digest. `activation-preflight` performs read-only checks, including that the backend is exact-existing and `vpcaccess.googleapis.com` is already enabled by foundation Terraform; it never enables an API. `activate` requires the runtime and connector candidates to exist before planning, forces all four Terraform gates true, validates and applies one saved plan, re-hashes it after apply, and then verifies the private origin, connector, production runtime stage, traffic flag, inert candidate authority and exact runtime-manifest bucket. The only delete actions permitted are the twelve exact, delete-only candidate-authority IAM revocations; every resource deletion, replacement, unexpected IAM removal or secret-payload field fails closed.
 
 Every evidence file uses create-new semantics. Evidence contains identifiers, digests, booleans and aggregate action counts only; it never contains tfvars content, Terraform plan JSON, provider responses, credentials or secret payloads. Temporary backend, binary-plan and isolated Terraform data files are removed only after their resolved paths are verified inside the OS temporary directory. A failed provision never deletes the state bucket or remote state.
 
@@ -201,12 +218,12 @@ Every evidence file uses create-new semantics. Evidence contains identifiers, di
 terraform -chdir=private-ai/infra/gcp-cloud-run fmt -check -recursive
 terraform -chdir=private-ai/infra/gcp-cloud-run init -backend=false -input=false -lockfile=readonly
 terraform -chdir=private-ai/infra/gcp-cloud-run validate
-node --test tests/private-ai-gcp-cloud-run-plane.test.mjs
+node --test tests/private-ai-gcp-cloud-run-plane.test.mjs tests/private-ai-gcp-foundation-bootstrap.test.mjs tests/private-ai-gcp-runtime-candidate-gate.test.mjs tests/private-ai-gcp-runtime-production-bridge.test.mjs
 ```
 
 ### 1. Foundation only
 
-Keep `activate_runtime=false`. Set the exact project, existing regional KMS key and unique metadata bucket, then review a saved plan before setting `provision_resources=true`. This phase enables the exact API allowlist and creates identities, empty secret containers, WIF, the CMEK metadata bucket, regional DNS authorization and managed-certificate request. It creates no Cloud Run service, load balancer, NAT or Worker Pool.
+Keep both candidate selectors and `activate_runtime` false. Set the exact project, existing regional KMS key ring and unique metadata bucket, then run the wrapper's three non-serving actions. This phase enables the exact API allowlist, including `vpcaccess.googleapis.com`, and creates identities, empty secret containers, WIF, the CMEK metadata bucket, the fixed CMEK runtime-manifest bucket, regional DNS authorization, managed-certificate request, frontend subnet and stable RFC1918 origin reservation. It creates no Cloud Run service, forwarding rule/listener, NAT or Worker Pool. The reservation remains at the same Terraform resource address when Gate A attaches the forwarding rule; no state move or recreate is expected.
 
 Publish only the `cloudflare_validation_cname` name/type/data as a proxied-off Cloudflare DNS validation record. Do not create a public A/AAAA/CNAME for `private-ai-origin.azylgo.pl`. Check CAA compatibility and wait for the exact regional certificate to report `ACTIVE`; save content-free evidence. Materialize the exact non-secret handoff artifact after the foundation output exists:
 
@@ -217,21 +234,38 @@ terraform -chdir=private-ai/infra/gcp-cloud-run output -json cloudflare_dns_auth
 
 The writer refuses arguments, malformed/extra fields and overwrites. Its only output file is `private-ai/infra/gcp-cloud-run/cloudflare-dns-authorization.json`, which the Cloudflare provision/check command consumes explicitly. The file contains `projectId`, region, hostname and the validation CNAME only; it contains no credential or public origin route.
 
-### 2. Cloudflare control plane and secret versions
+### 2. Release inputs, Cloudflare control plane and secret versions
 
-Create/review the remotely managed Tunnel and Workers VPC service with the exact private-origin contract, then use the keyless WIF identity to add the two fixed secret versions. Supply the returned numeric versions to Terraform. Separately add reviewed numeric versions for the loopback TLS chain/key, input unwrap key and internal model token without putting payloads in state.
+Build every image from reviewed sources and pin the `europe-west4-docker.pkg.dev/...@sha256:<64 hex>` reference. Phase B writes and reads back the two create-only runtime-manifest objects under the exact source/canonical-digest paths above. Create/review the remotely managed Tunnel and Workers VPC service with the reserved private-origin contract, then use the keyless WIF identity to add the two fixed secret versions. Supply only the returned numeric versions to Terraform. Separately add reviewed numeric versions for the loopback TLS chain/key, input unwrap key and internal model token without putting payloads in state.
 
-### 3. Evidence and profile promotion
+### 3. Gate A: isolated runtime candidate
 
-Build every image from reviewed sources and pin the `europe-west4-docker.pkg.dev/...@sha256:<64 hex>` reference. Lock every model artifact path/digest. Produce the twelve evidence records required by `evidence_digests`.
+Set `provision_runtime_candidate=true`, keep `provision_connector_candidate=false` and `activate_runtime=false`, and supply exact source SHA, generation-qualified Phase-B/stage-receipt objects and SHA-256 values, candidate manifest/profile objects and canonical digests, digest-pinned non-connector images, locked artifact paths and numeric non-tunnel secret versions. Run `plan`, `preflight` and `provision` with fresh evidence filenames and the new plan digest. This creates the isolated runtime candidate and runtime-evidence Job but no connector or user traffic. The wrapper publishes the generation-qualified launch descriptor and job-contract receipt only after the exact saved plan applies and byte readback succeeds.
+
+### 4. Connector candidate
+
+After Gate A exists, keep `provision_runtime_candidate=true`, set `provision_connector_candidate=true`, keep `activate_runtime=false`, and add the digest-pinned `cloudflared` image plus the exact numeric tunnel-token version. Repeat `plan`, `preflight` and `provision`. With an otherwise converged Gate A plan, the only new functional resources are the Worker Pool and its exact-version token accessor; no DNS, forwarding rule, service stage or traffic flag changes. The wrapper rejects a connector plan unless the runtime-evidence Job already exists.
+
+### 5. Live evidence and profile promotion
+
+Invoke the exact Gate A runtime-evidence Job through the Phase-B identity, which has `run.jobs.run`, plus only `run.jobs.get` and `run.executions.get` for live verification. Lock every model artifact path/digest and produce the twelve real evidence records required by `evidence_digests`; a contract receipt is not execution evidence.
 
 The checked-in governance record is `private-ai/governance/dpia-and-operational-approval.2026-09-01.json`; `dpia_approval` must carry the independently verified raw SHA-256 of that exact file. The record covers data categories, retention/purge, incident response, key rotation, rollback, on-call ownership and cost ownership without claiming an external legal opinion.
 
 Only after independent review may `profile.release.json` become `release-approved`, `activation.allowed` become true and its blocker list become empty. Promote the shared manifest/preflight in the same reviewed release candidate; never copy the old GCE evidence.
 
-### 4. Runtime activation
+### 6. Runtime activation
 
-Set `activate_runtime=true`, create and review a saved plan, then apply only with explicit production authority. Prove before any dossier traffic:
+After the reviewed tfvars still declare `provision_resources=false` and `activate_runtime=false`, run `activation-plan`, confirm its digest through `activation-preflight`, then pass the same digest to `activate`. The wrapper forces all four gates only in the saved plan and applies it only after validating the exact twelve candidate-authority revocations, including both Phase-B read paths. The checked-in candidate-disabled profile must make this fail today; do not replace missing live evidence with placeholder digests or edit the profile outside independent review.
+
+```powershell
+pwsh -File "$module/bootstrap-foundation.ps1" -Action activation-plan -ProjectId "azylgo-private-ai-20260831" -TerraformStateBucket "azylgo-private-ai-terraform-state-eu-20260901" -TfvarsPath $tfvars -EvidenceOut (Join-Path $evidence "activation-plan.json")
+$activationDigest = (Get-Content -Raw -LiteralPath (Join-Path $evidence "activation-plan.json") | ConvertFrom-Json).planDigest
+pwsh -File "$module/bootstrap-foundation.ps1" -Action activation-preflight -ProjectId "azylgo-private-ai-20260831" -TerraformStateBucket "azylgo-private-ai-terraform-state-eu-20260901" -TfvarsPath $tfvars -ConfirmPlanDigest $activationDigest -EvidenceOut (Join-Path $evidence "activation-preflight.json")
+pwsh -File "$module/bootstrap-foundation.ps1" -Action activate -ProjectId "azylgo-private-ai-20260831" -TerraformStateBucket "azylgo-private-ai-terraform-state-eu-20260901" -TfvarsPath $tfvars -ConfirmPlanDigest $activationDigest -EvidenceOut (Join-Path $evidence "activation.json")
+```
+
+After a successful activation, prove before any dossier traffic:
 
 - all five default `run.app` URLs are disabled and ingress is internal-only;
 - origin resolves privately, presents the exact public-CA SAN and passes Workers VPC `verify_full` on 8443;

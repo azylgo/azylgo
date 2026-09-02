@@ -1,0 +1,1356 @@
+import {
+  activationBlockers,
+  validateActiveManifest,
+  validateIsolatedEvidenceManifest,
+} from "../../runtime/src/activation-preflight.mjs";
+import {
+  RUNTIME_EVIDENCE_LAUNCH_SCHEMA,
+  RUNTIME_EVIDENCE_SCHEMA,
+} from "../../runtime/src/runtime-evidence-probe.mjs";
+import {
+  canonicalJson,
+  parseQualifiedGcsObject,
+  sha256Hex,
+  validateProductionGpuEvidence,
+  verifyPhaseAEvidence,
+} from "../cloud-run-images/phase-evidence-contract.mjs";
+import { materializeIsolatedCandidateManifest } from "./materialize-isolated-manifest.mjs";
+
+export const S0_PREFLIGHT_SCHEMA = "azylgo.private-ai.s0-candidate-preflight.v1";
+export const STAGE_CANDIDATE_RECEIPT_SCHEMA = "azylgo.private-ai.runtime-stage-candidate-receipt.v1";
+export const JOB_CONTRACT_RECEIPT_SCHEMA = "azylgo.private-ai.runtime-evidence-job-contract-receipt.v1";
+export const EXECUTION_INTENT_SCHEMA = "azylgo.private-ai.runtime-evidence-execution-intent.v1";
+export const RUN_EVIDENCE_RECEIPT_SCHEMA = "azylgo.private-ai.runtime-run-evidence-receipt.v1";
+export const VERIFY_EVIDENCE_RECEIPT_SCHEMA = "azylgo.private-ai.runtime-verify-evidence-receipt.v1";
+export const PROMOTION_REQUEST_SCHEMA = "azylgo.private-ai.runtime-promotion-request.v1";
+export const REVIEWED_EVIDENCE_SCHEMA = "azylgo.private-ai.reviewed-activation-evidence.v1";
+export const PROMOTION_BUNDLE_SCHEMA = "azylgo.private-ai.runtime-promotion-bundle.v1";
+export const STAGE_PRODUCTION_RECEIPT_SCHEMA = "azylgo.private-ai.runtime-stage-production-receipt.v1";
+
+export const S0_RUNTIME_FIELD_SOURCES = Object.freeze({
+  "models.ocr-layout.runtime": Object.freeze({
+    engine: "reviewed candidate role contract",
+    version: "private-ai/release/cloud-run-images/specialist-runtime.requirements.lock:paddleocr,paddlepaddle",
+    quantization: "immutable CPU execution contract",
+    executionDevice: "private-ai/runtime/src/activation-preflight.mjs:role device policy",
+    gpuResidentMiB: "immutable CPU execution contract",
+  }),
+  "models.document-translation.runtime": Object.freeze({
+    engine: "reviewed candidate role contract",
+    version: "private-ai/release/cloud-run-images/specialist-runtime.requirements.lock:transformers,torch",
+    quantization: "immutable CPU execution contract",
+    executionDevice: "private-ai/runtime/src/activation-preflight.mjs:role device policy",
+    gpuResidentMiB: "immutable CPU execution contract",
+  }),
+  "models.multilingual-retrieval.runtime": Object.freeze({
+    engine: "reviewed candidate role contract",
+    version: "private-ai/release/cloud-run-images/specialist-runtime.requirements.lock:sentence-transformers,transformers,torch",
+    quantization: "immutable CPU execution contract",
+    executionDevice: "private-ai/runtime/src/activation-preflight.mjs:role device policy",
+    gpuResidentMiB: "immutable CPU execution contract",
+  }),
+  "models.structured-reasoning.runtime": Object.freeze({
+    engine: "private-ai/release/cloud-run-images/image-release-spec.json:baseImages.vllm",
+    version: "private-ai/release/cloud-run-images/image-release-spec.json:baseImages.vllm.runtime",
+    quantization: "immutable openai/gpt-oss-20b artifact format",
+    executionDevice: "private-ai/runtime/src/activation-preflight.mjs:shared serial GPU policy",
+    gpuResidentMiB: "infra/gcp/cloud-run-proof/evidence.2026-09-01.json",
+  }),
+  "models.grounded-drafting.runtime": Object.freeze({
+    engine: "private-ai/release/cloud-run-images/image-release-spec.json:baseImages.vllm",
+    version: "private-ai/release/cloud-run-images/image-release-spec.json:baseImages.vllm.runtime",
+    quantization: "immutable openai/gpt-oss-20b artifact format",
+    executionDevice: "private-ai/runtime/src/activation-preflight.mjs:shared serial GPU policy",
+    gpuResidentMiB: "infra/gcp/cloud-run-proof/evidence.2026-09-01.json",
+  }),
+  "deploymentProfile.evidenceDigest": Object.freeze({
+    value: "infra/gcp/cloud-run-proof/evidence.2026-09-01.json canonical SHA-256",
+  }),
+});
+
+const S0_RUNTIME_VALUES = Object.freeze({
+  "ocr-layout": Object.freeze({ engine: "paddle-inference", version: "paddleocr-3.7.0+paddlepaddle-3.3.1", quantization: "none", executionDevice: "cpu", gpuResidentMiB: 0 }),
+  "document-translation": Object.freeze({ engine: "transformers", version: "transformers-5.16.1+torch-2.13.0", quantization: "none", executionDevice: "cpu", gpuResidentMiB: 0 }),
+  "multilingual-retrieval": Object.freeze({ engine: "sentence-transformers", version: "sentence-transformers-6.0.1+transformers-5.16.1+torch-2.13.0", quantization: "none", executionDevice: "cpu", gpuResidentMiB: 0 }),
+  "structured-reasoning": Object.freeze({ engine: "vllm", version: "vllm-0.12.0+cuda-12.9", quantization: "MXFP4", executionDevice: "serial-gpu", gpuResidentMiB: 19276 }),
+  "grounded-drafting": Object.freeze({ engine: "vllm", version: "vllm-0.12.0+cuda-12.9", quantization: "MXFP4", executionDevice: "serial-gpu", gpuResidentMiB: 19276 }),
+});
+const S0_COMPATIBILITY_EVIDENCE_SHA256 = "b91abae409833432d07db67689194c14b93a13e487eeb341b7a738ae6d6846d6";
+
+export const TERRAFORM_EVIDENCE_KEYS = Object.freeze([
+  "profile_contract",
+  "runtime_compatibility",
+  "image_signatures",
+  "artifact_locks",
+  "distributed_preflight",
+  "gcs_cas_store",
+  "private_routing_tls",
+  "hmac_replay",
+  "no_egress",
+  "scale_to_zero_recovery",
+  "multilingual_eval",
+  "dpia_approval",
+]);
+
+export const WORKER_EVIDENCE_INPUTS = Object.freeze({
+  licenseReviewDigest: Object.freeze(["artifact_locks"]),
+  sbomDigest: Object.freeze(["image_signatures"]),
+  containerSignatureDigest: Object.freeze(["image_signatures"]),
+  syntheticEvalDigest: Object.freeze(["multilingual_eval"]),
+  noEgressTestDigest: Object.freeze(["no_egress"]),
+  recoveryExerciseDigest: Object.freeze(["scale_to_zero_recovery"]),
+  dpiaApprovalDigest: Object.freeze(["dpia_approval"]),
+  independentReviewDigest: Object.freeze([...TERRAFORM_EVIDENCE_KEYS]),
+});
+
+const REVIEWED_CLAIMS = Object.freeze({
+  profile_contract: Object.freeze([
+    "fiveServiceTopologyReviewed", "independentReviewCompleted", "privateIngressReviewed",
+    "profileMatchesCandidate",
+  ]),
+  runtime_compatibility: Object.freeze([
+    "runtimeEvidenceVerified", "singleTaskZeroRetryVerified", "syntheticOnlyVerified",
+  ]),
+  image_signatures: Object.freeze([
+    "allImageDigestsPinned", "allSbomsBound", "allSignaturesVerified",
+  ]),
+  artifact_locks: Object.freeze([
+    "allArtifactDigestsVerified", "allRevisionsPinned", "licenseReviewComplete",
+    "unsafePayloadReviewComplete",
+  ]),
+  distributed_preflight: Object.freeze([
+    "distributedPreflightVerified", "phaseBSourceBound",
+  ]),
+  gcs_cas_store: Object.freeze([
+    "cleanupVerified", "createOnlyConflictObserved", "generationCasVerified",
+  ]),
+  private_routing_tls: Object.freeze([
+    "chainAuthorized", "publicOriginAbsent", "rfc1918Only", "sanVerified", "verifyFull",
+  ]),
+  hmac_replay: Object.freeze([
+    "clockSkewRejected", "keyVersionBound", "restartSafeReplayVerified", "sameProcessReplayRejected",
+  ]),
+  no_egress: Object.freeze([
+    "defaultDenyEnforced", "generalInternetBlocked", "hostedAiBlocked", "restrictedGoogleApisAllowed",
+  ]),
+  scale_to_zero_recovery: Object.freeze([
+    "allServicesObserved", "baselineZero", "boundedRecoveryVerified", "runtimeRecovered",
+  ]),
+  multilingual_eval: Object.freeze([
+    "allRequiredLocalesPassed", "humanReviewRequired", "syntheticOnly",
+  ]),
+  dpia_approval: Object.freeze([
+    "costOwnerAssigned", "dpiaApproved", "incidentResponseApproved", "operationsOwnerAssigned",
+  ]),
+});
+
+export const REVIEWED_EVIDENCE_CLAIMS = REVIEWED_CLAIMS;
+
+export const REVIEWED_EVIDENCE_CONTRACTS = Object.freeze(Object.fromEntries(
+  TERRAFORM_EVIDENCE_KEYS.map((key) => {
+    const slug = key.replaceAll("_", "-");
+    return [key, Object.freeze({
+      reviewedSchemaVersion: `azylgo.private-ai.reviewed-activation-evidence.${slug}.v1`,
+      measurementSchemaVersion: `azylgo.private-ai.activation-measurement.${slug}.v1`,
+      claims: REVIEWED_CLAIMS[key],
+    })];
+  }),
+));
+
+const ACTIVATION_ONLY_BLOCKERS = new Set([
+  "MANIFEST_NOT_ACTIVE",
+  "MANIFEST_ACTIVATION_DISABLED",
+  "MANIFEST_HAS_BLOCKERS",
+  "ACTIVATION_EVIDENCE_SCHEMA_INVALID",
+  ...Object.keys(WORKER_EVIDENCE_INPUTS).map((key) => `ACTIVATION_EVIDENCE_MISSING:${key}`),
+]);
+
+const SHA256 = /^[a-f0-9]{64}$/;
+const GIT_SHA = /^[a-f0-9]{40}$/;
+const PROJECT_ID = /^[a-z][a-z0-9-]{4,28}[a-z0-9]$/;
+const REGION = /^[a-z]+-[a-z]+[0-9]$/;
+const SERVICE = /^[a-z][a-z0-9-]{1,61}[a-z0-9]$/;
+const SERVICE_ACCOUNT = /^[a-z][a-z0-9-]{4,28}[a-z0-9]@[a-z][a-z0-9-]{4,28}[a-z0-9]\.iam\.gserviceaccount\.com$/;
+const IMAGE = /^europe-west4-docker\.pkg\.dev\/[a-z][a-z0-9-]{4,28}[a-z0-9]\/[a-z0-9._-]+\/[a-z0-9._/-]+@sha256:[a-f0-9]{64}$/;
+const GENERATION = /^[1-9][0-9]*$/;
+const RUN_ID = /^[1-9][0-9]{0,19}$/;
+
+function fail(code) {
+  throw new Error(code);
+}
+
+function objectValue(value) {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+export function exactKeys(value, keys) {
+  return objectValue(value)
+    && canonicalJson(Object.keys(value).sort()) === canonicalJson([...keys].sort());
+}
+
+function requireExactKeys(value, keys, code) {
+  if (!exactKeys(value, keys)) fail(code);
+}
+
+function requireSha(value, code) {
+  if (typeof value !== "string" || !SHA256.test(value)) fail(code);
+  return value;
+}
+
+function requireSourceSha(value, code = "SOURCE_SHA_INVALID") {
+  if (typeof value !== "string" || !GIT_SHA.test(value)) fail(code);
+  return value;
+}
+
+function parseJsonBytes(bytes, code) {
+  try {
+    return JSON.parse(Buffer.from(bytes).toString("utf8"));
+  } catch {
+    fail(code);
+  }
+}
+
+function requireCanonicalBytes(value, bytes, code) {
+  const expected = Buffer.from(canonicalJson(value) + "\n");
+  if (!Buffer.from(bytes).equals(expected)) fail(code);
+  return expected;
+}
+
+export function canonicalSha256(value) {
+  return sha256Hex(canonicalJson(value));
+}
+
+export function rawSha256(bytes) {
+  return sha256Hex(Buffer.from(bytes));
+}
+
+export function validateObjectReference(value, code = "OBJECT_REFERENCE_INVALID") {
+  requireExactKeys(value, ["object", "sha256"], code);
+  parseQualifiedGcsObject(value.object, code);
+  requireSha(value.sha256, code);
+  return value;
+}
+
+function unqualified(value) {
+  const parsed = parseQualifiedGcsObject(value, "OBJECT_REFERENCE_INVALID");
+  return `gs://${parsed.bucket}/${parsed.name}`;
+}
+
+function validateContentFree(value, code) {
+  const serialized = canonicalJson(value);
+  if (/requestBody|responseBody|documentText|promptText|bytesBase64|accessToken|identityToken|secretValue|credentialMaterial/i.test(serialized)) {
+    fail(code);
+  }
+}
+
+export function validateWorkflowBinding(value, expectedSha) {
+  requireExactKeys(value, [
+    "repository", "ref", "eventName", "workflow", "workflowSha", "runId", "runAttempt",
+  ], "WORKFLOW_BINDING_SCHEMA_INVALID");
+  if (value.repository !== "azylgo/azylgo" || value.ref !== "refs/heads/main"
+    || value.eventName !== "workflow_dispatch"
+    || value.workflow !== ".github/workflows/private-ai-runtime-release.yml"
+    || value.workflowSha !== expectedSha || !RUN_ID.test(String(value.runId || ""))
+    || !RUN_ID.test(String(value.runAttempt || ""))) {
+    fail("WORKFLOW_BINDING_INVALID");
+  }
+  return value;
+}
+
+function validateCandidateProfile(profile) {
+  if (profile?.schemaVersion !== "azylgo.private-ai.deployment-profile.v1"
+    || profile.profileId !== "gcp-cloud-run-europe-west4-split-l4-v1"
+    || profile.status !== "candidate-disabled" || profile.region !== "europe-west4"
+    || profile.activation?.allowed !== false || !Array.isArray(profile.activation?.blockers)
+    || profile.activation.blockers.length < 1
+    || profile.execution?.serviceCount !== 5
+    || profile.execution?.minimumInstancesPerService !== 0
+    || profile.execution?.maximumInstancesPerService !== 1
+    || profile.execution?.requestConcurrencyPerService !== 1
+    || profile.execution?.defaultRunAppUrlsDisabled !== true
+    || profile.network?.publicInbound !== false
+    || profile.network?.runtimeEgress !== "all-traffic-through-private-vpc-with-deny-default"
+    || profile.network?.originHostname !== "private-ai-origin.azylgo.pl"
+    || profile.network?.originHttpsPort !== 8443
+    || profile.network?.originTlsVerification !== "verify_full"
+    || profile.storage?.plaintextPersistentStorageAllowed !== false) {
+    fail("S0_CANDIDATE_PROFILE_INVALID");
+  }
+}
+
+export function validateS0BaseCandidate({ candidate, profile, sourceSha, phaseB = undefined }) {
+  requireSourceSha(sourceSha);
+  if (candidate?.status !== "candidate-disabled" || candidate?.activation?.allowed !== false
+    || !exactKeys(candidate.activation, ["allowed", "blockers"])
+    || !Array.isArray(candidate.activation.blockers) || candidate.activation.blockers.length < 1
+    || candidate.isolatedEvidence !== undefined) {
+    fail("S0_BASE_CANDIDATE_STATE_INVALID");
+  }
+  const remaining = activationBlockers(candidate).filter((code) => !ACTIVATION_ONLY_BLOCKERS.has(code));
+  if (remaining.length > 0) fail(`S0_BASE_CANDIDATE_INCOMPLETE:${remaining.join(",")}`);
+  const byRole = new Map(candidate.models.map((model) => [model.role, model]));
+  for (const [role, runtime] of Object.entries(S0_RUNTIME_VALUES)) {
+    if (canonicalJson(byRole.get(role)?.runtime) !== canonicalJson(runtime)) {
+      fail(`S0_RUNTIME_LOCK_MISMATCH:${role}`);
+    }
+  }
+  if (candidate.deploymentProfile?.evidenceDigest !== S0_COMPATIBILITY_EVIDENCE_SHA256
+    || candidate.deploymentProfile?.compatibilityProof?.status !== "passed-production-disabled"
+    || candidate.deploymentProfile?.compatibilityProof?.resourceType !== "job"
+    || candidate.deploymentProfile?.compatibilityProof?.evidenceFile !== "infra/gcp/cloud-run-proof/evidence.2026-09-01.json"
+    || candidate.deploymentProfile?.compatibilityProof?.evidenceSha256 !== S0_COMPATIBILITY_EVIDENCE_SHA256) {
+    fail("S0_COMPATIBILITY_PROOF_MISMATCH");
+  }
+  validateCandidateProfile(profile);
+  const manifestCanonicalSha256 = canonicalSha256(candidate);
+  const profileCanonicalSha256 = canonicalSha256(profile);
+  if (phaseB !== undefined && (phaseB?.schemaVersion !== "azylgo.private-ai.cloud-run-phase-b-evidence.v1"
+    || phaseB.status !== "verified" || phaseB.phase !== "B"
+    || phaseB.activationAllowedByThisRecordAlone !== false || phaseB.sourceSha !== sourceSha
+    || phaseB.candidate?.manifestSha256 !== manifestCanonicalSha256
+    || phaseB.candidate?.profileSha256 !== profileCanonicalSha256
+    || phaseB.candidate?.status !== "candidate-disabled"
+    || phaseB.candidate?.activationAllowed !== false)) {
+    fail("S0_PHASE_B_CANDIDATE_BINDING_INVALID");
+  }
+  return Object.freeze({ manifestCanonicalSha256, profileCanonicalSha256 });
+}
+
+export function materializeS0Preflight({ candidate, profile, sourceSha }) {
+  const digests = validateS0BaseCandidate({ candidate, profile, sourceSha });
+  return Object.freeze({
+    schemaVersion: S0_PREFLIGHT_SCHEMA,
+    status: "verified",
+    sourceSha,
+    activationAllowedByThisRecordAlone: false,
+    servingAllowed: false,
+    realDossierDataAllowed: false,
+    candidate: {
+      ...digests,
+      fullyPopulatedBeforePhaseB: true,
+      fieldSources: S0_RUNTIME_FIELD_SOURCES,
+    },
+    contentFree: true,
+  });
+}
+
+function requireCanonicalRecord(record, code) {
+  requireCanonicalBytes(record.value, record.bytes, `${code}_BYTES_NOT_CANONICAL`);
+  if (rawSha256(record.bytes) !== record.ref.sha256) fail(`${code}_RAW_SHA256_MISMATCH`);
+  return record.value;
+}
+
+function requirePhaseReference(actual, expected, code) {
+  validateObjectReference(actual, code);
+  if (canonicalJson(actual) !== canonicalJson(expected)) fail(code);
+}
+
+function validatePhaseAExact(index) {
+  requireExactKeys(index, [
+    "schemaVersion", "status", "phase", "activationAllowedByThisRecordAlone",
+    "postBuildEvidenceConsumed", "repository", "ref", "region", "profileId", "buildId",
+    "executionProfileSha256", "sourceSha", "specSha256", "candidate", "buildSet", "objects",
+  ], "PHASE_A_INDEX_SCHEMA_INVALID");
+  requireExactKeys(index.candidate, [
+    "manifestSha256", "manifestStatus", "manifestActivationAllowed",
+    "profileSha256", "profileStatus", "profileActivationAllowed",
+  ], "PHASE_A_CANDIDATE_SCHEMA_INVALID");
+  requireExactKeys(index.buildSet, ["object", "relativePath", "sha256"], "PHASE_A_BUILD_SET_REFERENCE_SCHEMA_INVALID");
+  if (!Array.isArray(index.objects) || index.objects.some((item) => !exactKeys(item, ["object", "relativePath", "sha256"]))) {
+    fail("PHASE_A_OBJECT_SET_SCHEMA_INVALID");
+  }
+}
+
+function validateBuildSetExact(buildSet) {
+  requireExactKeys(buildSet, [
+    "schemaVersion", "repository", "ref", "sourceSha", "specSha256", "region", "profileId",
+    "builderExecution", "dependencies", "images",
+  ], "PHASE_A_BUILD_SET_SCHEMA_INVALID");
+  requireExactKeys(buildSet.builderExecution, [
+    "schemaVersion", "provider", "projectId", "region", "machineType", "diskSizeGb",
+    "timeoutSeconds", "queueTtlSeconds", "retryCount", "executorImage", "buildServiceAccount",
+    "profileSha256", "buildId",
+  ], "PHASE_A_BUILDER_EXECUTION_SCHEMA_INVALID");
+}
+
+function validateGpuEvidenceExact(gpu) {
+  requireExactKeys(gpu, [
+    "schemaVersion", "status", "activation", "activationAllowedByThisRecordAlone", "servingAllowed",
+    "profileId", "region", "sourceSha", "specSha256", "phaseA", "candidate", "image",
+    "imageReference", "artifactId", "artifactRootDigest", "modelId", "modelRevision", "gpu",
+    "syntheticOutputDigest", "execution", "startedAt", "finishedAt", "durationMs",
+  ], "PHASE_B_GPU_EVIDENCE_SCHEMA_INVALID");
+  requireExactKeys(gpu.activation, ["allowed"], "PHASE_B_GPU_ACTIVATION_SCHEMA_INVALID");
+  requireExactKeys(gpu.phaseA, ["evidenceIndexObject", "evidenceIndexSha256", "buildSetSha256"],
+    "PHASE_B_GPU_PHASE_A_SCHEMA_INVALID");
+  requireExactKeys(gpu.candidate, ["manifestSha256", "status", "activationAllowed"],
+    "PHASE_B_GPU_CANDIDATE_SCHEMA_INVALID");
+  requireExactKeys(gpu.image, ["reference", "manifestDigest", "signatureBundleSha256", "signerPublicKeySha256"],
+    "PHASE_B_GPU_IMAGE_SCHEMA_INVALID");
+  requireExactKeys(gpu.gpu, [
+    "model", "count", "memoryTotalMiB", "driverVersion", "cudaRuntimeVersion", "peakVramMiB",
+    "readinessDurationMs", "inferenceDurationMs",
+  ], "PHASE_B_GPU_MEASUREMENT_SCHEMA_INVALID");
+  requireExactKeys(gpu.execution, [
+    "resourceType", "jobName", "executionName", "taskIndex", "taskCount", "parallelism", "maxRetries",
+  ], "PHASE_B_GPU_EXECUTION_SCHEMA_INVALID");
+}
+
+function validateDistributedExact(distributed) {
+  requireExactKeys(distributed, [
+    "schemaVersion", "status", "activationAllowedByThisRecordAlone", "generatedBy", "repository", "ref",
+    "sourceSha", "region", "profileId", "releaseSpecSha256", "candidateManifestSha256",
+    "candidateProfileSha256", "candidateState", "phaseA", "phaseBInputs", "imageBuildSetSha256",
+    "gpuEvidenceSha256", "networkEvidenceSha256", "governanceEvidenceSha256", "execution", "artifacts",
+    "buildDependencies", "images",
+  ], "PHASE_B_DISTRIBUTED_SCHEMA_INVALID");
+  requireExactKeys(distributed.candidateState, ["manifest", "profile"], "PHASE_B_DISTRIBUTED_CANDIDATE_SCHEMA_INVALID");
+  for (const key of ["manifest", "profile"]) {
+    requireExactKeys(distributed.candidateState[key], ["status", "activationAllowed", "blockers"],
+      "PHASE_B_DISTRIBUTED_CANDIDATE_STATE_SCHEMA_INVALID");
+  }
+  requireExactKeys(distributed.phaseA, [
+    "evidenceIndexObject", "evidenceIndexSha256", "buildSetObject", "buildSetSha256",
+  ], "PHASE_B_DISTRIBUTED_PHASE_A_SCHEMA_INVALID");
+  requireExactKeys(distributed.phaseBInputs, ["governance", "gpu", "network"],
+    "PHASE_B_DISTRIBUTED_INPUT_SCHEMA_INVALID");
+  for (const key of ["governance", "gpu", "network"]) {
+    validateObjectReference(distributed.phaseBInputs[key], "PHASE_B_DISTRIBUTED_INPUT_REFERENCE_INVALID");
+  }
+  requireExactKeys(distributed.execution, [
+    "jobName", "executionId", "serviceAccount", "networkPolicyDigest", "modelBucket", "modelBucketAccess",
+    "publicInbound", "generalInternetEgressDenied", "privateGoogleApiEgress",
+  ], "PHASE_B_DISTRIBUTED_EXECUTION_SCHEMA_INVALID");
+  if (!Array.isArray(distributed.artifacts) || !Array.isArray(distributed.buildDependencies)
+    || !Array.isArray(distributed.images)) fail("PHASE_B_DISTRIBUTED_OUTPUT_SET_INVALID");
+}
+
+export function validateCanonicalPhaseBChain({
+  spec,
+  candidate,
+  profile,
+  sourceSha,
+  phaseBRecord,
+  phaseARecord,
+  buildSetRecord,
+  gpuRecord,
+  distributedRecord,
+  networkRecord,
+  governanceRecord,
+}) {
+  requireSourceSha(sourceSha);
+  const phaseB = requireCanonicalRecord(phaseBRecord, "PHASE_B");
+  const phaseA = requireCanonicalRecord(phaseARecord, "PHASE_A");
+  const buildSet = requireCanonicalRecord(buildSetRecord, "PHASE_A_BUILD_SET");
+  const gpu = requireCanonicalRecord(gpuRecord, "PHASE_B_GPU");
+  const distributed = requireCanonicalRecord(distributedRecord, "PHASE_B_DISTRIBUTED");
+  const network = requireCanonicalRecord(networkRecord, "PHASE_B_NETWORK");
+  const governance = requireCanonicalRecord(governanceRecord, "PHASE_B_GOVERNANCE");
+  const specSha256 = canonicalSha256(spec);
+  const candidateSha256 = canonicalSha256(candidate);
+  const profileSha256 = canonicalSha256(profile);
+  requireExactKeys(phaseB, [
+    "schemaVersion", "status", "phase", "activationAllowedByThisRecordAlone", "candidate", "sourceSha",
+    "specSha256", "executionId", "phaseA", "gpuProof", "distributedPreflight",
+  ], "PHASE_B_SCHEMA_INVALID");
+  requireExactKeys(phaseB.candidate, [
+    "manifestPath", "manifestSha256", "profilePath", "profileSha256", "status", "activationAllowed",
+  ], "PHASE_B_CANDIDATE_SCHEMA_INVALID");
+  requireExactKeys(phaseB.phaseA, [
+    "evidenceIndexObject", "evidenceIndexSha256", "buildSetObject", "buildSetSha256",
+  ], "PHASE_B_PHASE_A_SCHEMA_INVALID");
+  requireExactKeys(phaseB.gpuProof, [
+    "evidenceObject", "evidenceSha256", "execution", "job", "image", "terminalStateVerified",
+    "dynamicConfigurationScrubbed",
+  ], "PHASE_B_GPU_PROOF_SCHEMA_INVALID");
+  requireExactKeys(phaseB.distributedPreflight, ["evidenceObject", "evidenceSha256", "execution", "image"],
+    "PHASE_B_DISTRIBUTED_PREFLIGHT_SCHEMA_INVALID");
+  const prefix = `private-ai-release/phase-b/${sourceSha}/${specSha256}/${phaseB.phaseA.evidenceIndexSha256}`;
+  const phaseBParsed = parseQualifiedGcsObject(phaseBRecord.ref.object, "PHASE_B_OBJECT_NOT_GENERATION_QUALIFIED");
+  if (phaseB.schemaVersion !== "azylgo.private-ai.cloud-run-phase-b-evidence.v1"
+    || phaseB.status !== "verified" || phaseB.phase !== "B"
+    || phaseB.activationAllowedByThisRecordAlone !== false || phaseB.sourceSha !== sourceSha
+    || phaseB.specSha256 !== specSha256 || !/^[A-Za-z0-9._-]{8,100}$/.test(phaseB.executionId || "")
+    || phaseBParsed.bucket !== spec.bootstrap.releaseEvidenceBucket
+    || phaseBParsed.name !== `${prefix}/phase-b-evidence.json`
+    || phaseB.candidate.manifestPath !== `/evidence/${prefix}/model-manifest.candidate.json`
+    || phaseB.candidate.profilePath !== `/evidence/${prefix}/profile.release.json`
+    || phaseB.candidate.manifestSha256 !== candidateSha256 || phaseB.candidate.profileSha256 !== profileSha256
+    || phaseB.candidate.status !== "candidate-disabled" || phaseB.candidate.activationAllowed !== false) {
+    fail("PHASE_B_RELEASE_BINDING_INVALID");
+  }
+  requirePhaseReference({ object: phaseB.phaseA.evidenceIndexObject, sha256: phaseB.phaseA.evidenceIndexSha256 },
+    phaseARecord.ref, "PHASE_B_PHASE_A_REFERENCE_INVALID");
+  requirePhaseReference({ object: phaseB.phaseA.buildSetObject, sha256: phaseB.phaseA.buildSetSha256 },
+    buildSetRecord.ref, "PHASE_B_BUILD_SET_REFERENCE_INVALID");
+  validatePhaseAExact(phaseA);
+  validateBuildSetExact(buildSet);
+  const phaseAVerification = verifyPhaseAEvidence({
+    spec,
+    index: phaseA,
+    indexBytes: phaseARecord.bytes,
+    expectedObject: phaseARecord.ref.object,
+    expectedSha256: phaseARecord.ref.sha256,
+    sourceSha,
+    buildSetBytes: buildSetRecord.bytes,
+  });
+  if (phaseAVerification.candidateManifestSha256 !== candidateSha256
+    || phaseAVerification.candidateProfileSha256 !== profileSha256
+    || phaseAVerification.buildSetObject !== buildSetRecord.ref.object
+    || phaseAVerification.buildSetSha256 !== buildSetRecord.ref.sha256) fail("PHASE_B_PHASE_A_CANDIDATE_MISMATCH");
+  requirePhaseReference({ object: phaseB.gpuProof.evidenceObject, sha256: phaseB.gpuProof.evidenceSha256 },
+    gpuRecord.ref, "PHASE_B_GPU_REFERENCE_INVALID");
+  requirePhaseReference({ object: phaseB.distributedPreflight.evidenceObject, sha256: phaseB.distributedPreflight.evidenceSha256 },
+    distributedRecord.ref, "PHASE_B_DISTRIBUTED_REFERENCE_INVALID");
+  const gpuParsed = parseQualifiedGcsObject(gpuRecord.ref.object, "PHASE_B_GPU_OBJECT_INVALID");
+  const distributedParsed = parseQualifiedGcsObject(distributedRecord.ref.object, "PHASE_B_DISTRIBUTED_OBJECT_INVALID");
+  if (gpuParsed.bucket !== phaseBParsed.bucket || gpuParsed.name !== `${prefix}/production-gpu-evidence.json`
+    || distributedParsed.bucket !== phaseBParsed.bucket || distributedParsed.name !== `${prefix}/distributed-preflight.json`
+    || phaseB.gpuProof.job !== spec.bootstrap.productionGpuProofJob
+    || phaseB.gpuProof.image !== buildSet.images.gpu_supervisor.reference
+    || phaseB.gpuProof.image !== phaseAVerification.gpuSupervisorImage
+    || !IMAGE.test(phaseB.gpuProof.image || "") || phaseB.gpuProof.terminalStateVerified !== true
+    || phaseB.gpuProof.dynamicConfigurationScrubbed !== true
+    || phaseB.distributedPreflight.image !== buildSet.dependencies.distributed_preflight.reference
+    || phaseB.distributedPreflight.image !== phaseAVerification.distributedPreflightImage
+    || !IMAGE.test(phaseB.distributedPreflight.image || "")
+    || typeof phaseB.distributedPreflight.execution !== "string"
+    || !phaseB.distributedPreflight.execution.startsWith(`${spec.bootstrap.distributedPreflightJob}-`)) {
+    fail("PHASE_B_EXECUTION_OR_IMAGE_BINDING_INVALID");
+  }
+  validateGpuEvidenceExact(gpu);
+  validateProductionGpuEvidence({
+    spec,
+    phaseA: phaseAVerification,
+    buildSet,
+    evidence: gpu,
+    expectedJobName: phaseB.gpuProof.job,
+    expectedExecutionName: phaseB.gpuProof.execution,
+  });
+  validateDistributedExact(distributed);
+  if (distributed.schemaVersion !== "azylgo.private-ai.cloud-run-distributed-preflight.v1"
+    || distributed.status !== "verified" || distributed.activationAllowedByThisRecordAlone !== false
+    || distributed.generatedBy !== "one-shot-read-only-model-verifier"
+    || distributed.repository !== spec.repository || distributed.ref !== spec.ref
+    || distributed.sourceSha !== sourceSha || distributed.region !== spec.region
+    || distributed.profileId !== spec.cloudRunProfileId || distributed.releaseSpecSha256 !== specSha256
+    || distributed.candidateManifestSha256 !== candidateSha256
+    || distributed.candidateProfileSha256 !== profileSha256
+    || canonicalJson(distributed.phaseA) !== canonicalJson(phaseB.phaseA)
+    || distributed.imageBuildSetSha256 !== buildSetRecord.ref.sha256
+    || distributed.gpuEvidenceSha256 !== gpuRecord.ref.sha256
+    || distributed.execution.jobName !== spec.bootstrap.distributedPreflightJob
+    || distributed.execution.executionId !== phaseB.executionId
+    || distributed.execution.serviceAccount !== spec.bootstrap.distributedPreflightServiceAccount
+    || distributed.execution.networkPolicyDigest !== spec.bootstrap.distributedPreflightNetworkPolicyEvidenceSha256
+    || distributed.execution.modelBucketAccess !== "read-only"
+    || distributed.execution.publicInbound !== false
+    || distributed.execution.generalInternetEgressDenied !== true
+    || distributed.execution.privateGoogleApiEgress !== true) fail("PHASE_B_DISTRIBUTED_BINDING_INVALID");
+  requirePhaseReference(distributed.phaseBInputs.gpu, gpuRecord.ref, "PHASE_B_DISTRIBUTED_GPU_INPUT_INVALID");
+  requirePhaseReference(distributed.phaseBInputs.network, networkRecord.ref, "PHASE_B_DISTRIBUTED_NETWORK_INPUT_INVALID");
+  requirePhaseReference(distributed.phaseBInputs.governance, governanceRecord.ref, "PHASE_B_DISTRIBUTED_GOVERNANCE_INPUT_INVALID");
+  requireExactKeys(network, [
+    "schemaVersion", "status", "region", "publicInbound", "privateGoogleApiEgress", "readOnlyModelBucket",
+    "generalInternetEgressDenied", "networkPolicyDigest",
+  ], "PHASE_B_NETWORK_SCHEMA_INVALID");
+  if (network.schemaVersion !== "azylgo.private-ai.distributed-network-evidence.v1" || network.status !== "passed"
+    || network.region !== spec.region || network.publicInbound !== false || network.privateGoogleApiEgress !== true
+    || network.readOnlyModelBucket !== true || network.generalInternetEgressDenied !== true
+    || network.networkPolicyDigest !== spec.bootstrap.distributedPreflightNetworkPolicyEvidenceSha256
+    || networkRecord.ref.object !== spec.bootstrap.distributedNetworkEvidenceObject
+    || networkRecord.ref.sha256 !== spec.bootstrap.distributedNetworkEvidenceSha256
+    || distributed.networkEvidenceSha256 !== networkRecord.ref.sha256) fail("PHASE_B_NETWORK_BINDING_INVALID");
+  requireExactKeys(governance, [
+    "schemaVersion", "status", "dpiaRecordDigest", "operationsRecordDigest", "approvedAt",
+  ], "PHASE_B_GOVERNANCE_SCHEMA_INVALID");
+  if (governance.schemaVersion !== "azylgo.private-ai.risk-operations-approval.v1" || governance.status !== "approved"
+    || !SHA256.test(governance.dpiaRecordDigest || "") || !SHA256.test(governance.operationsRecordDigest || "")
+    || !Number.isFinite(Date.parse(governance.approvedAt || ""))
+    || governanceRecord.ref.object !== spec.bootstrap.governanceEvidenceObject
+    || governanceRecord.ref.sha256 !== spec.bootstrap.governanceEvidenceSha256
+    || distributed.governanceEvidenceSha256 !== governanceRecord.ref.sha256) fail("PHASE_B_GOVERNANCE_BINDING_INVALID");
+  validateContentFree({ phaseB, phaseA, buildSet, gpu, distributed, network, governance }, "PHASE_B_CHAIN_NOT_CONTENT_FREE");
+  return Object.freeze({ phaseB, phaseA, buildSet, gpu, distributed, network, governance, phaseAVerification });
+}
+
+export function materializeStageCandidate({ candidate, profile, phaseB, phaseBBytes, phaseBObject, phaseBSha256, sourceSha }) {
+  requireCanonicalBytes(phaseB, phaseBBytes, "PHASE_B_BYTES_NOT_CANONICAL");
+  if (rawSha256(phaseBBytes) !== phaseBSha256) fail("PHASE_B_RAW_SHA256_MISMATCH");
+  const base = validateS0BaseCandidate({ candidate, profile, sourceSha, phaseB });
+  const manifest = materializeIsolatedCandidateManifest({
+    candidate,
+    phaseB,
+    phaseBBytes,
+    phaseBObject,
+    phaseBSha256,
+    imageSourceSha: sourceSha,
+  });
+  validateIsolatedEvidenceManifest(manifest, {
+    imageSourceSha: sourceSha,
+    phaseBEvidenceObject: phaseBObject,
+    phaseBEvidenceSha256: phaseBSha256,
+  });
+  return Object.freeze({
+    manifest,
+    profile,
+    baseManifestCanonicalSha256: base.manifestCanonicalSha256,
+    isolatedManifestCanonicalSha256: canonicalSha256(manifest),
+    profileCanonicalSha256: base.profileCanonicalSha256,
+  });
+}
+
+function validateStageCandidateObject(value, canonicalDigest, expectedPath, code) {
+  requireExactKeys(value, ["object", "rawSha256", "canonicalSha256"], code);
+  const parsed = parseQualifiedGcsObject(value.object, code);
+  if (value.canonicalSha256 !== canonicalDigest || !SHA256.test(value.rawSha256)
+    || parsed.name !== expectedPath) fail(code);
+  return value;
+}
+
+export function validateStageCandidateReceipt(value, { sourceSha, receiptReference = undefined } = {}) {
+  requireExactKeys(value, [
+    "schemaVersion", "status", "sourceSha", "activationAllowedByThisRecordAlone",
+    "servingAllowed", "realDossierDataAllowed", "phaseB", "candidate", "workflow",
+    "mutations", "contentFree",
+  ], "STAGE_CANDIDATE_RECEIPT_SCHEMA_INVALID");
+  if (value.schemaVersion !== STAGE_CANDIDATE_RECEIPT_SCHEMA || value.status !== "verified"
+    || value.sourceSha !== sourceSha || value.activationAllowedByThisRecordAlone !== false
+    || value.servingAllowed !== false || value.realDossierDataAllowed !== false
+    || value.contentFree !== true) fail("STAGE_CANDIDATE_RECEIPT_INVALID");
+  validateObjectReference(value.phaseB, "STAGE_CANDIDATE_PHASE_B_INVALID");
+  requireExactKeys(value.candidate, [
+    "baseManifestCanonicalSha256", "isolatedManifestCanonicalSha256", "profileCanonicalSha256",
+    "manifest", "profile",
+  ], "STAGE_CANDIDATE_BINDING_SCHEMA_INVALID");
+  for (const key of ["baseManifestCanonicalSha256", "isolatedManifestCanonicalSha256", "profileCanonicalSha256"]) {
+    requireSha(value.candidate[key], "STAGE_CANDIDATE_DIGEST_INVALID");
+  }
+  const prefix = `runtime-candidates/${sourceSha}`;
+  validateStageCandidateObject(value.candidate.manifest, value.candidate.isolatedManifestCanonicalSha256,
+    `${prefix}/${value.candidate.isolatedManifestCanonicalSha256}/model-manifest.json`, "STAGE_CANDIDATE_MANIFEST_INVALID");
+  validateStageCandidateObject(value.candidate.profile, value.candidate.profileCanonicalSha256,
+    `${prefix}/${value.candidate.profileCanonicalSha256}/profile.release.json`, "STAGE_CANDIDATE_PROFILE_INVALID");
+  const manifestBucket = parseQualifiedGcsObject(value.candidate.manifest.object).bucket;
+  if (parseQualifiedGcsObject(value.candidate.profile.object).bucket !== manifestBucket) {
+    fail("STAGE_CANDIDATE_BUCKET_MISMATCH");
+  }
+  validateWorkflowBinding(value.workflow, sourceSha);
+  requireExactKeys(value.mutations, ["createOrVerifyExactExisting", "objectsCreatedOrVerified", "readbackVerified"],
+    "STAGE_CANDIDATE_MUTATION_SCHEMA_INVALID");
+  if (value.mutations.createOrVerifyExactExisting !== true || value.mutations.objectsCreatedOrVerified !== 2
+    || value.mutations.readbackVerified !== true) fail("STAGE_CANDIDATE_MUTATION_INVALID");
+  if (receiptReference !== undefined) validateObjectReference(receiptReference, "STAGE_CANDIDATE_RECEIPT_REFERENCE_INVALID");
+  validateContentFree(value, "STAGE_CANDIDATE_RECEIPT_NOT_CONTENT_FREE");
+  return value;
+}
+
+export function validateJobContractReceipt(value, { sourceSha, stageReceipt, stageReceiptReference }) {
+  requireExactKeys(value, [
+    "schemaVersion", "status", "sourceSha", "activationAllowedByThisRecordAlone",
+    "stageCandidateReceipt", "terraform", "launchDescriptor", "job", "contentFree",
+  ], "JOB_CONTRACT_RECEIPT_SCHEMA_INVALID");
+  if (value.schemaVersion !== JOB_CONTRACT_RECEIPT_SCHEMA || value.status !== "verified"
+    || value.sourceSha !== sourceSha || value.activationAllowedByThisRecordAlone !== false
+    || value.contentFree !== true) fail("JOB_CONTRACT_RECEIPT_INVALID");
+  validateObjectReference(value.stageCandidateReceipt, "JOB_CONTRACT_STAGE_RECEIPT_INVALID");
+  if (canonicalJson(value.stageCandidateReceipt) !== canonicalJson(stageReceiptReference)) {
+    fail("JOB_CONTRACT_STAGE_RECEIPT_MISMATCH");
+  }
+  requireExactKeys(value.terraform, [
+    "savedPlanSha256", "savedPlanApplied", "provisionResources", "provisionRuntimeCandidate", "activateRuntime",
+  ], "JOB_CONTRACT_TERRAFORM_SCHEMA_INVALID");
+  if (!SHA256.test(value.terraform.savedPlanSha256 || "") || value.terraform.savedPlanApplied !== true
+    || value.terraform.provisionResources !== true || value.terraform.provisionRuntimeCandidate !== true
+    || value.terraform.activateRuntime !== false) fail("JOB_CONTRACT_TERRAFORM_INVALID");
+  requireExactKeys(value.launchDescriptor, ["object", "rawSha256"], "JOB_CONTRACT_LAUNCH_SCHEMA_INVALID");
+  parseQualifiedGcsObject(value.launchDescriptor.object, "JOB_CONTRACT_LAUNCH_INVALID");
+  requireSha(value.launchDescriptor.rawSha256, "JOB_CONTRACT_LAUNCH_INVALID");
+  requireExactKeys(value.job, [
+    "projectId", "region", "sourceSha", "jobName", "serviceAccount", "policySha256", "gatewayService",
+    "casBucket", "privateOrigin", "outputObject", "taskCount", "parallelism", "maxRetries",
+    "externalTimeoutSeconds", "internalDeadlineSeconds", "candidatePhaseOnly", "executionAuthorityActive",
+    "executionOverridesAllowed", "inertAfterActivation", "candidateManifest", "candidateProfile", "phaseB",
+    "container", "hmacSecret", "network", "launchDescriptorObject", "launchDescriptorPublisher",
+    "stageCandidateReceipt",
+  ], "JOB_CONTRACT_JOB_SCHEMA_INVALID");
+  const job = value.job;
+  if (!PROJECT_ID.test(job.projectId || "") || !REGION.test(job.region || "") || !SERVICE.test(job.jobName || "")
+    || !SERVICE_ACCOUNT.test(job.serviceAccount || "") || !SHA256.test(job.policySha256 || "")
+    || job.sourceSha !== sourceSha || !SERVICE.test(job.gatewayService || "")
+    || !/^[a-z0-9][a-z0-9._-]{1,220}[a-z0-9]$/.test(job.casBucket || "")
+    || job.privateOrigin !== "https://private-ai-origin.azylgo.pl:8443"
+    || job.outputObject !== `gs://${parseQualifiedGcsObject(stageReceipt.phaseB.object).bucket}/runtime-evidence/${sourceSha}/evidence.json`
+    || job.taskCount !== 1 || job.parallelism !== 1 || job.maxRetries !== 0
+    || job.externalTimeoutSeconds !== 2700 || job.internalDeadlineSeconds !== 2400
+    || job.candidatePhaseOnly !== true || job.executionAuthorityActive !== true
+    || job.executionOverridesAllowed !== false || job.inertAfterActivation !== false
+    || job.launchDescriptorObject !== unqualified(value.launchDescriptor.object)
+    || job.launchDescriptorPublisher !== "foundation-bootstrap-same-plan-principal-v1"
+    || canonicalJson(job.stageCandidateReceipt) !== canonicalJson(value.stageCandidateReceipt)) {
+    fail("JOB_CONTRACT_JOB_INVALID");
+  }
+  requireExactKeys(job.candidateManifest, ["object", "baseCanonicalSha256", "generatedCanonicalSha256"],
+    "JOB_CONTRACT_MANIFEST_SCHEMA_INVALID");
+  requireExactKeys(job.candidateProfile, ["object", "canonicalSha256"], "JOB_CONTRACT_PROFILE_SCHEMA_INVALID");
+  requireExactKeys(job.phaseB, ["object", "sha256"], "JOB_CONTRACT_PHASE_B_SCHEMA_INVALID");
+  if (job.candidateManifest.object !== unqualified(stageReceipt.candidate.manifest.object)
+    || job.candidateManifest.baseCanonicalSha256 !== stageReceipt.candidate.baseManifestCanonicalSha256
+    || job.candidateManifest.generatedCanonicalSha256 !== stageReceipt.candidate.isolatedManifestCanonicalSha256
+    || job.candidateProfile.object !== unqualified(stageReceipt.candidate.profile.object)
+    || job.candidateProfile.canonicalSha256 !== stageReceipt.candidate.profileCanonicalSha256
+    || canonicalJson(job.phaseB) !== canonicalJson(stageReceipt.phaseB)) fail("JOB_CONTRACT_CANDIDATE_BINDING_INVALID");
+  requireExactKeys(job.container, ["name", "image", "command", "args", "cpu", "memory"],
+    "JOB_CONTRACT_CONTAINER_SCHEMA_INVALID");
+  if (job.container.name !== "runtime-evidence" || !IMAGE.test(job.container.image || "")
+    || canonicalJson(job.container.command) !== canonicalJson(["node"])
+    || canonicalJson(job.container.args) !== canonicalJson(["src/runtime-evidence-probe.mjs"])
+    || job.container.cpu !== "1" || job.container.memory !== "1Gi") fail("JOB_CONTRACT_CONTAINER_INVALID");
+  requireExactKeys(job.hmacSecret, ["secretId", "version", "mountPath", "filePath", "fileMode"],
+    "JOB_CONTRACT_HMAC_SCHEMA_INVALID");
+  if (!SERVICE.test(job.hmacSecret.secretId || "") || !GENERATION.test(String(job.hmacSecret.version || ""))
+    || job.hmacSecret.mountPath !== "/runtime-secrets"
+    || job.hmacSecret.filePath !== "/runtime-secrets/tunnel_hmac_secret"
+    || job.hmacSecret.fileMode !== 256) fail("JOB_CONTRACT_HMAC_INVALID");
+  requireExactKeys(job.network, ["egress", "network", "subnetwork", "tags"], "JOB_CONTRACT_NETWORK_SCHEMA_INVALID");
+  if (job.network.egress !== "ALL_TRAFFIC" || typeof job.network.network !== "string" || !job.network.network
+    || typeof job.network.subnetwork !== "string" || !job.network.subnetwork
+    || canonicalJson(job.network.tags) !== canonicalJson(["azylgo-ai-runtime", "azylgo-ai-runtime-evidence"])) {
+    fail("JOB_CONTRACT_NETWORK_INVALID");
+  }
+  validateContentFree(value, "JOB_CONTRACT_RECEIPT_NOT_CONTENT_FREE");
+  return value;
+}
+
+export function validateLaunchDescriptorRecord({ descriptor, bytes, qualifiedObject, jobContract }) {
+  requireCanonicalBytes(descriptor, bytes, "LAUNCH_DESCRIPTOR_BYTES_INVALID");
+  requireExactKeys(descriptor, [
+    "schemaVersion", "projectId", "region", "sourceSha", "jobName", "jobPolicySha256", "terraform",
+  ], "LAUNCH_DESCRIPTOR_SCHEMA_INVALID");
+  requireExactKeys(descriptor.terraform, [
+    "savedPlanSha256", "savedPlanApplied", "provisionResources", "provisionRuntimeCandidate", "activateRuntime",
+  ], "LAUNCH_DESCRIPTOR_TERRAFORM_SCHEMA_INVALID");
+  const job = jobContract.job;
+  if (descriptor.schemaVersion !== RUNTIME_EVIDENCE_LAUNCH_SCHEMA
+    || descriptor.projectId !== job.projectId || descriptor.region !== job.region
+    || descriptor.sourceSha !== jobContract.sourceSha || descriptor.jobName !== job.jobName
+    || descriptor.jobPolicySha256 !== job.policySha256
+    || descriptor.terraform.savedPlanSha256 !== jobContract.terraform.savedPlanSha256
+    || descriptor.terraform.savedPlanApplied !== true || descriptor.terraform.provisionResources !== true
+    || descriptor.terraform.provisionRuntimeCandidate !== true || descriptor.terraform.activateRuntime !== false
+    || qualifiedObject !== jobContract.launchDescriptor.object
+    || rawSha256(bytes) !== jobContract.launchDescriptor.rawSha256) {
+    fail("LAUNCH_DESCRIPTOR_BINDING_INVALID");
+  }
+  return descriptor;
+}
+
+export function validateExecutionIntent(value, { sourceSha, jobContract, jobContractReference, intentReference = undefined }) {
+  requireExactKeys(value, [
+    "schemaVersion", "status", "sourceSha", "activationAllowedByThisRecordAlone",
+    "jobContractReceipt", "job", "workflow", "executionPolicy", "contentFree",
+  ], "EXECUTION_INTENT_SCHEMA_INVALID");
+  if (value.schemaVersion !== EXECUTION_INTENT_SCHEMA || value.status !== "committed"
+    || value.sourceSha !== sourceSha || value.activationAllowedByThisRecordAlone !== false
+    || value.contentFree !== true) fail("EXECUTION_INTENT_INVALID");
+  validateObjectReference(value.jobContractReceipt, "EXECUTION_INTENT_JOB_CONTRACT_REFERENCE_INVALID");
+  if (canonicalJson(value.jobContractReceipt) !== canonicalJson(jobContractReference)) {
+    fail("EXECUTION_INTENT_JOB_CONTRACT_MISMATCH");
+  }
+  requireExactKeys(value.job, ["projectId", "region", "jobName", "policySha256"],
+    "EXECUTION_INTENT_JOB_SCHEMA_INVALID");
+  if (value.job.projectId !== jobContract.job.projectId || value.job.region !== jobContract.job.region
+    || value.job.jobName !== jobContract.job.jobName || value.job.policySha256 !== jobContract.job.policySha256) {
+    fail("EXECUTION_INTENT_JOB_MISMATCH");
+  }
+  validateWorkflowBinding(value.workflow, sourceSha);
+  requireExactKeys(value.executionPolicy, [
+    "maximumStarts", "automaticRetries", "overridesAllowed", "resumeAfterIntentForbidden",
+  ], "EXECUTION_INTENT_POLICY_SCHEMA_INVALID");
+  if (value.executionPolicy.maximumStarts !== 1 || value.executionPolicy.automaticRetries !== 0
+    || value.executionPolicy.overridesAllowed !== false
+    || value.executionPolicy.resumeAfterIntentForbidden !== true) fail("EXECUTION_INTENT_POLICY_INVALID");
+  if (intentReference !== undefined) {
+    validateObjectReference(intentReference, "EXECUTION_INTENT_REFERENCE_INVALID");
+    const parsed = parseQualifiedGcsObject(intentReference.object, "EXECUTION_INTENT_REFERENCE_INVALID");
+    const expected = `runtime-candidates/${sourceSha}/${jobContractReference.sha256}/runtime-evidence-execution-intent.json`;
+    if (parsed.name !== expected || intentReference.sha256 !== rawSha256(Buffer.from(canonicalJson(value) + "\n"))) {
+      fail("EXECUTION_INTENT_REFERENCE_MISMATCH");
+    }
+  }
+  validateContentFree(value, "EXECUTION_INTENT_NOT_CONTENT_FREE");
+  return value;
+}
+
+function validateRuntimeEvidenceTls(value) {
+  requireExactKeys(value, [
+    "protocol", "sanVerified", "chainAuthorized", "observedFingerprintSha256", "remoteAddressSha256",
+  ], "RUNTIME_EVIDENCE_TLS_SCHEMA_INVALID");
+  if (!/^TLSv1\.[23]$/.test(value.protocol || "") || value.sanVerified !== true || value.chainAuthorized !== true
+    || !SHA256.test(value.observedFingerprintSha256 || "") || !SHA256.test(value.remoteAddressSha256 || "")) {
+    fail("RUNTIME_EVIDENCE_TLS_INVALID");
+  }
+}
+
+export function validateRuntimeEvidence({
+  evidence,
+  bytes,
+  sourceSha,
+  stageReceipt,
+  jobContract,
+  executionNameSha256,
+}) {
+  requireCanonicalBytes(evidence, bytes, "RUNTIME_EVIDENCE_BYTES_NOT_CANONICAL");
+  requireExactKeys(evidence, [
+    "schemaVersion", "status", "activationAllowedByThisRecordAlone", "servingAllowed", "realDossierDataUsed",
+    "release", "execution", "metadataIdentity", "privateOrigin", "authenticatedGateway",
+    "restrictedGcsGenerationCas", "egressReachabilityObservation", "scaleRecovery",
+  ], "RUNTIME_EVIDENCE_SCHEMA_INVALID");
+  if (evidence.schemaVersion !== RUNTIME_EVIDENCE_SCHEMA || evidence.status !== "verified"
+    || evidence.activationAllowedByThisRecordAlone !== false || evidence.servingAllowed !== false
+    || evidence.realDossierDataUsed !== false) fail("RUNTIME_EVIDENCE_STATE_INVALID");
+  requireExactKeys(evidence.release, [
+    "sourceSha", "candidateManifestSha256", "generatedManifestSha256", "candidateProfileSha256",
+    "launchDescriptor", "phaseBEvidence", "terraformPlanBinding", "expectedRegion", "expectedPrivateOrigin",
+  ], "RUNTIME_EVIDENCE_RELEASE_SCHEMA_INVALID");
+  const release = evidence.release;
+  requireExactKeys(release.launchDescriptor, ["object", "bytesSha256", "savedPlanSha256"],
+    "RUNTIME_EVIDENCE_LAUNCH_SCHEMA_INVALID");
+  requireExactKeys(release.phaseBEvidence, ["object", "sha256"], "RUNTIME_EVIDENCE_PHASE_B_SCHEMA_INVALID");
+  requireExactKeys(release.terraformPlanBinding, ["sha256", "appliedTopologyVerifiedByThisRecord"],
+    "RUNTIME_EVIDENCE_TERRAFORM_SCHEMA_INVALID");
+  if (release.sourceSha !== sourceSha
+    || release.candidateManifestSha256 !== stageReceipt.candidate.baseManifestCanonicalSha256
+    || release.generatedManifestSha256 !== stageReceipt.candidate.isolatedManifestCanonicalSha256
+    || release.candidateProfileSha256 !== stageReceipt.candidate.profileCanonicalSha256
+    || release.launchDescriptor.object !== jobContract.launchDescriptor.object
+    || release.launchDescriptor.bytesSha256 !== jobContract.launchDescriptor.rawSha256
+    || release.launchDescriptor.savedPlanSha256 !== jobContract.terraform.savedPlanSha256
+    || canonicalJson(release.phaseBEvidence) !== canonicalJson(stageReceipt.phaseB)
+    || release.terraformPlanBinding.sha256 !== jobContract.terraform.savedPlanSha256
+    || release.terraformPlanBinding.appliedTopologyVerifiedByThisRecord !== false
+    || release.expectedRegion !== jobContract.job.region
+    || release.expectedPrivateOrigin !== jobContract.job.privateOrigin) {
+    fail("RUNTIME_EVIDENCE_RELEASE_BINDING_INVALID");
+  }
+  requireExactKeys(evidence.execution, [
+    "resourceType", "executionNameSha256", "taskIndex", "taskAttempt", "taskCount", "automaticRetryCount",
+    "globalDeadlineMs", "startedAt", "checksCompletedAt",
+  ], "RUNTIME_EVIDENCE_EXECUTION_SCHEMA_INVALID");
+  const startedAt = Date.parse(evidence.execution.startedAt || "");
+  const completedAt = Date.parse(evidence.execution.checksCompletedAt || "");
+  if (evidence.execution.resourceType !== "cloud-run-job"
+    || evidence.execution.executionNameSha256 !== executionNameSha256
+    || evidence.execution.taskIndex !== 0 || evidence.execution.taskAttempt !== 0
+    || evidence.execution.taskCount !== 1 || evidence.execution.automaticRetryCount !== 0
+    || evidence.execution.globalDeadlineMs !== 2_400_000 || !Number.isFinite(startedAt)
+    || !Number.isFinite(completedAt) || completedAt < startedAt
+    || completedAt - startedAt > evidence.execution.globalDeadlineMs) {
+    fail("RUNTIME_EVIDENCE_EXECUTION_INVALID");
+  }
+  requireExactKeys(evidence.metadataIdentity, [
+    "obtainedFromMetadataServer", "audience", "expiresAt", "presentedToPrivateOrigin", "platformEnforcementClaimed",
+  ], "RUNTIME_EVIDENCE_METADATA_IDENTITY_SCHEMA_INVALID");
+  if (evidence.metadataIdentity.obtainedFromMetadataServer !== true
+    || evidence.metadataIdentity.audience !== jobContract.job.privateOrigin
+    || !Number.isFinite(Date.parse(evidence.metadataIdentity.expiresAt || ""))
+    || evidence.metadataIdentity.presentedToPrivateOrigin !== true
+    || evidence.metadataIdentity.platformEnforcementClaimed !== false) {
+    fail("RUNTIME_EVIDENCE_METADATA_IDENTITY_INVALID");
+  }
+  requireExactKeys(evidence.privateOrigin, ["dns", "tls", "listener"], "RUNTIME_EVIDENCE_PRIVATE_ORIGIN_SCHEMA_INVALID");
+  requireExactKeys(evidence.privateOrigin.dns, ["allAddressesRfc1918", "addressCount", "addressSetDigest"],
+    "RUNTIME_EVIDENCE_DNS_SCHEMA_INVALID");
+  if (evidence.privateOrigin.dns.allAddressesRfc1918 !== true
+    || !Number.isSafeInteger(evidence.privateOrigin.dns.addressCount) || evidence.privateOrigin.dns.addressCount < 1
+    || !/^sha256:[a-f0-9]{64}$/.test(evidence.privateOrigin.dns.addressSetDigest || "")) {
+    fail("RUNTIME_EVIDENCE_DNS_INVALID");
+  }
+  validateRuntimeEvidenceTls(evidence.privateOrigin.tls);
+  requireExactKeys(evidence.privateOrigin.listener, [
+    "status", "runtimeListenerReachedBeforeHmacMinted", "ordinaryServingRejected",
+  ], "RUNTIME_EVIDENCE_LISTENER_SCHEMA_INVALID");
+  if (evidence.privateOrigin.listener.status !== 503
+    || evidence.privateOrigin.listener.runtimeListenerReachedBeforeHmacMinted !== true
+    || evidence.privateOrigin.listener.ordinaryServingRejected !== true) fail("RUNTIME_EVIDENCE_LISTENER_INVALID");
+  requireExactKeys(evidence.authenticatedGateway, [
+    "exactPath", "exactMethod", "hmacVersion", "result", "replayRejection", "clockSkewRejection",
+  ], "RUNTIME_EVIDENCE_GATEWAY_SCHEMA_INVALID");
+  const gateway = evidence.authenticatedGateway;
+  if (gateway.exactPath !== "/v1/evidence-probe" || gateway.exactMethod !== "POST"
+    || gateway.hmacVersion !== "hmac-sha256-v1" || gateway.result?.status !== "verified"
+    || gateway.result?.servingAllowed !== false || gateway.result?.realDossierDataUsed !== false
+    || !/^sha256:[a-f0-9]{64}$/.test(gateway.result?.responseDigest || "")
+    || gateway.result?.syntheticSequence?.schemaVersion !== "azylgo.private-ai.isolated-synthetic-sequence.v1"
+    || gateway.result?.syntheticSequence?.serviceCount !== 4
+    || gateway.result?.syntheticSequence?.realDossierDataUsed !== false
+    || !/^sha256:[a-f0-9]{64}$/.test(gateway.result?.syntheticSequence?.resultDigest || "")
+    || gateway.replayRejection?.status !== 409 || gateway.replayRejection?.code !== "REQUEST_REPLAY_DETECTED"
+    || gateway.replayRejection?.scope !== "same-runtime-process"
+    || gateway.replayRejection?.resetSafeReplayProtectionClaimed !== false
+    || gateway.clockSkewRejection?.past?.status !== 401
+    || gateway.clockSkewRejection?.past?.code !== "REQUEST_CLOCK_SKEW"
+    || gateway.clockSkewRejection?.future?.status !== 401
+    || gateway.clockSkewRejection?.future?.code !== "REQUEST_CLOCK_SKEW") {
+    fail("RUNTIME_EVIDENCE_GATEWAY_INVALID");
+  }
+  const cas = evidence.restrictedGcsGenerationCas;
+  if (cas?.schemaVersion !== "azylgo.private-ai.gcs-cas-evidence.v1" || cas.status !== "verified"
+    || !String(cas.prefix || "").startsWith(`private-ai-evidence/synthetic/v1/${sourceSha}/`)
+    || !SHA256.test(cas.objectNameSha256 || "") || !GENERATION.test(String(cas.generation || ""))
+    || !SHA256.test(cas.contentSha256 || "") || cas.createOnlyConflictStatus !== 412
+    || cas.cleanupVerified !== true || cas.realDossierDataUsed !== false) fail("RUNTIME_EVIDENCE_CAS_INVALID");
+  const egress = evidence.egressReachabilityObservation;
+  if (egress?.schemaVersion !== "azylgo.private-ai.egress-reachability-observation.v1"
+    || egress.status !== "observed" || egress.coverage !== "fixed-target-single-attempt"
+    || egress.attemptsPerTarget !== 1 || !Array.isArray(egress.targets) || egress.targets.length !== 3
+    || egress.targets.some((item) => item?.connectionEstablished !== false)
+    || egress.hostedAiConnectionObserved !== false || egress.generalInternetConnectionObserved !== false
+    || egress.networkPolicyEnforcementClaimed !== false) fail("RUNTIME_EVIDENCE_EGRESS_INVALID");
+  const scale = evidence.scaleRecovery;
+  if (scale?.schemaVersion !== "azylgo.private-ai.scale-recovery-observation.v1"
+    || scale.metricType !== "run.googleapis.com/container/instance_count"
+    || scale.resourceType !== "cloud_run_revision" || scale.baseline?.total !== 0
+    || !Number.isSafeInteger(scale.recovery?.total) || scale.recovery.total < 1
+    || scale.monitoringVisibilityWaitMs !== 190_000) fail("RUNTIME_EVIDENCE_SCALE_INVALID");
+  validateContentFree(evidence, "RUNTIME_EVIDENCE_NOT_CONTENT_FREE");
+  return evidence;
+}
+
+export function validateRunEvidenceReceipt(value, { sourceSha, reference = undefined }) {
+  requireExactKeys(value, [
+    "schemaVersion", "status", "sourceSha", "activationAllowedByThisRecordAlone", "servingAllowed",
+    "realDossierDataAllowed", "stageCandidateReceipt", "jobContractReceipt", "executionIntent", "launchDescriptor",
+    "execution", "evidence", "workflow", "mutations", "contentFree",
+  ], "RUN_EVIDENCE_RECEIPT_SCHEMA_INVALID");
+  if (value.schemaVersion !== RUN_EVIDENCE_RECEIPT_SCHEMA || value.status !== "verified"
+    || value.sourceSha !== sourceSha || value.activationAllowedByThisRecordAlone !== false
+    || value.servingAllowed !== false || value.realDossierDataAllowed !== false || value.contentFree !== true) {
+    fail("RUN_EVIDENCE_RECEIPT_INVALID");
+  }
+  for (const [key, code] of [
+    ["stageCandidateReceipt", "RUN_EVIDENCE_STAGE_REFERENCE_INVALID"],
+    ["jobContractReceipt", "RUN_EVIDENCE_JOB_CONTRACT_REFERENCE_INVALID"],
+    ["executionIntent", "RUN_EVIDENCE_INTENT_REFERENCE_INVALID"],
+    ["launchDescriptor", "RUN_EVIDENCE_LAUNCH_REFERENCE_INVALID"],
+    ["evidence", "RUN_EVIDENCE_OUTPUT_REFERENCE_INVALID"],
+  ]) validateObjectReference(value[key], code);
+  requireExactKeys(value.execution, ["resourceType", "executionNameSha256", "terminalSuccess", "taskCount", "retryCount"],
+    "RUN_EVIDENCE_EXECUTION_SCHEMA_INVALID");
+  if (value.execution.resourceType !== "cloud-run-job" || !SHA256.test(value.execution.executionNameSha256 || "")
+    || value.execution.terminalSuccess !== true || value.execution.taskCount !== 1 || value.execution.retryCount !== 0) {
+    fail("RUN_EVIDENCE_EXECUTION_INVALID");
+  }
+  validateWorkflowBinding(value.workflow, sourceSha);
+  requireExactKeys(value.mutations, ["jobExecutionsStarted", "executionOverridesUsed", "automaticRetries", "receiptCreateOnly", "receiptReadbackVerified"],
+    "RUN_EVIDENCE_MUTATION_SCHEMA_INVALID");
+  if (value.mutations.jobExecutionsStarted !== 1 || value.mutations.executionOverridesUsed !== false
+    || value.mutations.automaticRetries !== 0 || value.mutations.receiptCreateOnly !== true
+    || value.mutations.receiptReadbackVerified !== true) fail("RUN_EVIDENCE_MUTATION_INVALID");
+  if (reference !== undefined) validateObjectReference(reference, "RUN_EVIDENCE_RECEIPT_REFERENCE_INVALID");
+  validateContentFree(value, "RUN_EVIDENCE_RECEIPT_NOT_CONTENT_FREE");
+  return value;
+}
+
+export function validateVerificationReceipt(value, { sourceSha, reference = undefined }) {
+  requireExactKeys(value, [
+    "schemaVersion", "status", "sourceSha", "activationAllowedByThisRecordAlone", "servingAllowed",
+    "realDossierDataAllowed", "runEvidenceReceipt", "stageCandidateReceipt", "jobContractReceipt",
+    "runtimeEvidence", "verifiedBindings", "workflow", "mutations", "remainingActivationRequirements", "contentFree",
+  ], "VERIFY_EVIDENCE_RECEIPT_SCHEMA_INVALID");
+  if (value.schemaVersion !== VERIFY_EVIDENCE_RECEIPT_SCHEMA || value.status !== "verified"
+    || value.sourceSha !== sourceSha || value.activationAllowedByThisRecordAlone !== false
+    || value.servingAllowed !== false || value.realDossierDataAllowed !== false || value.contentFree !== true) {
+    fail("VERIFY_EVIDENCE_RECEIPT_INVALID");
+  }
+  for (const key of ["runEvidenceReceipt", "stageCandidateReceipt", "jobContractReceipt", "runtimeEvidence"]) {
+    validateObjectReference(value[key], "VERIFY_EVIDENCE_REFERENCE_INVALID");
+  }
+  requireExactKeys(value.verifiedBindings, [
+    "source", "phaseB", "candidateManifest", "candidateProfile", "launchDescriptor", "jobPolicy",
+    "executionTerminalSuccess", "outputGeneration", "outputRawSha256",
+  ], "VERIFY_EVIDENCE_BINDING_SCHEMA_INVALID");
+  if (Object.values(value.verifiedBindings).some((item) => item !== true)) fail("VERIFY_EVIDENCE_BINDING_INVALID");
+  validateWorkflowBinding(value.workflow, sourceSha);
+  requireExactKeys(value.mutations, ["nonReceiptCloudMutationsPerformed", "receiptCreateOnly", "receiptReadbackVerified"],
+    "VERIFY_EVIDENCE_MUTATION_SCHEMA_INVALID");
+  if (value.mutations.nonReceiptCloudMutationsPerformed !== false || value.mutations.receiptCreateOnly !== true
+    || value.mutations.receiptReadbackVerified !== true) fail("VERIFY_EVIDENCE_MUTATION_INVALID");
+  const required = [
+    "APPLIED_TOPOLOGY_REVIEW_REQUIRED", "INDEPENDENT_ACTIVATION_REVIEW_REQUIRED",
+    "NETWORK_POLICY_ENFORCEMENT_EVIDENCE_REQUIRED", "RESET_SAFE_REPLAY_EVIDENCE_REQUIRED",
+  ];
+  if (canonicalJson(value.remainingActivationRequirements) !== canonicalJson(required)) {
+    fail("VERIFY_EVIDENCE_REMAINING_GATES_INVALID");
+  }
+  if (reference !== undefined) validateObjectReference(reference, "VERIFY_EVIDENCE_RECEIPT_REFERENCE_INVALID");
+  validateContentFree(value, "VERIFY_EVIDENCE_RECEIPT_NOT_CONTENT_FREE");
+  return value;
+}
+
+function validateEvidenceWorkflowProvenance(value, promotionSha, code) {
+  requireExactKeys(value, [
+    "repository", "ref", "eventName", "workflow", "workflowSha", "runId", "runAttempt", "environment",
+  ], `${code}_SCHEMA_INVALID`);
+  if (value.repository !== "azylgo/azylgo" || value.ref !== "refs/heads/main"
+    || value.eventName !== "workflow_dispatch"
+    || !/^\.github\/workflows\/[a-z0-9][a-z0-9._-]{2,120}\.ya?ml$/.test(value.workflow || "")
+    || value.workflowSha !== promotionSha || !RUN_ID.test(String(value.runId || ""))
+    || !RUN_ID.test(String(value.runAttempt || ""))
+    || value.environment !== "private-ai-image-release-phase-b") fail(`${code}_INVALID`);
+  return value;
+}
+
+function validateStrictActivationContentFree(value, code) {
+  validateContentFree(value, code);
+  if (/prompt(?:Text|Content)|document(?:Text|Content)|requestBody|responseBody|tokenText|bytesBase64|secretValue|credentialMaterial|accessToken|identityToken|payload(?:Text|Content|Bytes)/i
+    .test(canonicalJson(value))) fail(code);
+}
+
+export function validateActivationMeasurement(value, {
+  key,
+  sourceSha,
+  promotionSha,
+  measurementReference,
+}) {
+  const contract = REVIEWED_EVIDENCE_CONTRACTS[key];
+  if (!contract) fail(`ACTIVATION_MEASUREMENT_KEY_INVALID:${key}`);
+  requireExactKeys(value, [
+    "schemaVersion", "evidenceKey", "status", "sourceSha", "promotionSha",
+    "activationAllowedByThisRecordAlone", "workflow", "producer", "observations", "contentFree",
+  ], `ACTIVATION_MEASUREMENT_SCHEMA_INVALID:${key}`);
+  if (value.schemaVersion !== contract.measurementSchemaVersion || value.evidenceKey !== key
+    || value.status !== "verified" || value.sourceSha !== sourceSha || value.promotionSha !== promotionSha
+    || sourceSha === promotionSha || value.activationAllowedByThisRecordAlone !== false
+    || value.contentFree !== true) fail(`ACTIVATION_MEASUREMENT_INVALID:${key}`);
+  validateEvidenceWorkflowProvenance(value.workflow, promotionSha, `ACTIVATION_MEASUREMENT_WORKFLOW:${key}`);
+  requireExactKeys(value.producer, ["kind", "identitySha256", "implementationSha256", "recordedAt"],
+    `ACTIVATION_MEASUREMENT_PRODUCER_SCHEMA_INVALID:${key}`);
+  if (!new Set(["cloud-runtime-observer", "github-evidence-workflow", "human-governance-recorder"])
+    .has(value.producer.kind)
+    || !SHA256.test(value.producer.identitySha256 || "")
+    || !SHA256.test(value.producer.implementationSha256 || "")
+    || !Number.isFinite(Date.parse(value.producer.recordedAt || ""))) {
+    fail(`ACTIVATION_MEASUREMENT_PRODUCER_INVALID:${key}`);
+  }
+  if (!exactKeys(value.observations, contract.claims)
+    || contract.claims.some((claim) => value.observations[claim] !== true)) {
+    fail(`ACTIVATION_MEASUREMENT_OBSERVATIONS_INVALID:${key}`);
+  }
+  validateObjectReference(measurementReference, `ACTIVATION_MEASUREMENT_REFERENCE_INVALID:${key}`);
+  if (measurementReference.sha256 !== rawSha256(Buffer.from(canonicalJson(value) + "\n"))) {
+    fail(`ACTIVATION_MEASUREMENT_RAW_SHA256_MISMATCH:${key}`);
+  }
+  validateStrictActivationContentFree(value, `ACTIVATION_MEASUREMENT_NOT_CONTENT_FREE:${key}`);
+  return value;
+}
+
+export function validateReviewedEvidenceRecord(value, {
+  key,
+  sourceSha,
+  promotionSha,
+  phaseB,
+  runtimeEvidence,
+  verificationReceipt,
+  measurement,
+  measurementReference,
+}) {
+  const contract = REVIEWED_EVIDENCE_CONTRACTS[key];
+  if (!contract) fail(`REVIEWED_EVIDENCE_KEY_INVALID:${key}`);
+  requireExactKeys(value, [
+    "schemaVersion", "evidenceKey", "status", "sourceSha", "promotionSha",
+    "activationAllowedByThisRecordAlone", "contentFree", "bindings", "workflow", "reviewer",
+    "underlyingEvidence", "claims",
+  ], `REVIEWED_EVIDENCE_SCHEMA_INVALID:${key}`);
+  if (value.schemaVersion !== contract.reviewedSchemaVersion || value.evidenceKey !== key
+    || value.status !== "verified" || value.sourceSha !== sourceSha || value.promotionSha !== promotionSha
+    || sourceSha === promotionSha || value.activationAllowedByThisRecordAlone !== false
+    || value.contentFree !== true) fail(`REVIEWED_EVIDENCE_INVALID:${key}`);
+  requireExactKeys(value.bindings, ["phaseB", "runtimeEvidence", "verificationReceipt"],
+    `REVIEWED_EVIDENCE_BINDINGS_SCHEMA_INVALID:${key}`);
+  if (canonicalJson(value.bindings.phaseB) !== canonicalJson(phaseB)
+    || canonicalJson(value.bindings.runtimeEvidence) !== canonicalJson(runtimeEvidence)
+    || canonicalJson(value.bindings.verificationReceipt) !== canonicalJson(verificationReceipt)) {
+    fail(`REVIEWED_EVIDENCE_BINDINGS_INVALID:${key}`);
+  }
+  validateEvidenceWorkflowProvenance(value.workflow, promotionSha, `REVIEWED_EVIDENCE_WORKFLOW:${key}`);
+  requireExactKeys(value.reviewer, ["kind", "environment", "decision", "subjectSha256", "reviewedAt"],
+    `REVIEWED_EVIDENCE_REVIEWER_SCHEMA_INVALID:${key}`);
+  if (value.reviewer.kind !== "protected-environment-review"
+    || value.reviewer.environment !== "private-ai-image-release-phase-b"
+    || value.reviewer.decision !== "approved" || !SHA256.test(value.reviewer.subjectSha256 || "")
+    || !Number.isFinite(Date.parse(value.reviewer.reviewedAt || ""))) {
+    fail(`REVIEWED_EVIDENCE_REVIEWER_INVALID:${key}`);
+  }
+  requireExactKeys(value.underlyingEvidence, ["schemaVersion", "object", "sha256"],
+    `REVIEWED_EVIDENCE_UNDERLYING_SCHEMA_INVALID:${key}`);
+  if (value.underlyingEvidence.schemaVersion !== contract.measurementSchemaVersion) {
+    fail(`REVIEWED_EVIDENCE_UNDERLYING_SCHEMA_MISMATCH:${key}`);
+  }
+  const embeddedReference = { object: value.underlyingEvidence.object, sha256: value.underlyingEvidence.sha256 };
+  if (canonicalJson(embeddedReference) !== canonicalJson(measurementReference)) {
+    fail(`REVIEWED_EVIDENCE_UNDERLYING_REFERENCE_MISMATCH:${key}`);
+  }
+  validateActivationMeasurement(measurement, {
+    key,
+    sourceSha,
+    promotionSha,
+    measurementReference,
+  });
+  if (Date.parse(value.reviewer.reviewedAt) < Date.parse(measurement.producer.recordedAt)) {
+    fail(`REVIEWED_EVIDENCE_REVIEW_PRECEDES_MEASUREMENT:${key}`);
+  }
+  if (!exactKeys(value.claims, contract.claims)
+    || contract.claims.some((claim) => value.claims[claim] !== true)
+    || canonicalJson(value.claims) !== canonicalJson(measurement.observations)) {
+    fail(`REVIEWED_EVIDENCE_CLAIMS_INVALID:${key}`);
+  }
+  validateStrictActivationContentFree(value, `REVIEWED_EVIDENCE_NOT_CONTENT_FREE:${key}`);
+  return value;
+}
+
+export function validatePromotionRequest(value, { sourceSha, promotionSha }) {
+  requireExactKeys(value, [
+    "schemaVersion", "status", "sourceSha", "promotionSha", "activationAllowedByThisRecordAlone",
+    "stageCandidateReceipt", "verificationReceipt", "evidence",
+  ], "PROMOTION_REQUEST_SCHEMA_INVALID");
+  if (value.schemaVersion !== PROMOTION_REQUEST_SCHEMA || value.status !== "reviewed"
+    || value.sourceSha !== sourceSha || value.promotionSha !== promotionSha || sourceSha === promotionSha
+    || value.activationAllowedByThisRecordAlone !== false) fail("PROMOTION_REQUEST_INVALID");
+  validateObjectReference(value.stageCandidateReceipt, "PROMOTION_STAGE_REFERENCE_INVALID");
+  validateObjectReference(value.verificationReceipt, "PROMOTION_VERIFICATION_REFERENCE_INVALID");
+  requireExactKeys(value.evidence, TERRAFORM_EVIDENCE_KEYS, "PROMOTION_EVIDENCE_SET_INVALID");
+  for (const key of TERRAFORM_EVIDENCE_KEYS) validateObjectReference(value.evidence[key], `PROMOTION_EVIDENCE_REFERENCE_INVALID:${key}`);
+  return value;
+}
+
+function workerEvidenceProjection(key, sourceSha, inputs, evidenceReferences) {
+  const projection = {
+    schemaVersion: "azylgo.private-ai.worker-evidence-projection.v1",
+    key,
+    sourceSha,
+    inputs: inputs.map((input) => ({
+      terraformEvidenceKey: input,
+      object: evidenceReferences[input].object,
+      rawSha256: evidenceReferences[input].sha256,
+    })),
+  };
+  return Object.freeze({ projection, sha256: canonicalSha256(projection) });
+}
+
+function expectedProductionProfile(candidateProfile) {
+  return {
+    ...structuredClone(candidateProfile),
+    status: "release-approved",
+    activation: { allowed: true, blockers: [] },
+  };
+}
+
+function expectedProductionBoundary(manifest, compatibilityDigest) {
+  return {
+    schemaVersion: 1,
+    sourceManifest: "../../private-ai/model-manifest.candidate.json",
+    releaseMode: "inference-only",
+    trainingAllowed: false,
+    fineTuneReady: true,
+    runtime: {
+      jurisdiction: "eu",
+      egress: "default-deny",
+      state: "provisioned",
+      computeCandidate: {
+        platform: "gcp-cloud-run",
+        region: "europe-west4",
+        gpu: "nvidia-l4",
+        maximumInstances: 1,
+        containerConcurrency: 1,
+        scaleToZero: true,
+        compatibilityProof: "verified-runtime-evidence",
+        compatibilityEvidenceSha256: compatibilityDigest,
+      },
+    },
+    dataPolicy: {
+      externalAiAllowed: false,
+      realDossierEvaluationAllowed: false,
+      syntheticEvaluationRequired: true,
+    },
+    models: manifest.models.map((model) => ({
+      id: model.modelId,
+      role: model.role,
+      upstreamRevision: model.artifact.revision,
+      artifactDigest: model.artifact.sha256,
+    })),
+    deploymentReady: true,
+    blockingGates: [],
+  };
+}
+
+function validateProductionProfile(profile) {
+  if (profile?.schemaVersion !== "azylgo.private-ai.deployment-profile.v1"
+    || profile.profileId !== "gcp-cloud-run-europe-west4-split-l4-v1"
+    || profile.status !== "release-approved" || profile.region !== "europe-west4"
+    || profile.activation?.allowed !== true || !Array.isArray(profile.activation?.blockers)
+    || profile.activation.blockers.length !== 0 || profile.network?.publicInbound !== false
+    || profile.network?.originHostname !== "private-ai-origin.azylgo.pl"
+    || profile.network?.originHttpsPort !== 8443 || profile.network?.originTlsVerification !== "verify_full"
+    || profile.storage?.plaintextPersistentStorageAllowed !== false) fail("PRODUCTION_PROFILE_INVALID");
+}
+
+function validateProductionBoundary(boundary, manifest) {
+  if (boundary?.schemaVersion !== 1 || boundary.releaseMode !== "inference-only"
+    || boundary.trainingAllowed !== false || boundary.runtime?.jurisdiction !== "eu"
+    || boundary.runtime?.egress !== "default-deny" || boundary.runtime?.state !== "provisioned"
+    || boundary.dataPolicy?.externalAiAllowed !== false || boundary.dataPolicy?.realDossierEvaluationAllowed !== false
+    || boundary.deploymentReady !== true || !Array.isArray(boundary.blockingGates) || boundary.blockingGates.length !== 0
+    || !SHA256.test(boundary.runtime?.computeCandidate?.compatibilityEvidenceSha256 || "")
+    || !Array.isArray(boundary.models) || boundary.models.length !== manifest.models.length) {
+    fail("PRODUCTION_BOUNDARY_INVALID");
+  }
+}
+
+export function materializePromotionBundle({
+  request,
+  requestReference,
+  sourceSha,
+  promotionSha,
+  stageReceipt,
+  stageReceiptReference,
+  verificationReceipt,
+  verificationReceiptReference,
+  runtimeEvidenceReference,
+  reviewedEvidence,
+  reviewedEvidenceMeasurements,
+  stagedManifest,
+  candidateProfile,
+}) {
+  requireSourceSha(sourceSha);
+  requireSourceSha(promotionSha, "PROMOTION_SHA_INVALID");
+  validatePromotionRequest(request, { sourceSha, promotionSha });
+  validateObjectReference(requestReference, "PROMOTION_REQUEST_REFERENCE_INVALID");
+  validateStageCandidateReceipt(stageReceipt, { sourceSha, receiptReference: stageReceiptReference });
+  validateVerificationReceipt(verificationReceipt, { sourceSha, reference: verificationReceiptReference });
+  if (canonicalJson(request.stageCandidateReceipt) !== canonicalJson(stageReceiptReference)
+    || canonicalJson(request.verificationReceipt) !== canonicalJson(verificationReceiptReference)
+    || canonicalJson(verificationReceipt.runtimeEvidence) !== canonicalJson(runtimeEvidenceReference)) {
+    fail("PROMOTION_RECEIPT_CHAIN_INVALID");
+  }
+  for (const key of TERRAFORM_EVIDENCE_KEYS) {
+    if (!reviewedEvidence[key]) fail(`PROMOTION_EVIDENCE_MISSING:${key}`);
+    validateReviewedEvidenceRecord(reviewedEvidence[key], {
+      key,
+      sourceSha,
+      promotionSha,
+      phaseB: stageReceipt.phaseB,
+      runtimeEvidence: runtimeEvidenceReference,
+      verificationReceipt: verificationReceiptReference,
+      measurement: reviewedEvidenceMeasurements?.[key]?.value,
+      measurementReference: reviewedEvidenceMeasurements?.[key]?.reference,
+    });
+  }
+  const terraformEvidence = Object.fromEntries(TERRAFORM_EVIDENCE_KEYS.map((key) => [key, request.evidence[key].sha256]));
+  const workerProjections = {};
+  const workerEvidence = {};
+  for (const [key, inputs] of Object.entries(WORKER_EVIDENCE_INPUTS)) {
+    const materialized = workerEvidenceProjection(key, sourceSha, inputs, request.evidence);
+    workerProjections[key] = materialized.projection;
+    workerEvidence[key] = materialized.sha256;
+  }
+  const manifest = structuredClone(stagedManifest);
+  delete manifest.isolatedEvidence;
+  manifest.status = "production-active";
+  manifest.activation = { allowed: true, blockers: [], evidence: workerEvidence };
+  manifest.deploymentProfile.evidenceDigest = terraformEvidence.runtime_compatibility;
+  validateActiveManifest(manifest);
+  const profile = expectedProductionProfile(candidateProfile);
+  validateProductionProfile(profile);
+  const boundary = expectedProductionBoundary(manifest, terraformEvidence.runtime_compatibility);
+  validateProductionBoundary(boundary, manifest);
+  const artifacts = {
+    manifest: { value: manifest, canonicalSha256: canonicalSha256(manifest) },
+    profile: { value: profile, canonicalSha256: canonicalSha256(profile) },
+    boundary: { value: boundary, canonicalSha256: canonicalSha256(boundary) },
+  };
+  const bundle = {
+    schemaVersion: PROMOTION_BUNDLE_SCHEMA,
+    status: "verified",
+    sourceSha,
+    promotionSha,
+    activationAllowedByThisRecordAlone: false,
+    request: requestReference,
+    stageCandidateReceipt: stageReceiptReference,
+    verificationReceipt: verificationReceiptReference,
+    runtimeEvidence: runtimeEvidenceReference,
+    terraformEvidence,
+    workerEvidence,
+    workerEvidenceProjections: workerProjections,
+    artifacts: {
+      manifestCanonicalSha256: artifacts.manifest.canonicalSha256,
+      profileCanonicalSha256: artifacts.profile.canonicalSha256,
+      boundaryCanonicalSha256: artifacts.boundary.canonicalSha256,
+    },
+    contentFree: true,
+  };
+  validateContentFree(bundle, "PROMOTION_BUNDLE_NOT_CONTENT_FREE");
+  return Object.freeze({ ...artifacts, bundle: Object.freeze(bundle) });
+}
+
+function validateProductionObject(value, canonicalDigest, expectedPath, code) {
+  requireExactKeys(value, ["object", "rawSha256", "canonicalSha256"], code);
+  const parsed = parseQualifiedGcsObject(value.object, code);
+  if (value.canonicalSha256 !== canonicalDigest || !SHA256.test(value.rawSha256 || "")
+    || parsed.name !== expectedPath) fail(code);
+  return value;
+}
+
+export function validateStageProductionReceipt(value, {
+  sourceSha,
+  promotionSha,
+  bundle,
+  requestReference,
+  stageReceiptReference,
+  verificationReceiptReference,
+} = {}) {
+  requireExactKeys(value, [
+    "schemaVersion", "status", "sourceSha", "promotionSha", "activationAllowedByThisRecordAlone",
+    "request", "stageCandidateReceipt", "verificationReceipt", "promotionBundle", "production",
+    "workflow", "mutations", "contentFree",
+  ], "STAGE_PRODUCTION_RECEIPT_SCHEMA_INVALID");
+  if (value.schemaVersion !== STAGE_PRODUCTION_RECEIPT_SCHEMA || value.status !== "verified"
+    || value.sourceSha !== sourceSha || value.promotionSha !== promotionSha || sourceSha === promotionSha
+    || value.activationAllowedByThisRecordAlone !== false || value.contentFree !== true) {
+    fail("STAGE_PRODUCTION_RECEIPT_INVALID");
+  }
+  for (const key of ["request", "stageCandidateReceipt", "verificationReceipt", "promotionBundle"]) {
+    validateObjectReference(value[key], "STAGE_PRODUCTION_REFERENCE_INVALID");
+  }
+  if (canonicalJson(value.request) !== canonicalJson(requestReference)
+    || canonicalJson(value.stageCandidateReceipt) !== canonicalJson(stageReceiptReference)
+    || canonicalJson(value.verificationReceipt) !== canonicalJson(verificationReceiptReference)) {
+    fail("STAGE_PRODUCTION_CHAIN_INVALID");
+  }
+  requireExactKeys(value.production, ["manifest", "profile", "boundary"], "STAGE_PRODUCTION_OBJECTS_SCHEMA_INVALID");
+  const prefix = `runtime-candidates/${sourceSha}/promotions/${promotionSha}`;
+  validateProductionObject(value.production.manifest, bundle.artifacts.manifestCanonicalSha256,
+    `${prefix}/${bundle.artifacts.manifestCanonicalSha256}/model-manifest.production.json`,
+    "STAGE_PRODUCTION_MANIFEST_INVALID");
+  validateProductionObject(value.production.profile, bundle.artifacts.profileCanonicalSha256,
+    `${prefix}/${bundle.artifacts.profileCanonicalSha256}/profile.release.json`,
+    "STAGE_PRODUCTION_PROFILE_INVALID");
+  validateProductionObject(value.production.boundary, bundle.artifacts.boundaryCanonicalSha256,
+    `${prefix}/${bundle.artifacts.boundaryCanonicalSha256}/private-ai-model-manifest.json`,
+    "STAGE_PRODUCTION_BOUNDARY_INVALID");
+  validateWorkflowBinding(value.workflow, promotionSha);
+  requireExactKeys(value.mutations, ["createOrVerifyExactExisting", "objectsCreatedOrVerified", "readbackVerified"],
+    "STAGE_PRODUCTION_MUTATION_SCHEMA_INVALID");
+  if (value.mutations.createOrVerifyExactExisting !== true || value.mutations.objectsCreatedOrVerified !== 4
+    || value.mutations.readbackVerified !== true) fail("STAGE_PRODUCTION_MUTATION_INVALID");
+  validateContentFree(value, "STAGE_PRODUCTION_RECEIPT_NOT_CONTENT_FREE");
+  return value;
+}
+
+export function parseCanonicalEvidence(bytes, expectedRawSha256, code) {
+  requireSha(expectedRawSha256, `${code}_SHA256_INVALID`);
+  if (rawSha256(bytes) !== expectedRawSha256) fail(`${code}_RAW_SHA256_MISMATCH`);
+  const value = parseJsonBytes(bytes, `${code}_JSON_INVALID`);
+  requireCanonicalBytes(value, bytes, `${code}_BYTES_NOT_CANONICAL`);
+  return value;
+}

@@ -2,25 +2,29 @@ locals {
   region                           = var.deployment_region
   enabled_count                    = var.provision_resources ? 1 : 0
   runtime_count                    = var.provision_resources && var.provision_runtime_candidate ? 1 : 0
+  connector_count                  = var.provision_resources && var.provision_runtime_candidate && var.provision_connector_candidate ? 1 : 0
   traffic_count                    = var.provision_resources && var.provision_runtime_candidate && var.activate_runtime ? 1 : 0
   runtime_evidence_authority_count = local.runtime_count == 1 && !var.activate_runtime ? 1 : 0
+  phase_b_release_authority_count  = local.enabled_count == 1 && !var.activate_runtime ? 1 : 0
 
-  # Compatibility alias for parent-owned foundation resources while their
-  # candidate/traffic IAM split is applied separately. New runtime resources
-  # must use runtime_count; only the connector path may use traffic_count.
+  # Compatibility alias for parent-owned active resources. New runtime
+  # resources must use runtime_count, connector resources connector_count,
+  # and application-serving state traffic_count.
   active_count = local.traffic_count
 
-  profile_id                   = "gcp-cloud-run-europe-west4-split-l4-v1"
-  origin_hostname              = "private-ai-origin.azylgo.pl"
-  metadata_object_prefix       = "private-ai-runtime/v1"
-  release_evidence_bucket_name = "${var.project_id}-release-evidence-eu"
-  github_repo_owner            = "azylgo"
-  github_repo_name             = "azylgo"
-  github_repository_owner_id   = "311873853"
-  github_repository_id         = "1319572211"
-  github_repo                  = "${local.github_repo_owner}/${local.github_repo_name}"
-  github_immutable_repo        = "${local.github_repo_owner}@${local.github_repository_owner_id}/${local.github_repo_name}@${local.github_repository_id}"
-  github_ref                   = "refs/heads/main"
+  profile_id                        = "gcp-cloud-run-europe-west4-split-l4-v1"
+  origin_hostname                   = "private-ai-origin.azylgo.pl"
+  metadata_object_prefix            = "private-ai-runtime/v1"
+  release_evidence_bucket_name      = "${var.project_id}-release-evidence-eu"
+  runtime_manifest_bucket_name      = "azylgo-private-ai-20260831-runtime-manifest-eu"
+  runtime_manifest_candidate_prefix = "runtime-candidates/"
+  github_repo_owner                 = "azylgo"
+  github_repo_name                  = "azylgo"
+  github_repository_owner_id        = "311873853"
+  github_repository_id              = "1319572211"
+  github_repo                       = "${local.github_repo_owner}/${local.github_repo_name}"
+  github_immutable_repo             = "${local.github_repo_owner}@${local.github_repository_owner_id}/${local.github_repo_name}@${local.github_repository_id}"
+  github_ref                        = "refs/heads/main"
   github_environment_subjects = {
     image_release_phase_a = "repo:${local.github_immutable_repo}:environment:private-ai-image-release-phase-a"
     image_release_phase_b = "repo:${local.github_immutable_repo}:environment:private-ai-image-release-phase-b"
@@ -63,6 +67,7 @@ locals {
     "monitoring.googleapis.com",
     "run.googleapis.com",
     "secretmanager.googleapis.com",
+    "vpcaccess.googleapis.com",
     "storage.googleapis.com",
     "sts.googleapis.com",
   ])
@@ -81,16 +86,24 @@ locals {
     if purpose != "tunnel_token"
   }
 
-  runtime_stage         = var.activate_runtime ? "production" : "isolated-evidence"
-  runtime_entrypoint    = var.activate_runtime ? "application-serving" : "isolated-evidence-probe"
-  runtime_manifest_path = "/runtime-manifest/${var.runtime_manifest_object_path}"
+  runtime_stage                           = var.activate_runtime ? "production" : "isolated-evidence"
+  runtime_entrypoint                      = var.activate_runtime ? "application-serving" : "isolated-evidence-probe"
+  runtime_production_manifest_object_path = trimprefix(split("#", var.runtime_production_manifest_object)[0], "gs://${local.runtime_manifest_bucket_name}/")
+  runtime_effective_manifest_object_path  = var.activate_runtime ? local.runtime_production_manifest_object_path : var.runtime_manifest_object_path
+  runtime_manifest_path                   = "/runtime-manifest/${local.runtime_effective_manifest_object_path}"
 
   runtime_stage_environment = merge(
     {
       AZYLGO_RUNTIME_STAGE      = local.runtime_stage
       AZYLGO_RUNTIME_ENTRYPOINT = local.runtime_entrypoint
     },
-    var.activate_runtime ? tomap({}) : tomap({
+    var.activate_runtime ? tomap({
+      AZYLGO_RUNTIME_SOURCE_SHA                      = var.runtime_image_source_sha
+      AZYLGO_RUNTIME_PROMOTION_SHA                   = var.runtime_promotion_sha
+      AZYLGO_RUNTIME_MANIFEST_RAW_SHA256             = var.runtime_production_manifest_raw_sha256
+      AZYLGO_RUNTIME_STAGE_PRODUCTION_RECEIPT_OBJECT = var.runtime_stage_production_receipt_object
+      AZYLGO_RUNTIME_STAGE_PRODUCTION_RECEIPT_SHA256 = var.runtime_stage_production_receipt_sha256
+      }) : tomap({
       AZYLGO_ISOLATED_EVIDENCE_IMAGE_SOURCE_SHA = var.runtime_image_source_sha
       AZYLGO_ISOLATED_EVIDENCE_PHASE_B_OBJECT   = var.phase_b_evidence_object
       AZYLGO_ISOLATED_EVIDENCE_PHASE_B_SHA256   = var.phase_b_evidence_sha256
@@ -182,10 +195,23 @@ check "runtime_candidate_requires_foundation" {
   }
 }
 
+check "connector_candidate_requires_runtime_candidate" {
+  assert {
+    condition = !var.provision_connector_candidate || (
+      var.provision_resources && var.provision_runtime_candidate
+    )
+    error_message = "provision_connector_candidate cannot be true until Gate A has provisioned the private runtime candidate."
+  }
+}
+
 check "runtime_activation_requires_candidate" {
   assert {
-    condition     = !var.activate_runtime || (var.provision_resources && var.provision_runtime_candidate)
-    error_message = "activate_runtime cannot be true until the private runtime candidate is provisioned."
+    condition = !var.activate_runtime || (
+      var.provision_resources &&
+      var.provision_runtime_candidate &&
+      var.provision_connector_candidate
+    )
+    error_message = "activate_runtime cannot be true until both the private runtime candidate and connector candidate are provisioned."
   }
 }
 
@@ -193,6 +219,7 @@ check "runtime_candidate_release_binding" {
   assert {
     condition = !var.provision_runtime_candidate || (
       startswith(var.phase_b_evidence_object, "gs://${local.release_evidence_bucket_name}/") &&
+      var.runtime_manifest_bucket_name == local.runtime_manifest_bucket_name &&
       var.runtime_manifest_bucket_name != var.state_bucket_name
     )
     error_message = "Gate A requires the generation-qualified Phase-B object in the append-only release-evidence bucket and a runtime-manifest bucket distinct from mutable runtime state."

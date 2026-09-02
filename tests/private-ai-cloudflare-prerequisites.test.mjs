@@ -129,6 +129,7 @@ function makeCloudflareMock({
       query: url.search,
       body: requestBody,
       authorizationPresent: Boolean(init.headers?.authorization),
+      authorization: init.headers?.authorization,
     });
 
     const storeBase = `/accounts/${plan.accountId}/secrets_store/stores/${storeId}`;
@@ -340,6 +341,26 @@ test("plan performs a live GET-only all-type public-origin absence check", async
     mock.plan.certificateDnsAuthorization.certificateHostname,
   );
   assert.equal(new URLSearchParams(dnsRequest.query).has("type"), false);
+});
+
+test("account resources and production DNS use separate scoped credentials", async () => {
+  const mock = makeCloudflareMock();
+  const accountToken = "account-scope-test-token-0001";
+  const zoneToken = "zone-scope-test-token-0000001";
+  await readPrivateAiPrerequisiteState({
+    plan: mock.plan,
+    accountToken,
+    zoneToken,
+    fetchImpl: mock.fetchImpl,
+  });
+  for (const request of mock.state.requests) {
+    assert.equal(
+      request.authorization,
+      request.path.startsWith("/accounts/")
+        ? `Bearer ${accountToken}`
+        : `Bearer ${zoneToken}`,
+    );
+  }
 });
 
 test("preflight is GET-only and reports all exact missing resources as ready", async () => {
@@ -708,6 +729,8 @@ test("manual workflow is main-only, pinned, digest-confirmed and scope-bounded",
     /printf 'SOURCE_DIR=%s\\n' "\$\{RUNNER_TEMP\}\/private-ai-cloudflare-prerequisites-prior" >> "\$\{GITHUB_ENV\}"/);
   assert.match(workflow, /test "\$\{GITHUB_REF\}" = "refs\/heads\/main"/);
   assert.match(workflow, /actions\/checkout@[a-f0-9]{40}/);
+  assert.match(workflow, /actions\/setup-node@[a-f0-9]{40}/);
+  assert.match(workflow, /node-version: 22\.13\.0/);
   assert.match(workflow, /actions\/upload-artifact@[a-f0-9]{40}/);
   assert.match(workflow, /actions\/download-artifact@[a-f0-9]{40}/);
   assert.match(workflow, /rollback_source_sha:/);
@@ -723,6 +746,9 @@ test("manual workflow is main-only, pinned, digest-confirmed and scope-bounded",
   assert.match(workflow, /test "\$\{CONFIRMATION_DIGEST\}" = "\$\{PLAN_DIGEST\}"/);
   assert.match(workflow, /cancel-in-progress: false/);
   assert.match(workflow, /CLOUDFLARE_API_TOKEN: \$\{\{ secrets\.CLOUDFLARE_API_TOKEN \}\}/);
+  assert.match(workflow, /CLOUDFLARE_ACCOUNT_API_TOKEN: \$\{\{ secrets\.CLOUDFLARE_API_TOKEN \}\}/);
+  assert.match(workflow, /ZONE_SECURITY_TOKEN: \$\{\{ secrets\.CLOUDFLARE_ZONE_SECURITY_API_TOKEN \}\}/);
+  assert.match(workflow, /select-cloudflare-deploy-credential\.mjs select zone/);
   assert.match(workflow, /name: Live GET-checked private-AI prerequisite plan/);
   assert.doesNotMatch(workflow, /wrangler\s+deploy|cloudflared|\/tunnels|\/vpc\/services|\/d1\//);
 });

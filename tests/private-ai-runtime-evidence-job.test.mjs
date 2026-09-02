@@ -170,8 +170,7 @@ test("runtime evidence secret, manifest, profile and release pins are file- and 
     if (name.endsWith("sha256")) {
       assert.match(block, new RegExp(`regex\\(\"\\^\\[a-f0-9\\]\\{64\\}\\$\", var\\.${name}\\)`));
     } else {
-      assert.match(block, /regex\("\^\[A-Za-z0-9\]\[A-Za-z0-9\._\/-\]\{2,900\}\\\\\.json\$"/);
-      assert.match(block, /!contains\(split\("\/", var\.runtime_evidence_profile_object_path\), "\.\."\)/);
+      assert.ok(block.includes("^runtime-candidates/${var.runtime_image_source_sha}/${var.runtime_evidence_candidate_profile_sha256}/profile\\\\.release\\\\.json$"));
     }
   }
   assert.doesNotMatch(`${job}\n${variables}\n${locals}`, /runtime_evidence_gate_a_plan_sha256/);
@@ -222,7 +221,13 @@ test("launch descriptor uses a protected dedicated bucket with exact get-only wo
   assert.match(launchReader, /objects\/\$\{local\.runtime_evidence_launch_object_name\}/);
   assert.doesNotMatch(launchReader,
     /storage\.objects\.(?:create|delete|update|list)|objectWriter|objectAdmin|startsWith/);
-  assert.equal((job.match(/bucket = google_storage_bucket\.runtime_evidence_launch\[0\]\.name/g) ?? []).length, 1);
+  assert.equal((job.match(/bucket = google_storage_bucket\.runtime_evidence_launch\[0\]\.name/g) ?? []).length, 2);
+  const phaseBLaunchReader = hclBlock(job,
+    'resource "google_storage_bucket_iam_member" "phase_b_runtime_evidence_launch_reader"');
+  assert.match(phaseBLaunchReader, /member = "serviceAccount:\$\{google_service_account\.phase_b_orchestrator\[0\]\.email\}"/);
+  assert.match(phaseBLaunchReader, /role\s+= google_project_iam_custom_role\.runtime_evidence_object_reader\[0\]\.name/);
+  assert.match(phaseBLaunchReader, /objects\/\$\{local\.runtime_evidence_launch_object_name\}/);
+  assert.doesNotMatch(phaseBLaunchReader, /storage\.objects\.(?:create|delete|update|list)|objectViewer|startsWith/);
 
   const releaseOutput = hclBlock(job,
     'resource "google_storage_bucket_iam_member" "runtime_evidence_output_writer"');

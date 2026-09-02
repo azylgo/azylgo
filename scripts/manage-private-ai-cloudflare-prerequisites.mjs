@@ -86,10 +86,6 @@ function exactDnsName(value, label) {
   return result;
 }
 
-function escapeRegex(value) {
-  return value.replace(/[.*+?^$()|[\]\\{}]/g, "\\$&");
-}
-
 function exactLifecycleRule(value) {
   assert.deepEqual(value, {
     id: "abort-incomplete-multipart-after-24-hours",
@@ -192,10 +188,12 @@ export function verifyGcpDnsAuthorization(value, spec) {
     "Tracked GCP DNS-authorization record is invalid.");
   invariant(value.record.type === "CNAME", "GCP DNS authorization must be CNAME.");
   const rawName = String(value.record.name || "");
-  const authorizationName = new RegExp(
-    `^_acme-challenge_[a-z0-9]+\\.${escapeRegex(expected.certificateHostname)}\\.$`,
-  );
-  invariant(rawName === rawName.trim().toLowerCase() && authorizationName.test(rawName),
+  const exactSuffix = `.${expected.certificateHostname}.`;
+  const authorizationLabel = rawName.endsWith(exactSuffix)
+    ? rawName.slice(0, -exactSuffix.length)
+    : "";
+  invariant(rawName === rawName.trim().toLowerCase()
+    && /^_acme-challenge_[a-z0-9]+$/.test(authorizationLabel),
     "GCP DNS authorization is outside the exact certificate-hostname validation namespace.");
   const name = exactDnsName(rawName, "GCP DNS-authorization record name");
   const data = exactDnsName(value.record.data, "GCP DNS-authorization record target");
@@ -455,10 +453,11 @@ async function readPublicOriginRecords(client, plan, zoneId) {
 export async function readPrivateAiPublicOriginAbsence({
   plan,
   token,
+  zoneToken,
   fetchImpl = globalThis.fetch,
 }) {
   invariant(planDigestIsValid(plan), "Cloudflare private-AI prerequisite plan digest is invalid.");
-  const client = createCloudflareClient({ token, fetchImpl });
+  const client = createCloudflareClient({ token: zoneToken ?? token, fetchImpl });
   const zone = await readProductionZone(client, plan);
   const records = await readPublicOriginRecords(client, plan, zone.id);
   const blockers = records.length ? ["PUBLIC_ORIGIN_DNS_RECORD_PRESENT"] : [];
@@ -510,19 +509,22 @@ async function readR2State(client, plan) {
 export async function readPrivateAiPrerequisiteState({
   plan,
   token,
+  accountToken,
+  zoneToken,
   fetchImpl = globalThis.fetch,
 }) {
   invariant(planDigestIsValid(plan), "Cloudflare private-AI prerequisite plan digest is invalid.");
-  const client = createCloudflareClient({ token, fetchImpl });
+  const accountClient = createCloudflareClient({ token: accountToken ?? token, fetchImpl });
+  const zoneClient = createCloudflareClient({ token: zoneToken ?? token, fetchImpl });
   const [store, listedSecrets, zone, r2] = await Promise.all([
-    client.request("GET",
+    accountClient.request("GET",
       `/accounts/${plan.accountId}/secrets_store/stores/${plan.secretsStoreId}`,
       { operation: "private-ai-prerequisite-store" }),
-    readAll(client,
+    readAll(accountClient,
       `/accounts/${plan.accountId}/secrets_store/stores/${plan.secretsStoreId}/secrets`,
       "private-ai-prerequisite-secrets"),
-    readProductionZone(client, plan),
-    readR2State(client, plan),
+    readProductionZone(zoneClient, plan),
+    readR2State(accountClient, plan),
   ]);
   invariant(store.result?.id === plan.secretsStoreId,
     "Cloudflare prerequisite Secrets Store identity changed.");
@@ -532,9 +534,9 @@ export async function readPrivateAiPrerequisiteState({
     "name.exact": plan.certificateDnsAuthorization.record.name,
   });
   const [records, publicOriginRecords] = await Promise.all([
-    readAll(client, `/zones/${zone.id}/dns_records?${dnsQuery}`,
+    readAll(zoneClient, `/zones/${zone.id}/dns_records?${dnsQuery}`,
       "private-ai-certificate-dns-authorization"),
-    readPublicOriginRecords(client, plan, zone.id),
+    readPublicOriginRecords(zoneClient, plan, zone.id),
   ]);
   invariant(records.length <= 1,
     "Certificate Manager DNS-authorization name is occupied by ambiguous records.");
@@ -587,7 +589,10 @@ export async function readPrivateAiPrerequisiteState({
     blockers,
     changesNeeded: secrets.some(({ status }) => status === "missing")
       || !r2.exists || r2.lifecycle !== "exact-existing" || !dnsRecord,
-    apiAudit: client.audit,
+    apiAudit: [
+      ...accountClient.audit.map((entry) => ({ ...entry, scope: "account" })),
+      ...zoneClient.audit.map((entry) => ({ ...entry, scope: "zone" })),
+    ],
   });
 }
 
@@ -940,6 +945,8 @@ async function confirmAbsent(client, requestPath, operation, delaysMs, sleepImpl
 export async function rollbackPrivateAiPrerequisites({
   plan,
   token,
+  accountToken,
+  zoneToken,
   journal: rawJournal,
   sourceSha,
   fetchImpl = globalThis.fetch,
@@ -947,19 +954,20 @@ export async function rollbackPrivateAiPrerequisites({
   confirmationDelaysMs = [250, 500, 1_000, 2_000],
 }) {
   const journal = exactJournal(rawJournal, plan, sourceSha);
-  const client = createCloudflareClient({ token, fetchImpl });
+  const accountClient = createCloudflareClient({ token: accountToken ?? token, fetchImpl });
+  const zoneClient = createCloudflareClient({ token: zoneToken ?? token, fetchImpl });
   const deleted = { dns: false, secrets: [], r2Bucket: false };
   let lifecycle = "not-changed-by-run";
 
   if (journal.dns.created) {
     const requestPath = `/zones/${journal.dns.zoneId}/dns_records/${journal.dns.recordId}`;
-    const current = await client.request("GET", requestPath, {
+    const current = await zoneClient.request("GET", requestPath, {
       operation: "rollback-private-ai-dns-identity", allow404: true,
     });
     if (!current.notFound) {
       exactDnsRecord(current.result, plan);
-      await client.request("DELETE", requestPath, { operation: "rollback-private-ai-dns-delete" });
-      await confirmAbsent(client, requestPath, "rollback-private-ai-dns-confirmation",
+      await zoneClient.request("DELETE", requestPath, { operation: "rollback-private-ai-dns-delete" });
+      await confirmAbsent(zoneClient, requestPath, "rollback-private-ai-dns-confirmation",
         confirmationDelaysMs, sleepImpl);
       deleted.dns = true;
     }
@@ -969,7 +977,7 @@ export async function rollbackPrivateAiPrerequisites({
     const definition = plan.secrets.find(({ name }) => name === item.name);
     const requestPath = `/accounts/${plan.accountId}/secrets_store/stores/${plan.secretsStoreId}`
       + `/secrets/${item.id}`;
-    const current = await client.request("GET", requestPath, {
+    const current = await accountClient.request("GET", requestPath, {
       operation: `rollback-private-ai-secret-identity:${item.name}`, allow404: true,
     });
     if (current.notFound || current.result?.status === "deleted") {
@@ -980,10 +988,10 @@ export async function rollbackPrivateAiPrerequisites({
       { allowDeleted: true });
     invariant(secretDefinitionExact(secret, definition),
       `${item.name}: secret changed after provision; refusing unsafe rollback.`);
-    await client.request("DELETE", requestPath, {
+    await accountClient.request("DELETE", requestPath, {
       operation: `rollback-private-ai-secret-delete:${item.name}`,
     });
-    await confirmAbsent(client, requestPath, `rollback-private-ai-secret-confirmation:${item.name}`,
+    await confirmAbsent(accountClient, requestPath, `rollback-private-ai-secret-confirmation:${item.name}`,
       confirmationDelaysMs, sleepImpl);
     deleted.secrets.push({ name: item.name, status: "deleted" });
   }
@@ -991,27 +999,27 @@ export async function rollbackPrivateAiPrerequisites({
   const bucketBase = `/accounts/${plan.accountId}/r2/buckets/${encodeURIComponent(plan.r2.bucket)}`;
   const r2Headers = { "cf-r2-jurisdiction": plan.r2.jurisdiction };
   if (journal.r2.bucketCreated) {
-    const current = await client.request("GET", bucketBase, {
+    const current = await accountClient.request("GET", bucketBase, {
       operation: "rollback-private-ai-r2-identity", headers: r2Headers, allow404: true,
     });
     if (!current.notFound) {
       exactR2Bucket(current.result, plan);
       if (journal.r2.lifecycleMutationAttempted) {
-        const rules = await readCurrentLifecycle(plan, client,
+        const rules = await readCurrentLifecycle(plan, accountClient,
           "rollback-private-ai-r2-lifecycle-identity");
         invariant(sha256(canonicalJson(rules)) === journal.r2.desiredRulesDigest,
           "Cloudflare private-AI R2 lifecycle changed after provision; refusing bucket deletion.");
       }
-      await client.request("DELETE", bucketBase, {
+      await accountClient.request("DELETE", bucketBase, {
         operation: "rollback-private-ai-r2-delete", headers: r2Headers,
       });
-      await confirmAbsent(client, bucketBase, "rollback-private-ai-r2-confirmation",
+      await confirmAbsent(accountClient, bucketBase, "rollback-private-ai-r2-confirmation",
         confirmationDelaysMs, sleepImpl, r2Headers);
       deleted.r2Bucket = true;
     }
     lifecycle = "removed-with-created-bucket";
   } else if (journal.r2.lifecycleMutationAttempted) {
-    const currentRules = await readCurrentLifecycle(plan, client,
+    const currentRules = await readCurrentLifecycle(plan, accountClient,
       "rollback-private-ai-lifecycle-identity");
     const currentDigest = sha256(canonicalJson(currentRules));
     if (currentDigest === journal.r2.previousRulesDigest) {
@@ -1019,9 +1027,9 @@ export async function rollbackPrivateAiPrerequisites({
     } else {
       invariant(currentDigest === journal.r2.desiredRulesDigest,
         "Cloudflare private-AI lifecycle changed after provision; refusing unsafe rollback.");
-      await putLifecycle(plan, client, journal.r2.previousRules,
+      await putLifecycle(plan, accountClient, journal.r2.previousRules,
         "rollback-private-ai-lifecycle-restore");
-      const restored = await readCurrentLifecycle(plan, client,
+      const restored = await readCurrentLifecycle(plan, accountClient,
         "rollback-private-ai-lifecycle-confirmation");
       invariant(sha256(canonicalJson(restored)) === journal.r2.previousRulesDigest,
         "Cloudflare private-AI lifecycle rollback did not restore the exact prior policy.");
@@ -1043,8 +1051,9 @@ export async function rollbackPrivateAiPrerequisites({
     },
     preservedAuthorities: [...plan.excludedAuthorities],
     api: {
-      methods: [...new Set(client.audit.map(({ method }) => method))].sort(),
-      requestCount: client.audit.length,
+      methods: [...new Set([...accountClient.audit, ...zoneClient.audit]
+        .map(({ method }) => method))].sort(),
+      requestCount: accountClient.audit.length + zoneClient.audit.length,
     },
     sensitiveValuesRecorded: false,
     rawCloudflarePayloadRecorded: false,
@@ -1094,6 +1103,8 @@ function provisionEvidence(plan, initial, finalState, journal, apiAudit) {
 export async function provisionPrivateAiPrerequisites({
   plan,
   token,
+  accountToken,
+  zoneToken,
   confirmationDigest,
   sourceSha,
   fetchImpl = globalThis.fetch,
@@ -1104,10 +1115,13 @@ export async function provisionPrivateAiPrerequisites({
   invariant(confirmationDigest === plan.planDigest,
     "Cloudflare private-AI prerequisite confirmation does not match the exact plan digest.");
   exactSourceSha(sourceSha);
-  const initial = await readPrivateAiPrerequisiteState({ plan, token, fetchImpl });
+  const initial = await readPrivateAiPrerequisiteState({
+    plan, token, accountToken, zoneToken, fetchImpl,
+  });
   invariant(initial.blockers.length === 0,
     `Cloudflare private-AI prerequisite provision is blocked: ${initial.blockers.join(", ")}.`);
-  const client = createCloudflareClient({ token, fetchImpl });
+  const accountClient = createCloudflareClient({ token: accountToken ?? token, fetchImpl });
+  const zoneClient = createCloudflareClient({ token: zoneToken ?? token, fetchImpl });
   const journal = newProvisionJournal(plan, sourceSha);
   const values = generateMissingSecretValues(plan, initial, randomBytesImpl);
   try {
@@ -1115,14 +1129,14 @@ export async function provisionPrivateAiPrerequisites({
     const bucketBase = `/accounts/${plan.accountId}/r2/buckets/${encodeURIComponent(plan.r2.bucket)}`;
     let currentRules = clone(initial.r2.lifecycleRules);
     if (!initial.r2.exists) {
-      const created = await client.request("POST", `/accounts/${plan.accountId}/r2/buckets`, {
+      const created = await accountClient.request("POST", `/accounts/${plan.accountId}/r2/buckets`, {
         operation: "create-private-ai-derivatives-bucket",
         headers: r2Headers,
         body: { name: plan.r2.bucket },
       });
       exactR2Bucket(created.result, plan);
       journal.r2.bucketCreated = true;
-      const confirmed = await client.request("GET", bucketBase, {
+      const confirmed = await accountClient.request("GET", bucketBase, {
         operation: "confirm-private-ai-derivatives-bucket", headers: r2Headers,
       });
       exactR2Bucket(confirmed.result, plan);
@@ -1137,8 +1151,8 @@ export async function provisionPrivateAiPrerequisites({
       journal.r2.previousRulesDigest = sha256(canonicalJson(currentRules));
       journal.r2.desiredRules = clone(desiredRules);
       journal.r2.desiredRulesDigest = sha256(canonicalJson(desiredRules));
-      await putLifecycle(plan, client, desiredRules, "put-private-ai-derivatives-lifecycle");
-      const confirmedRules = await readCurrentLifecycle(plan, client,
+      await putLifecycle(plan, accountClient, desiredRules, "put-private-ai-derivatives-lifecycle");
+      const confirmedRules = await readCurrentLifecycle(plan, accountClient,
         "confirm-private-ai-derivatives-lifecycle");
       invariant(sha256(canonicalJson(confirmedRules)) === journal.r2.desiredRulesDigest,
         "Cloudflare private-AI derivatives lifecycle did not converge.");
@@ -1146,7 +1160,7 @@ export async function provisionPrivateAiPrerequisites({
 
     const missing = plan.secrets.filter(({ name }) => values.has(name));
     if (missing.length) {
-      const created = await client.request("POST",
+      const created = await accountClient.request("POST",
         `/accounts/${plan.accountId}/secrets_store/stores/${plan.secretsStoreId}/secrets`, {
           operation: "create-private-ai-prerequisite-secrets",
           body: missing.map((definition) => ({
@@ -1169,7 +1183,7 @@ export async function provisionPrivateAiPrerequisites({
       values.clear();
       await confirmSecrets({
         plan,
-        client,
+        client: accountClient,
         expectedNames: missing.map(({ name }) => name),
         sleepImpl,
         delaysMs: confirmationDelaysMs,
@@ -1178,7 +1192,7 @@ export async function provisionPrivateAiPrerequisites({
 
     if (!initial.dns.record) {
       const target = plan.certificateDnsAuthorization.record;
-      const created = await client.request("POST", `/zones/${initial.dns.zoneId}/dns_records`, {
+      const created = await zoneClient.request("POST", `/zones/${initial.dns.zoneId}/dns_records`, {
         operation: "create-private-ai-certificate-dns-authorization",
         body: {
           type: "CNAME",
@@ -1193,7 +1207,9 @@ export async function provisionPrivateAiPrerequisites({
       journal.dns = { created: true, zoneId: initial.dns.zoneId, recordId: record.id };
     }
 
-    const finalState = await readPrivateAiPrerequisiteState({ plan, token, fetchImpl });
+    const finalState = await readPrivateAiPrerequisiteState({
+      plan, token, accountToken, zoneToken, fetchImpl,
+    });
     invariant(finalState.blockers.length === 0 && !finalState.changesNeeded
       && finalState.secrets.every(({ status }) => status === "active")
       && finalState.r2.exists && finalState.r2.lifecycle === "exact-existing"
@@ -1202,7 +1218,12 @@ export async function provisionPrivateAiPrerequisites({
     const finalJournal = finalizeJournal(journal);
     return Object.freeze({
       evidence: provisionEvidence(plan, initial, finalState, finalJournal,
-        [...initial.apiAudit, ...client.audit, ...finalState.apiAudit]),
+        [
+          ...initial.apiAudit,
+          ...accountClient.audit.map((entry) => ({ ...entry, scope: "account" })),
+          ...zoneClient.audit.map((entry) => ({ ...entry, scope: "zone" })),
+          ...finalState.apiAudit,
+        ]),
       journal: finalJournal,
     });
   } catch (error) {
@@ -1214,6 +1235,8 @@ export async function provisionPrivateAiPrerequisites({
       failure.rollbackEvidence = await rollbackPrivateAiPrerequisites({
         plan,
         token,
+        accountToken,
+        zoneToken,
         journal: finalJournal,
         sourceSha,
         fetchImpl,
@@ -1231,8 +1254,12 @@ export async function provisionPrivateAiPrerequisites({
   }
 }
 
-export async function checkPrivateAiPrerequisites({ plan, token, fetchImpl = globalThis.fetch }) {
-  const state = await readPrivateAiPrerequisiteState({ plan, token, fetchImpl });
+export async function checkPrivateAiPrerequisites({
+  plan, token, accountToken, zoneToken, fetchImpl = globalThis.fetch,
+}) {
+  const state = await readPrivateAiPrerequisiteState({
+    plan, token, accountToken, zoneToken, fetchImpl,
+  });
   const evidence = privateAiPrerequisitePreflightEvidence(state);
   invariant(evidence.result === "pass", "Cloudflare private-AI prerequisites are not exact and active.");
   return Object.freeze({
@@ -1315,21 +1342,27 @@ export async function main(
     : null;
   let evidence;
   try {
-    const token = environment.CLOUDFLARE_API_TOKEN;
+    const accountToken = environment.CLOUDFLARE_ACCOUNT_API_TOKEN
+      || environment.CLOUDFLARE_API_TOKEN;
+    const zoneToken = environment.CLOUDFLARE_ZONE_API_TOKEN
+      || environment.CLOUDFLARE_API_TOKEN;
     if (action === "plan") {
       evidence = privateAiPrerequisitePlanEvidence(
         plan,
-        await readPrivateAiPublicOriginAbsence({ plan, token, fetchImpl }),
+        await readPrivateAiPublicOriginAbsence({ plan, zoneToken, fetchImpl }),
       );
     } else {
       if (action === "preflight") {
         evidence = privateAiPrerequisitePreflightEvidence(
-          await readPrivateAiPrerequisiteState({ plan, token, fetchImpl }),
+          await readPrivateAiPrerequisiteState({
+            plan, accountToken, zoneToken, fetchImpl,
+          }),
         );
       } else if (action === "provision") {
         const result = await provisionPrivateAiPrerequisites({
           plan,
-          token,
+          accountToken,
+          zoneToken,
           confirmationDigest: values["--confirm"],
           sourceSha,
           fetchImpl,
@@ -1337,7 +1370,9 @@ export async function main(
         evidence = result.evidence;
         await writeNewJson(values["--journal-out"], result.journal);
       } else if (action === "check") {
-        evidence = await checkPrivateAiPrerequisites({ plan, token, fetchImpl });
+        evidence = await checkPrivateAiPrerequisites({
+          plan, accountToken, zoneToken, fetchImpl,
+        });
       } else {
         const journal = JSON.parse(await readFile(path.resolve(values["--journal"]), "utf8"));
         invariant(values["--confirm"] === journal.journalDigest
@@ -1345,7 +1380,8 @@ export async function main(
         "Cloudflare private-AI rollback confirmation does not match the exact journal digest.");
         evidence = await rollbackPrivateAiPrerequisites({
           plan,
-          token,
+          accountToken,
+          zoneToken,
           journal,
           sourceSha,
           fetchImpl,

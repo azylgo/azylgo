@@ -47,7 +47,7 @@ resource "google_compute_subnetwork" "connector" {
 }
 
 resource "google_compute_subnetwork" "frontend" {
-  count = local.runtime_count
+  count = local.enabled_count
 
   project                  = var.project_id
   region                   = local.region
@@ -79,7 +79,7 @@ resource "google_compute_subnetwork" "proxy" {
 }
 
 resource "google_compute_address" "origin" {
-  count = local.runtime_count
+  count = local.enabled_count
 
   project      = var.project_id
   region       = local.region
@@ -87,6 +87,10 @@ resource "google_compute_address" "origin" {
   address_type = "INTERNAL"
   purpose      = "SHARED_LOADBALANCER_VIP"
   subnetwork   = google_compute_subnetwork.frontend[0].self_link
+
+  lifecycle {
+    prevent_destroy = true
+  }
 }
 
 resource "google_compute_address" "models" {

@@ -1,0 +1,6 @@
+# Repository tests and release evidence compare reviewed bytes. Keep every
+# detected text file identical on Windows and Linux; binary files stay binary.
+* text=auto eol=lf
+private-ai/**/*.json text eol=lf
+private-ai/**/.dockerignore text eol=lf
+private-ai/**/.gcloudignore text eol=lf

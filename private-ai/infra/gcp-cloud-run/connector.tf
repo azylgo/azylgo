@@ -1,5 +1,5 @@
 resource "google_cloud_run_v2_worker_pool" "cloudflare_connector" {
-  count = local.traffic_count
+  count = local.connector_count
 
   project             = var.project_id
   location            = local.region
@@ -79,8 +79,8 @@ resource "google_cloud_run_v2_worker_pool" "cloudflare_connector" {
 
   lifecycle {
     precondition {
-      condition     = local.deployment_profile.status == "release-approved" && local.deployment_profile.activation.allowed == true
-      error_message = "The outbound connector remains physically locked while profile.release.json is candidate-disabled."
+      condition     = local.runtime_profile_gate_satisfied
+      error_message = "The outbound connector requires the exact candidate-disabled profile before activation or the exact release-approved profile during activation."
     }
   }
 

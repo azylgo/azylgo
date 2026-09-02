@@ -1,7 +1,7 @@
 [CmdletBinding()]
 param(
   [Parameter(Mandatory = $true)]
-  [ValidateSet("plan", "preflight", "provision")]
+  [ValidateSet("plan", "preflight", "provision", "activation-plan", "activation-preflight", "activate")]
   [string]$Action,
 
   [Parameter(Mandatory = $true)]
@@ -29,6 +29,7 @@ $Region = "europe-west4"
 $ExpectedProjectNumber = "291639796625"
 $BackendPrefix = "azylgo/private-ai/gcp-cloud-run/foundation/v1"
 $ModulePath = [IO.Path]::GetFullPath($PSScriptRoot)
+$IsActivationAction = $Action -in @("activation-plan", "activation-preflight", "activate")
 $ExpectedLabels = [ordered]@{
   application = "azylgo-private-ai"
   environment = "production"
@@ -249,12 +250,14 @@ function Invoke-WithFoundationProvisionLock {
 function Get-ExactTfvarString {
   param(
     [Parameter(Mandatory = $true)][string]$Content,
-    [Parameter(Mandatory = $true)][string]$Name
+    [Parameter(Mandatory = $true)][string]$Name,
+    [switch]$AllowEmpty
   )
   $escaped = [Text.RegularExpressions.Regex]::Escape($Name)
+  $valuePattern = if ($AllowEmpty) { "[^`"\r\n]*" } else { "[^`"\r\n]+" }
   $matches = [Text.RegularExpressions.Regex]::Matches(
     $Content,
-    "(?m)^\s*$escaped\s*=\s*`"([^`"\r\n]+)`"\s*(?:#.*)?$"
+    "(?m)^\s*$escaped\s*=\s*`"($valuePattern)`"\s*(?:#.*)?$"
   )
   if ($matches.Count -ne 1) {
     Stop-Safely "FOUNDATION_TFVARS_CONTRACT_INVALID"
@@ -278,6 +281,22 @@ function Assert-ExactTfvarBoolean {
   }
 }
 
+function Get-ExactTfvarBoolean {
+  param(
+    [Parameter(Mandatory = $true)][string]$Content,
+    [Parameter(Mandatory = $true)][string]$Name
+  )
+  $escaped = [Text.RegularExpressions.Regex]::Escape($Name)
+  $matches = [Text.RegularExpressions.Regex]::Matches(
+    $Content,
+    "(?m)^\s*$escaped\s*=\s*(true|false)\s*(?:#.*)?$"
+  )
+  if ($matches.Count -ne 1) {
+    Stop-Safely "FOUNDATION_TFVARS_GATES_INVALID"
+  }
+  return [bool]::Parse($matches[0].Groups[1].Value)
+}
+
 function Get-ExactInputs {
   foreach ($localStateName in @("terraform.tfstate", "terraform.tfstate.backup")) {
     if (Test-Path -LiteralPath ([IO.Path]::Combine($ModulePath, $localStateName))) {
@@ -296,8 +315,20 @@ function Get-ExactInputs {
   }
   Assert-ExactTfvarBoolean -Content $content -Name "provision_resources" -Expected $false
   Assert-ExactTfvarBoolean -Content $content -Name "activate_runtime" -Expected $false
+  $provisionRuntimeCandidate = Get-ExactTfvarBoolean -Content $content -Name "provision_runtime_candidate"
+  $provisionConnectorCandidate = Get-ExactTfvarBoolean -Content $content -Name "provision_connector_candidate"
+  if ($provisionConnectorCandidate -and -not $provisionRuntimeCandidate) {
+    Stop-Safely "FOUNDATION_TFVARS_GATES_INVALID"
+  }
   $tfvarsProject = Get-ExactTfvarString -Content $content -Name "project_id"
   $runtimeStateBucket = Get-ExactTfvarString -Content $content -Name "state_bucket_name"
+  $runtimeImageSourceSha = Get-ExactTfvarString -Content $content -Name "runtime_image_source_sha" -AllowEmpty
+  $runtimePromotionSha = Get-ExactTfvarString -Content $content -Name "runtime_promotion_sha" -AllowEmpty
+  $runtimeProductionManifestObject = Get-ExactTfvarString -Content $content -Name "runtime_production_manifest_object" -AllowEmpty
+  $runtimeProductionManifestRawSha256 = Get-ExactTfvarString -Content $content -Name "runtime_production_manifest_raw_sha256" -AllowEmpty
+  $runtimeProductionManifestCanonicalSha256 = Get-ExactTfvarString -Content $content -Name "runtime_production_manifest_canonical_sha256" -AllowEmpty
+  $runtimeStageProductionReceiptObject = Get-ExactTfvarString -Content $content -Name "runtime_stage_production_receipt_object" -AllowEmpty
+  $runtimeStageProductionReceiptSha256 = Get-ExactTfvarString -Content $content -Name "runtime_stage_production_receipt_sha256" -AllowEmpty
   if ($tfvarsProject -cne $ProjectId -or $runtimeStateBucket -ceq $TerraformStateBucket) {
     Stop-Safely "FOUNDATION_TFVARS_IDENTITY_MISMATCH"
   }
@@ -310,6 +341,15 @@ function Get-ExactInputs {
     path                = $item.FullName
     sha256              = (Get-FileHash -LiteralPath $item.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
     runtimeStateBucket  = $runtimeStateBucket
+    provisionRuntimeCandidate = $provisionRuntimeCandidate
+    provisionConnectorCandidate = $provisionConnectorCandidate
+    runtimeImageSourceSha = $runtimeImageSourceSha
+    runtimePromotionSha = $runtimePromotionSha
+    runtimeProductionManifestObject = $runtimeProductionManifestObject
+    runtimeProductionManifestRawSha256 = $runtimeProductionManifestRawSha256
+    runtimeProductionManifestCanonicalSha256 = $runtimeProductionManifestCanonicalSha256
+    runtimeStageProductionReceiptObject = $runtimeStageProductionReceiptObject
+    runtimeStageProductionReceiptSha256 = $runtimeStageProductionReceiptSha256
   }
 }
 
@@ -334,9 +374,15 @@ function Get-ModuleSourceDigest {
 function New-FoundationPlan {
   param([Parameter(Mandatory = $true)]$Inputs)
   $wrapperSha256 = (Get-FileHash -LiteralPath $PSCommandPath -Algorithm SHA256).Hash.ToLowerInvariant()
+  $planKind = if ($IsActivationAction) {
+    "azylgo-gcp-runtime-activation-plan"
+  }
+  else {
+    "azylgo-gcp-foundation-bootstrap-plan"
+  }
   $contract = [ordered]@{
     schemaVersion = 1
-    kind          = "azylgo-gcp-foundation-bootstrap-plan"
+    kind          = $planKind
     projectId     = $ProjectId
     region        = $Region
     module        = [ordered]@{
@@ -363,11 +409,34 @@ function New-FoundationPlan {
     }
     terraformGates = [ordered]@{
       provisionResources = $true
-      activateRuntime     = $false
+      provisionRuntimeCandidate = $IsActivationAction -or $Inputs.provisionRuntimeCandidate
+      provisionConnectorCandidate = $IsActivationAction -or $Inputs.provisionConnectorCandidate
+      activateRuntime     = $IsActivationAction
       savedPlanOnly       = $true
-      deleteOrReplace     = "forbiddenExceptExactAuthorityMigrations"
+      deleteOrReplace     = if ($IsActivationAction) {
+        "forbiddenExceptExactCandidateAuthorityRevocations"
+      } else {
+        "forbiddenExceptExactAuthorityMigrations"
+      }
+      exactCandidateAuthorityRevocations = [ordered]@{
+        required = $IsActivationAction
+        addresses = @(
+          "google_project_iam_member.runtime_evidence_monitoring[0]",
+          "google_storage_bucket_iam_member.runtime_evidence_manifest_reader[0]",
+          "google_storage_bucket_iam_member.runtime_evidence_phase_b_reader[0]",
+          "google_storage_bucket_iam_member.runtime_evidence_launch_reader[0]",
+          "google_storage_bucket_iam_member.phase_b_runtime_evidence_launch_reader[0]",
+          "google_storage_bucket_iam_member.phase_b_evidence_viewer[0]",
+          "google_storage_bucket_iam_member.runtime_evidence_output_writer[0]",
+          "google_storage_bucket_iam_member.runtime_evidence_state_cas[0]",
+          "google_secret_manager_secret_iam_member.runtime_evidence_hmac_access[0]",
+          "google_compute_firewall.runtime_evidence_private_origin[0]",
+          "google_cloud_run_v2_job_iam_member.phase_b_executes_runtime_evidence[0]",
+          "google_cloud_run_v2_job_iam_member.phase_b_reads_runtime_evidence[0]"
+        )
+      }
       exactIamAuthorityHandoff = [ordered]@{
-        allowed = $true
+        allowed = -not $IsActivationAction
         from    = "azylgo-image-builder@$ProjectId.iam.gserviceaccount.com"
         to      = "azylgo-ai-release-proof@$ProjectId.iam.gserviceaccount.com"
         addresses = @(
@@ -377,7 +446,7 @@ function New-FoundationPlan {
         )
       }
       exactGithubWifSubjectRestriction = [ordered]@{
-        allowed = $true
+        allowed = -not $IsActivationAction
         entries = @(
           [ordered]@{
             address = "google_service_account_iam_member.github_image_release_wif[0]"
@@ -398,6 +467,14 @@ function New-FoundationPlan {
             to = "principal://iam.googleapis.com/projects/$ExpectedProjectNumber/locations/global/workloadIdentityPools/azylgo-github-main/subject/repo:azylgo@311873853/azylgo@1319572211:environment:production"
           }
         )
+      }
+      exactPhaseBReleaseEvidenceReaderMigration = [ordered]@{
+        allowed     = -not $IsActivationAction
+        address     = "google_storage_bucket_iam_member.phase_b_evidence_viewer[0]"
+        fromRole    = "roles/storage.objectViewer"
+        toRole      = "projects/$ProjectId/roles/azylgoPhaseBReleaseEvidenceGet"
+        permissions = @("storage.objects.get")
+        prefixes    = @("private-ai-release/phase-a/", "private-ai-release/phase-b/")
       }
     }
     secretBoundary = [ordered]@{
@@ -616,6 +693,124 @@ function Get-GcpFoundationState {
   }
 }
 
+function Assert-ActivationRequiredApis {
+  param([Parameter(Mandatory = $true)]$Tooling)
+  $result = Invoke-RequiredNative -Executable $Tooling.gcloud -Arguments @(
+    "services", "list", "--enabled", "--project=$ProjectId",
+    "--filter=config.name=vpcaccess.googleapis.com", "--format=json", "--quiet"
+  ) -Failure "ACTIVATION_REQUIRED_API_READ_FAILED"
+  $parsed = ConvertFrom-ExactJson $result.stdout "ACTIVATION_REQUIRED_API_RESPONSE_INVALID"
+  $services = @($parsed)
+  if ($services.Count -ne 1 -or
+      [string]$services[0].config.name -cne "vpcaccess.googleapis.com") {
+    Stop-Safely "ACTIVATION_REQUIRED_API_NOT_ENABLED"
+  }
+}
+
+function Test-ExactJsonProperties {
+  param(
+    [Parameter(Mandatory = $true)]$Value,
+    [Parameter(Mandatory = $true)][string[]]$Names
+  )
+  if ($Value -isnot [Management.Automation.PSCustomObject]) {
+    return $false
+  }
+  $actual = @($Value.PSObject.Properties.Name | Sort-Object)
+  $expected = @($Names | Sort-Object)
+  return (ConvertTo-CompactJson $actual) -ceq (ConvertTo-CompactJson $expected)
+}
+
+function Assert-ActivationPromotionContract {
+  param(
+    [Parameter(Mandatory = $true)]$Tooling,
+    [Parameter(Mandatory = $true)]$Inputs
+  )
+  $sourceSha = [string]$Inputs.runtimeImageSourceSha
+  $promotionSha = [string]$Inputs.runtimePromotionSha
+  $manifestObject = [string]$Inputs.runtimeProductionManifestObject
+  $manifestRawSha256 = [string]$Inputs.runtimeProductionManifestRawSha256
+  $manifestCanonicalSha256 = [string]$Inputs.runtimeProductionManifestCanonicalSha256
+  $receiptObject = [string]$Inputs.runtimeStageProductionReceiptObject
+  $receiptSha256 = [string]$Inputs.runtimeStageProductionReceiptSha256
+  $bucket = "azylgo-private-ai-20260831-runtime-manifest-eu"
+  $manifestPattern = "^gs://$bucket/runtime-candidates/$sourceSha/promotions/$promotionSha/$manifestCanonicalSha256/model-manifest\.production\.json#[1-9][0-9]*$"
+  $receiptPattern = "^gs://$bucket/runtime-candidates/$sourceSha/promotions/$promotionSha/release-controller/stage-production/[1-9][0-9]*/[1-9][0-9]*/$receiptSha256/receipt\.json#[1-9][0-9]*$"
+  if ($sourceSha -cnotmatch "^[a-f0-9]{40}$" -or $promotionSha -cnotmatch "^[a-f0-9]{40}$" -or
+      $sourceSha -ceq $promotionSha -or $manifestRawSha256 -cnotmatch "^[a-f0-9]{64}$" -or
+      $manifestCanonicalSha256 -cnotmatch "^[a-f0-9]{64}$" -or $receiptSha256 -cnotmatch "^[a-f0-9]{64}$" -or
+      $manifestObject -cnotmatch $manifestPattern -or $receiptObject -cnotmatch $receiptPattern) {
+    Stop-Safely "ACTIVATION_PROMOTION_INPUTS_INVALID"
+  }
+  $receiptFile = New-PrivateTempPath ".stage-production-receipt.json"
+  $manifestFile = New-PrivateTempPath ".production-manifest.json"
+  try {
+    Invoke-RequiredNative -Executable $Tooling.gcloud -Arguments @(
+      "storage", "cp", $receiptObject, $receiptFile, "--no-clobber", "--quiet"
+    ) -Failure "ACTIVATION_STAGE_PRODUCTION_RECEIPT_READ_FAILED" | Out-Null
+    Invoke-RequiredNative -Executable $Tooling.gcloud -Arguments @(
+      "storage", "cp", $manifestObject, $manifestFile, "--no-clobber", "--quiet"
+    ) -Failure "ACTIVATION_PRODUCTION_MANIFEST_READ_FAILED" | Out-Null
+    $receiptActualSha256 = (Get-FileHash -LiteralPath $receiptFile -Algorithm SHA256).Hash.ToLowerInvariant()
+    $manifestActualSha256 = (Get-FileHash -LiteralPath $manifestFile -Algorithm SHA256).Hash.ToLowerInvariant()
+    if ($receiptActualSha256 -cne $receiptSha256 -or $manifestActualSha256 -cne $manifestRawSha256) {
+      Stop-Safely "ACTIVATION_PROMOTION_RAW_SHA256_MISMATCH"
+    }
+    $receiptBytes = [IO.File]::ReadAllBytes($receiptFile)
+    $manifestBytes = [IO.File]::ReadAllBytes($manifestFile)
+    if ($receiptBytes.Length -lt 2 -or $receiptBytes.Length -gt 1048576 -or
+        $manifestBytes.Length -lt 2 -or $manifestBytes.Length -gt 10485760 -or
+        $receiptBytes[$receiptBytes.Length - 1] -ne 0x0A -or
+        $manifestBytes[$manifestBytes.Length - 1] -ne 0x0A) {
+      Stop-Safely "ACTIVATION_PROMOTION_CANONICAL_BYTES_INVALID"
+    }
+    $receipt = ConvertFrom-ExactJson ([Text.Encoding]::UTF8.GetString($receiptBytes)) `
+      "ACTIVATION_STAGE_PRODUCTION_RECEIPT_JSON_INVALID"
+    if (-not (Test-ExactJsonProperties $receipt @(
+          "schemaVersion", "status", "sourceSha", "promotionSha", "activationAllowedByThisRecordAlone",
+          "request", "stageCandidateReceipt", "verificationReceipt", "promotionBundle", "production",
+          "workflow", "mutations", "contentFree"
+        )) -or
+        [string]$receipt.schemaVersion -cne "azylgo.private-ai.runtime-stage-production-receipt.v1" -or
+        [string]$receipt.status -cne "verified" -or [string]$receipt.sourceSha -cne $sourceSha -or
+        [string]$receipt.promotionSha -cne $promotionSha -or
+        [bool]$receipt.activationAllowedByThisRecordAlone -ne $false -or [bool]$receipt.contentFree -ne $true -or
+        -not (Test-ExactJsonProperties $receipt.production @("manifest", "profile", "boundary")) -or
+        -not (Test-ExactJsonProperties $receipt.production.manifest @("object", "rawSha256", "canonicalSha256")) -or
+        [string]$receipt.production.manifest.object -cne $manifestObject -or
+        [string]$receipt.production.manifest.rawSha256 -cne $manifestRawSha256 -or
+        [string]$receipt.production.manifest.canonicalSha256 -cne $manifestCanonicalSha256 -or
+        -not (Test-ExactJsonProperties $receipt.workflow @(
+          "repository", "ref", "eventName", "workflow", "workflowSha", "runId", "runAttempt"
+        )) -or [string]$receipt.workflow.repository -cne "azylgo/azylgo" -or
+        [string]$receipt.workflow.ref -cne "refs/heads/main" -or
+        [string]$receipt.workflow.eventName -cne "workflow_dispatch" -or
+        [string]$receipt.workflow.workflow -cne ".github/workflows/private-ai-runtime-release.yml" -or
+        [string]$receipt.workflow.workflowSha -cne $promotionSha -or
+        [string]$receipt.workflow.runId -cnotmatch "^[1-9][0-9]*$" -or
+        [string]$receipt.workflow.runAttempt -cnotmatch "^[1-9][0-9]*$" -or
+        -not (Test-ExactJsonProperties $receipt.mutations @("createOnlyUploads", "objectsCreated", "readbackVerified")) -or
+        [bool]$receipt.mutations.createOnlyUploads -ne $true -or
+        [int64]$receipt.mutations.objectsCreated -ne 4 -or [bool]$receipt.mutations.readbackVerified -ne $true) {
+      Stop-Safely "ACTIVATION_STAGE_PRODUCTION_RECEIPT_CONTRACT_INVALID"
+    }
+    return [ordered]@{
+      verified                       = $true
+      sourceSha                      = $sourceSha
+      promotionSha                   = $promotionSha
+      receiptRawSha256               = $receiptSha256
+      manifestRawSha256              = $manifestRawSha256
+      manifestCanonicalSha256        = $manifestCanonicalSha256
+      receiptGenerationQualified     = $true
+      manifestGenerationQualified    = $true
+      activationAllowedByReceiptAlone = $false
+    }
+  }
+  finally {
+    Remove-PrivateTempFile $receiptFile
+    Remove-PrivateTempFile $manifestFile
+  }
+}
+
 function New-ExactTerraformStateBucket {
   param([Parameter(Mandatory = $true)]$Tooling)
   Invoke-RequiredNative -Executable $Tooling.gcloud -Arguments @(
@@ -770,36 +965,182 @@ function Test-ExactGithubWifSubjectRestriction {
   )
 }
 
+function Test-ExactPhaseBReleaseEvidenceReaderMigration {
+  param(
+    [Parameter(Mandatory = $true)]$Resource,
+    [Parameter(Mandatory = $true)][object[]]$Actions
+  )
+  if ($Actions.Count -ne 2 -or -not ($Actions -contains "delete") -or
+      -not ($Actions -contains "create") -or
+      [string]$Resource.address -cne "google_storage_bucket_iam_member.phase_b_evidence_viewer[0]") {
+    return $false
+  }
+  $before = $Resource.change.before
+  $after = $Resource.change.after
+  $member = "serviceAccount:azylgo-ai-release-proof@$ProjectId.iam.gserviceaccount.com"
+  $bucket = "$ProjectId-release-evidence-eu"
+  $expectedExpression = "resource.name.startsWith(`"projects/_/buckets/$bucket/objects/private-ai-release/phase-a/`") || resource.name.startsWith(`"projects/_/buckets/$bucket/objects/private-ai-release/phase-b/`")"
+  $afterConditions = @($after.condition)
+  return (
+    [string]$before.bucket -ceq $bucket -and [string]$after.bucket -ceq $bucket -and
+    [string]$before.member -ceq $member -and [string]$after.member -ceq $member -and
+    [string]$before.role -ceq "roles/storage.objectViewer" -and
+    [string]$after.role -ceq "projects/$ProjectId/roles/azylgoPhaseBReleaseEvidenceGet" -and
+    $afterConditions.Count -eq 1 -and
+    [string]$afterConditions[0].title -ceq "phase-b-exact-release-evidence-prefixes" -and
+    [string]$afterConditions[0].expression -ceq $expectedExpression
+  )
+}
+
+function Test-ExactCandidateAuthorityRevocation {
+  param(
+    [Parameter(Mandatory = $true)]$Resource,
+    [Parameter(Mandatory = $true)][object[]]$Actions,
+    [Parameter(Mandatory = $true)][string]$RuntimeStateBucket
+  )
+  if ($Actions.Count -ne 1 -or $Actions[0] -cne "delete" -or
+      $null -eq $Resource.change.before -or $null -ne $Resource.change.after) {
+    return $false
+  }
+  $address = [string]$Resource.address
+  $before = $Resource.change.before
+  $runtimeEvidenceMember = "serviceAccount:azylgo-ai-runtime-evidence@$ProjectId.iam.gserviceaccount.com"
+  $phaseBMember = "serviceAccount:azylgo-ai-release-proof@$ProjectId.iam.gserviceaccount.com"
+  $releaseEvidenceBucket = "$ProjectId-release-evidence-eu"
+  $launchBucket = "$ProjectId-runtime-evidence-launch-eu"
+  $jobName = "azylgo-private-ai-runtime-evidence"
+  $qualifiedJobName = "projects/$ProjectId/locations/$Region/jobs/$jobName"
+
+  switch -CaseSensitive ($address) {
+    "google_project_iam_member.runtime_evidence_monitoring[0]" {
+      return [string]$before.project -ceq $ProjectId -and
+        [string]$before.role -ceq "projects/$ProjectId/roles/azylgoRuntimeEvidenceMonitoring" -and
+        [string]$before.member -ceq $runtimeEvidenceMember
+    }
+    "google_storage_bucket_iam_member.runtime_evidence_manifest_reader[0]" {
+      return [string]$before.bucket -ceq "azylgo-private-ai-20260831-runtime-manifest-eu" -and
+        [string]$before.role -ceq "projects/$ProjectId/roles/azylgoRuntimeEvidenceObjectReader" -and
+        [string]$before.member -ceq $runtimeEvidenceMember
+    }
+    "google_storage_bucket_iam_member.runtime_evidence_phase_b_reader[0]" {
+      return [string]$before.bucket -ceq $releaseEvidenceBucket -and
+        [string]$before.role -ceq "projects/$ProjectId/roles/azylgoRuntimeEvidenceObjectReader" -and
+        [string]$before.member -ceq $runtimeEvidenceMember
+    }
+    "google_storage_bucket_iam_member.runtime_evidence_launch_reader[0]" {
+      return [string]$before.bucket -ceq $launchBucket -and
+        [string]$before.role -ceq "projects/$ProjectId/roles/azylgoRuntimeEvidenceObjectReader" -and
+        [string]$before.member -ceq $runtimeEvidenceMember
+    }
+    "google_storage_bucket_iam_member.phase_b_runtime_evidence_launch_reader[0]" {
+      $conditions = @($before.condition)
+      return [string]$before.bucket -ceq $launchBucket -and
+        [string]$before.role -ceq "projects/$ProjectId/roles/azylgoRuntimeEvidenceObjectReader" -and
+        [string]$before.member -ceq $phaseBMember -and $conditions.Count -eq 1 -and
+        [string]$conditions[0].title -ceq "exact-phase-b-runtime-evidence-launch-object" -and
+        [string]$conditions[0].expression -cmatch "^resource\.name == `"projects/_/buckets/$([Text.RegularExpressions.Regex]::Escape($launchBucket))/objects/runtime-evidence-launch/[a-f0-9]{40}/launch\.json`"$"
+    }
+    "google_storage_bucket_iam_member.phase_b_evidence_viewer[0]" {
+      $conditions = @($before.condition)
+      $expectedExpression = "resource.name.startsWith(`"projects/_/buckets/$releaseEvidenceBucket/objects/private-ai-release/phase-a/`") || resource.name.startsWith(`"projects/_/buckets/$releaseEvidenceBucket/objects/private-ai-release/phase-b/`")"
+      return [string]$before.bucket -ceq $releaseEvidenceBucket -and
+        [string]$before.role -ceq "projects/$ProjectId/roles/azylgoPhaseBReleaseEvidenceGet" -and
+        [string]$before.member -ceq $phaseBMember -and $conditions.Count -eq 1 -and
+        [string]$conditions[0].title -ceq "phase-b-exact-release-evidence-prefixes" -and
+        [string]$conditions[0].expression -ceq $expectedExpression
+    }
+    "google_storage_bucket_iam_member.runtime_evidence_output_writer[0]" {
+      return [string]$before.bucket -ceq $releaseEvidenceBucket -and
+        [string]$before.role -ceq "projects/$ProjectId/roles/azylgoRuntimeEvidenceObjectWriter" -and
+        [string]$before.member -ceq $runtimeEvidenceMember
+    }
+    "google_storage_bucket_iam_member.runtime_evidence_state_cas[0]" {
+      return [string]$before.bucket -ceq $RuntimeStateBucket -and
+        [string]$before.role -ceq "projects/$ProjectId/roles/azylgoRuntimeEvidenceCas" -and
+        [string]$before.member -ceq $runtimeEvidenceMember
+    }
+    "google_secret_manager_secret_iam_member.runtime_evidence_hmac_access[0]" {
+      $expectedSecretId = "azylgo-private-ai-tunnel-hmac"
+      $qualifiedSecretId = "projects/$ProjectId/secrets/$expectedSecretId"
+      return @($expectedSecretId, $qualifiedSecretId) -ccontains [string]$before.secret_id -and
+        [string]$before.role -ceq "roles/secretmanager.secretAccessor" -and
+        [string]$before.member -ceq $runtimeEvidenceMember
+    }
+    "google_compute_firewall.runtime_evidence_private_origin[0]" {
+      return [string]$before.project -ceq $ProjectId -and
+        [string]$before.name -ceq "azylgo-ai-run-evidence-origin" -and
+        [string]$before.direction -ceq "EGRESS" -and [int64]$before.priority -eq 705
+    }
+    "google_cloud_run_v2_job_iam_member.phase_b_executes_runtime_evidence[0]" {
+      return [string]$before.project -ceq $ProjectId -and [string]$before.location -ceq $Region -and
+        @($jobName, $qualifiedJobName) -ccontains [string]$before.name -and
+        [string]$before.role -ceq "roles/run.invoker" -and [string]$before.member -ceq $phaseBMember
+    }
+    "google_cloud_run_v2_job_iam_member.phase_b_reads_runtime_evidence[0]" {
+      return [string]$before.project -ceq $ProjectId -and [string]$before.location -ceq $Region -and
+        @($jobName, $qualifiedJobName) -ccontains [string]$before.name -and
+        [string]$before.role -ceq "projects/$ProjectId/roles/azylgoRuntimeEvidenceRead" -and
+        [string]$before.member -ceq $phaseBMember
+    }
+    default { return $false }
+  }
+}
+
 function Get-TerraformPlanSummary {
   param(
     [Parameter(Mandatory = $true)]$Tooling,
     [Parameter(Mandatory = $true)][string]$PlanFile,
     [Parameter(Mandatory = $true)][string]$RuntimeStateBucket,
-    [Parameter(Mandatory = $true)][string]$ProjectNumber
+    [Parameter(Mandatory = $true)][string]$ProjectNumber,
+    [Parameter(Mandatory = $true)][ValidateSet("Foundation", "Activation")][string]$Mode
   )
   $show = Invoke-RequiredNative -Executable $Tooling.terraform -Arguments @(
     "-chdir=$ModulePath", "show", "-json", $PlanFile
   ) -Failure "FOUNDATION_TERRAFORM_PLAN_READ_FAILED"
   $plan = ConvertFrom-ExactJson $show.stdout "FOUNDATION_TERRAFORM_PLAN_RESPONSE_INVALID"
   Assert-NoSecretPayloadFields $plan
+  $expectedActivation = $Mode -ceq "Activation"
   if ($plan.variables.provision_resources.value -ne $true -or
-      $plan.variables.activate_runtime.value -ne $false -or
+      $plan.variables.activate_runtime.value -ne $expectedActivation -or
       [string]$plan.variables.project_id.value -cne $ProjectId -or
       [string]$plan.variables.state_bucket_name.value -cne $RuntimeStateBucket -or
       [string]$plan.variables.state_bucket_name.value -ceq $TerraformStateBucket) {
     Stop-Safely "FOUNDATION_TERRAFORM_PLAN_GATES_INVALID"
   }
   $candidateVariable = $plan.variables.PSObject.Properties["provision_runtime_candidate"]
+  $connectorVariable = $plan.variables.PSObject.Properties["provision_connector_candidate"]
   $sourceVariable = $plan.variables.PSObject.Properties["runtime_image_source_sha"]
-  if ($null -eq $candidateVariable -or $null -eq $sourceVariable -or
+  if ($null -eq $candidateVariable -or $null -eq $connectorVariable -or $null -eq $sourceVariable -or
       $null -eq $candidateVariable.Value.PSObject.Properties["value"] -or
+      $null -eq $connectorVariable.Value.PSObject.Properties["value"] -or
       $null -eq $sourceVariable.Value.PSObject.Properties["value"] -or
       -not ($candidateVariable.Value.value -is [bool]) -or
+      -not ($connectorVariable.Value.value -is [bool]) -or
       -not ($sourceVariable.Value.value -is [string])) {
     Stop-Safely "FOUNDATION_TERRAFORM_PLAN_RUNTIME_CANDIDATE_INVALID"
   }
   $provisionRuntimeCandidate = [bool]$candidateVariable.Value.value
+  $provisionConnectorCandidate = [bool]$connectorVariable.Value.value
   $runtimeImageSourceSha = [string]$sourceVariable.Value.value
+  if ($expectedActivation -and (-not $provisionRuntimeCandidate -or -not $provisionConnectorCandidate)) {
+    Stop-Safely "ACTIVATION_TERRAFORM_PLAN_GATES_INVALID"
+  }
+  if ($expectedActivation) {
+    $promotionSha = [string]$plan.variables.runtime_promotion_sha.value
+    $manifestObject = [string]$plan.variables.runtime_production_manifest_object.value
+    $manifestRawSha256 = [string]$plan.variables.runtime_production_manifest_raw_sha256.value
+    $manifestCanonicalSha256 = [string]$plan.variables.runtime_production_manifest_canonical_sha256.value
+    $receiptObject = [string]$plan.variables.runtime_stage_production_receipt_object.value
+    $receiptSha256 = [string]$plan.variables.runtime_stage_production_receipt_sha256.value
+    if ($promotionSha -cnotmatch "^[a-f0-9]{40}$" -or $promotionSha -ceq $runtimeImageSourceSha -or
+        $manifestRawSha256 -cnotmatch "^[a-f0-9]{64}$" -or
+        $manifestCanonicalSha256 -cnotmatch "^[a-f0-9]{64}$" -or
+        $receiptSha256 -cnotmatch "^[a-f0-9]{64}$" -or
+        $manifestObject -cnotmatch "^gs://azylgo-private-ai-20260831-runtime-manifest-eu/runtime-candidates/$runtimeImageSourceSha/promotions/$promotionSha/$manifestCanonicalSha256/model-manifest\.production\.json#[1-9][0-9]*$" -or
+        $receiptObject -cnotmatch "^gs://azylgo-private-ai-20260831-runtime-manifest-eu/runtime-candidates/$runtimeImageSourceSha/promotions/$promotionSha/release-controller/stage-production/[1-9][0-9]*/[1-9][0-9]*/$receiptSha256/receipt\.json#[1-9][0-9]*$") {
+      Stop-Safely "ACTIVATION_TERRAFORM_PLAN_PROMOTION_INVALID"
+    }
+  }
   if (($provisionRuntimeCandidate -and $runtimeImageSourceSha -cnotmatch "^[a-f0-9]{40}$") -or
       (-not $provisionRuntimeCandidate -and
         $runtimeImageSourceSha -cnotmatch "^(?:|[a-f0-9]{40})$")) {
@@ -807,17 +1148,42 @@ function Get-TerraformPlanSummary {
   }
   $counts = [ordered]@{
     create = 0; update = 0; read = 0; noOp = 0
-    authorityHandoff = 0; wifSubjectRestriction = 0
+    authorityHandoff = 0; wifSubjectRestriction = 0; phaseBReleaseReaderMigration = 0
+    candidateAuthorityRevocation = 0
+    connectorCandidateExisting = 0; runtimeCandidateExisting = 0
   }
   foreach ($resource in @($plan.resource_changes)) {
     $actions = @($resource.change.actions)
-    if (Test-ExactPhaseBAuthorityHandoff -Resource $resource -Actions $actions) {
+    if ([string]$resource.address -ceq "google_cloud_run_v2_job.runtime_evidence[0]" -and
+        -not ($actions -contains "create") -and -not ($actions -contains "delete") -and
+        $null -ne $resource.change.after) {
+      $counts.runtimeCandidateExisting += 1
+    }
+    if ([string]$resource.address -in @(
+        "google_cloud_run_v2_worker_pool.cloudflare_connector[0]",
+        "google_secret_manager_secret_iam_member.connector_token_access[0]"
+      ) -and -not ($actions -contains "create") -and -not ($actions -contains "delete") -and
+        $null -ne $resource.change.after) {
+      $counts.connectorCandidateExisting += 1
+    }
+    if ($expectedActivation -and (Test-ExactCandidateAuthorityRevocation -Resource $resource `
+        -Actions $actions -RuntimeStateBucket $RuntimeStateBucket)) {
+      $counts.candidateAuthorityRevocation += 1
+      continue
+    }
+    if (-not $expectedActivation -and (Test-ExactPhaseBAuthorityHandoff `
+        -Resource $resource -Actions $actions)) {
       $counts.authorityHandoff += 1
       continue
     }
-    if (Test-ExactGithubWifSubjectRestriction -Resource $resource -Actions $actions `
-        -ProjectNumber $ProjectNumber) {
+    if (-not $expectedActivation -and (Test-ExactGithubWifSubjectRestriction `
+        -Resource $resource -Actions $actions -ProjectNumber $ProjectNumber)) {
       $counts.wifSubjectRestriction += 1
+      continue
+    }
+    if (-not $expectedActivation -and (Test-ExactPhaseBReleaseEvidenceReaderMigration `
+        -Resource $resource -Actions $actions)) {
+      $counts.phaseBReleaseReaderMigration += 1
       continue
     }
     if ($actions -contains "delete" -or
@@ -829,6 +1195,17 @@ function Get-TerraformPlanSummary {
       else { $counts[$action] += 1 }
     }
   }
+  if ($expectedActivation -and $counts.candidateAuthorityRevocation -ne 12) {
+    Stop-Safely "ACTIVATION_CANDIDATE_AUTHORITY_REVOCATION_INCOMPLETE"
+  }
+  if ($expectedActivation -and ($counts.runtimeCandidateExisting -ne 1 -or
+      $counts.connectorCandidateExisting -ne 2)) {
+    Stop-Safely "ACTIVATION_EXISTING_CANDIDATES_REQUIRED"
+  }
+  if (-not $expectedActivation -and $provisionConnectorCandidate -and
+      $counts.runtimeCandidateExisting -ne 1) {
+    Stop-Safely "FOUNDATION_CONNECTOR_REQUIRES_EXISTING_RUNTIME_CANDIDATE"
+  }
   if ($counts.authorityHandoff -notin @(0, 3)) {
     Stop-Safely "FOUNDATION_PHASE_B_AUTHORITY_HANDOFF_INCOMPLETE"
   }
@@ -838,7 +1215,10 @@ function Get-TerraformPlanSummary {
   return [ordered]@{
     sha256                    = (Get-FileHash -LiteralPath $PlanFile -Algorithm SHA256).Hash.ToLowerInvariant()
     provisionRuntimeCandidate = $provisionRuntimeCandidate
+    provisionConnectorCandidate = $provisionConnectorCandidate
+    activateRuntime           = $expectedActivation
     runtimeImageSourceSha     = $runtimeImageSourceSha
+    runtimeStateBucket        = $RuntimeStateBucket
     changes                   = $counts
   }
 }
@@ -849,7 +1229,9 @@ function Publish-RuntimeEvidenceLaunchDescriptor {
     [Parameter(Mandatory = $true)]$Summary,
     [Parameter(Mandatory = $true)][string]$LaunchDescriptorFile,
     [Parameter(Mandatory = $true)][string]$StagingReadbackFile,
-    [Parameter(Mandatory = $true)][string]$FinalReadbackFile
+    [Parameter(Mandatory = $true)][string]$FinalReadbackFile,
+    [Parameter(Mandatory = $true)][string]$JobContractFile,
+    [Parameter(Mandatory = $true)][string]$JobContractReadbackFile
   )
   if ($Summary.provisionRuntimeCandidate -ne $true -or
       [string]$Summary.runtimeImageSourceSha -cnotmatch "^[a-f0-9]{40}$" -or
@@ -867,7 +1249,9 @@ function Publish-RuntimeEvidenceLaunchDescriptor {
     "projectId", "region", "sourceSha", "jobName", "serviceAccount", "policySha256",
     "taskCount", "parallelism", "maxRetries", "externalTimeoutSeconds", "internalDeadlineSeconds",
     "candidatePhaseOnly", "executionAuthorityActive", "executionOverridesAllowed",
-    "inertAfterActivation", "launchDescriptorObject", "launchDescriptorPublisher"
+    "inertAfterActivation", "launchDescriptorObject", "launchDescriptorPublisher",
+    "gatewayService", "candidateManifest", "candidateProfile", "phaseB", "outputObject",
+    "casBucket", "privateOrigin", "container", "hmacSecret", "network", "stageCandidateReceipt"
   )
   $actualContractKeys = @($contract.PSObject.Properties | ForEach-Object { $_.Name })
   $expectedContractKeySet = (@($expectedContractKeys | Sort-Object -CaseSensitive) -join "`n")
@@ -908,6 +1292,43 @@ function Publish-RuntimeEvidenceLaunchDescriptor {
       -not ($contract.candidatePhaseOnly -is [bool]) -or $contract.candidatePhaseOnly -ne $true -or
       -not ($contract.executionAuthorityActive -is [bool]) -or $contract.executionAuthorityActive -ne $true -or
       -not ($contract.inertAfterActivation -is [bool]) -or $contract.inertAfterActivation -ne $false) {
+    Stop-Safely "FOUNDATION_RUNTIME_EVIDENCE_OUTPUT_INVALID"
+  }
+  if ($counts.phaseBReleaseReaderMigration -notin @(0, 1)) {
+    Stop-Safely "FOUNDATION_PHASE_B_RELEASE_READER_MIGRATION_INCOMPLETE"
+  }
+  $manifestPattern = "^gs://azylgo-private-ai-20260831-runtime-manifest-eu/runtime-candidates/$($Summary.runtimeImageSourceSha)/([a-f0-9]{64})/model-manifest\.json$"
+  $profilePattern = "^gs://azylgo-private-ai-20260831-runtime-manifest-eu/runtime-candidates/$($Summary.runtimeImageSourceSha)/([a-f0-9]{64})/profile\.release\.json$"
+  $stageReceiptPattern = "^gs://azylgo-private-ai-20260831-runtime-manifest-eu/runtime-candidates/$($Summary.runtimeImageSourceSha)/[a-f0-9]{64}/stage-candidate-receipt\.json#[1-9][0-9]*$"
+  $manifestMatch = [Text.RegularExpressions.Regex]::Match([string]$contract.candidateManifest.object, $manifestPattern)
+  $profileMatch = [Text.RegularExpressions.Regex]::Match([string]$contract.candidateProfile.object, $profilePattern)
+  if ([string]$contract.gatewayService -cne "azylgo-private-ai-gateway" -or
+      [string]$contract.stageCandidateReceipt.object -cnotmatch $stageReceiptPattern -or
+      [string]$contract.stageCandidateReceipt.sha256 -cnotmatch "^[a-f0-9]{64}$" -or
+      -not $manifestMatch.Success -or
+      [string]$contract.candidateManifest.baseCanonicalSha256 -cnotmatch "^[a-f0-9]{64}$" -or
+      [string]$contract.candidateManifest.generatedCanonicalSha256 -cne $manifestMatch.Groups[1].Value -or
+      -not $profileMatch.Success -or
+      [string]$contract.candidateProfile.canonicalSha256 -cne $profileMatch.Groups[1].Value -or
+      [string]$contract.phaseB.object -cnotmatch "^gs://$([Text.RegularExpressions.Regex]::Escape($ProjectId))-release-evidence-eu/.+\.json#[1-9][0-9]*$" -or
+      [string]$contract.phaseB.sha256 -cnotmatch "^[a-f0-9]{64}$" -or
+      [string]$contract.outputObject -cne "gs://$ProjectId-release-evidence-eu/runtime-evidence/$($Summary.runtimeImageSourceSha)/evidence.json" -or
+      [string]$contract.casBucket -cne [string]$Summary.runtimeStateBucket -or
+      [string]$contract.privateOrigin -cne "https://private-ai-origin.azylgo.pl:8443" -or
+      [string]$contract.container.name -cne "runtime-evidence" -or
+      [string]$contract.container.image -cnotmatch "^europe-west4-docker\.pkg\.dev/.+@sha256:[a-f0-9]{64}$" -or
+      (ConvertTo-CompactJson $contract.container.command) -cne '["node"]' -or
+      (ConvertTo-CompactJson $contract.container.args) -cne '["src/runtime-evidence-probe.mjs"]' -or
+      [string]$contract.container.cpu -cne "1" -or [string]$contract.container.memory -cne "1Gi" -or
+      [string]$contract.hmacSecret.secretId -cne "azylgo-private-ai-tunnel-hmac" -or
+      [string]$contract.hmacSecret.version -cnotmatch "^[1-9][0-9]*$" -or
+      [string]$contract.hmacSecret.mountPath -cne "/runtime-secrets" -or
+      [string]$contract.hmacSecret.filePath -cne "/runtime-secrets/tunnel_hmac_secret" -or
+      [int64]$contract.hmacSecret.fileMode -ne 256 -or
+      [string]$contract.network.egress -cne "ALL_TRAFFIC" -or
+      [string]$contract.network.network -cne "azylgo-ai-cloud-run-private" -or
+      [string]$contract.network.subnetwork -cne "azylgo-ai-run-runtime-eu" -or
+      (ConvertTo-CompactJson $contract.network.tags) -cne '["azylgo-ai-runtime","azylgo-ai-runtime-evidence"]') {
     Stop-Safely "FOUNDATION_RUNTIME_EVIDENCE_OUTPUT_INVALID"
   }
 
@@ -1002,6 +1423,59 @@ function Publish-RuntimeEvidenceLaunchDescriptor {
       $finalReadbackSha256 -cne $descriptorBytesSha256) {
     Stop-Safely "FOUNDATION_LAUNCH_FINAL_READBACK_MISMATCH"
   }
+
+  $jobContractReceipt = [ordered]@{
+    schemaVersion                   = "azylgo.private-ai.runtime-evidence-job-contract-receipt.v1"
+    status                          = "verified"
+    sourceSha                       = [string]$contract.sourceSha
+    activationAllowedByThisRecordAlone = $false
+    stageCandidateReceipt           = $contract.stageCandidateReceipt
+    terraform = [ordered]@{
+      savedPlanSha256          = [string]$Summary.sha256
+      savedPlanApplied         = $true
+      provisionResources       = $true
+      provisionRuntimeCandidate = $true
+      activateRuntime          = $false
+    }
+    launchDescriptor = [ordered]@{
+      object    = $generationQualifiedLaunchObject
+      rawSha256 = $descriptorBytesSha256
+    }
+    job         = $contract
+    contentFree = $true
+  }
+  $jobContractBytesSha256 = Write-NewCanonicalLaunchDescriptor -Path $JobContractFile `
+    -Value $jobContractReceipt
+  $jobContractName = "runtime-candidates/$($Summary.runtimeImageSourceSha)/$($contract.policySha256)/runtime-evidence-job-contract.json"
+  $jobContractObject = "gs://azylgo-private-ai-20260831-runtime-manifest-eu/$jobContractName"
+  Invoke-RequiredNative -Executable $Tooling.gcloud -Arguments @(
+    "storage", "cp", $JobContractFile, $jobContractObject,
+    "--if-generation-match=0", "--content-type=application/json", "--quiet"
+  ) -Failure "FOUNDATION_RUNTIME_EVIDENCE_JOB_CONTRACT_CREATE_ONLY_FAILED" | Out-Null
+  $jobContractMetadataResult = Invoke-RequiredNative -Executable $Tooling.gcloud -Arguments @(
+    "storage", "objects", "describe", $jobContractObject, "--raw", "--format=json", "--quiet"
+  ) -Failure "FOUNDATION_RUNTIME_EVIDENCE_JOB_CONTRACT_METADATA_FAILED"
+  $jobContractMetadata = ConvertFrom-ExactJson $jobContractMetadataResult.stdout `
+    "FOUNDATION_RUNTIME_EVIDENCE_JOB_CONTRACT_METADATA_INVALID"
+  $jobContractGeneration = if ($null -eq $jobContractMetadata) { "" } else {
+    [string]$jobContractMetadata.generation
+  }
+  if ($jobContractGeneration -cnotmatch "^[1-9][0-9]*$" -or
+      [string]$jobContractMetadata.bucket -cne "azylgo-private-ai-20260831-runtime-manifest-eu" -or
+      [string]$jobContractMetadata.name -cne $jobContractName) {
+    Stop-Safely "FOUNDATION_RUNTIME_EVIDENCE_JOB_CONTRACT_METADATA_INVALID"
+  }
+  $qualifiedJobContractObject = "$jobContractObject#$jobContractGeneration"
+  Invoke-RequiredNative -Executable $Tooling.gcloud -Arguments @(
+    "storage", "cp", $qualifiedJobContractObject, $JobContractReadbackFile, "--no-clobber", "--quiet"
+  ) -Failure "FOUNDATION_RUNTIME_EVIDENCE_JOB_CONTRACT_READBACK_FAILED" | Out-Null
+  $jobContractBytes = [IO.File]::ReadAllBytes($JobContractFile)
+  $jobContractReadbackBytes = [IO.File]::ReadAllBytes($JobContractReadbackFile)
+  $jobContractReadbackSha256 = (Get-FileHash -LiteralPath $JobContractReadbackFile -Algorithm SHA256).Hash.ToLowerInvariant()
+  if ([Convert]::ToBase64String($jobContractBytes) -cne [Convert]::ToBase64String($jobContractReadbackBytes) -or
+      $jobContractReadbackSha256 -cne $jobContractBytesSha256) {
+    Stop-Safely "FOUNDATION_RUNTIME_EVIDENCE_JOB_CONTRACT_READBACK_MISMATCH"
+  }
   return [ordered]@{
     verifiedStagingObject    = $verifiedStagingObject
     object                   = $generationQualifiedLaunchObject
@@ -1010,6 +1484,118 @@ function Publish-RuntimeEvidenceLaunchDescriptor {
     published                = $true
     stagingReadbackVerified  = $true
     readbackVerified         = $true
+    jobContract = [ordered]@{
+      object           = $qualifiedJobContractObject
+      rawSha256        = $jobContractBytesSha256
+      savedPlanSha256  = [string]$Summary.sha256
+      published        = $true
+      readbackVerified = $true
+    }
+  }
+}
+
+function Get-CheckedTerraformOutput {
+  param(
+    [Parameter(Mandatory = $true)]$Tooling,
+    [Parameter(Mandatory = $true)][string]$Name
+  )
+  $result = Invoke-RequiredNative -Executable $Tooling.terraform -Arguments @(
+    "-chdir=$ModulePath", "output", "-json", $Name
+  ) -Failure "ACTIVATION_POST_APPLY_OUTPUT_FAILED"
+  $value = ConvertFrom-ExactJson $result.stdout "ACTIVATION_POST_APPLY_OUTPUT_INVALID"
+  Assert-NoSecretPayloadFields $value
+  if ($null -eq $value) {
+    Stop-Safely "ACTIVATION_POST_APPLY_OUTPUT_INVALID"
+  }
+  return $value
+}
+
+function Test-Rfc1918Ipv4 {
+  param([Parameter(Mandatory = $true)][string]$Value)
+  $parsed = $null
+  if (-not [Net.IPAddress]::TryParse($Value, [ref]$parsed) -or
+      $parsed.AddressFamily -ne [Net.Sockets.AddressFamily]::InterNetwork) {
+    return $false
+  }
+  $bytes = $parsed.GetAddressBytes()
+  return $bytes[0] -eq 10 -or
+    ($bytes[0] -eq 172 -and $bytes[1] -ge 16 -and $bytes[1] -le 31) -or
+    ($bytes[0] -eq 192 -and $bytes[1] -eq 168)
+}
+
+function Assert-ActivationPostApplyState {
+  param([Parameter(Mandatory = $true)]$Tooling)
+  $reservation = Get-CheckedTerraformOutput -Tooling $Tooling -Name "private_origin_reservation"
+  $origin = Get-CheckedTerraformOutput -Tooling $Tooling -Name "private_origin"
+  $runtime = Get-CheckedTerraformOutput -Tooling $Tooling -Name "runtime_candidate_contract"
+  $connector = Get-CheckedTerraformOutput -Tooling $Tooling -Name "cloudflare_connector_worker_pool"
+  $evidence = Get-CheckedTerraformOutput -Tooling $Tooling -Name "runtime_evidence_job_contract"
+  $authority = Get-CheckedTerraformOutput -Tooling $Tooling -Name "runtime_evidence_authority_contract"
+  $manifestBucket = Get-CheckedTerraformOutput -Tooling $Tooling -Name "runtime_manifest_bucket_contract"
+
+  if ([string]$reservation.schemaVersion -cne "azylgo.private-ai.gateway-frontend-reservation.v1" -or
+      -not (Test-Rfc1918Ipv4 -Value ([string]$reservation.privateIpv4)) -or
+      [bool]$reservation.reserved -ne $true -or [bool]$reservation.forwardingRuleAttached -ne $true -or
+      [bool]$reservation.connectorAttached -ne $true -or [bool]$reservation.userTrafficActivated -ne $true -or
+      [bool]$reservation.publicRouteCreated -ne $false -or
+      [string]$origin.private_ipv4 -cne [string]$reservation.privateIpv4 -or
+      [string]$origin.hostname -cne "private-ai-origin.azylgo.pl" -or [int64]$origin.port -ne 8443 -or
+      [string]$origin.tls_validation -cne "verify_full" -or [bool]$origin.public_route -ne $false) {
+    Stop-Safely "ACTIVATION_POST_APPLY_PRIVATE_ORIGIN_INVALID"
+  }
+  if ([string]$runtime.schemaVersion -cne "azylgo.private-ai.cloud-run-runtime-candidate.v2" -or
+      [bool]$runtime.foundationProvisioned -ne $true -or [bool]$runtime.candidateProvisioned -ne $true -or
+      [bool]$runtime.connectorCandidateProvisioned -ne $true -or [bool]$runtime.connectorAttached -ne $true -or
+      [bool]$runtime.trafficActivated -ne $true -or [string]$runtime.runtimeStage -cne "production" -or
+      [string]$runtime.runtimeEntrypoint -cne "application-serving" -or
+      [string]$runtime.imageSourceSha -cnotmatch "^[a-f0-9]{40}$" -or
+      [string]$runtime.promotionSha -cnotmatch "^[a-f0-9]{40}$" -or
+      [string]$runtime.promotionSha -ceq [string]$runtime.imageSourceSha -or
+      [string]$runtime.manifest.source -cne "stage-production" -or
+      [string]$runtime.manifest.canonicalSha256 -cnotmatch "^[a-f0-9]{64}$" -or
+      [string]$runtime.manifest.rawSha256 -cnotmatch "^[a-f0-9]{64}$" -or
+      [string]$runtime.manifest.generationQualifiedObject -cnotmatch "^gs://azylgo-private-ai-20260831-runtime-manifest-eu/runtime-candidates/$([string]$runtime.imageSourceSha)/promotions/$([string]$runtime.promotionSha)/$([string]$runtime.manifest.canonicalSha256)/model-manifest\.production\.json#[1-9][0-9]*$" -or
+      [string]$runtime.manifest.mountPath -cne "/runtime-manifest/$([string]$runtime.manifest.object)" -or
+      [string]$runtime.stageProductionReceipt.sha256 -cnotmatch "^[a-f0-9]{64}$" -or
+      [string]$runtime.stageProductionReceipt.object -cnotmatch "^gs://azylgo-private-ai-20260831-runtime-manifest-eu/runtime-candidates/$([string]$runtime.imageSourceSha)/promotions/$([string]$runtime.promotionSha)/release-controller/stage-production/[1-9][0-9]*/[1-9][0-9]*/$([string]$runtime.stageProductionReceipt.sha256)/receipt\.json#[1-9][0-9]*$" -or
+      -not ($connector -is [string]) -or $connector -cne "azylgo-private-ai-cloudflared") {
+    Stop-Safely "ACTIVATION_POST_APPLY_RUNTIME_INVALID"
+  }
+  if ([bool]$evidence.executionAuthorityActive -ne $false -or
+      [bool]$evidence.inertAfterActivation -ne $true -or
+      [bool]$evidence.executionOverridesAllowed -ne $false -or
+      [string]$evidence.sourceSha -cne [string]$runtime.imageSourceSha) {
+    Stop-Safely "ACTIVATION_POST_APPLY_EVIDENCE_AUTHORITY_INVALID"
+  }
+  if ([string]$authority.schemaVersion -cne "azylgo.private-ai.runtime-evidence-authority.v1" -or
+      [bool]$authority.active -ne $false -or [bool]$authority.phaseBLaunchDescriptorReadActive -ne $false -or
+      [bool]$authority.phaseBReleaseEvidenceReadActive -ne $false -or
+      [bool]$authority.exactObjectNameCondition -ne $true -or
+      (ConvertTo-CompactJson $authority.permissions) -cne '["storage.objects.get"]' -or
+      [string]$authority.releaseEvidenceRole -cne "projects/$ProjectId/roles/azylgoPhaseBReleaseEvidenceGet" -or
+      (ConvertTo-CompactJson $authority.releaseEvidencePrefixes) -cne '["private-ai-release/phase-a/","private-ai-release/phase-b/"]' -or
+      [bool]$authority.listAllowed -ne $false -or [bool]$authority.mutationAllowed -ne $false) {
+    Stop-Safely "ACTIVATION_POST_APPLY_PHASE_B_AUTHORITY_INVALID"
+  }
+  if ([string]$manifestBucket.schemaVersion -cne "azylgo.private-ai.runtime-manifest-bucket.v1" -or
+      [string]$manifestBucket.bucket -cne "azylgo-private-ai-20260831-runtime-manifest-eu" -or
+      [string]$manifestBucket.immutablePrefix -cne "runtime-candidates/" -or
+      (ConvertTo-CompactJson $manifestBucket.phaseBPermissions) -cne '["storage.objects.create","storage.objects.get"]' -or
+      [bool]$manifestBucket.listAllowed -ne $false -or [bool]$manifestBucket.deleteAllowed -ne $false -or
+      [bool]$manifestBucket.updateAllowed -ne $false -or [bool]$manifestBucket.overwriteAllowed -ne $false -or
+      [bool]$manifestBucket.bucketAdminAllowed -ne $false) {
+    Stop-Safely "ACTIVATION_POST_APPLY_MANIFEST_BUCKET_INVALID"
+  }
+  return [ordered]@{
+    validated                    = $true
+    privateOriginIpv4Sha256      = Get-Sha256Text ([string]$reservation.privateIpv4)
+    runtimeContractSha256        = Get-Sha256Text (ConvertTo-CompactJson $runtime)
+    evidenceContractSha256       = Get-Sha256Text (ConvertTo-CompactJson $evidence)
+    authorityContractSha256      = Get-Sha256Text (ConvertTo-CompactJson $authority)
+    manifestBucketContractSha256 = Get-Sha256Text (ConvertTo-CompactJson $manifestBucket)
+    connectorWorkerPoolSha256    = Get-Sha256Text ([string]$connector)
+    candidateAuthorityInactive   = $true
+    trafficActivated             = $true
   }
 }
 
@@ -1017,8 +1603,10 @@ function Invoke-TerraformFoundationProvision {
   param(
     [Parameter(Mandatory = $true)]$Tooling,
     [Parameter(Mandatory = $true)]$Inputs,
-    [Parameter(Mandatory = $true)][string]$ProjectNumber
+    [Parameter(Mandatory = $true)][string]$ProjectNumber,
+    [Parameter(Mandatory = $true)][ValidateSet("Foundation", "Activation")][string]$Mode
   )
+  $isActivation = $Mode -ceq "Activation"
   $backendFile = New-PrivateTempPath ".gcs.tfbackend"
   $planFile = New-PrivateTempPath ".tfplan"
   $provisionLockFile = New-PrivateTempPath ".provision.lock.json"
@@ -1026,6 +1614,8 @@ function Invoke-TerraformFoundationProvision {
   $launchDescriptorFile = New-PrivateTempPath ".launch.json"
   $launchStagingReadbackFile = New-PrivateTempPath ".launch.staging.readback.json"
   $launchFinalReadbackFile = New-PrivateTempPath ".launch.final.readback.json"
+  $jobContractFile = New-PrivateTempPath ".job-contract.json"
+  $jobContractReadbackFile = New-PrivateTempPath ".job-contract.readback.json"
   $terraformDataDirectory = New-PrivateTempDirectory
   $hadTerraformDataDirectory = Test-Path Env:TF_DATA_DIR
   $previousTerraformDataDirectory = if ($hadTerraformDataDirectory) { $env:TF_DATA_DIR } else { $null }
@@ -1055,13 +1645,22 @@ function Invoke-TerraformFoundationProvision {
         Invoke-RequiredNative -Executable $Tooling.terraform -Arguments @(
           "-chdir=$ModulePath", "validate", "-no-color"
         ) -Failure "FOUNDATION_TERRAFORM_VALIDATE_FAILED" | Out-Null
-        Invoke-RequiredNative -Executable $Tooling.terraform -Arguments @(
+        $gateArguments = if ($isActivation) {
+          @(
+            "-var=provision_resources=true", "-var=provision_runtime_candidate=true",
+            "-var=provision_connector_candidate=true", "-var=activate_runtime=true"
+          )
+        }
+        else {
+          @("-var=provision_resources=true", "-var=activate_runtime=false")
+        }
+        Invoke-RequiredNative -Executable $Tooling.terraform -Arguments (@(
           "-chdir=$ModulePath", "plan", "-input=false", "-lock=true", "-lock-timeout=60s",
           "-no-color", "-out=$planFile", "-var-file=$($Inputs.path)",
-          "-var=project_id=$ProjectId", "-var=provision_resources=true", "-var=activate_runtime=false"
-        ) -Failure "FOUNDATION_TERRAFORM_PLAN_FAILED" | Out-Null
+          "-var=project_id=$ProjectId"
+        ) + $gateArguments) -Failure "FOUNDATION_TERRAFORM_PLAN_FAILED" | Out-Null
         $summary = Get-TerraformPlanSummary -Tooling $Tooling -PlanFile $planFile `
-          -RuntimeStateBucket $Inputs.runtimeStateBucket -ProjectNumber $ProjectNumber
+          -RuntimeStateBucket $Inputs.runtimeStateBucket -ProjectNumber $ProjectNumber -Mode $Mode
         Invoke-RequiredNative -Executable $Tooling.terraform -Arguments @(
           "-chdir=$ModulePath", "apply", "-input=false", "-lock=true", "-lock-timeout=60s",
           "-no-color", $planFile
@@ -1070,10 +1669,15 @@ function Invoke-TerraformFoundationProvision {
         if ($postApplyPlanSha256 -cne [string]$summary.sha256) {
           Stop-Safely "FOUNDATION_SAVED_PLAN_CHANGED_AFTER_APPLY"
         }
-        if ($summary.provisionRuntimeCandidate -eq $true) {
+        if ($isActivation) {
+          $summary["postApply"] = Assert-ActivationPostApplyState -Tooling $Tooling
+          $summary["launchDescriptor"] = $null
+        }
+        elseif ($summary.provisionRuntimeCandidate -eq $true) {
           $summary["launchDescriptor"] = Publish-RuntimeEvidenceLaunchDescriptor -Tooling $Tooling `
             -Summary $summary -LaunchDescriptorFile $launchDescriptorFile `
-            -StagingReadbackFile $launchStagingReadbackFile -FinalReadbackFile $launchFinalReadbackFile
+            -StagingReadbackFile $launchStagingReadbackFile -FinalReadbackFile $launchFinalReadbackFile `
+            -JobContractFile $jobContractFile -JobContractReadbackFile $jobContractReadbackFile
         }
         else {
           $summary["launchDescriptor"] = [ordered]@{
@@ -1084,6 +1688,13 @@ function Invoke-TerraformFoundationProvision {
             published               = $false
             stagingReadbackVerified = $false
             readbackVerified        = $false
+            jobContract = [ordered]@{
+              object           = $null
+              rawSha256        = $null
+              savedPlanSha256  = [string]$summary.sha256
+              published        = $false
+              readbackVerified = $false
+            }
           }
         }
         return $summary
@@ -1107,6 +1718,8 @@ function Invoke-TerraformFoundationProvision {
     Remove-PrivateTempFile $launchDescriptorFile
     Remove-PrivateTempFile $launchStagingReadbackFile
     Remove-PrivateTempFile $launchFinalReadbackFile
+    Remove-PrivateTempFile $jobContractFile
+    Remove-PrivateTempFile $jobContractReadbackFile
     Remove-PrivateTempFile $provisionLockFile
     Remove-PrivateTempFile $provisionLockReadbackFile
     Remove-PrivateTempFile $backendFile
@@ -1120,10 +1733,10 @@ try {
   $Plan = New-FoundationPlan -Inputs $Inputs
   $PlanDigest = $Plan.digest
 
-  if ($Action -eq "plan") {
+  if ($Action -in @("plan", "activation-plan")) {
     $evidence = [ordered]@{
       schemaVersion = 1
-      kind          = "azylgo-gcp-foundation-bootstrap-plan"
+      kind          = $Plan.contract.kind
       result        = "pass"
       planDigest    = $PlanDigest
       plan          = $Plan.contract
@@ -1147,12 +1760,28 @@ try {
     "-chdir=$ModulePath", "fmt", "-check", "-recursive", "-no-color"
   ) -Failure "FOUNDATION_TERRAFORM_FORMAT_INVALID" | Out-Null
   $State = Get-GcpFoundationState -Tooling $Tooling
+  $ActivationPromotion = $null
+  if ($IsActivationAction) {
+    if ($State.bucketStatus -cne "exact-existing") {
+      Stop-Safely "ACTIVATION_TERRAFORM_STATE_BUCKET_MISSING"
+    }
+    Assert-ActivationRequiredApis -Tooling $Tooling
+    $ActivationPromotion = Assert-ActivationPromotionContract -Tooling $Tooling -Inputs $Inputs
+  }
 
-  if ($Action -eq "preflight") {
+  if ($Action -in @("preflight", "activation-preflight")) {
     $evidence = [ordered]@{
       schemaVersion = 1
-      kind          = "azylgo-gcp-foundation-bootstrap-preflight"
-      result        = if ($State.bucketStatus -eq "absent") { "ready-to-provision" } else { "pass" }
+      kind          = if ($IsActivationAction) {
+        "azylgo-gcp-runtime-activation-preflight"
+      } else {
+        "azylgo-gcp-foundation-bootstrap-preflight"
+      }
+      result        = if (-not $IsActivationAction -and $State.bucketStatus -eq "absent") {
+        "ready-to-provision"
+      } else {
+        "pass"
+      }
       planDigest    = $PlanDigest
       project       = [ordered]@{
         id           = $ProjectId
@@ -1172,7 +1801,9 @@ try {
       api = [ordered]@{
         readOnly = $true
         methods  = @("GET")
+        serverlessVpcAccessEnabled = $IsActivationAction
       }
+      promotion = $ActivationPromotion
       mutationsPerformed       = $false
       secretPayloadsRecorded   = $false
       rawProviderPayloadRecorded = $false
@@ -1186,9 +1817,10 @@ try {
     return
   }
 
-  $FailureCode = "FOUNDATION_PROVISION_FAILED"
+  $Mode = if ($IsActivationAction) { "Activation" } else { "Foundation" }
+  $FailureCode = if ($IsActivationAction) { "ACTIVATION_APPLY_FAILED" } else { "FOUNDATION_PROVISION_FAILED" }
   $bucketCreated = $false
-  if ($State.bucketStatus -eq "absent") {
+  if (-not $IsActivationAction -and $State.bucketStatus -eq "absent") {
     New-ExactTerraformStateBucket -Tooling $Tooling
     $bucketCreated = $true
     $State = Get-GcpFoundationState -Tooling $Tooling
@@ -1197,8 +1829,49 @@ try {
     }
   }
   $TerraformPlan = Invoke-TerraformFoundationProvision -Tooling $Tooling -Inputs $Inputs `
-    -ProjectNumber $State.projectNumber
-  $evidence = [ordered]@{
+    -ProjectNumber $State.projectNumber -Mode $Mode
+  if ($IsActivationAction) {
+    $evidence = [ordered]@{
+      schemaVersion = 1
+      kind          = "azylgo-gcp-runtime-activation"
+      result        = "pass"
+      planDigest    = $PlanDigest
+      terraformState = [ordered]@{
+        bucket        = $TerraformStateBucket
+        bucketCreated = $false
+        exact         = $true
+        location      = $Region
+        backend       = "gcs"
+        backendPrefix = $BackendPrefix
+      }
+      terraform = [ordered]@{
+        savedPlanSha256              = $TerraformPlan.sha256
+        changes                     = $TerraformPlan.changes
+        provisionResources          = $true
+        provisionRuntimeCandidate   = $true
+        provisionConnectorCandidate = $true
+        activateRuntime             = $true
+        savedPlanApplied            = $true
+        exactCandidateAuthorityRevocationsApplied =
+          ($TerraformPlan.changes.candidateAuthorityRevocation -eq 12)
+        destructiveDeleteOrReplaceApplied = $false
+      }
+      postApply = $TerraformPlan.postApply
+      promotion = $ActivationPromotion
+      provisionLock = [ordered]@{
+        object                  = $TerraformPlan.provisionLock.object
+        bytesSha256             = $TerraformPlan.provisionLock.bytesSha256
+        acquired                = [bool]$TerraformPlan.provisionLock.acquired
+        exactGenerationReleased = [bool]$TerraformPlan.provisionLock.exactGenerationReleased
+      }
+      mutationsPerformed         = $true
+      secretPayloadsRecorded     = $false
+      rawProviderPayloadRecorded = $false
+      contentRecorded            = $false
+    }
+  }
+  else {
+    $evidence = [ordered]@{
     schemaVersion = 1
     kind          = "azylgo-gcp-foundation-bootstrap-provision"
     result        = "pass"
@@ -1218,10 +1891,12 @@ try {
       changes         = $TerraformPlan.changes
       provisionResources = $true
       provisionRuntimeCandidate = [bool]$TerraformPlan.provisionRuntimeCandidate
+      provisionConnectorCandidate = [bool]$TerraformPlan.provisionConnectorCandidate
       activateRuntime     = $false
       savedPlanApplied    = $true
       deleteOrReplaceApplied = (($TerraformPlan.changes.authorityHandoff +
-        $TerraformPlan.changes.wifSubjectRestriction) -gt 0)
+        $TerraformPlan.changes.wifSubjectRestriction +
+        $TerraformPlan.changes.phaseBReleaseReaderMigration) -gt 0)
       exactIamAuthorityHandoffApplied = ($TerraformPlan.changes.authorityHandoff -eq 3)
       exactGithubWifSubjectRestrictionApplied =
         ($TerraformPlan.changes.wifSubjectRestriction -eq 3)
@@ -1235,6 +1910,13 @@ try {
       published               = [bool]$TerraformPlan.launchDescriptor.published
       stagingReadbackVerified = [bool]$TerraformPlan.launchDescriptor.stagingReadbackVerified
       readbackVerified        = [bool]$TerraformPlan.launchDescriptor.readbackVerified
+      jobContract = [ordered]@{
+        object           = $TerraformPlan.launchDescriptor.jobContract.object
+        rawSha256        = $TerraformPlan.launchDescriptor.jobContract.rawSha256
+        savedPlanSha256  = $TerraformPlan.launchDescriptor.jobContract.savedPlanSha256
+        published        = [bool]$TerraformPlan.launchDescriptor.jobContract.published
+        readbackVerified = [bool]$TerraformPlan.launchDescriptor.jobContract.readbackVerified
+      }
     }
     launchDescriptorPublished = [bool]$TerraformPlan.launchDescriptor.published
     provisionLock = [ordered]@{
@@ -1247,6 +1929,7 @@ try {
     secretPayloadsRecorded   = $false
     rawProviderPayloadRecorded = $false
     contentRecorded          = $false
+    }
   }
   Write-NewContentFreeEvidence -Path $EvidenceOut -Value $evidence
   [Console]::Out.WriteLine((ConvertTo-CompactJson ([ordered]@{
@@ -1265,12 +1948,16 @@ catch {
     try {
       Write-NewContentFreeEvidence -Path $EvidenceOut -Value ([ordered]@{
         schemaVersion = 1
-        kind          = "azylgo-gcp-foundation-bootstrap-failure"
+        kind          = if ($IsActivationAction) {
+          "azylgo-gcp-runtime-activation-failure"
+        } else {
+          "azylgo-gcp-foundation-bootstrap-failure"
+        }
         result        = "blocked"
         action        = $Action
         planDigest    = $PlanDigest
         code          = $code
-        mutationsMayHaveOccurred = $Action -eq "provision"
+        mutationsMayHaveOccurred = $Action -in @("provision", "activate")
         secretPayloadsRecorded   = $false
         rawProviderPayloadRecorded = $false
         contentRecorded          = $false

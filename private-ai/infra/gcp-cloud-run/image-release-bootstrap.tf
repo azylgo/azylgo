@@ -26,6 +26,20 @@ resource "google_kms_crypto_key" "runtime_state" {
   }
 }
 
+resource "google_kms_crypto_key" "runtime_manifest" {
+  count = local.enabled_count
+
+  name                       = "runtime-manifest"
+  key_ring                   = google_kms_key_ring.private_ai[0].id
+  purpose                    = "ENCRYPT_DECRYPT"
+  rotation_period            = "7776000s"
+  destroy_scheduled_duration = "2592000s"
+
+  lifecycle {
+    prevent_destroy = true
+  }
+}
+
 resource "google_kms_crypto_key" "image_signing" {
   count = local.enabled_count
 
@@ -159,6 +173,73 @@ resource "google_storage_bucket" "release_evidence" {
   ]
 }
 
+resource "google_storage_bucket" "runtime_manifest" {
+  count = local.enabled_count
+
+  project                     = var.project_id
+  name                        = local.runtime_manifest_bucket_name
+  location                    = local.region
+  storage_class               = "STANDARD"
+  force_destroy               = false
+  uniform_bucket_level_access = true
+  public_access_prevention    = "enforced"
+  labels                      = merge(var.labels, local.protected_labels, { purpose = "runtime-manifest" })
+
+  encryption {
+    default_kms_key_name = google_kms_crypto_key.runtime_manifest[0].id
+  }
+
+  versioning {
+    enabled = true
+  }
+
+  soft_delete_policy {
+    retention_duration_seconds = 604800
+  }
+
+  retention_policy {
+    is_locked        = false
+    retention_period = 2592000
+  }
+
+  lifecycle {
+    prevent_destroy = true
+  }
+
+  depends_on = [
+    google_kms_crypto_key_iam_member.gcs_runtime_manifest_encrypter,
+    google_project_service.required,
+  ]
+}
+
+resource "google_project_iam_custom_role" "phase_b_runtime_manifest_objects" {
+  count = local.enabled_count
+
+  project     = var.project_id
+  role_id     = "azylgoRuntimeManifestObjects"
+  title       = "AzylGo runtime manifest create and get"
+  description = "Create and get only under the bucket-scoped runtime-candidates condition; no list, delete, update or bucket permission."
+  stage       = "GA"
+  permissions = [
+    "storage.objects.create",
+    "storage.objects.get",
+  ]
+}
+
+resource "google_storage_bucket_iam_member" "phase_b_runtime_manifest_objects" {
+  count = local.enabled_count
+
+  bucket = google_storage_bucket.runtime_manifest[0].name
+  role   = google_project_iam_custom_role.phase_b_runtime_manifest_objects[0].name
+  member = "serviceAccount:${google_service_account.phase_b_orchestrator[0].email}"
+
+  condition {
+    title       = "azylgo-runtime-candidates-create-get"
+    description = "Create and get only exact source- and canonical-digest-bound runtime candidate objects."
+    expression  = "resource.name.startsWith(\"projects/_/buckets/${local.runtime_manifest_bucket_name}/objects/${local.runtime_manifest_candidate_prefix}\")"
+  }
+}
+
 resource "google_service_account_iam_member" "github_image_release_wif" {
   count = local.enabled_count
 
@@ -283,12 +364,29 @@ resource "google_storage_bucket_iam_member" "phase_b_evidence_creator" {
   member = "serviceAccount:${google_service_account.phase_b_orchestrator[0].email}"
 }
 
-resource "google_storage_bucket_iam_member" "phase_b_evidence_viewer" {
+resource "google_project_iam_custom_role" "phase_b_release_evidence_reader" {
   count = local.enabled_count
 
+  project     = var.project_id
+  role_id     = "azylgoPhaseBReleaseEvidenceGet"
+  title       = "AzylGo Phase B release evidence get"
+  description = "Get only immutable Phase-A and Phase-B evidence objects under conditioned prefixes; no list or mutation permission."
+  stage       = "GA"
+  permissions = ["storage.objects.get"]
+}
+
+resource "google_storage_bucket_iam_member" "phase_b_evidence_viewer" {
+  count = local.phase_b_release_authority_count
+
   bucket = google_storage_bucket.release_evidence[0].name
-  role   = "roles/storage.objectViewer"
+  role   = google_project_iam_custom_role.phase_b_release_evidence_reader[0].name
   member = "serviceAccount:${google_service_account.phase_b_orchestrator[0].email}"
+
+  condition {
+    title       = "phase-b-exact-release-evidence-prefixes"
+    description = "Phase B receives generation-qualified object references and may get objects only below the immutable Phase-A and Phase-B release prefixes."
+    expression  = "resource.name.startsWith(\"projects/_/buckets/${local.release_evidence_bucket_name}/objects/private-ai-release/phase-a/\") || resource.name.startsWith(\"projects/_/buckets/${local.release_evidence_bucket_name}/objects/private-ai-release/phase-b/\")"
+  }
 }
 
 resource "google_storage_bucket_iam_member" "gpu_proof_model_reader" {
