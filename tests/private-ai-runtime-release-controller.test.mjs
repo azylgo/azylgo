@@ -1525,6 +1525,14 @@ test("workflow pins authority and each evidence operation contains one non-overr
   );
   assert.match(productionPreflightExecuteFunction, /"--wait"/u);
   assert.doesNotMatch(productionPreflightExecuteFunction, /override|update|retry|--args|--tasks|--max-retries/iu);
+  for (const [start, end] of [
+    ["function updateProductionPreflightJob", "function scrubProductionPreflightJob"],
+    ["function scrubProductionPreflightJob", "function executeProductionPreflightJobOnce"],
+  ]) {
+    const updateFunction = controllerText.slice(controllerText.indexOf(start), controllerText.indexOf(end));
+    assert.ok(updateFunction.indexOf('"--quiet"') >= 0);
+    assert.ok(updateFunction.indexOf('"--quiet"') < updateFunction.indexOf('"--container"'));
+  }
   const phaseBChainText = controllerText.slice(
     controllerText.indexOf("async function loadCanonicalPhaseBChain"),
     controllerText.indexOf("async function stageCandidate"),
