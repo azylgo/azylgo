@@ -71,15 +71,21 @@ def diagnostic_popen(command: Any, *args: Any, **kwargs: Any) -> Any:
     if is_vllm_server:
         if values.count(REQUEST_LOGGING_DISABLED_FLAG) != 1:
             fail("VLLM_STARTUP_DIAGNOSTICS_COMMAND_UNEXPECTED")
-        if kwargs.get("stdout") is not subprocess.DEVNULL or kwargs.get("stderr") is not subprocess.DEVNULL:
+        stdout = kwargs.get("stdout")
+        stderr = kwargs.get("stderr")
+        if (stdout, stderr) not in (
+            (subprocess.DEVNULL, subprocess.DEVNULL),
+            (None, None),
+        ):
             fail("VLLM_STARTUP_DIAGNOSTICS_STREAMS_UNEXPECTED")
         environment = kwargs.get("env")
         if not isinstance(environment, dict):
             fail("VLLM_STARTUP_DIAGNOSTICS_ENVIRONMENT_UNEXPECTED")
         kwargs = dict(kwargs)
         kwargs["env"] = {**environment, "PYTHONUNBUFFERED": "1", "VLLM_LOGGING_LEVEL": "INFO"}
-        kwargs["stdout"] = None
-        kwargs["stderr"] = None
+        if (stdout, stderr) == (subprocess.DEVNULL, subprocess.DEVNULL):
+            kwargs["stdout"] = None
+            kwargs["stderr"] = None
         print("AZYLGO_VLLM_STARTUP_DIAGNOSTICS enabled", flush=True)
         return DiagnosedProcess(_ORIGINAL_POPEN(command, *args, **kwargs))
     return _ORIGINAL_POPEN(command, *args, **kwargs)

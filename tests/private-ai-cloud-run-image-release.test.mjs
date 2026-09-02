@@ -503,6 +503,8 @@ test("Phase B mounts self-verifying vLLM startup diagnostics, consumes GPU evide
   assert.match(diagnosticsLauncher, /EXPECTED_SHA_ENV = "AZYLGO_VLLM_STARTUP_DIAGNOSTICS_SHA256"/);
   assert.match(diagnosticsLauncher, /REQUEST_LOGGING_DISABLED_FLAG = "--disable-log-requests"/);
   assert.match(diagnosticsLauncher, /values\.count\(REQUEST_LOGGING_DISABLED_FLAG\) != 1/);
+  assert.match(diagnosticsLauncher, /\(subprocess\.DEVNULL, subprocess\.DEVNULL\),\s*\(None, None\)/);
+  assert.match(diagnosticsLauncher, /if \(stdout, stderr\) == \(subprocess\.DEVNULL, subprocess\.DEVNULL\):/);
   assert.match(diagnosticsLauncher, /kwargs\["stdout"\] = None/);
   assert.match(diagnosticsLauncher, /kwargs\["stderr"\] = None/);
   assert.match(diagnosticsLauncher, /"VLLM_LOGGING_LEVEL": "INFO"/);
