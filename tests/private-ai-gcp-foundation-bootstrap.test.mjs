@@ -4,6 +4,7 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 
 const ROOT = new URL("../private-ai/infra/gcp-cloud-run/", import.meta.url);
 
@@ -37,6 +38,43 @@ test("foundation wrapper exposes offline plans, GET-only preflights and digest-c
   assert.match(wrapper, /Get-Sha256Text \(ConvertTo-CompactJson \$contract\)/);
   assert.ok(wrapper.indexOf('if ($Action -in @("plan", "activation-plan"))') < wrapper.indexOf("$Tooling = Get-Tooling"));
   assert.match(wrapper, /api\s*=\s*\[ordered\]@\{[\s\S]*?readOnly\s*=\s*\$true[\s\S]*?methods\s*=\s*@\("GET"\)/);
+});
+
+test("offline foundation plan accepts the reviewed disabled production inputs", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "azylgo-foundation-plan-"));
+  const evidencePath = join(directory, "plan.json");
+  try {
+    const result = spawnSync("pwsh", [
+      "-NoLogo",
+      "-NoProfile",
+      "-NonInteractive",
+      "-File",
+      fileURLToPath(new URL("bootstrap-foundation.ps1", ROOT)),
+      "-Action",
+      "plan",
+      "-ProjectId",
+      "azylgo-private-ai-20260831",
+      "-TerraformStateBucket",
+      "azylgo-private-ai-terraform-state-eu-20260901",
+      "-TfvarsPath",
+      fileURLToPath(new URL("foundation.production.tfvars", ROOT)),
+      "-EvidenceOut",
+      evidencePath,
+    ], {
+      encoding: "utf8",
+      timeout: 30_000,
+      windowsHide: true,
+      maxBuffer: 2_000_000,
+    });
+    assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
+    const evidence = JSON.parse(await readFile(evidencePath, "utf8"));
+    assert.equal(evidence.kind, "azylgo-gcp-foundation-bootstrap-plan");
+    assert.equal(evidence.result, "pass");
+    assert.equal(evidence.mutationsPerformed, false);
+    assert.match(evidence.planDigest, /^[a-f0-9]{64}$/);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
 });
 
 test("Terraform state bucket is distinct, exact europe-west4 and created only inside provision when absent", async () => {

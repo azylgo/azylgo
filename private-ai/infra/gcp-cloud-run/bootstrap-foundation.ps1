@@ -250,12 +250,14 @@ function Invoke-WithFoundationProvisionLock {
 function Get-ExactTfvarString {
   param(
     [Parameter(Mandatory = $true)][string]$Content,
-    [Parameter(Mandatory = $true)][string]$Name
+    [Parameter(Mandatory = $true)][string]$Name,
+    [switch]$AllowEmpty
   )
   $escaped = [Text.RegularExpressions.Regex]::Escape($Name)
+  $valuePattern = if ($AllowEmpty) { "[^`"\r\n]*" } else { "[^`"\r\n]+" }
   $matches = [Text.RegularExpressions.Regex]::Matches(
     $Content,
-    "(?m)^\s*$escaped\s*=\s*`"([^`"\r\n]+)`"\s*(?:#.*)?$"
+    "(?m)^\s*$escaped\s*=\s*`"($valuePattern)`"\s*(?:#.*)?$"
   )
   if ($matches.Count -ne 1) {
     Stop-Safely "FOUNDATION_TFVARS_CONTRACT_INVALID"
@@ -320,13 +322,13 @@ function Get-ExactInputs {
   }
   $tfvarsProject = Get-ExactTfvarString -Content $content -Name "project_id"
   $runtimeStateBucket = Get-ExactTfvarString -Content $content -Name "state_bucket_name"
-  $runtimeImageSourceSha = Get-ExactTfvarString -Content $content -Name "runtime_image_source_sha"
-  $runtimePromotionSha = Get-ExactTfvarString -Content $content -Name "runtime_promotion_sha"
-  $runtimeProductionManifestObject = Get-ExactTfvarString -Content $content -Name "runtime_production_manifest_object"
-  $runtimeProductionManifestRawSha256 = Get-ExactTfvarString -Content $content -Name "runtime_production_manifest_raw_sha256"
-  $runtimeProductionManifestCanonicalSha256 = Get-ExactTfvarString -Content $content -Name "runtime_production_manifest_canonical_sha256"
-  $runtimeStageProductionReceiptObject = Get-ExactTfvarString -Content $content -Name "runtime_stage_production_receipt_object"
-  $runtimeStageProductionReceiptSha256 = Get-ExactTfvarString -Content $content -Name "runtime_stage_production_receipt_sha256"
+  $runtimeImageSourceSha = Get-ExactTfvarString -Content $content -Name "runtime_image_source_sha" -AllowEmpty
+  $runtimePromotionSha = Get-ExactTfvarString -Content $content -Name "runtime_promotion_sha" -AllowEmpty
+  $runtimeProductionManifestObject = Get-ExactTfvarString -Content $content -Name "runtime_production_manifest_object" -AllowEmpty
+  $runtimeProductionManifestRawSha256 = Get-ExactTfvarString -Content $content -Name "runtime_production_manifest_raw_sha256" -AllowEmpty
+  $runtimeProductionManifestCanonicalSha256 = Get-ExactTfvarString -Content $content -Name "runtime_production_manifest_canonical_sha256" -AllowEmpty
+  $runtimeStageProductionReceiptObject = Get-ExactTfvarString -Content $content -Name "runtime_stage_production_receipt_object" -AllowEmpty
+  $runtimeStageProductionReceiptSha256 = Get-ExactTfvarString -Content $content -Name "runtime_stage_production_receipt_sha256" -AllowEmpty
   if ($tfvarsProject -cne $ProjectId -or $runtimeStateBucket -ceq $TerraformStateBucket) {
     Stop-Safely "FOUNDATION_TFVARS_IDENTITY_MISMATCH"
   }
