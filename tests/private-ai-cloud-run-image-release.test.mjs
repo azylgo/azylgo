@@ -173,6 +173,12 @@ test("workflow is main-only, keyless and separates one managed Phase-A build fro
   assert.doesNotMatch(workflow, /\b(for|while|until)\b[\s\S]{0,160}gcloud builds submit/);
   const phaseB = workflow.slice(workflow.indexOf("  phase_b:"));
   assert.doesNotMatch(phaseB, /gcloud builds submit|materialize-managed-cloud-build/);
+  assert.match(phaseB, /git merge-base --is-ancestor "\$\{IMAGE_SOURCE_SHA\}" "\$\{GITHUB_SHA\}"/);
+  assert.match(phaseB, /git archive --format=tar "\$\{IMAGE_SOURCE_SHA\}"/);
+  assert.match(phaseB, /--source-sha "\$\{IMAGE_SOURCE_SHA\}"/);
+  assert.match(phaseB, /--repository-root "\$\{IMAGE_SOURCE_ROOT\}"/);
+  assert.match(phaseB, /phase-b\/\$\{IMAGE_SOURCE_SHA\}\/\$\{CONFIRMED_SPEC_SHA256\}/);
+  assert.doesNotMatch(phaseB, /--source-sha "\$\{GITHUB_SHA\}"/);
   assert.doesNotMatch(workflow, /runs-on:\s*\[self-hosted/i);
   assert.doesNotMatch(workflow, /service_account_key|credentials_json|GCP_SA_KEY|client_secret/i);
   for (const match of workflow.matchAll(/uses:\s+([^\s#]+)/g)) assert.match(match[1], /@[a-f0-9]{40}$/);

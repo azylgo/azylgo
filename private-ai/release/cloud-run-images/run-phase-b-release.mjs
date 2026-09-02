@@ -4,12 +4,13 @@ import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { canonicalJson, sha256Hex, validatePhaseABuildSet, validateProductionGpuEvidence } from "./phase-evidence-contract.mjs";
 import { uploadGcsBytesCreateOnlyOrVerify } from "../gcs-create-only.mjs";
 
 const SHA256 = /^[a-f0-9]{64}$/;
 const QUALIFIED_OBJECT = /^gs:\/\/[a-z0-9][a-z0-9._-]{1,61}[a-z0-9]\/[A-Za-z0-9._/-]+\.json#[1-9]\d*$/;
+const IMPLEMENTATION_DIRECTORY = dirname(fileURLToPath(import.meta.url));
 
 function fail(code) { throw new Error(code); }
 
@@ -268,7 +269,7 @@ async function main() {
     args: ["--one-shot-proof"], environment: phaseB.gpuProof.staticEnvironment });
 
   const requestPath = resolve(inputsDirectory, "request.json");
-  run(process.execPath, [resolve(repositoryRoot, "private-ai/release/cloud-run-images/materialize-distributed-preflight-request.mjs"),
+  run(process.execPath, [resolve(IMPLEMENTATION_DIRECTORY, "materialize-distributed-preflight-request.mjs"),
     "--spec", resolve(args.spec), "--phase-b-plan", resolve(args["phase-b-plan"]),
     "--source-sha", phaseB.sourceSha, "--execution-id", phaseB.executionId, "--evidence-prefix", exactPrefix,
     "--gpu-evidence-object", stagedGpuObject, "--gpu-evidence-sha256", sha256Hex(gpuBytes), "--output", requestPath],
@@ -316,6 +317,15 @@ async function main() {
   const finalObject = `${bucketRoot}/phase-b-evidence.json`;
   const finalUpload = await uploadCreateOnly(finalPath, finalObject);
   const qualifiedFinalObject = finalUpload.object;
+  await writeExclusive(resolve(outputDirectory, "phase-b-upload-receipt.json"), canonicalJson({
+    schemaVersion: "azylgo.private-ai.cloud-run-phase-b-upload-receipt.v1",
+    status: "verified",
+    activationAllowedByThisRecordAlone: false,
+    contentFree: true,
+    object: qualifiedFinalObject,
+    sha256: await fileSha256(finalPath),
+    resumed: finalUpload.resumed === true,
+  }) + "\n");
   process.stdout.write(canonicalJson({ status: "ok", phase: "B", activationAllowedByThisRecordAlone: false,
     evidenceIndex: qualifiedFinalObject, evidenceIndexSha256: await fileSha256(finalPath) }) + "\n");
 }

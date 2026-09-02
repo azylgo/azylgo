@@ -14,6 +14,7 @@ import {
 
 const SHA256 = /^[a-f0-9]{64}$/;
 const GIT_SHA = /^[a-f0-9]{40}$/;
+const PHASE_B_EXECUTION_ID = /^[1-9][0-9]{0,19}-[1-9][0-9]{0,19}$/;
 const DIGEST_REFERENCE = /^[a-z0-9._/-]+:[A-Za-z0-9._-]+@sha256:[a-f0-9]{64}$/;
 const EXPECTED_IMAGES = [
   "boundary_proxy", "cloudflared", "gateway_runtime", "gpu_supervisor", "model_proxy",
@@ -334,6 +335,14 @@ async function main() {
     output.status = `phase-${phase.toLowerCase()}-confirmed`;
     output.phase = phase;
     output.mutationAllowed = true;
+    if (phase === "B") {
+      if (!PHASE_B_EXECUTION_ID.test(args["execution-id"] || "")) fail("PHASE_B_EXECUTION_ID_INVALID");
+      output.executionId = args["execution-id"];
+    } else if (args["execution-id"] !== undefined) {
+      fail("PHASE_B_EXECUTION_ID_NOT_ALLOWED");
+    }
+  } else if (args["execution-id"] !== undefined) {
+    fail("PHASE_B_EXECUTION_ID_NOT_ALLOWED");
   }
   const serialized = canonicalJson(output) + "\n";
   if (args.output) await writeFile(resolve(repositoryRoot, args.output), serialized, { flag: "wx", mode: 0o600 });
