@@ -94,8 +94,9 @@ export function materializeCloudBuildConfig({ spec, sourceSha }) {
     steps: [{
       id: "private-ai-image-release",
       name: profile.executorImage,
-      entrypoint: "node",
+      entrypoint: "sudo",
       args: [
+        "-n", "-E", "--", "/usr/local/bin/node",
         "private-ai/release/cloud-run-images/run-managed-cloud-build-release.mjs",
         "--spec", "private-ai/release/cloud-run-images/image-release-spec.json",
         "--confirmed-plan", "release-confirmation/confirmed-plan.json",

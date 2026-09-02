@@ -126,6 +126,7 @@ async function main() {
   const spec = JSON.parse(await readFile(specPath, "utf8"));
   const execution = assertExecutionEnvironment(spec);
   if (execution.sourceSha !== JSON.parse(await readFile(confirmedPlanPath, "utf8")).sourceSha) fail("CONFIRMED_PLAN_SOURCE_MISMATCH");
+  if (typeof process.getuid !== "function" || process.getuid() !== 0) fail("CLOUD_BUILD_ROOT_EXECUTION_REQUIRED");
 
   const privateToolRoot = await mkdtemp(join(tmpdir(), "azylgo-private-ai-cloud-build-"));
   const toolsRoot = join(privateToolRoot, "tools");
@@ -156,6 +157,14 @@ async function main() {
   run("gcloud", ["auth", "configure-docker", `${execution.profile.region}-docker.pkg.dev`, "--quiet"], {
     env: childEnv,
     code: "ARTIFACT_REGISTRY_DOCKER_AUTH_FAILED",
+  });
+  run("docker", ["buildx", "version"], {
+    env: childEnv,
+    code: "BUILDX_PLUGIN_UNAVAILABLE",
+  });
+  run("docker", ["info", "--format", "{{.ServerVersion}}"], {
+    env: childEnv,
+    code: "DOCKER_DAEMON_ACCESS_FAILED",
   });
   run(process.execPath, [
     resolve(repositoryRoot, "private-ai/release/cloud-run-images/publish-immutable-images.mjs"),

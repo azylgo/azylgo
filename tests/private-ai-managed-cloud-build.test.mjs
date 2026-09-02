@@ -97,6 +97,15 @@ test("private-AI image publication uses one exact managed regional Cloud Build p
   assert.doesNotMatch(publisher, /runnerImageSha256/);
   assert.ok((entrypoint.match(/--if-generation-match=0/g) || []).length >= 1);
   assert.match(entrypoint, /extractContentFreeChildFailure\(result\.stderr\)/);
+  assert.match(entrypoint, /process\.getuid\(\) !== 0/);
+  assert.match(entrypoint, /CLOUD_BUILD_ROOT_EXECUTION_REQUIRED/);
+  assert.match(entrypoint, /run\("docker", \["buildx", "version"\]/);
+  assert.match(entrypoint, /BUILDX_PLUGIN_UNAVAILABLE/);
+  assert.match(entrypoint, /run\("docker", \["info", "--format", "\{\{\.ServerVersion\}\}"\]/);
+  assert.match(entrypoint, /DOCKER_DAEMON_ACCESS_FAILED/);
+  assert.ok(entrypoint.indexOf("BUILDX_PLUGIN_UNAVAILABLE") < entrypoint.indexOf("DOCKER_DAEMON_ACCESS_FAILED"));
+  assert.ok(entrypoint.indexOf("DOCKER_DAEMON_ACCESS_FAILED") < entrypoint.indexOf("publish-immutable-images.mjs"));
+  assert.doesNotMatch(`${entrypoint}\n${publisher}`, /(?:chmod|chown)[^\n]*docker\.sock|docker\.sock[^\n]*(?:chmod|chown)/);
   assert.doesNotMatch(entrypoint, /service-account-key|key-file|retry build|gcloud builds submit|gcloud["'], \["run"/);
   assert.doesNotMatch(entrypoint, /productionGpuEvidence|distributedNetworkEvidence|governanceEvidence|activeManifestObject/);
   assert.match(docs, /create-only GCS evidence writes using `ifGenerationMatch=0`/);
@@ -104,6 +113,8 @@ test("private-AI image publication uses one exact managed regional Cloud Build p
   assert.match(docs, /exact `image-signing` CryptoKey/);
   assert.match(docs, /`cloudkms\.cryptoKeys\.get` and `cloudkms\.cryptoKeyVersions\.get`/);
   assert.match(docs, /Neither role is granted project-wide/);
+  assert.match(docs, /passwordless `sudo -n -E` boundary/);
+  assert.match(docs, /requires UID 0/);
 
   const provisioned = structuredClone(spec);
   provisioned.bootstrap.cloudBuildSubmitterServiceAccount =
@@ -116,6 +127,11 @@ test("private-AI image publication uses one exact managed regional Cloud Build p
   const config = materializeCloudBuildConfig({ spec: provisioned, sourceSha });
   assert.equal(config.steps.length, 1);
   assert.equal(config.steps[0].name, provisioned.cloudBuildExecution.executorImage);
+  assert.equal(config.steps[0].entrypoint, "sudo");
+  assert.deepEqual(config.steps[0].args.slice(0, 5), [
+    "-n", "-E", "--", "/usr/local/bin/node",
+    "private-ai/release/cloud-run-images/run-managed-cloud-build-release.mjs",
+  ]);
   assert.equal(config.serviceAccount,
     `projects/${provisioned.bootstrap.projectId}/serviceAccounts/${provisioned.bootstrap.cloudBuildServiceAccount}`);
   assert.equal(config.options.machineType, "E2_HIGHCPU_8");
@@ -128,22 +144,44 @@ test("private-AI image publication uses one exact managed regional Cloud Build p
   assert.match(cloudBuildExecutionProfileDigest(provisioned), /^[a-f0-9]{64}$/);
 
   const buildId = "f44768d3-772b-4412-a45d-baca60a23a52";
+  const terminalBuild = {
+    ...config,
+    steps: [{
+      ...config.steps[0],
+      env: config.steps[0].env.map((entry) => entry === "AZYLGO_CLOUD_BUILD_ID=$BUILD_ID"
+        ? `AZYLGO_CLOUD_BUILD_ID=${buildId}` : entry),
+    }],
+    id: buildId,
+    projectId: provisioned.bootstrap.projectId,
+    status: "SUCCESS",
+    createTime: "2026-09-01T01:00:00Z",
+    finishTime: "2026-09-01T01:30:00Z",
+  };
   const evidence = verifyManagedCloudBuildResult({
     spec: provisioned,
     sourceSha,
     buildId,
-    build: {
-      ...config,
-      id: buildId,
-      projectId: provisioned.bootstrap.projectId,
-      status: "SUCCESS",
-      createTime: "2026-09-01T01:00:00Z",
-      finishTime: "2026-09-01T01:30:00Z",
-    },
+    build: terminalBuild,
   });
   assert.equal(evidence.status, "verified");
   assert.equal(evidence.activationAllowedByThisRecordAlone, false);
   assert.equal(evidence.executionProfileSha256, cloudBuildExecutionProfileDigest(provisioned));
+
+  const wrongEntrypoint = structuredClone(terminalBuild);
+  wrongEntrypoint.steps[0].entrypoint = "node";
+  assert.throws(() => verifyManagedCloudBuildResult({
+    spec: provisioned, build: wrongEntrypoint, sourceSha, buildId,
+  }), /CLOUD_BUILD_TERMINAL_CONTRACT_MISMATCH/);
+  const wrongRunnerArgument = structuredClone(terminalBuild);
+  wrongRunnerArgument.steps[0].args[3] = "node";
+  assert.throws(() => verifyManagedCloudBuildResult({
+    spec: provisioned, build: wrongRunnerArgument, sourceSha, buildId,
+  }), /CLOUD_BUILD_TERMINAL_CONTRACT_MISMATCH/);
+  const injectedEnvironment = structuredClone(terminalBuild);
+  injectedEnvironment.steps[0].env.push("UNREVIEWED_VALUE=1");
+  assert.throws(() => verifyManagedCloudBuildResult({
+    spec: provisioned, build: injectedEnvironment, sourceSha, buildId,
+  }), /CLOUD_BUILD_TERMINAL_CONTRACT_MISMATCH/);
 
   const invalid = structuredClone(provisioned);
   invalid.bootstrap.cloudBuildServiceAccount = invalid.bootstrap.cloudBuildSubmitterServiceAccount;
