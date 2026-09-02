@@ -183,6 +183,30 @@ resource "google_project_iam_member" "image_release_submitter_builds" {
   member  = "serviceAccount:${google_service_account.image_release_submitter[0].email}"
 }
 
+resource "google_project_iam_member" "image_release_submitter_service_usage" {
+  count = local.enabled_count
+
+  project = var.project_id
+  role    = "roles/serviceusage.serviceUsageConsumer"
+  member  = "serviceAccount:${google_service_account.image_release_submitter[0].email}"
+}
+
+resource "google_storage_bucket_iam_member" "image_release_submitter_source_bucket_reader" {
+  count = local.enabled_count
+
+  bucket = "${var.project_id}_cloudbuild"
+  role   = "roles/storage.legacyBucketReader"
+  member = "serviceAccount:${google_service_account.image_release_submitter[0].email}"
+}
+
+resource "google_storage_bucket_iam_member" "image_release_submitter_source_creator" {
+  count = local.enabled_count
+
+  bucket = "${var.project_id}_cloudbuild"
+  role   = "roles/storage.objectCreator"
+  member = "serviceAccount:${google_service_account.image_release_submitter[0].email}"
+}
+
 resource "google_service_account_iam_member" "submitter_acts_as_builder" {
   count = local.enabled_count
 

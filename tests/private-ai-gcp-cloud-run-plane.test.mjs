@@ -275,11 +275,32 @@ test("managed image-release bootstrap is regional, keyless and separates submitt
   assert.match(bootstrap, /resource "google_service_account" "distributed_preflight"/);
   assert.match(bootstrap, /github_image_release_wif/);
   assert.match(bootstrap, /roles\/cloudbuild\.builds\.editor/);
+  const submitterServiceUsage = bootstrap.match(
+    /resource "google_project_iam_member" "image_release_submitter_service_usage" \{[\s\S]*?\n\}/,
+  )?.[0] ?? "";
+  assert.match(submitterServiceUsage, /project\s+=\s+var\.project_id/);
+  assert.match(submitterServiceUsage, /role\s+=\s+"roles\/serviceusage\.serviceUsageConsumer"/);
+  assert.match(submitterServiceUsage, /google_service_account\.image_release_submitter\[0\]\.email/);
+  const submitterBucketReader = bootstrap.match(
+    /resource "google_storage_bucket_iam_member" "image_release_submitter_source_bucket_reader" \{[\s\S]*?\n\}/,
+  )?.[0] ?? "";
+  assert.match(submitterBucketReader, /bucket\s+=\s+"\$\{var\.project_id\}_cloudbuild"/);
+  assert.match(submitterBucketReader, /role\s+=\s+"roles\/storage\.legacyBucketReader"/);
+  assert.match(submitterBucketReader, /google_service_account\.image_release_submitter\[0\]\.email/);
+  const submitterSourceCreator = bootstrap.match(
+    /resource "google_storage_bucket_iam_member" "image_release_submitter_source_creator" \{[\s\S]*?\n\}/,
+  )?.[0] ?? "";
+  assert.match(submitterSourceCreator, /bucket\s+=\s+"\$\{var\.project_id\}_cloudbuild"/);
+  assert.match(submitterSourceCreator, /role\s+=\s+"roles\/storage\.objectCreator"/);
+  assert.match(submitterSourceCreator, /google_service_account\.image_release_submitter\[0\]\.email/);
   assert.match(bootstrap, /roles\/artifactregistry\.writer/);
   assert.match(bootstrap, /roles\/cloudkms\.signerVerifier/);
   assert.match(bootstrap, /roles\/storage\.objectCreator/);
   assert.match(bootstrap, /roles\/storage\.objectViewer/);
-  assert.doesNotMatch(bootstrap, /roles\/(?:owner|editor)|service_account_key|serviceAccountTokenCreator/);
+  assert.doesNotMatch(bootstrap, /roles\/(?:owner|editor)|roles\/storage\.(?:admin|objectAdmin|objectUser)|service_account_key|serviceAccountTokenCreator/);
+  for (const projectBinding of bootstrap.matchAll(
+    /resource "google_project_iam_member" "[^"]+" \{[\s\S]*?\n\}/g,
+  )) assert.doesNotMatch(projectBinding[0], /roles\/storage\./);
   assert.match(bootstrap, /public_access_prevention\s+=\s+"enforced"/);
   assert.match(bootstrap, /uniform_bucket_level_access\s+=\s+true/);
   assert.match(bootstrap, /retention_period\s+=\s+2592000/);
