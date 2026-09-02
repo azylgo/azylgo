@@ -11,13 +11,20 @@ output "deployment_profile" {
 }
 
 output "github_wif_handoff" {
-  description = "Keyless GitHub-main identity contract for adding two Cloudflare handoff secret versions."
+  description = "Keyless GitHub-main identity contract for creating and compensating versions on exactly two Cloudflare handoff secrets."
   value = var.provision_resources ? {
     workload_identity_provider = google_iam_workload_identity_pool_provider.github[0].name
     service_account            = google_service_account.github_secret_importer[0].email
     repository                 = local.github_repo
     ref                        = local.github_ref
     secret_ids                 = local.control_plane_secret_ids
+    secret_scope               = "resource-level-exact-two"
+    secret_version_roles = {
+      add_only_compatibility = "roles/secretmanager.secretVersionAdder"
+      lifecycle_compensation = "roles/secretmanager.secretVersionManager"
+    }
+    payload_access           = false
+    project_wide_secret_role = false
   } : null
 }
 

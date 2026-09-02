@@ -123,19 +123,21 @@ Every accepted subject must also satisfy all of these independent claims:
 
 Each subject has one exact `principal://.../subject/...` service-account binding: Phase A can impersonate only the image-build submitter, Phase B only the Phase-B orchestrator, and `production` only the Cloudflare secret importer. There is no repository-wide `principalSet` binding, so one protected environment cannot borrow another environment's authority.
 
-The service account receives only `roles/secretmanager.secretVersionAdder` on these two fixed secret containers:
+The service account receives secret-level IAM bindings on only these two fixed secret containers:
 
 - `azylgo-cloudflare-tunnel-token`;
 - `azylgo-private-ai-tunnel-hmac`.
 
-It has no service-account key, project-wide secret role, accessor role, destroy role or permission on TLS/input/model secrets. A future GitHub job must use `permissions: {contents: read, id-token: write}`, pin the Google auth action to a reviewed full commit SHA, use the `github_wif_handoff` output, and stream each payload from a protected temporary file:
+The bindings are `roles/secretmanager.secretVersionAdder` and `roles/secretmanager.secretVersionManager`. Version Manager is the narrow predefined role that supplies the required `disable` and `destroy` operations for numeric versions created by a failed cross-provider attempt. As defined by Google it also permits add, enable, version-metadata get/list and rotation on those same two containers, but it does not grant `secretmanager.versions.access` or payload reads. Secret-level IAM cannot restrict lifecycle management to a version number created by the current run, so the role can manage any version inside these two containers; the workflow's fixed IDs and fsync journal enforce the narrower per-attempt compensation rule. The older Adder binding is retained only so this IAM binding migration is create-only; it is a strict permission subset of Version Manager and adds no effective capability.
+
+The identity has no service-account key, payload accessor, project-wide Secret Manager role, permission on TLS/input/model secrets, or permission to delete a secret container. A GitHub job must use `permissions: {contents: read, id-token: write}`, pin the Google auth action to a reviewed full commit SHA, use the `github_wif_handoff` output, and stream each payload from a protected temporary file:
 
 ```sh
 gcloud secrets versions add azylgo-cloudflare-tunnel-token --project "$GCP_PROJECT_ID" --data-file "$RUNNER_TEMP/tunnel-token"
 gcloud secrets versions add azylgo-private-ai-tunnel-hmac --project "$GCP_PROJECT_ID" --data-file "$RUNNER_TEMP/tunnel-hmac"
 ```
 
-Never put payloads in Terraform variables, action inputs, command-line literals, workflow logs or outputs. Record only the returned numeric version identifiers, then pass those reviewed numbers in `secret_versions`. Terraform never creates a `google_secret_manager_secret_version` resource and never fetches secret data.
+Never put payloads in Terraform variables, action inputs, command-line literals, workflow logs or outputs. Record only the returned numeric version identifiers, then pass those reviewed numbers in `secret_versions`. If the same attempt later fails, compensate only those journaled numeric versions in reverse order by disabling and then destroying them; never use `latest` or a caller-supplied version. Terraform never creates a `google_secret_manager_secret_version` resource and never fetches secret data.
 
 ## Activation sequence
 

@@ -91,6 +91,18 @@ resource "google_secret_manager_secret_iam_member" "github_version_adder" {
   member    = "serviceAccount:${google_service_account.github_secret_importer[0].email}"
 }
 
+# Keep the already-live add-only bindings during this additive migration. The
+# version-manager role subsumes those permissions, so retaining them adds no
+# effective capability and keeps this IAM binding change create-only.
+resource "google_secret_manager_secret_iam_member" "github_version_manager" {
+  for_each = var.provision_resources ? local.control_plane_secret_ids : {}
+
+  project   = var.project_id
+  secret_id = google_secret_manager_secret.runtime[each.key].id
+  role      = "roles/secretmanager.secretVersionManager"
+  member    = google_secret_manager_secret_iam_member.github_version_adder[each.key].member
+}
+
 resource "google_secret_manager_secret_iam_member" "gateway_access" {
   for_each = local.runtime_count == 1 ? {
     for purpose, ref in var.secret_versions : purpose => ref

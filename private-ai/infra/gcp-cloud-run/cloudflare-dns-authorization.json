@@ -1,0 +1,13 @@
+{
+  "schemaVersion": "azylgo.gcp.cloudflare-dns-authorization.v1",
+  "projectId": "azylgo-private-ai-20260831",
+  "region": "europe-west4",
+  "certificateHostname": "private-ai-origin.azylgo.pl",
+  "record": {
+    "type": "CNAME",
+    "name": "_acme-challenge_7tpadwh7hsgk7fy5.private-ai-origin.azylgo.pl.",
+    "data": "cbd02e8a-1606-4f3f-b4fa-fa59a2d31c2b.1.europe-west4.authorize.certificatemanager.goog."
+  },
+  "validationOnly": true,
+  "publicOriginRouteCreated": false
+}

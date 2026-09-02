@@ -1,0 +1,69 @@
+{
+  "schemaVersion": "azylgo.private-ai.cloudflare-control-plane.v1",
+  "apiRoot": "https://api.cloudflare.com/client/v4",
+  "tunnel": {
+    "name": "azylgo-private-ai-eu",
+    "type": "cfd_tunnel",
+    "configSource": "cloudflare",
+    "transport": "quic",
+    "minimumConnectorVersion": "2025.7.0",
+    "publicIngress": [
+      { "service": "http_status:404" }
+    ],
+    "tokenDestination": {
+      "provider": "runtime-secret-manager",
+      "secretId": "azylgo-cloudflare-tunnel-token",
+      "version": "numeric-required"
+    }
+  },
+  "vpcServiceSpec": "private-ai-vpc-service.release.json",
+  "secretsStore": {
+    "idEnvironment": "AZYLGO_SECRETS_STORE_ID",
+    "managedSecrets": [
+      {
+        "name": "azylgo-private-ai-tunnel-hmac",
+        "valueEnvironment": "AZYLGO_PRIVATE_AI_TUNNEL_HMAC_VALUE",
+        "scopes": ["workers"],
+        "comment": "azylgo.private-ai.tunnel-hmac.v1 sha256="
+      }
+    ],
+    "releasePrerequisites": [
+      { "name": "azylgo-intake-pii-current", "scopes": ["workers"] },
+      { "name": "azylgo-normalized-pdf-callback-hmac", "scopes": ["workers"] },
+      { "name": "azylgo-audit-hmac-key", "scopes": ["workers"] },
+      { "name": "azylgo-internal-notification-hmac", "scopes": ["workers"] }
+    ]
+  },
+  "r2LifecyclePrerequisite": {
+    "bucket": "azylgo-derivatives-eu",
+    "jurisdiction": "eu",
+    "rule": {
+      "id": "abort-incomplete-multipart-after-24-hours",
+      "enabled": true,
+      "conditions": { "prefix": "" },
+      "abortMultipartUploadsTransition": {
+        "condition": { "type": "Age", "maxAge": 86400 }
+      }
+    }
+  },
+  "productionOutputs": {
+    "vpcServiceId": "AZYLGO_PRIVATE_AI_VPC_SERVICE_ID",
+    "secretsStoreId": "AZYLGO_SECRETS_STORE_ID"
+  },
+  "requiredAuthority": {
+    "membershipRoles": [
+      "Connectivity Directory Admin"
+    ],
+    "apiTokenCapabilities": [
+      "Cloudflare One Connectors Read",
+      "Cloudflare One Connectors Write",
+      "Secrets Store Read",
+      "Secrets Store Write",
+      "Workers R2 Storage Read"
+    ],
+    "productionDeployRoles": [
+      "Connectivity Directory Bind",
+      "Workers Scripts Write"
+    ]
+  }
+}
