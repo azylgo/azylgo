@@ -322,6 +322,14 @@ resource "google_kms_crypto_key_iam_member" "image_builder_signer" {
   member        = "serviceAccount:${google_service_account.image_builder[0].email}"
 }
 
+resource "google_kms_crypto_key_iam_member" "image_builder_metadata_viewer" {
+  count = local.enabled_count
+
+  crypto_key_id = google_kms_crypto_key.image_signing[0].id
+  role          = "roles/cloudkms.viewer"
+  member        = "serviceAccount:${google_service_account.image_builder[0].email}"
+}
+
 resource "google_project_iam_member" "image_builder_logs" {
   count = local.enabled_count
 
