@@ -7,10 +7,27 @@ import {
   materializeCloudBuildConfig,
   validateCloudBuildExecutionProfile,
 } from "../private-ai/release/cloud-run-images/cloud-build-execution-profile.mjs";
+import { extractContentFreeChildFailure } from "../private-ai/release/cloud-run-images/run-managed-cloud-build-release.mjs";
 import { verifyManagedCloudBuildResult } from "../private-ai/release/cloud-run-images/verify-managed-cloud-build-result.mjs";
 
 const root = new URL("../", import.meta.url);
 const read = async (path) => readFile(new URL(path, root), "utf8");
+
+test("managed build surfaces only content-free nested publisher failures", () => {
+  assert.equal(extractContentFreeChildFailure([
+    "arbitrary child output",
+    JSON.stringify({ status: "failed", code: "BUILDX_CREATE_FAILED" }),
+  ].join("\n")), "BUILDX_CREATE_FAILED");
+  assert.equal(extractContentFreeChildFailure(JSON.stringify({
+    status: "failed",
+    code: "IMAGE_BUILD_FAILED:specialist_runtime_base",
+  })), "IMAGE_BUILD_FAILED:specialist_runtime_base");
+  assert.equal(extractContentFreeChildFailure(JSON.stringify({
+    status: "failed",
+    code: "failure includes unsafe free-form text",
+  })), null);
+  assert.equal(extractContentFreeChildFailure("not-json"), null);
+});
 
 test("private-AI image publication uses one exact managed regional Cloud Build profile", async () => {
   const [specBytes, workflow, emitter, publisher, entrypoint, docs] = await Promise.all([
@@ -79,6 +96,7 @@ test("private-AI image publication uses one exact managed regional Cloud Build p
   assert.match(publisher, /AZYLGO_CLOUD_BUILD_EXECUTION_PROFILE_SHA256/);
   assert.doesNotMatch(publisher, /runnerImageSha256/);
   assert.ok((entrypoint.match(/--if-generation-match=0/g) || []).length >= 1);
+  assert.match(entrypoint, /extractContentFreeChildFailure\(result\.stderr\)/);
   assert.doesNotMatch(entrypoint, /service-account-key|key-file|retry build|gcloud builds submit|gcloud["'], \["run"/);
   assert.doesNotMatch(entrypoint, /productionGpuEvidence|distributedNetworkEvidence|governanceEvidence|activeManifestObject/);
   assert.match(docs, /create-only GCS evidence writes using `ifGenerationMatch=0`/);
