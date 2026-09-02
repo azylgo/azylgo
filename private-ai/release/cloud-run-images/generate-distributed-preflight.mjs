@@ -3,7 +3,7 @@
 import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
 import { lstat, opendir, readFile, realpath, writeFile } from "node:fs/promises";
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 
 const SHA256 = /^[a-f0-9]{64}$/;
@@ -179,7 +179,7 @@ async function verifyArtifact({ root, binding, specArtifact, sourceSpecSha256 })
 }
 
 function validateReleaseInputs({ spec, manifest, profile, buildSet, gpu, network, governance, request }) {
-  if (spec.schemaVersion !== "azylgo.private-ai.cloud-run-image-release-spec.v2"
+  if (spec.schemaVersion !== "azylgo.private-ai.cloud-run-image-release-spec.v3"
     || spec.repository !== "azylgo/azylgo" || spec.ref !== "refs/heads/main"
     || spec.region !== "europe-west4" || spec.cloudRunProfileId !== "gcp-cloud-run-europe-west4-split-l4-v1") {
     fail("RELEASE_SPEC_INVALID");
@@ -207,7 +207,7 @@ function validateReleaseInputs({ spec, manifest, profile, buildSet, gpu, network
   if (!exactKeys(buildSet, [
     "builderExecution", "dependencies", "images", "profileId", "ref", "region", "repository", "schemaVersion",
     "sourceSha", "specSha256",
-  ]) || buildSet.schemaVersion !== "azylgo.private-ai.cloud-run-image-build-set.v2"
+  ]) || buildSet.schemaVersion !== "azylgo.private-ai.cloud-run-image-build-set.v3"
     || buildSet.repository !== spec.repository || buildSet.ref !== spec.ref || buildSet.region !== spec.region
     || buildSet.profileId !== spec.cloudRunProfileId || !GIT_SHA.test(buildSet.sourceSha || "")
     || buildSet.specSha256 !== releaseSpecSha256) fail("IMAGE_BUILD_SET_INVALID");
@@ -234,11 +234,16 @@ function validateReleaseInputs({ spec, manifest, profile, buildSet, gpu, network
 function validateImageRecord(spec, name, definition, image) {
   const registry = `europe-west4-docker.pkg.dev/${spec.bootstrap.projectId}/${spec.bootstrap.artifactRegistryRepository}`;
   if (!exactKeys(image, [
-    "imageName", "manifestDigest", "provenanceSha256", "reference", "runtimeVersions", "sbomSha256",
+    "imageName", "manifestDigest", "provenanceSha256", "reference", "runtimeVersions", "sbomAttestationBundleSha256",
+    "sbomAttestationPredicateType", "sbomBytes", "sbomFormat", "sbomReferencePredicateSha256", "sbomSha256",
     "signatureBundleSha256", "signerPublicKeySha256", "verified",
   ]) || image.imageName !== name || image.verified !== true || !SHA256_DIGEST.test(image.manifestDigest || "")
     || image.reference !== `${registry}/${definition.target}@${image.manifestDigest}`
-    || !SHA256.test(image.sbomSha256 || "") || !SHA256.test(image.signatureBundleSha256 || "")
+    || !SHA256.test(image.sbomSha256 || "") || !Number.isSafeInteger(image.sbomBytes) || image.sbomBytes < 1
+    || image.sbomFormat !== "spdx-json"
+    || image.sbomAttestationPredicateType !== "https://azylgo.pl/schemas/private-ai/sbom-reference.v1.json"
+    || !SHA256.test(image.sbomReferencePredicateSha256 || "") || !SHA256.test(image.sbomAttestationBundleSha256 || "")
+    || !SHA256.test(image.signatureBundleSha256 || "")
     || !SHA256.test(image.provenanceSha256 || "")
     || image.signerPublicKeySha256 !== spec.bootstrap.cosignPublicKeySha256) {
     fail("IMAGE_EVIDENCE_INVALID:" + name);

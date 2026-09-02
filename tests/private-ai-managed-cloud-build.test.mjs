@@ -39,7 +39,7 @@ test("private-AI image publication uses one exact managed regional Cloud Build p
     read("docs/private-ai-managed-cloud-build.md"),
   ]);
   const spec = JSON.parse(specBytes);
-  assert.equal(spec.schemaVersion, "azylgo.private-ai.cloud-run-image-release-spec.v2");
+  assert.equal(spec.schemaVersion, "azylgo.private-ai.cloud-run-image-release-spec.v3");
   assert.deepEqual(spec.cloudBuildExecution, {
     schemaVersion: "azylgo.private-ai.cloud-build-execution-profile.v1",
     projectId: "azylgo-private-ai-20260831",
@@ -91,7 +91,7 @@ test("private-AI image publication uses one exact managed regional Cloud Build p
   assert.match(emitter, /cloudBuildServiceAccount/);
   assert.match(emitter, /phaseBOrchestratorServiceAccount/);
   assert.doesNotMatch(emitter, /runner_image|imageBuilderServiceAccount/);
-  assert.match(publisher, /cloud-run-image-build-set\.v2/);
+  assert.match(publisher, /cloud-run-image-build-set\.v3/);
   assert.match(publisher, /builderExecution/);
   assert.match(publisher, /AZYLGO_CLOUD_BUILD_EXECUTION_PROFILE_SHA256/);
   assert.doesNotMatch(publisher, /runnerImageSha256/);

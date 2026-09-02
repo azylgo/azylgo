@@ -1,23 +1,23 @@
 #!/usr/bin/env node
 
-import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
-import { dirname, join, resolve } from "node:path";
+import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { cloudBuildExecutionProfileDigest, validateCloudBuildExecutionProfile } from "./cloud-build-execution-profile.mjs";
+import {
+  SBOM_FORMAT,
+  SBOM_REFERENCE_PREDICATE_TYPE,
+  canonicalJson,
+  createSbomReferencePredicate,
+  sha256Hex,
+  validateCosignSbomVerificationOutput,
+  validateSbomAttestationBundle,
+} from "./phase-evidence-contract.mjs";
 
 const SHA256 = /^[a-f0-9]{64}$/;
 const DIGEST = /^sha256:[a-f0-9]{64}$/;
 
-function normalize(value) {
-  if (value === null || typeof value === "string" || typeof value === "boolean" || typeof value === "number") return value;
-  if (Array.isArray(value)) return value.map(normalize);
-  return Object.fromEntries(Object.keys(value).sort().map((key) => [key, normalize(value[key])]));
-}
-
-function canonicalJson(value) { return JSON.stringify(normalize(value)); }
-function sha256Hex(value) { return createHash("sha256").update(value).digest("hex"); }
 function fail(code) { throw new Error(code); }
 
 function run(command, args, options = {}) {
@@ -99,7 +99,7 @@ function assertVersions(name, expected, actual) {
   }
 }
 
-async function buildAndAttest({ name, definition, spec, repositoryRoot, evidenceRoot, registry, sourceSha, buildOutputs }) {
+async function buildAndAttest({ name, definition, spec, repositoryRoot, evidenceRoot, registry, sourceSha, specSha256, buildOutputs }) {
   const tag = `${registry}/${definition.target}:${sourceSha}`;
   const targetDirectory = join(evidenceRoot, name);
   await mkdir(targetDirectory, { recursive: true });
@@ -124,19 +124,48 @@ async function buildAndAttest({ name, definition, spec, repositoryRoot, evidence
   await writeFile(provenancePath, canonicalJson(provenance) + "\n", { flag: "wx", mode: 0o600 });
   const sbomPath = join(targetDirectory, "sbom.spdx.json");
   run(process.env.SYFT_BIN, ["scan", reference, "-o", `spdx-json=${sbomPath}`], { code: "SBOM_GENERATION_FAILED:" + name });
+  const rawSbom = await readFile(sbomPath);
+  const sbomSha256 = sha256Hex(rawSbom);
+  const sbomRelativePath = `${name}/sbom.spdx.json`;
+  const sbomReferenceValues = {
+    imageName: name,
+    reference,
+    manifestDigest,
+    repository: spec.repository,
+    ref: spec.ref,
+    sourceSha,
+    specSha256,
+    sbomRelativePath,
+    sbomSha256,
+    sbomBytes: rawSbom.length,
+  };
+  const sbomReferencePath = join(targetDirectory, "sbom-reference.json");
+  await writeFile(sbomReferencePath, canonicalJson(createSbomReferencePredicate(sbomReferenceValues)) + "\n", {
+    flag: "wx", mode: 0o600,
+  });
   const signatureBundle = join(targetDirectory, "signature.bundle.json");
   run(process.env.COSIGN_BIN, ["sign", "--yes", "--key", spec.bootstrap.cosignKmsKeyVersion, "--bundle", signatureBundle, reference], {
     code: "IMAGE_SIGNATURE_FAILED:" + name,
   });
+  const sbomAttestationBundle = join(targetDirectory, "sbom-reference.bundle.json");
   run(process.env.COSIGN_BIN, ["attest", "--yes", "--key", spec.bootstrap.cosignKmsKeyVersion,
-    "--predicate", sbomPath, "--type", "spdxjson", reference], { code: "SBOM_ATTESTATION_FAILED:" + name });
+    "--new-bundle-format=true", "--bundle", sbomAttestationBundle,
+    "--predicate", sbomReferencePath, "--type", SBOM_REFERENCE_PREDICATE_TYPE, reference], {
+    code: "SBOM_ATTESTATION_FAILED:" + name,
+  });
+  let sbomBundle;
+  try { sbomBundle = JSON.parse(await readFile(sbomAttestationBundle, "utf8")); } catch { fail("SBOM_ATTESTATION_BUNDLE_INVALID:" + name); }
+  try { validateSbomAttestationBundle({ bundle: sbomBundle, ...sbomReferenceValues }); } catch { fail("SBOM_ATTESTATION_BUNDLE_INVALID:" + name); }
   run(process.env.COSIGN_BIN, ["attest", "--yes", "--key", spec.bootstrap.cosignKmsKeyVersion,
     "--predicate", provenancePath, "--type", "slsaprovenance", reference], { code: "PROVENANCE_ATTESTATION_FAILED:" + name });
   run(process.env.COSIGN_BIN, ["verify", "--key", spec.bootstrap.cosignKmsKeyVersion, reference], {
     code: "IMAGE_SIGNATURE_VERIFY_FAILED:" + name,
   });
-  run(process.env.COSIGN_BIN, ["verify-attestation", "--key", spec.bootstrap.cosignKmsKeyVersion,
-    "--type", "spdxjson", reference], { code: "SBOM_VERIFY_FAILED:" + name });
+  const sbomVerification = run(process.env.COSIGN_BIN, ["verify-attestation", "--key", spec.bootstrap.cosignKmsKeyVersion,
+    "--check-claims=true", "--type", SBOM_REFERENCE_PREDICATE_TYPE, reference], {
+    code: "SBOM_VERIFY_FAILED:" + name,
+  });
+  try { validateCosignSbomVerificationOutput({ output: sbomVerification, ...sbomReferenceValues }); } catch { fail("SBOM_EXACT_VERIFY_FAILED:" + name); }
   run(process.env.COSIGN_BIN, ["verify-attestation", "--key", spec.bootstrap.cosignKmsKeyVersion,
     "--type", "slsaprovenance", reference], { code: "PROVENANCE_VERIFY_FAILED:" + name });
   const runtimeVersions = versionProbe(name, reference, definition.runtimeVersions);
@@ -145,7 +174,12 @@ async function buildAndAttest({ name, definition, spec, repositoryRoot, evidence
     imageName: name,
     reference,
     manifestDigest,
-    sbomSha256: await fileDigest(sbomPath),
+    sbomSha256,
+    sbomBytes: rawSbom.length,
+    sbomFormat: SBOM_FORMAT,
+    sbomReferencePredicateSha256: await fileDigest(sbomReferencePath),
+    sbomAttestationPredicateType: SBOM_REFERENCE_PREDICATE_TYPE,
+    sbomAttestationBundleSha256: await fileDigest(sbomAttestationBundle),
     signatureBundleSha256: await fileDigest(signatureBundle),
     provenanceSha256: await fileDigest(provenancePath),
     signerPublicKeySha256: spec.bootstrap.cosignPublicKeySha256,
@@ -194,22 +228,22 @@ async function main() {
   try {
     dependencies.specialist_runtime_base = await buildAndAttest({
       name: "specialist_runtime_base", definition: spec.buildDependencies.specialist_runtime_base, spec,
-      repositoryRoot, evidenceRoot: outputDirectory, registry, sourceSha, buildOutputs,
+      repositoryRoot, evidenceRoot: outputDirectory, registry, sourceSha, specSha256, buildOutputs,
     });
     buildOutputs.specialistRuntimeBase = { digestReference: dependencies.specialist_runtime_base.reference };
     dependencies.distributed_preflight = await buildAndAttest({
       name: "distributed_preflight", definition: spec.buildDependencies.distributed_preflight, spec,
-      repositoryRoot, evidenceRoot: outputDirectory, registry, sourceSha, buildOutputs,
+      repositoryRoot, evidenceRoot: outputDirectory, registry, sourceSha, specSha256, buildOutputs,
     });
     const images = {};
     for (const name of Object.keys(spec.images).sort()) {
       images[name] = await buildAndAttest({
         name, definition: spec.images[name], spec, repositoryRoot, evidenceRoot: outputDirectory,
-        registry, sourceSha, buildOutputs,
+        registry, sourceSha, specSha256, buildOutputs,
       });
     }
     const buildSet = {
-      schemaVersion: "azylgo.private-ai.cloud-run-image-build-set.v2",
+      schemaVersion: "azylgo.private-ai.cloud-run-image-build-set.v3",
       repository: spec.repository,
       ref: spec.ref,
       sourceSha,

@@ -5,6 +5,12 @@ import { readFile, stat, writeFile } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { validateCloudBuildExecutionProfile } from "./cloud-build-execution-profile.mjs";
+import {
+  SBOM_FORMAT,
+  SBOM_MEDIA_TYPE,
+  SBOM_REFERENCE_PREDICATE_TYPE,
+  SBOM_REFERENCE_SCHEMA_VERSION,
+} from "./phase-evidence-contract.mjs";
 
 const SHA256 = /^[a-f0-9]{64}$/;
 const GIT_SHA = /^[a-f0-9]{40}$/;
@@ -146,7 +152,7 @@ function validateTwoPhaseRelease(spec) {
     || contract.phaseA.managedCloudBuildCount !== 1 || contract.phaseA.automaticRetryCount !== 0
     || contract.phaseA.postBuildEvidenceRequired !== false
     || contract.phaseA.evidencePrefix !== "private-ai-release/phase-a"
-    || contract.phaseA.evidenceSchemaVersion !== "azylgo.private-ai.cloud-run-phase-a-evidence.v1"
+    || contract.phaseA.evidenceSchemaVersion !== "azylgo.private-ai.cloud-run-phase-a-evidence.v2"
     || !exactKeys(contract.phaseB, ["automaticRetryCount", "candidatePromotionAllowed", "evidencePrefix", "evidenceSchemaVersion", "gpuProof", "managedCloudBuildCount", "phaseAEvidenceRequired"])
     || contract.phaseB.managedCloudBuildCount !== 0 || contract.phaseB.automaticRetryCount !== 0
     || contract.phaseB.candidatePromotionAllowed !== false || contract.phaseB.phaseAEvidenceRequired !== true
@@ -160,8 +166,32 @@ function validateTwoPhaseRelease(spec) {
     || contract.phaseB.gpuProof.contentFreeEvidence !== true) fail("TWO_PHASE_RELEASE_CONTRACT_INVALID");
 }
 
+function validateEvidenceExpectations(spec) {
+  const expectations = spec.evidenceExpectations;
+  if (!exactKeys(expectations, ["imageReference", "provenance", "runtimeProbe", "sbom", "signature"])
+    || expectations.imageReference !== "europe-west4-docker.pkg.dev/<project>/<repository>/<target>@sha256:<digest>"
+    || !exactKeys(expectations.sbom, [
+      "attestationMode", "digest", "format", "mediaType", "predicateSchemaVersion", "predicateType", "storage", "transparencyLog",
+    ])
+    || expectations.sbom.format !== SBOM_FORMAT || expectations.sbom.mediaType !== SBOM_MEDIA_TYPE
+    || expectations.sbom.digest !== "sha256" || expectations.sbom.storage !== "phase-a-generation-qualified-gcs"
+    || expectations.sbom.attestationMode !== "content-addressed-reference"
+    || expectations.sbom.predicateSchemaVersion !== SBOM_REFERENCE_SCHEMA_VERSION
+    || expectations.sbom.predicateType !== SBOM_REFERENCE_PREDICATE_TYPE
+    || expectations.sbom.transparencyLog !== "required"
+    || !exactKeys(expectations.signature, ["algorithm", "format", "verifyBeforeAttestation"])
+    || expectations.signature.format !== "cosign-bundle" || expectations.signature.algorithm !== "gcp-kms-managed"
+    || expectations.signature.verifyBeforeAttestation !== true
+    || !exactKeys(expectations.provenance, ["buildKitMode", "format"])
+    || expectations.provenance.format !== "slsa-provenance" || expectations.provenance.buildKitMode !== "max"
+    || !exactKeys(expectations.runtimeProbe, ["actualVersionsWrittenOnlyAfterBuild", "network"])
+    || expectations.runtimeProbe.network !== "none" || expectations.runtimeProbe.actualVersionsWrittenOnlyAfterBuild !== true) {
+    fail("EVIDENCE_EXPECTATIONS_INVALID");
+  }
+}
+
 export async function validateReleaseSpec({ spec, repositoryRoot }) {
-  if (spec?.schemaVersion !== "azylgo.private-ai.cloud-run-image-release-spec.v2"
+  if (spec?.schemaVersion !== "azylgo.private-ai.cloud-run-image-release-spec.v3"
     || spec.status !== "candidate-disabled" || spec.repository !== "azylgo/azylgo"
     || spec.ref !== "refs/heads/main" || spec.region !== "europe-west4"
     || spec.platform !== "linux/amd64"
@@ -177,6 +207,7 @@ export async function validateReleaseSpec({ spec, repositoryRoot }) {
     || spec.releasePolicy?.allowLongLivedServiceAccountKeys !== false) fail("RELEASE_POLICY_INVALID");
   validateBootstrap(spec);
   validateTwoPhaseRelease(spec);
+  validateEvidenceExpectations(spec);
 
   if (canonicalJson(Object.keys(spec.images || {}).sort()) !== canonicalJson(EXPECTED_IMAGES)) {
     fail("IMAGE_SET_INVALID");
