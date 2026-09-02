@@ -701,6 +701,11 @@ test("manual workflow is main-only, pinned, digest-confirmed and scope-bounded",
   assert.match(workflow, /workflow_dispatch:/);
   assert.doesNotMatch(workflow, /\bpush:\s*$/m);
   assert.doesNotMatch(workflow, /pull_request:/);
+  assert.doesNotMatch(workflow, /^ {6}[A-Z][A-Z0-9_]*:\s*\$\{\{\s*runner\./m);
+  assert.match(workflow,
+    /printf 'EVIDENCE_DIR=%s\\n' "\$\{RUNNER_TEMP\}\/private-ai-cloudflare-prerequisites" >> "\$\{GITHUB_ENV\}"/);
+  assert.match(workflow,
+    /printf 'SOURCE_DIR=%s\\n' "\$\{RUNNER_TEMP\}\/private-ai-cloudflare-prerequisites-prior" >> "\$\{GITHUB_ENV\}"/);
   assert.match(workflow, /test "\$\{GITHUB_REF\}" = "refs\/heads\/main"/);
   assert.match(workflow, /actions\/checkout@[a-f0-9]{40}/);
   assert.match(workflow, /actions\/upload-artifact@[a-f0-9]{40}/);

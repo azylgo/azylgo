@@ -182,9 +182,16 @@ jobs:
       ROLLBACK_SOURCE_SHA: ${{ inputs.rollback_source_sha }}
       ROLLBACK_ARTIFACT_ID: ${{ inputs.rollback_artifact_id }}
       CLOUDFLARE_ACCOUNT_ID: 1838cabc3da8f0c0a3cc1df697d60ec3
-      EVIDENCE_DIR: ${{ runner.temp }}/private-ai-cloudflare-prerequisites
-      SOURCE_DIR: ${{ runner.temp }}/private-ai-cloudflare-prerequisites-prior
     steps:
+      - name: Bind runner-private evidence and rollback-source paths
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -d "${RUNNER_TEMP}"
+          [[ "${RUNNER_TEMP}" != *$'\n'* && "${RUNNER_TEMP}" != *$'\r'* ]]
+          printf 'EVIDENCE_DIR=%s\n' "${RUNNER_TEMP}/private-ai-cloudflare-prerequisites" >> "${GITHUB_ENV}"
+          printf 'SOURCE_DIR=%s\n' "${RUNNER_TEMP}/private-ai-cloudflare-prerequisites-prior" >> "${GITHUB_ENV}"
+
       - name: Require the canonical repository, main ref and manual event
         shell: bash
         run: |

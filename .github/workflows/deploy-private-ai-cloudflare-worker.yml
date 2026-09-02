@@ -52,7 +52,6 @@ jobs:
       CLOUDFLARE_ACCOUNT_ID: 1838cabc3da8f0c0a3cc1df697d60ec3
       PRIVATE_AI_VPC_SERVICE_ID: ${{ vars.AZYLGO_PRIVATE_AI_VPC_SERVICE_ID }}
       PRIVATE_AI_SECRETS_STORE_ID: ${{ vars.AZYLGO_SECRETS_STORE_ID || vars.CLOUDFLARE_SECRETS_STORE_ID }}
-      WRANGLER_LOG_PATH: ${{ runner.temp }}/private-ai-wrangler.log
       TEMPLATE_PATH: infra/cloudflare/private-ai.wrangler.jsonc
       MANIFEST_PATH: private-ai/model-manifest.candidate.json
       BOUNDARY_PATH: infra/cloudflare/private-ai-model-manifest.json
@@ -68,6 +67,14 @@ jobs:
       ROLLBACK_PATH: private-ai-cloudflare-worker-evidence/rollback.json
       RENDERED_CONFIG_PATH: infra/cloudflare/private-ai.production.wrangler.jsonc
     steps:
+      - name: Bind the runner-private Wrangler log path
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -d "${RUNNER_TEMP}"
+          [[ "${RUNNER_TEMP}" != *$'\n'* && "${RUNNER_TEMP}" != *$'\r'* ]]
+          printf 'WRANGLER_LOG_PATH=%s\n' "${RUNNER_TEMP}/private-ai-wrangler.log" >> "${GITHUB_ENV}"
+
       - name: Require the canonical repository, main ref, and exact source SHA
         shell: bash
         env:

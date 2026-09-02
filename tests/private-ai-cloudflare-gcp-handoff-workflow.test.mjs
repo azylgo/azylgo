@@ -27,6 +27,17 @@ test("private AI handoff is manual, main-only and action dependencies are immuta
   assert.match(workflow, /GITHUB_REF}" = "refs\/heads\/main"/);
   assert.match(workflow, /GITHUB_EVENT_NAME}" = "workflow_dispatch"/);
   assert.doesNotMatch(workflow, /pull_request:|push:|schedule:/);
+  assert.doesNotMatch(workflow, /^ {6}[A-Z][A-Z0-9_]*:\s*\$\{\{\s*runner\./m);
+
+  const readOnly = jobSlice(workflow, "read_only", "provision");
+  const provision = jobSlice(workflow, "provision", "rollback");
+  const rollback = jobSlice(workflow, "rollback");
+  assert.match(readOnly,
+    /printf 'EVIDENCE_DIR=%s\\n' "\$\{RUNNER_TEMP\}\/azylgo-private-ai-cloudflare-gcp-evidence" >> "\$\{GITHUB_ENV\}"/);
+  assert.match(provision,
+    /printf 'PRIVATE_DIR=%s\\n' "\$\{RUNNER_TEMP\}\/azylgo-private-ai-cloudflare-gcp-private" >> "\$\{GITHUB_ENV\}"/);
+  assert.match(rollback,
+    /printf 'SOURCE_DIR=%s\\n' "\$\{RUNNER_TEMP\}\/azylgo-private-ai-cloudflare-rollback-source" >> "\$\{GITHUB_ENV\}"/);
 
   const actionReferences = [...workflow.matchAll(/^\s*uses:\s*([^\s#]+)/gm)].map((match) => match[1]);
   assert.ok(actionReferences.length >= 8);

@@ -480,6 +480,9 @@ test("manual main-only workflow pins actions and deploys no full-cabinet resourc
     "utf8",
   );
   assert.match(workflow, /workflow_dispatch:/);
+  assert.doesNotMatch(workflow, /^ {6}[A-Z][A-Z0-9_]*:\s*\$\{\{\s*runner\./m);
+  assert.match(workflow,
+    /printf 'WRANGLER_LOG_PATH=%s\\n' "\$\{RUNNER_TEMP\}\/private-ai-wrangler\.log" >> "\$\{GITHUB_ENV\}"/);
   assert.match(workflow, /GITHUB_REF.*refs\/heads\/main/);
   assert.match(workflow, /GITHUB_EVENT_NAME.*workflow_dispatch/);
   assert.match(workflow, /persist-credentials: false/);

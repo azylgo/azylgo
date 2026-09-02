@@ -160,8 +160,15 @@ jobs:
       ORIGIN_IPV4: ${{ inputs.origin_ipv4 }}
       REQUESTED_OPERATION: ${{ inputs.operation }}
       CONFIRMED_PLAN_DIGEST: ${{ needs.plan.outputs.plan_digest }}
-      EVIDENCE_DIR: ${{ runner.temp }}/azylgo-private-ai-cloudflare-gcp-evidence
     steps:
+      - name: Bind runner-private evidence path
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -d "${RUNNER_TEMP}"
+          [[ "${RUNNER_TEMP}" != *$'\n'* && "${RUNNER_TEMP}" != *$'\r'* ]]
+          printf 'EVIDENCE_DIR=%s\n' "${RUNNER_TEMP}/azylgo-private-ai-cloudflare-gcp-evidence" >> "${GITHUB_ENV}"
+
       - name: Check out the exact planned commit
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
@@ -242,9 +249,16 @@ jobs:
       ORIGIN_IPV4: ${{ inputs.origin_ipv4 }}
       CONFIRMED_PLAN_DIGEST: ${{ needs.plan.outputs.plan_digest }}
       REQUEST_CONFIRM_PLAN_DIGEST: ${{ inputs.confirm_plan_digest }}
-      EVIDENCE_DIR: ${{ runner.temp }}/azylgo-private-ai-cloudflare-gcp-evidence
-      PRIVATE_DIR: ${{ runner.temp }}/azylgo-private-ai-cloudflare-gcp-private
     steps:
+      - name: Bind runner-private evidence and secret paths
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -d "${RUNNER_TEMP}"
+          [[ "${RUNNER_TEMP}" != *$'\n'* && "${RUNNER_TEMP}" != *$'\r'* ]]
+          printf 'EVIDENCE_DIR=%s\n' "${RUNNER_TEMP}/azylgo-private-ai-cloudflare-gcp-evidence" >> "${GITHUB_ENV}"
+          printf 'PRIVATE_DIR=%s\n' "${RUNNER_TEMP}/azylgo-private-ai-cloudflare-gcp-private" >> "${GITHUB_ENV}"
+
       - name: Check out the exact confirmed commit
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
@@ -685,9 +699,16 @@ jobs:
       SOURCE_SHA: ${{ inputs.rollback_source_sha }}
       SOURCE_ARTIFACT_ID: ${{ inputs.rollback_artifact_id }}
       ROLLBACK_CONFIRMATION_DIGEST: ${{ inputs.rollback_confirmation_digest }}
-      SOURCE_DIR: ${{ runner.temp }}/azylgo-private-ai-cloudflare-rollback-source
-      EVIDENCE_DIR: ${{ runner.temp }}/azylgo-private-ai-cloudflare-rollback-evidence
     steps:
+      - name: Bind runner-private rollback paths
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -d "${RUNNER_TEMP}"
+          [[ "${RUNNER_TEMP}" != *$'\n'* && "${RUNNER_TEMP}" != *$'\r'* ]]
+          printf 'SOURCE_DIR=%s\n' "${RUNNER_TEMP}/azylgo-private-ai-cloudflare-rollback-source" >> "${GITHUB_ENV}"
+          printf 'EVIDENCE_DIR=%s\n' "${RUNNER_TEMP}/azylgo-private-ai-cloudflare-rollback-evidence" >> "${GITHUB_ENV}"
+
       - name: Verify the exact completed source run and immutable artifact ID
         id: source_metadata
         shell: bash
