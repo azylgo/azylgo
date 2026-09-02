@@ -323,6 +323,7 @@ function Get-ExactInputs {
   $tfvarsProject = Get-ExactTfvarString -Content $content -Name "project_id"
   $runtimeStateBucket = Get-ExactTfvarString -Content $content -Name "state_bucket_name"
   $runtimeImageSourceSha = Get-ExactTfvarString -Content $content -Name "runtime_image_source_sha" -AllowEmpty
+  $runtimeReviewSha = Get-ExactTfvarString -Content $content -Name "runtime_review_sha" -AllowEmpty
   $runtimePromotionSha = Get-ExactTfvarString -Content $content -Name "runtime_promotion_sha" -AllowEmpty
   $runtimeProductionManifestObject = Get-ExactTfvarString -Content $content -Name "runtime_production_manifest_object" -AllowEmpty
   $runtimeProductionManifestRawSha256 = Get-ExactTfvarString -Content $content -Name "runtime_production_manifest_raw_sha256" -AllowEmpty
@@ -344,6 +345,7 @@ function Get-ExactInputs {
     provisionRuntimeCandidate = $provisionRuntimeCandidate
     provisionConnectorCandidate = $provisionConnectorCandidate
     runtimeImageSourceSha = $runtimeImageSourceSha
+    runtimeReviewSha = $runtimeReviewSha
     runtimePromotionSha = $runtimePromotionSha
     runtimeProductionManifestObject = $runtimeProductionManifestObject
     runtimeProductionManifestRawSha256 = $runtimeProductionManifestRawSha256
@@ -726,6 +728,7 @@ function Assert-ActivationPromotionContract {
     [Parameter(Mandatory = $true)]$Inputs
   )
   $sourceSha = [string]$Inputs.runtimeImageSourceSha
+  $reviewSha = [string]$Inputs.runtimeReviewSha
   $promotionSha = [string]$Inputs.runtimePromotionSha
   $manifestObject = [string]$Inputs.runtimeProductionManifestObject
   $manifestRawSha256 = [string]$Inputs.runtimeProductionManifestRawSha256
@@ -733,10 +736,12 @@ function Assert-ActivationPromotionContract {
   $receiptObject = [string]$Inputs.runtimeStageProductionReceiptObject
   $receiptSha256 = [string]$Inputs.runtimeStageProductionReceiptSha256
   $bucket = "azylgo-private-ai-20260831-runtime-manifest-eu"
-  $manifestPattern = "^gs://$bucket/runtime-candidates/$sourceSha/promotions/$promotionSha/$manifestCanonicalSha256/model-manifest\.production\.json#[1-9][0-9]*$"
-  $receiptPattern = "^gs://$bucket/runtime-candidates/$sourceSha/promotions/$promotionSha/release-controller/stage-production/[1-9][0-9]*/[1-9][0-9]*/$receiptSha256/receipt\.json#[1-9][0-9]*$"
-  if ($sourceSha -cnotmatch "^[a-f0-9]{40}$" -or $promotionSha -cnotmatch "^[a-f0-9]{40}$" -or
-      $sourceSha -ceq $promotionSha -or $manifestRawSha256 -cnotmatch "^[a-f0-9]{64}$" -or
+  $manifestPattern = "^gs://$bucket/runtime-candidates/$sourceSha/reviews/$reviewSha/promotions/$promotionSha/$manifestCanonicalSha256/model-manifest\.production\.json#[1-9][0-9]*$"
+  $receiptPattern = "^gs://$bucket/runtime-candidates/$sourceSha/reviews/$reviewSha/promotions/$promotionSha/release-controller/stage-production/[1-9][0-9]*/[1-9][0-9]*/$receiptSha256/receipt\.json#[1-9][0-9]*$"
+  if ($sourceSha -cnotmatch "^[a-f0-9]{40}$" -or $reviewSha -cnotmatch "^[a-f0-9]{40}$" -or
+      $promotionSha -cnotmatch "^[a-f0-9]{40}$" -or $sourceSha -ceq $reviewSha -or
+      $sourceSha -ceq $promotionSha -or $reviewSha -ceq $promotionSha -or
+      $manifestRawSha256 -cnotmatch "^[a-f0-9]{64}$" -or
       $manifestCanonicalSha256 -cnotmatch "^[a-f0-9]{64}$" -or $receiptSha256 -cnotmatch "^[a-f0-9]{64}$" -or
       $manifestObject -cnotmatch $manifestPattern -or $receiptObject -cnotmatch $receiptPattern) {
     Stop-Safely "ACTIVATION_PROMOTION_INPUTS_INVALID"
@@ -766,12 +771,13 @@ function Assert-ActivationPromotionContract {
     $receipt = ConvertFrom-ExactJson ([Text.Encoding]::UTF8.GetString($receiptBytes)) `
       "ACTIVATION_STAGE_PRODUCTION_RECEIPT_JSON_INVALID"
     if (-not (Test-ExactJsonProperties $receipt @(
-          "schemaVersion", "status", "sourceSha", "promotionSha", "activationAllowedByThisRecordAlone",
+          "schemaVersion", "status", "sourceSha", "reviewSha", "promotionSha", "activationAllowedByThisRecordAlone",
           "request", "stageCandidateReceipt", "verificationReceipt", "promotionBundle", "production",
           "workflow", "mutations", "contentFree"
         )) -or
-        [string]$receipt.schemaVersion -cne "azylgo.private-ai.runtime-stage-production-receipt.v1" -or
+        [string]$receipt.schemaVersion -cne "azylgo.private-ai.runtime-stage-production-receipt.v2" -or
         [string]$receipt.status -cne "verified" -or [string]$receipt.sourceSha -cne $sourceSha -or
+        [string]$receipt.reviewSha -cne $reviewSha -or
         [string]$receipt.promotionSha -cne $promotionSha -or
         [bool]$receipt.activationAllowedByThisRecordAlone -ne $false -or [bool]$receipt.contentFree -ne $true -or
         -not (Test-ExactJsonProperties $receipt.production @("manifest", "profile", "boundary")) -or
@@ -799,6 +805,7 @@ function Assert-ActivationPromotionContract {
     return [ordered]@{
       verified                       = $true
       sourceSha                      = $sourceSha
+      reviewSha                      = $reviewSha
       promotionSha                   = $promotionSha
       receiptRawSha256               = $receiptSha256
       manifestRawSha256              = $manifestRawSha256
@@ -1170,18 +1177,21 @@ function Get-TerraformPlanSummary {
     Stop-Safely "ACTIVATION_TERRAFORM_PLAN_GATES_INVALID"
   }
   if ($expectedActivation) {
+    $reviewSha = [string]$plan.variables.runtime_review_sha.value
     $promotionSha = [string]$plan.variables.runtime_promotion_sha.value
     $manifestObject = [string]$plan.variables.runtime_production_manifest_object.value
     $manifestRawSha256 = [string]$plan.variables.runtime_production_manifest_raw_sha256.value
     $manifestCanonicalSha256 = [string]$plan.variables.runtime_production_manifest_canonical_sha256.value
     $receiptObject = [string]$plan.variables.runtime_stage_production_receipt_object.value
     $receiptSha256 = [string]$plan.variables.runtime_stage_production_receipt_sha256.value
-    if ($promotionSha -cnotmatch "^[a-f0-9]{40}$" -or $promotionSha -ceq $runtimeImageSourceSha -or
+    if ($reviewSha -cnotmatch "^[a-f0-9]{40}$" -or $promotionSha -cnotmatch "^[a-f0-9]{40}$" -or
+        $reviewSha -ceq $runtimeImageSourceSha -or $promotionSha -ceq $runtimeImageSourceSha -or
+        $reviewSha -ceq $promotionSha -or
         $manifestRawSha256 -cnotmatch "^[a-f0-9]{64}$" -or
         $manifestCanonicalSha256 -cnotmatch "^[a-f0-9]{64}$" -or
         $receiptSha256 -cnotmatch "^[a-f0-9]{64}$" -or
-        $manifestObject -cnotmatch "^gs://azylgo-private-ai-20260831-runtime-manifest-eu/runtime-candidates/$runtimeImageSourceSha/promotions/$promotionSha/$manifestCanonicalSha256/model-manifest\.production\.json#[1-9][0-9]*$" -or
-        $receiptObject -cnotmatch "^gs://azylgo-private-ai-20260831-runtime-manifest-eu/runtime-candidates/$runtimeImageSourceSha/promotions/$promotionSha/release-controller/stage-production/[1-9][0-9]*/[1-9][0-9]*/$receiptSha256/receipt\.json#[1-9][0-9]*$") {
+        $manifestObject -cnotmatch "^gs://azylgo-private-ai-20260831-runtime-manifest-eu/runtime-candidates/$runtimeImageSourceSha/reviews/$reviewSha/promotions/$promotionSha/$manifestCanonicalSha256/model-manifest\.production\.json#[1-9][0-9]*$" -or
+        $receiptObject -cnotmatch "^gs://azylgo-private-ai-20260831-runtime-manifest-eu/runtime-candidates/$runtimeImageSourceSha/reviews/$reviewSha/promotions/$promotionSha/release-controller/stage-production/[1-9][0-9]*/[1-9][0-9]*/$receiptSha256/receipt\.json#[1-9][0-9]*$") {
       Stop-Safely "ACTIVATION_TERRAFORM_PLAN_PROMOTION_INVALID"
     }
   }
@@ -1593,15 +1603,18 @@ function Assert-ActivationPostApplyState {
       [bool]$runtime.trafficActivated -ne $true -or [string]$runtime.runtimeStage -cne "production" -or
       [string]$runtime.runtimeEntrypoint -cne "application-serving" -or
       [string]$runtime.imageSourceSha -cnotmatch "^[a-f0-9]{40}$" -or
+      [string]$runtime.reviewSha -cnotmatch "^[a-f0-9]{40}$" -or
       [string]$runtime.promotionSha -cnotmatch "^[a-f0-9]{40}$" -or
+      [string]$runtime.reviewSha -ceq [string]$runtime.imageSourceSha -or
       [string]$runtime.promotionSha -ceq [string]$runtime.imageSourceSha -or
+      [string]$runtime.reviewSha -ceq [string]$runtime.promotionSha -or
       [string]$runtime.manifest.source -cne "stage-production" -or
       [string]$runtime.manifest.canonicalSha256 -cnotmatch "^[a-f0-9]{64}$" -or
       [string]$runtime.manifest.rawSha256 -cnotmatch "^[a-f0-9]{64}$" -or
-      [string]$runtime.manifest.generationQualifiedObject -cnotmatch "^gs://azylgo-private-ai-20260831-runtime-manifest-eu/runtime-candidates/$([string]$runtime.imageSourceSha)/promotions/$([string]$runtime.promotionSha)/$([string]$runtime.manifest.canonicalSha256)/model-manifest\.production\.json#[1-9][0-9]*$" -or
+      [string]$runtime.manifest.generationQualifiedObject -cnotmatch "^gs://azylgo-private-ai-20260831-runtime-manifest-eu/runtime-candidates/$([string]$runtime.imageSourceSha)/reviews/$([string]$runtime.reviewSha)/promotions/$([string]$runtime.promotionSha)/$([string]$runtime.manifest.canonicalSha256)/model-manifest\.production\.json#[1-9][0-9]*$" -or
       [string]$runtime.manifest.mountPath -cne "/runtime-manifest/$([string]$runtime.manifest.object)" -or
       [string]$runtime.stageProductionReceipt.sha256 -cnotmatch "^[a-f0-9]{64}$" -or
-      [string]$runtime.stageProductionReceipt.object -cnotmatch "^gs://azylgo-private-ai-20260831-runtime-manifest-eu/runtime-candidates/$([string]$runtime.imageSourceSha)/promotions/$([string]$runtime.promotionSha)/release-controller/stage-production/[1-9][0-9]*/[1-9][0-9]*/$([string]$runtime.stageProductionReceipt.sha256)/receipt\.json#[1-9][0-9]*$" -or
+      [string]$runtime.stageProductionReceipt.object -cnotmatch "^gs://azylgo-private-ai-20260831-runtime-manifest-eu/runtime-candidates/$([string]$runtime.imageSourceSha)/reviews/$([string]$runtime.reviewSha)/promotions/$([string]$runtime.promotionSha)/release-controller/stage-production/[1-9][0-9]*/[1-9][0-9]*/$([string]$runtime.stageProductionReceipt.sha256)/receipt\.json#[1-9][0-9]*$" -or
       -not ($connector -is [string]) -or $connector -cne "azylgo-private-ai-cloudflared") {
     Stop-Safely "ACTIVATION_POST_APPLY_RUNTIME_INVALID"
   }

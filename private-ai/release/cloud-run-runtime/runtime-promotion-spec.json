@@ -1,0 +1,55 @@
+{
+  "schemaVersion": "azylgo.private-ai.runtime-promotion-spec.v2",
+  "repository": "azylgo/azylgo",
+  "ref": "refs/heads/main",
+  "workflow": ".github/workflows/private-ai-runtime-release.yml",
+  "protectedEnvironment": "private-ai-image-release-phase-b",
+  "commitChain": {
+    "sourceRole": "S0-immutable-runtime-candidate",
+    "reviewRole": "R-immutable-review-implementation",
+    "promotionRole": "P-production-artifacts",
+    "order": ["sourceSha", "reviewSha", "promotionSha"],
+    "ancestryVerifier": "git-merge-base-is-ancestor",
+    "checkoutFetchDepth": 0,
+    "promotionChangedPaths": [
+      "infra/cloudflare/private-ai-model-manifest.json",
+      "private-ai/infra/gcp-cloud-run/profile.release.json",
+      "private-ai/model-manifest.candidate.json"
+    ]
+  },
+  "evidence": {
+    "requiredCount": 12,
+    "keys": [
+      "profile_contract",
+      "runtime_compatibility",
+      "image_signatures",
+      "artifact_locks",
+      "distributed_preflight",
+      "gcs_cas_store",
+      "private_routing_tls",
+      "hmac_replay",
+      "no_egress",
+      "scale_to_zero_recovery",
+      "multilingual_eval",
+      "dpia_approval"
+    ],
+    "generationQualified": true,
+    "claimsOnlyAllowed": false,
+    "reviewWorkflow": ".github/workflows/private-ai-runtime-evidence-review.yml",
+    "reviewWorkflowRequiredAtReviewSha": true,
+    "producerImplementationBoundToReviewSha": true,
+    "reviewerIdentityBound": true
+  },
+  "governance": {
+    "recordPath": "private-ai/governance/dpia-and-operational-approval.2026-09-01.json",
+    "schemaVersion": "azylgo.private-ai.dpia-operations-approval.v2",
+    "privacyPolicyPath": "app/content/privacy-policy-pl.ts",
+    "privateAiApplicationProfile": "S1-sealed-document-analysis",
+    "realDossierEvaluationAllowed": true,
+    "legalCounselOpinionClaimed": false
+  },
+  "runtimeInputBlockers": [
+    "TWELVE_REAL_REVIEWED_ACTIVATION_RECORDS_REQUIRED",
+    "APPROVED_DPIA_AND_OPERATIONS_GATES_REQUIRED"
+  ]
+}
