@@ -38,6 +38,16 @@ export const RUNTIME_PROMOTION_INPUT_BLOCKERS = Object.freeze([
   "APPROVED_DPIA_AND_OPERATIONS_GATES_REQUIRED",
 ]);
 
+// This list is part of the immutable v1 receipt emitted by an S0 checkout.
+// Promotion-only gates are deliberately enforced by the later R-bound
+// promotion contract rather than retroactively changing the S0 receipt.
+export const S0_VERIFICATION_REMAINING_REQUIREMENTS = Object.freeze([
+  "APPLIED_TOPOLOGY_REVIEW_REQUIRED",
+  "INDEPENDENT_ACTIVATION_REVIEW_REQUIRED",
+  "NETWORK_POLICY_ENFORCEMENT_EVIDENCE_REQUIRED",
+  "RESET_SAFE_REPLAY_EVIDENCE_REQUIRED",
+]);
+
 export const S0_RUNTIME_FIELD_SOURCES = Object.freeze({
   "models.ocr-layout.runtime": Object.freeze({
     engine: "reviewed candidate role contract",
@@ -189,6 +199,53 @@ const RUNTIME_PROMOTION_SPEC_GOVERNANCE = Object.freeze({
   privateAiApplicationProfile: PRIVATE_AI_APPLICATION_PROFILE,
   realDossierEvaluationAllowed: true,
   legalCounselOpinionClaimed: false,
+});
+
+const S1_GOVERNANCE_ACTIVATION_CONDITIONS = Object.freeze([
+  "all-container-signatures-and-sboms-verified",
+  "synthetic-multilingual-evaluation-passed",
+  "live-no-egress-and-scale-from-zero-recovery-passed",
+  "certificate-and-private-routing-evidence-passed",
+  "one-independent-release-review-passed",
+]);
+
+const S1_GOVERNANCE_RISK_IDS = Object.freeze([
+  "R1-data-exfiltration",
+  "R2-inaccurate-or-invented-output",
+  "R3-cross-dossier-access",
+  "R4-sensitive-data-retained-too-long",
+  "R5-model-or-image-supply-chain-substitution",
+  "R6-service-unavailability-or-cost-runaway",
+]);
+
+const S1_GOVERNANCE_REQUIRED_CONTROLS = Object.freeze({
+  dataBoundary: Object.freeze([
+    "eu-only-storage-and-compute",
+    "no-public-runtime-inbound",
+    "deny-default-general-egress",
+    "no-hosted-ai-provider-binding-on-content-workers",
+  ]),
+  contentHandling: Object.freeze([
+    "sealed-ciphertext-at-cloudflare-boundary",
+    "bounded-memory-backed-plaintext-scratch",
+    "logs-and-metrics-contain-no-document-text-prompt-or-result-body",
+  ]),
+  integrity: Object.freeze([
+    "immutable-digest-pinned-signed-images",
+    "hmac-timestamp-attempt-and-replay-validation",
+    "gcs-generation-precondition-cas",
+    "source-anchored-output-and-human-review",
+  ]),
+  access: Object.freeze([
+    "least-privilege-service-identities",
+    "purpose-bound-jit-dossier-access",
+    "audit-on-sensitive-read-and-mutation",
+  ]),
+  retentionAndPurge: Object.freeze([
+    "runtime-current-metadata-maximum-30-days",
+    "dossier-deletion-executor-with-identity-verification-and-legal-hold",
+    "audit-archive-accepts-only-pseudonymous-metadata-never-dossier-content",
+  ]),
 });
 
 export function validateRuntimePromotionSpec(value) {
@@ -1060,12 +1117,8 @@ export function validateVerificationReceipt(value, { sourceSha, reference = unde
     "VERIFY_EVIDENCE_MUTATION_SCHEMA_INVALID");
   if (value.mutations.nonReceiptCloudMutationsPerformed !== false || value.mutations.receiptCreateOnly !== true
     || value.mutations.receiptReadbackVerified !== true) fail("VERIFY_EVIDENCE_MUTATION_INVALID");
-  const required = [
-    "APPLIED_TOPOLOGY_REVIEW_REQUIRED", "INDEPENDENT_ACTIVATION_REVIEW_REQUIRED",
-    "NETWORK_POLICY_ENFORCEMENT_EVIDENCE_REQUIRED", "RESET_SAFE_REPLAY_EVIDENCE_REQUIRED",
-    ...RUNTIME_PROMOTION_INPUT_BLOCKERS,
-  ];
-  if (canonicalJson(value.remainingActivationRequirements) !== canonicalJson(required)) {
+  if (canonicalJson(value.remainingActivationRequirements)
+    !== canonicalJson(S0_VERIFICATION_REMAINING_REQUIREMENTS)) {
     fail("VERIFY_EVIDENCE_REMAINING_GATES_INVALID");
   }
   if (reference !== undefined) validateObjectReference(reference, "VERIFY_EVIDENCE_RECEIPT_REFERENCE_INVALID");
@@ -1098,30 +1151,95 @@ function validateRepositoryGovernanceBinding(value, code) {
 }
 
 export function validateS1GovernanceRecord(value, policyBytes) {
-  if (value?.schemaVersion !== RUNTIME_PROMOTION_SPEC_GOVERNANCE.schemaVersion
-    || typeof value.recordId !== "string" || value.recordId.length < 8 || value.recordId.length > 160
+  const stringArray = (candidate, minimum) => Array.isArray(candidate)
+    && candidate.length >= minimum
+    && new Set(candidate).size === candidate.length
+    && candidate.every((item) => typeof item === "string" && item.trim().length > 0);
+  const containsEvery = (candidate, required) => stringArray(candidate, required.length)
+    && required.every((item) => candidate.includes(item));
+  const bytesValid = Buffer.isBuffer(policyBytes) || policyBytes instanceof Uint8Array;
+  const rootValid = exactKeys(value, [
+    "schemaVersion", "recordId", "decision", "approvedAt", "approval", "processing",
+    "necessityAndProportionality", "mandatoryControls", "riskAssessment", "operations",
+    "residualRiskDecision",
+  ]);
+  const approvalValid = exactKeys(value?.approval, [
+    "controller", "signerRole", "authoritySource", "signatureType", "legalCounselOpinionClaimed",
+    "independentReviewClaimed", "scope",
+  ]);
+  const processingValid = exactKeys(value?.processing, [
+    "purposes", "dataSubjects", "dataCategories", "legalBasisRecordedInProductNotice",
+    "automatedLegalDecisionMaking", "modelTrainingFromDossierContent",
+    "externalHostedAiReceivesDossierContent", "realDossierEvaluationAllowed",
+    "privateAiApplicationProfile", "humanConfirmationRequiredForConsequentialOutput",
+    "transparencyReferences", "transparencySha256",
+  ]);
+  const necessityValid = exactKeys(value?.necessityAndProportionality, [
+    "necessity", "proportionality", "lessIntrusiveAlternatives",
+  ]);
+  const mandatoryControlsValid = exactKeys(value?.mandatoryControls,
+    Object.keys(S1_GOVERNANCE_REQUIRED_CONTROLS))
+    && Object.entries(S1_GOVERNANCE_REQUIRED_CONTROLS)
+      .every(([key, required]) => containsEvery(value.mandatoryControls[key], required));
+  const risks = Array.isArray(value?.riskAssessment) ? value.riskAssessment : [];
+  const risksValid = risks.length === S1_GOVERNANCE_RISK_IDS.length
+    && canonicalJson(risks.map((risk) => risk?.id).sort()) === canonicalJson([...S1_GOVERNANCE_RISK_IDS].sort())
+    && risks.every((risk) => exactKeys(risk, ["id", "inherentRisk", "controls", "residualRisk", "accepted"])
+      && new Set(["critical", "high", "medium"]).has(risk.inherentRisk)
+      && stringArray(risk.controls, 3)
+      && new Set(["low", "medium"]).has(risk.residualRisk)
+      && risk.accepted === true);
+  const operationsValid = exactKeys(value?.operations, [
+    "onCallOwner", "privacyIncidentOwner", "costOwner", "costDecision", "incidentResponse",
+    "keyRotation", "rollback", "activationConditions",
+  ])
+    && [value.operations.onCallOwner, value.operations.privacyIncidentOwner,
+      value.operations.costOwner, value.operations.costDecision]
+      .every((item) => typeof item === "string" && item.trim().length > 0)
+    && stringArray(value.operations.incidentResponse, 5)
+    && stringArray(value.operations.keyRotation, 5)
+    && stringArray(value.operations.rollback, 4)
+    && canonicalJson(value.operations.activationConditions) === canonicalJson(S1_GOVERNANCE_ACTIVATION_CONDITIONS);
+  const residualRiskValid = exactKeys(value?.residualRiskDecision, ["accepted", "reason", "reassessmentTriggers"])
+    && value.residualRiskDecision.accepted === true
+    && typeof value.residualRiskDecision.reason === "string"
+    && value.residualRiskDecision.reason.trim().length > 0
+    && stringArray(value.residualRiskDecision.reassessmentTriggers, 6);
+  if (!rootValid || !approvalValid || !processingValid || !necessityValid
+    || !mandatoryControlsValid || !risksValid || !operationsValid || !residualRiskValid
+    || value.schemaVersion !== RUNTIME_PROMOTION_SPEC_GOVERNANCE.schemaVersion
+    || typeof value.recordId !== "string" || value.recordId.trim().length < 8 || value.recordId.length > 160
     || value.decision !== "approved-with-mandatory-controls"
-    || typeof value.approvedAt !== "string" || !Number.isFinite(Date.parse(value.approvedAt))
-    || value.approval?.controller !== "AzylGo"
-    || value.approval?.signerRole !== "data-controller-and-production-owner"
-    || typeof value.approval?.authoritySource !== "string"
-    || !value.approval.authoritySource.startsWith("explicit-production-release-authorization-in-owner-controlled-codex-session-")
-    || value.approval?.signatureType !== "repository-record-bound-by-review-evidence-at-review-commit"
-    || value.approval?.legalCounselOpinionClaimed !== false
-    || value.approval?.scope !== "inference-only-private-ai-production-v1"
-    || value.processing?.automatedLegalDecisionMaking !== false
-    || value.processing?.modelTrainingFromDossierContent !== false
-    || value.processing?.externalHostedAiReceivesDossierContent !== false
-    || value.processing?.realDossierEvaluationAllowed !== true
-    || value.processing?.privateAiApplicationProfile !== PRIVATE_AI_APPLICATION_PROFILE
-    || value.processing?.humanConfirmationRequiredForConsequentialOutput !== true
-    || !Array.isArray(value.processing?.transparencyReferences)
-    || !value.processing.transparencyReferences.includes(PRIVATE_AI_PRIVACY_POLICY_PATH)
-    || value.processing?.transparencySha256 !== rawSha256(policyBytes)
-    || typeof value.operations?.onCallOwner !== "string" || value.operations.onCallOwner.length < 1
-    || typeof value.operations?.privacyIncidentOwner !== "string" || value.operations.privacyIncidentOwner.length < 1
-    || typeof value.operations?.costOwner !== "string" || value.operations.costOwner.length < 1
-    || value.residualRiskDecision?.accepted !== true) {
+    || typeof value.approvedAt !== "string"
+    || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/.test(value.approvedAt)
+    || !Number.isFinite(Date.parse(value.approvedAt))
+    || value.approval.controller !== "AzylGo"
+    || value.approval.signerRole !== "data-controller-and-production-owner"
+    || !/^explicit-production-release-authorization-in-owner-controlled-codex-session-\d{4}-\d{2}-\d{2}$/
+      .test(value.approval.authoritySource)
+    || value.approval.signatureType !== "repository-record-bound-by-review-evidence-at-review-commit"
+    || value.approval.legalCounselOpinionClaimed !== false
+    || value.approval.independentReviewClaimed !== false
+    || value.approval.scope !== "inference-only-private-ai-production-v1"
+    || !stringArray(value.processing.purposes, 5)
+    || !stringArray(value.processing.dataSubjects, 3)
+    || !stringArray(value.processing.dataCategories, 5)
+    || !stringArray(value.processing.legalBasisRecordedInProductNotice, 3)
+    || value.processing.automatedLegalDecisionMaking !== false
+    || value.processing.modelTrainingFromDossierContent !== false
+    || value.processing.externalHostedAiReceivesDossierContent !== false
+    || value.processing.realDossierEvaluationAllowed !== true
+    || value.processing.privateAiApplicationProfile !== PRIVATE_AI_APPLICATION_PROFILE
+    || value.processing.humanConfirmationRequiredForConsequentialOutput !== true
+    || !stringArray(value.processing.transparencyReferences, 2)
+    || canonicalJson([...value.processing.transparencyReferences].sort())
+      !== canonicalJson([PRIVATE_AI_PRIVACY_POLICY_PATH, "docs/architecture/private-ai.md"].sort())
+    || !bytesValid || value.processing.transparencySha256 !== rawSha256(policyBytes)
+    || typeof value.necessityAndProportionality.necessity !== "string"
+    || value.necessityAndProportionality.necessity.trim().length < 20
+    || typeof value.necessityAndProportionality.proportionality !== "string"
+    || value.necessityAndProportionality.proportionality.trim().length < 20
+    || !stringArray(value.necessityAndProportionality.lessIntrusiveAlternatives, 3)) {
     fail("PRIVATE_AI_S1_GOVERNANCE_REAPPROVAL_REQUIRED");
   }
   return value;
@@ -1154,15 +1272,17 @@ export function validateActivationMeasurement(value, {
   validateEvidenceWorkflowProvenance(value.workflow, reviewSha, `ACTIVATION_MEASUREMENT_WORKFLOW:${key}`);
   requireExactKeys(value.producer, ["kind", "identitySha256", "implementationSha256", "recordedAt"],
     `ACTIVATION_MEASUREMENT_PRODUCER_SCHEMA_INVALID:${key}`);
-  if (!new Set(["cloud-runtime-observer", "github-evidence-workflow", "human-governance-recorder"])
-    .has(value.producer.kind)
+  if (key === "dpia_approval" && value.producer.kind !== "human-governance-recorder") {
+    fail("ACTIVATION_MEASUREMENT_DPIA_PRODUCER_INVALID");
+  }
+  const allowedProducerKinds = key === "dpia_approval"
+    ? new Set(["human-governance-recorder"])
+    : new Set(["cloud-runtime-observer", "github-evidence-workflow"]);
+  if (!allowedProducerKinds.has(value.producer.kind)
     || !SHA256.test(value.producer.identitySha256 || "")
     || !SHA256.test(value.producer.implementationSha256 || "")
     || !Number.isFinite(Date.parse(value.producer.recordedAt || ""))) {
     fail(`ACTIVATION_MEASUREMENT_PRODUCER_INVALID:${key}`);
-  }
-  if (key === "dpia_approval" && value.producer.kind !== "human-governance-recorder") {
-    fail("ACTIVATION_MEASUREMENT_DPIA_PRODUCER_INVALID");
   }
   if (key === "dpia_approval") {
     validateRepositoryGovernanceBinding(value.repositoryGovernance, "ACTIVATION_MEASUREMENT_DPIA_GOVERNANCE");
@@ -1213,6 +1333,7 @@ export function validateReviewedEvidenceRecord(value, {
   if (value.reviewer.kind !== "protected-environment-review"
     || value.reviewer.environment !== "private-ai-image-release-phase-b"
     || value.reviewer.decision !== "approved" || !SHA256.test(value.reviewer.identitySha256 || "")
+    || value.reviewer.identitySha256 === measurement?.producer?.identitySha256
     || value.reviewer.subjectSha256 !== measurementReference?.sha256
     || !Number.isFinite(Date.parse(value.reviewer.reviewedAt || ""))) {
     fail(`REVIEWED_EVIDENCE_REVIEWER_INVALID:${key}`);

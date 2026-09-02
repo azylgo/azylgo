@@ -33,6 +33,7 @@ import {
   validateS0BaseCandidate,
   validateS1GovernanceRecord,
   validateStageProductionReceipt,
+  validateVerificationReceipt,
 } from "../private-ai/release/cloud-run-runtime/runtime-release-contract.mjs";
 import {
   GcsRecords,
@@ -570,6 +571,55 @@ test("deterministic release objects resume only by byte-exact verification while
   assert.doesNotMatch(receiptText, /uploadDeterministic/u);
 });
 
+test("R accepts the immutable old-S0 v1 verification receipt with its historical four blockers", () => {
+  const historical = {
+    schemaVersion: VERIFY_EVIDENCE_RECEIPT_SCHEMA,
+    status: "verified",
+    sourceSha,
+    activationAllowedByThisRecordAlone: false,
+    servingAllowed: false,
+    realDossierDataAllowed: false,
+    runEvidenceReceipt: ref(`runtime-candidates/${sourceSha}/run-evidence/receipt.json`, "run"),
+    stageCandidateReceipt: ref(`runtime-candidates/${sourceSha}/stage-candidate-receipt.json`, "stage"),
+    jobContractReceipt: ref(`runtime-candidates/${sourceSha}/job-contract/receipt.json`, "job"),
+    runtimeEvidence: ref(`runtime-candidates/${sourceSha}/runtime-evidence/evidence.json`, "runtime"),
+    verifiedBindings: {
+      source: true,
+      phaseB: true,
+      candidateManifest: true,
+      candidateProfile: true,
+      launchDescriptor: true,
+      jobPolicy: true,
+      executionTerminalSuccess: true,
+      outputGeneration: true,
+      outputRawSha256: true,
+    },
+    workflow: workflow(sourceSha),
+    mutations: {
+      nonReceiptCloudMutationsPerformed: false,
+      receiptCreateOnly: true,
+      receiptReadbackVerified: true,
+    },
+    remainingActivationRequirements: [
+      "APPLIED_TOPOLOGY_REVIEW_REQUIRED",
+      "INDEPENDENT_ACTIVATION_REVIEW_REQUIRED",
+      "NETWORK_POLICY_ENFORCEMENT_EVIDENCE_REQUIRED",
+      "RESET_SAFE_REPLAY_EVIDENCE_REQUIRED",
+    ],
+    contentFree: true,
+  };
+  assert.equal(validateVerificationReceipt(historical, { sourceSha }), historical);
+  const retroactivelyChanged = structuredClone(historical);
+  retroactivelyChanged.remainingActivationRequirements.push(
+    "TWELVE_REAL_REVIEWED_ACTIVATION_RECORDS_REQUIRED",
+    "APPROVED_DPIA_AND_OPERATIONS_GATES_REQUIRED",
+  );
+  assert.throws(
+    () => validateVerificationReceipt(retroactivelyChanged, { sourceSha }),
+    /VERIFY_EVIDENCE_REMAINING_GATES_INVALID/u,
+  );
+});
+
 test("promotion deterministically maps 12 verified Terraform records into 8 Worker digests", async () => {
   const { profile, staged, stageReceipt } = await baseFixture();
   const stageReference = ref(`runtime-candidates/${sourceSha}/stage/receipt.json`, "stage-receipt");
@@ -608,8 +658,6 @@ test("promotion deterministically maps 12 verified Terraform records into 8 Work
       "INDEPENDENT_ACTIVATION_REVIEW_REQUIRED",
       "NETWORK_POLICY_ENFORCEMENT_EVIDENCE_REQUIRED",
       "RESET_SAFE_REPLAY_EVIDENCE_REQUIRED",
-      "TWELVE_REAL_REVIEWED_ACTIVATION_RECORDS_REQUIRED",
-      "APPROVED_DPIA_AND_OPERATIONS_GATES_REQUIRED",
     ],
     contentFree: true,
   };
@@ -834,6 +882,22 @@ test("promotion deterministically maps 12 verified Terraform records into 8 Work
     () => materializePromotionBundle({ ...promotionArgs, reviewedEvidence: anonymousReviewer }),
     /REVIEWED_EVIDENCE_REVIEWER_SCHEMA_INVALID:no_egress/u,
   );
+  const selfReviewed = structuredClone(reviewedEvidence);
+  selfReviewed.no_egress.reviewer.identitySha256 =
+    reviewedEvidenceMeasurements.no_egress.value.producer.identitySha256;
+  assert.throws(
+    () => materializePromotionBundle({ ...promotionArgs, reviewedEvidence: selfReviewed }),
+    /REVIEWED_EVIDENCE_REVIEWER_INVALID:no_egress/u,
+  );
+  const humanTechnicalClaim = structuredClone(reviewedEvidenceMeasurements);
+  humanTechnicalClaim.no_egress.value.producer.kind = "human-governance-recorder";
+  assert.throws(
+    () => materializePromotionBundle({
+      ...promotionArgs,
+      reviewedEvidenceMeasurements: humanTechnicalClaim,
+    }),
+    /ACTIVATION_MEASUREMENT_PRODUCER_INVALID:no_egress/u,
+  );
   const automatedDpia = structuredClone(reviewedEvidenceMeasurements);
   automatedDpia.dpia_approval.value.producer.kind = "github-evidence-workflow";
   assert.throws(
@@ -875,11 +939,29 @@ test("R governance binding rejects the historical v1 record and stale privacy-po
   const v2Shape = structuredClone(historical);
   v2Shape.schemaVersion = "azylgo.private-ai.dpia-operations-approval.v2";
   v2Shape.approval.signatureType = "repository-record-bound-by-review-evidence-at-review-commit";
+  v2Shape.approval.independentReviewClaimed = false;
   v2Shape.processing.realDossierEvaluationAllowed = true;
   v2Shape.processing.privateAiApplicationProfile = PRIVATE_AI_APPLICATION_PROFILE;
   v2Shape.processing.transparencyReferences = [PRIVATE_AI_PRIVACY_POLICY_PATH, "docs/architecture/private-ai.md"];
   v2Shape.processing.transparencySha256 = sha256Hex(policyBytes);
   assert.equal(validateS1GovernanceRecord(v2Shape, policyBytes), v2Shape);
+
+  const missingOperationalControls = structuredClone(v2Shape);
+  delete missingOperationalControls.mandatoryControls;
+  delete missingOperationalControls.operations.incidentResponse;
+  delete missingOperationalControls.operations.keyRotation;
+  delete missingOperationalControls.operations.rollback;
+  assert.throws(
+    () => validateS1GovernanceRecord(missingOperationalControls, policyBytes),
+    /PRIVATE_AI_S1_GOVERNANCE_REAPPROVAL_REQUIRED/u,
+  );
+
+  const falselyIndependent = structuredClone(v2Shape);
+  falselyIndependent.approval.independentReviewClaimed = true;
+  assert.throws(
+    () => validateS1GovernanceRecord(falselyIndependent, policyBytes),
+    /PRIVATE_AI_S1_GOVERNANCE_REAPPROVAL_REQUIRED/u,
+  );
 
   const stalePolicyBinding = structuredClone(v2Shape);
   stalePolicyBinding.processing.transparencySha256 = digest("stale-policy");

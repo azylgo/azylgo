@@ -3,10 +3,13 @@ import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { pathToFileURL } from "node:url";
 
+import { validateS1GovernanceRecord } from "../private-ai/release/cloud-run-runtime/runtime-release-contract.mjs";
+
 const APPROVAL_URL = new URL(
   "../private-ai/governance/dpia-and-operational-approval.2026-09-01.json",
   import.meta.url,
 );
+const PRIVACY_POLICY_URL = new URL("../app/content/privacy-policy-pl.ts", import.meta.url);
 
 const EXACT_ACTIVATION_CONDITIONS = [
   "all-container-signatures-and-sboms-verified",
@@ -29,7 +32,17 @@ function invariant(condition, message) {
   assert.ok(condition, `Private AI governance approval rejected: ${message}`);
 }
 
-export function verifyPrivateAiGovernanceApproval(record) {
+export function verifyPrivateAiGovernanceApproval(record, policyBytes = undefined) {
+  if (record?.schemaVersion === "azylgo.private-ai.dpia-operations-approval.v2") {
+    invariant(Buffer.isBuffer(policyBytes) || policyBytes instanceof Uint8Array,
+      "v2 privacy-policy bytes are required");
+    try {
+      validateS1GovernanceRecord(record, policyBytes);
+    } catch (error) {
+      invariant(false, `v2 contract failed (${error?.message || "unknown"})`);
+    }
+    return record;
+  }
   invariant(record?.schemaVersion === "azylgo.private-ai.dpia-operations-approval.v1",
     "schema is not approved");
   invariant(record.recordId === "private-ai-production-approval-2026-09-01",
@@ -78,8 +91,8 @@ export function verifyPrivateAiGovernanceApproval(record) {
 }
 
 export async function loadAndVerifyPrivateAiGovernanceApproval(url = APPROVAL_URL) {
-  const bytes = await readFile(url);
-  const record = verifyPrivateAiGovernanceApproval(JSON.parse(bytes.toString("utf8")));
+  const [bytes, policyBytes] = await Promise.all([readFile(url), readFile(PRIVACY_POLICY_URL)]);
+  const record = verifyPrivateAiGovernanceApproval(JSON.parse(bytes.toString("utf8")), policyBytes);
   return Object.freeze({
     record,
     fileSha256: createHash("sha256").update(bytes).digest("hex"),

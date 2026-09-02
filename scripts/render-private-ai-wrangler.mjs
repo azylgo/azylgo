@@ -17,6 +17,7 @@ const RESOURCE_ID = /^(?:[a-f0-9]{32}|[a-f0-9]{8}-[a-f0-9]{4}-[1-7][a-f0-9]{3}-[
 const PRIVATE_IPV4 = /^(?:10\.(?:\d{1,3}\.){2}\d{1,3}|172\.(?:1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3}|192\.168\.\d{1,3}\.\d{1,3})$/;
 const WORKER_NAME = "azylgo-private-ai-eu";
 const PROFILE_ID = "gcp-cloud-run-europe-west4-split-l4-v1";
+const PRIVATE_AI_APPLICATION_PROFILE = "S1-sealed-document-analysis";
 const ORIGIN_HOSTNAME = "private-ai-origin.azylgo.pl";
 const DEPLOY_CONFIRMATION = "DEPLOY_PRIVATE_AI_CLOUDFLARE_WORKER";
 const CLOUDFLARE_API = "https://api.cloudflare.com/client/v4";
@@ -168,7 +169,11 @@ function activationBlockers(manifest, boundary, profile) {
     || boundary?.runtime?.egress !== "default-deny"
     || boundary?.runtime?.state !== "provisioned"
     || boundary?.dataPolicy?.externalAiAllowed !== false
-    || boundary?.dataPolicy?.realDossierEvaluationAllowed !== false
+    || boundary?.dataPolicy?.realDossierEvaluationAllowed !== true
+    || boundary?.dataPolicy?.privateAiApplicationProfile !== PRIVATE_AI_APPLICATION_PROFILE
+    || !SHA256.test(boundary?.dataPolicy?.governanceApprovalSha256 ?? "")
+    || !SHA256.test(boundary?.dataPolicy?.privacyPolicySha256 ?? "")
+    || boundary?.dataPolicy?.syntheticEvaluationRequired !== true
     || !Array.isArray(boundary?.blockingGates)
     || boundary.blockingGates.length !== 0,
   "CLOUDFLARE_BOUNDARY_NOT_READY");
