@@ -497,7 +497,7 @@ function Assert-ConfirmationDigest {
 
 function New-PrivateTempPath {
   param([Parameter(Mandatory = $true)][string]$Suffix)
-  if ($Suffix -notmatch "^\.[a-z0-9.]+$") {
+  if ($Suffix -notmatch "^\.[a-z0-9]+(?:[.-][a-z0-9]+)*$") {
     Stop-Safely "FOUNDATION_TEMP_PATH_INVALID"
   }
   $root = [IO.Path]::GetFullPath([IO.Path]::GetTempPath())
