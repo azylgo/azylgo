@@ -146,3 +146,25 @@ Changing the embedding model also requires an explicit reindex operation.
 Until that evidence exists, the production capability endpoint must report the private
 AI plane as unavailable and must reject dossier content rather than falling back to a
 hosted provider.
+
+## Application bridge
+
+The production AzylGo Worker invokes `azylgo-private-ai-eu` only through the exact
+`PRIVATE_AI_SERVICE` Service Binding. A Cloudflare Workflow named
+`azylgo-private-ai-document-analysis` owns long-running document analysis. Its durable
+input contains only the surface kind, opaque document ID and opaque attempt token;
+document bytes, filenames and extracted text never enter Workflow arguments.
+
+For supported JPG, PNG and WEBP images, the Workflow validates the exact capability
+and RSA encryption JWK, encrypts canonical input with AES-256-GCM, wraps that key with
+RSA-OAEP-256, stages the ciphertext, submits an idempotent job, polls only content-free
+status and persists the grounded result before acknowledgement. OCR text is written to
+an attempt-specific private R2 key. D1 publication advances through exact provider-token
+CAS phases (`pending`, `ocr`, `publishing`), so an older Workflow cannot overwrite a
+newer request. Runtime results are acknowledged only after the corresponding R2 or D1
+write is durable.
+
+PDF analysis is deliberately unsupported in this first bridge. The API returns a
+deterministic `PRIVATE_AI_PDF_UNSUPPORTED` error without a server error, keeps the
+original file stored and moves analysis to a visible unavailable/manual-review state.
+There is no Workers AI, public HTTPS model call or external fallback.

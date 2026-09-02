@@ -7,7 +7,13 @@ test("the approved v1.18 flow is explicitly enabled in the deploy configuration"
   assert.equal(wrangler.vars.AZYLGO_V118_ENABLED, "true");
   assert.equal(wrangler.vars.AZYLGO_LIFE_TO_LAW_ENABLED, "true");
   assert.equal(wrangler.vars.AZYLGO_INTAKE_R1_ENABLED, "true");
-  assert.deepEqual(wrangler.ai, { binding: "AI" });
+  assert.equal(wrangler.ai, undefined);
+  assert.deepEqual(wrangler.services, [{ binding: "PRIVATE_AI_SERVICE", service: "azylgo-private-ai-eu" }]);
+  assert.deepEqual(wrangler.workflows, [{
+    name: "azylgo-private-ai-document-analysis",
+    binding: "PRIVATE_AI_DOCUMENT_ANALYSIS",
+    class_name: "PrivateAiDocumentAnalysisWorkflow",
+  }]);
   assert.equal(wrangler.assets.binding, "ASSETS");
 });
 
@@ -20,10 +26,10 @@ test("public release metadata is the unconditional v1 contract", async () => {
 
   assert.equal(manifest.productVersion, "v1");
   assert.equal(manifest.releaseDate, "2026-08-27");
-  assert.equal(manifest.schemaVersion, "0025");
+  assert.equal(manifest.schemaVersion, "0026");
   assert.match(source, /AZYLGO_RELEASE = "v1"/);
   assert.match(source, /AZYLGO_RELEASE_DATE = "2026-08-27"/);
-  assert.match(source, /AZYLGO_SCHEMA_VERSION = "0025"/);
+  assert.match(source, /AZYLGO_SCHEMA_VERSION = "0026"/);
   assert.doesNotMatch(source, /isV118Enabled|v118Enabled/);
 });
 

@@ -25,6 +25,7 @@ export async function registerV118ProfileDocumentAtomically(
     contentType: string;
     sizeBytes: number;
     digest: string;
+    objectVersion: string;
   },
 ) {
   const dashboard = await getDashboard(user);
@@ -37,8 +38,8 @@ export async function registerV118ProfileDocumentAtomically(
     db.prepare(
       `INSERT INTO v118_profile_documents
         (id, session_id, profile_id, object_key, original_filename, content_type, size_bytes,
-         digest, duplicate_of_document_id, sequence_index, uploaded_by_account_id)
-       SELECT ?, session.id, session.profile_id, ?, ?, ?, ?, ?,
+         digest, object_version, duplicate_of_document_id, sequence_index, uploaded_by_account_id)
+       SELECT ?, session.id, session.profile_id, ?, ?, ?, ?, ?, ?,
          (SELECT existing.id FROM v118_profile_documents existing
           WHERE existing.profile_id = session.profile_id AND existing.digest = ?
             AND existing.deleted_at IS NULL ORDER BY existing.created_at LIMIT 1),
@@ -49,7 +50,7 @@ export async function registerV118ProfileDocumentAtomically(
          AND session.file_count < ? AND session.total_bytes + ? <= ?`,
     ).bind(
       input.id, input.objectKey, input.originalFilename, input.contentType, input.sizeBytes,
-      input.digest, input.digest, dashboard.account.id, input.sessionId, input.profileId,
+      input.digest, input.objectVersion, input.digest, dashboard.account.id, input.sessionId, input.profileId,
       dashboard.account.id, MAX_SESSION_FILES, input.sizeBytes, MAX_SESSION_BYTES,
     ),
     db.prepare(

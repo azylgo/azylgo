@@ -26,7 +26,8 @@ test("v1.18 expires unfinished upload sessions after seven days and retries obje
   assert.match(persistence, /datetime\('now', '\+7 days'\)/);
   assert.match(cleanup, /expires_at <= CURRENT_TIMESTAMP/);
   assert.match(cleanup, /status IN \('active', 'expired'\)/);
-  assert.match(cleanup, /portalBucket\(\)\.delete/);
+  assert.match(cleanup, /commitV118ProfileDocumentDeletion/);
+  assert.doesNotMatch(cleanup, /portalBucket\(\)\.delete/);
   assert.match(cleanup, /pendingRetryDocuments/);
   assert.match(cleanup, /v118\.expired_upload_cleanup/);
 });

@@ -36,8 +36,20 @@ const productionBindingConfig = {
   main: "./worker/index.ts",
   compatibility_date: "2026-08-01",
   triggers: { crons: ["17 * * * *"] },
-  ai: { binding: "AI" },
   images: { binding: "IMAGES" },
+  services: [
+    {
+      binding: "PRIVATE_AI_SERVICE",
+      service: "azylgo-private-ai-eu",
+    },
+  ],
+  workflows: [
+    {
+      name: "azylgo-private-ai-document-analysis",
+      binding: "PRIVATE_AI_DOCUMENT_ANALYSIS",
+      class_name: "PrivateAiDocumentAnalysisWorkflow",
+    },
+  ],
   d1_databases: [
     {
       binding: "DB",
