@@ -481,17 +481,33 @@ test("Phase-A index recursively binds exact registry targets, runtime versions a
   }
 });
 
-test("Phase B replaces the exact dynamic env set, consumes GPU evidence once, and never rebuilds", async () => {
-  const [runner, materializer, phaseAEntrypoint] = await Promise.all([
+test("Phase B mounts self-verifying vLLM startup diagnostics, consumes GPU evidence once, and never rebuilds", async () => {
+  const [runner, materializer, phaseAEntrypoint, diagnosticsLauncher] = await Promise.all([
     readFile(join(releaseDirectory, "run-phase-b-release.mjs"), "utf8"),
     readFile(join(releaseDirectory, "materialize-phase-b-release.mjs"), "utf8"),
     readFile(join(releaseDirectory, "run-managed-cloud-build-release.mjs"), "utf8"),
+    readFile(join(releaseDirectory, "vllm-startup-diagnostics.py"), "utf8"),
   ]);
   assert.match(runner, /"--service-account"[\s\S]*?"--max-retries", "0", "--quiet",\s*\n\s*"--container", "gpu-proof"/);
   assert.doesNotMatch(runner, /"--container", "gpu-proof"[^\]]*"--quiet"/);
   assert.match(runner, /--remove-env-vars=\$\{dynamicEnvironmentKeys\.join\(","\)\}/);
-  assert.match(runner, /--update-env-vars=\$\{environmentFlag\(phaseB\.gpuProof\.dynamicEnvironment\)\}/);
+  assert.match(runner, /--update-env-vars=\$\{environmentFlag\(gpuEnvironment\)\}/);
   assert.doesNotMatch(runner, /--set-env-vars/);
+  assert.match(runner, /runtime-tools\/\$\{gpuLauncherSha256\}\/\$\{VLLM_STARTUP_DIAGNOSTICS_OBJECT_NAME\}/);
+  assert.match(runner, /vllm-startup-diagnostics\.py\.json/);
+  assert.match(runner, /AZYLGO_VLLM_STARTUP_DIAGNOSTICS_SHA256: gpuLauncherSha256/);
+  assert.match(runner, /"--command=python3", `--args=\$\{gpuLauncherRuntimePath\},--one-shot-proof`/);
+  assert.match(runner, /command: \["python3"\],[\s\S]*?args: \[gpuLauncherRuntimePath, "--one-shot-proof"\]/);
+  assert.match(runner, /"--command=", "--args=--one-shot-proof"/);
+  assert.match(runner, /startupDiagnosticsLauncher:[\s\S]*?object: gpuLauncherUpload\.object,[\s\S]*?sha256: gpuLauncherSha256/);
+  assert.match(diagnosticsLauncher, /EXPECTED_SHA_ENV = "AZYLGO_VLLM_STARTUP_DIAGNOSTICS_SHA256"/);
+  assert.match(diagnosticsLauncher, /REQUEST_LOGGING_DISABLED_FLAG = "--disable-log-requests"/);
+  assert.match(diagnosticsLauncher, /values\.count\(REQUEST_LOGGING_DISABLED_FLAG\) != 1/);
+  assert.match(diagnosticsLauncher, /kwargs\["stdout"\] = None/);
+  assert.match(diagnosticsLauncher, /kwargs\["stderr"\] = None/);
+  assert.match(diagnosticsLauncher, /"VLLM_LOGGING_LEVEL": "INFO"/);
+  assert.match(diagnosticsLauncher, /actual = hashlib\.sha256\(path\.read_bytes\(\)\)\.hexdigest\(\)/);
+  assert.doesNotMatch(diagnosticsLauncher, /shell\s*=\s*True/);
   assert.match(runner, /const stagedGpuObject = gpuObject/);
   assert.doesNotMatch(runner, /uploadCreateOnly\(gpuPath/);
   assert.match(runner, /expectedExecutionName: gpuExecutionName/);
