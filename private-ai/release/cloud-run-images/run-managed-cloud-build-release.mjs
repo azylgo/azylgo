@@ -16,6 +16,7 @@ import {
 } from "./cloud-build-execution-profile.mjs";
 
 const SHA256 = /^[a-f0-9]{64}$/;
+const CONTENT_FREE_FAILURE_CODE = /^[A-Z][A-Z0-9_]*(?::[A-Za-z0-9_.@/+:-]{1,160})*$/;
 
 function fail(code) { throw new Error(code); }
 
@@ -29,9 +30,28 @@ function parseArguments(values) {
   return result;
 }
 
+export function extractContentFreeChildFailure(stderr) {
+  const lines = String(stderr || "").trim().split(/\r?\n/).reverse();
+  for (const line of lines) {
+    try {
+      const payload = JSON.parse(line);
+      if (payload?.status === "failed" && typeof payload.code === "string"
+        && payload.code.length <= 512 && CONTENT_FREE_FAILURE_CODE.test(payload.code)) {
+        return payload.code;
+      }
+    } catch {
+      // Child command output is untrusted; only exact content-free JSON is eligible.
+    }
+  }
+  return null;
+}
+
 function run(command, args, { cwd, env = process.env, code = "COMMAND_FAILED" } = {}) {
   const result = spawnSync(command, args, { cwd, env, encoding: "utf8", maxBuffer: 32 * 1024 * 1024 });
-  if (result.status !== 0) fail(`${code}:${command}`);
+  if (result.status !== 0) {
+    const childFailure = extractContentFreeChildFailure(result.stderr);
+    fail(childFailure ? `${code}:${childFailure}` : `${code}:${command}`);
+  }
   return String(result.stdout || "").trim();
 }
 
