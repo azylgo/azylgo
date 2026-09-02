@@ -494,6 +494,11 @@ test("Phase B mounts self-verifying vLLM startup diagnostics, consumes GPU evide
   assert.match(runner, /--update-env-vars=\$\{environmentFlag\(gpuEnvironment\)\}/);
   assert.doesNotMatch(runner, /--set-env-vars/);
   assert.match(runner, /runtime-tools\/\$\{gpuLauncherSha256\}\/\$\{VLLM_STARTUP_DIAGNOSTICS_OBJECT_NAME\}/);
+  assert.match(runner, /const gpuLauncherPath = resolve\(IMPLEMENTATION_DIRECTORY, "vllm-startup-diagnostics\.py"\)/);
+  assert.doesNotMatch(runner, /resolve\(repositoryRoot, VLLM_STARTUP_DIAGNOSTICS\)/);
+  assert.match(runner, /committedBytes\(process\.env\.GITHUB_SHA, VLLM_STARTUP_DIAGNOSTICS\)/);
+  assert.match(runner, /if \(!gpuLauncherBytes\.equals\(committedGpuLauncherBytes\)\) fail\("PRODUCER_IMPLEMENTATION_WORKTREE_MISMATCH"\)/);
+  assert.match(runner, /uploadGcsBytesCreateOnlyOrVerify\(\{ bytes: gpuLauncherBytes, object: gpuLauncherObject \}\)/);
   assert.match(runner, /vllm-startup-diagnostics\.py\.json/);
   assert.match(runner, /AZYLGO_VLLM_STARTUP_DIAGNOSTICS_SHA256: gpuLauncherSha256/);
   assert.match(runner, /"--command=python3", `--args=\$\{gpuLauncherRuntimePath\},--one-shot-proof`/);

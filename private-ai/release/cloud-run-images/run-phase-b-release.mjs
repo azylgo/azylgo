@@ -9,8 +9,10 @@ import { canonicalJson, sha256Hex, validatePhaseABuildSet, validateProductionGpu
 import { uploadGcsBytesCreateOnlyOrVerify } from "../gcs-create-only.mjs";
 
 const SHA256 = /^[a-f0-9]{64}$/;
+const GIT_SHA = /^[a-f0-9]{40}$/;
 const QUALIFIED_OBJECT = /^gs:\/\/[a-z0-9][a-z0-9._-]{1,61}[a-z0-9]\/[A-Za-z0-9._/-]+\.json#[1-9]\d*$/;
 const IMPLEMENTATION_DIRECTORY = dirname(fileURLToPath(import.meta.url));
+const PRODUCER_REPOSITORY_ROOT = resolve(IMPLEMENTATION_DIRECTORY, "..", "..", "..");
 const VLLM_STARTUP_DIAGNOSTICS = "private-ai/release/cloud-run-images/vllm-startup-diagnostics.py";
 // The create-only evidence uploader intentionally accepts JSON-suffixed object
 // names. Python executes the mounted source by content, so keep its repository
@@ -38,6 +40,21 @@ function run(command, args, { code = "COMMAND_FAILED", env = process.env } = {})
 }
 
 async function fileSha256(path) { return createHash("sha256").update(await readFile(path)).digest("hex"); }
+
+function committedBytes(revision, repositoryPath) {
+  if (!GIT_SHA.test(revision || "") || typeof repositoryPath !== "string" || !repositoryPath) {
+    fail("PRODUCER_IMPLEMENTATION_IDENTITY_INVALID");
+  }
+  const result = spawnSync("git", ["show", `${revision}:${repositoryPath}`], {
+    cwd: PRODUCER_REPOSITORY_ROOT,
+    encoding: null,
+    maxBuffer: 8 * 1024 * 1024,
+    timeout: 30_000,
+    windowsHide: true,
+  });
+  if (result.error || result.status !== 0) fail("PRODUCER_IMPLEMENTATION_GIT_BINDING_INVALID");
+  return Buffer.from(result.stdout || []);
+}
 
 async function writeExclusive(path, bytes) {
   await mkdir(dirname(path), { recursive: true, mode: 0o700 });
@@ -223,10 +240,13 @@ async function main() {
   const bucketRoot = `gs://${spec.bootstrap.releaseEvidenceBucket}/${exactPrefix}`;
   await uploadCreateOnly(intentPath, `${bucketRoot}/intent.json`);
   for (const [name, path] of localInputs) await uploadCreateOnly(path, `${bucketRoot}/${name}`);
-  const gpuLauncherPath = resolve(repositoryRoot, VLLM_STARTUP_DIAGNOSTICS);
-  const gpuLauncherSha256 = await fileSha256(gpuLauncherPath);
+  const gpuLauncherPath = resolve(IMPLEMENTATION_DIRECTORY, "vllm-startup-diagnostics.py");
+  const gpuLauncherBytes = await readFile(gpuLauncherPath);
+  const committedGpuLauncherBytes = committedBytes(process.env.GITHUB_SHA, VLLM_STARTUP_DIAGNOSTICS);
+  if (!gpuLauncherBytes.equals(committedGpuLauncherBytes)) fail("PRODUCER_IMPLEMENTATION_WORKTREE_MISMATCH");
+  const gpuLauncherSha256 = sha256Hex(gpuLauncherBytes);
   const gpuLauncherObject = `${bucketRoot}/runtime-tools/${gpuLauncherSha256}/${VLLM_STARTUP_DIAGNOSTICS_OBJECT_NAME}`;
-  const gpuLauncherUpload = await uploadCreateOnly(gpuLauncherPath, gpuLauncherObject);
+  const gpuLauncherUpload = await uploadGcsBytesCreateOnlyOrVerify({ bytes: gpuLauncherBytes, object: gpuLauncherObject });
   const gpuLauncherRuntimePath = `/release-inputs/${exactPrefix}/runtime-tools/${gpuLauncherSha256}/${VLLM_STARTUP_DIAGNOSTICS_OBJECT_NAME}`;
   const gpuEnvironment = {
     ...phaseB.gpuProof.dynamicEnvironment,
