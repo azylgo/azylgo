@@ -968,7 +968,8 @@ function Test-ExactGithubWifSubjectRestriction {
 function Test-ExactPhaseBReleaseEvidenceReaderMigration {
   param(
     [Parameter(Mandatory = $true)]$Resource,
-    [Parameter(Mandatory = $true)][object[]]$Actions
+    [Parameter(Mandatory = $true)][object[]]$Actions,
+    [Parameter(Mandatory = $true)]$Plan
   )
   if ($Actions.Count -ne 2 -or -not ($Actions -contains "delete") -or
       -not ($Actions -contains "create") -or
@@ -979,16 +980,49 @@ function Test-ExactPhaseBReleaseEvidenceReaderMigration {
   $after = $Resource.change.after
   $member = "serviceAccount:azylgo-ai-release-proof@$ProjectId.iam.gserviceaccount.com"
   $bucket = "$ProjectId-release-evidence-eu"
+  $expectedRole = "projects/$ProjectId/roles/azylgoPhaseBReleaseEvidenceGet"
   $expectedExpression = "resource.name.startsWith(`"projects/_/buckets/$bucket/objects/private-ai-release/phase-a/`") || resource.name.startsWith(`"projects/_/buckets/$bucket/objects/private-ai-release/phase-b/`")"
+  $expectedDescription = "Phase B receives generation-qualified object references and may get objects only below the immutable Phase-A and Phase-B release prefixes."
+  $configurationResources = @($Plan.configuration.root_module.resources | Where-Object {
+      [string]$_.address -ceq "google_storage_bucket_iam_member.phase_b_evidence_viewer"
+    })
+  if ($configurationResources.Count -ne 1) {
+    return $false
+  }
+  $expectedRoleReferences = @(
+    "google_project_iam_custom_role.phase_b_release_evidence_reader[0].name",
+    "google_project_iam_custom_role.phase_b_release_evidence_reader[0]",
+    "google_project_iam_custom_role.phase_b_release_evidence_reader"
+  )
+  $expectedBucketReferences = @(
+    "google_storage_bucket.release_evidence[0].name",
+    "google_storage_bucket.release_evidence[0]",
+    "google_storage_bucket.release_evidence"
+  )
+  if ((ConvertTo-CompactJson @($configurationResources[0].expressions.role.references)) -cne
+      (ConvertTo-CompactJson $expectedRoleReferences) -or
+      (ConvertTo-CompactJson @($configurationResources[0].expressions.bucket.references)) -cne
+      (ConvertTo-CompactJson $expectedBucketReferences)) {
+    return $false
+  }
+  $afterUnknownProperty = $Resource.change.PSObject.Properties["after_unknown"]
+  $afterRoleUnknown = $false
+  if ($null -ne $afterUnknownProperty -and $null -ne $afterUnknownProperty.Value) {
+    $roleUnknownProperty = $afterUnknownProperty.Value.PSObject.Properties["role"]
+    $afterRoleUnknown = $null -ne $roleUnknownProperty -and $roleUnknownProperty.Value -eq $true
+  }
   $afterConditions = @($after.condition)
   return (
-    [string]$before.bucket -ceq $bucket -and [string]$after.bucket -ceq $bucket -and
+    @($bucket, "b/$bucket") -ccontains [string]$before.bucket -and
+    [string]$after.bucket -ceq $bucket -and
     [string]$before.member -ceq $member -and [string]$after.member -ceq $member -and
-    [string]$before.role -ceq "roles/storage.objectViewer" -and
-    [string]$after.role -ceq "projects/$ProjectId/roles/azylgoPhaseBReleaseEvidenceGet" -and
+    [string]$before.role -ceq "roles/storage.objectViewer" -and @($before.condition).Count -eq 0 -and
+    ([string]$after.role -ceq $expectedRole -or
+      ([string]::IsNullOrEmpty([string]$after.role) -and $afterRoleUnknown)) -and
     $afterConditions.Count -eq 1 -and
     [string]$afterConditions[0].title -ceq "phase-b-exact-release-evidence-prefixes" -and
-    [string]$afterConditions[0].expression -ceq $expectedExpression
+    [string]$afterConditions[0].expression -ceq $expectedExpression -and
+    [string]$afterConditions[0].description -ceq $expectedDescription
   )
 }
 
@@ -1182,7 +1216,7 @@ function Get-TerraformPlanSummary {
       continue
     }
     if (-not $expectedActivation -and (Test-ExactPhaseBReleaseEvidenceReaderMigration `
-        -Resource $resource -Actions $actions)) {
+        -Resource $resource -Actions $actions -Plan $plan)) {
       $counts.phaseBReleaseReaderMigration += 1
       continue
     }

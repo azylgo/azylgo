@@ -157,6 +157,13 @@ test("provision blocks destructive replacement and permits only exact IAM author
   assert.match(wrapper, /environment:production/);
   assert.match(wrapper, /FOUNDATION_GITHUB_WIF_SUBJECT_RESTRICTION_INCOMPLETE/);
   assert.match(wrapper, /\$counts\.wifSubjectRestriction -notin @\(0, 3\)/);
+  assert.match(wrapper, /@\(\$bucket, "b\/\$bucket"\) -ccontains \[string\]\$before\.bucket/);
+  assert.match(wrapper, /\$afterRoleUnknown[\s\S]*PSObject\.Properties\["role"\]/);
+  assert.match(wrapper, /google_project_iam_custom_role\.phase_b_release_evidence_reader\[0\]\.name/);
+  assert.match(wrapper, /google_storage_bucket\.release_evidence\[0\]\.name/);
+  assert.match(wrapper, /\[string\]::IsNullOrEmpty\(\[string\]\$after\.role\) -and \$afterRoleUnknown/);
+  assert.match(wrapper, /Test-ExactPhaseBReleaseEvidenceReaderMigration[\s\S]*-Plan \$plan/);
+  assert.match(wrapper, /\$afterConditions\[0\]\.description -ceq \$expectedDescription/);
   assert.match(wrapper, /\$ExpectedProjectNumber = "291639796625"/);
   assert.match(wrapper, /"forbiddenExceptExactAuthorityMigrations"/);
   assert.match(wrapper, /exactGithubWifSubjectRestriction = \[ordered\]@\{/);
@@ -173,6 +180,113 @@ test("provision blocks destructive replacement and permits only exact IAM author
   assert.match(wrapper, /exactGithubWifSubjectRestrictionApplied\s*=\s*\(\$TerraformPlan\.changes\.wifSubjectRestriction -eq 3\)/s);
   assert.match(wrapper, /destructiveDeleteOrReplaceApplied\s*=\s*\$false/);
   assert.doesNotMatch(wrapper, /terraform[^\r\n]*destroy|"destroy"|force-unlock|-auto-approve/);
+
+  const migrationPlan = {
+    configuration: {
+      root_module: {
+        resources: [{
+          address: "google_storage_bucket_iam_member.phase_b_evidence_viewer",
+          expressions: {
+            role: { references: [
+              "google_project_iam_custom_role.phase_b_release_evidence_reader[0].name",
+              "google_project_iam_custom_role.phase_b_release_evidence_reader[0]",
+              "google_project_iam_custom_role.phase_b_release_evidence_reader",
+            ] },
+            bucket: { references: [
+              "google_storage_bucket.release_evidence[0].name",
+              "google_storage_bucket.release_evidence[0]",
+              "google_storage_bucket.release_evidence",
+            ] },
+          },
+        }],
+      },
+    },
+  };
+  const migrationResource = {
+    address: "google_storage_bucket_iam_member.phase_b_evidence_viewer[0]",
+    change: {
+      actions: ["delete", "create"],
+      before: {
+        bucket: "b/azylgo-private-ai-20260831-release-evidence-eu",
+        member: "serviceAccount:azylgo-ai-release-proof@azylgo-private-ai-20260831.iam.gserviceaccount.com",
+        role: "roles/storage.objectViewer",
+        condition: [],
+      },
+      after: {
+        bucket: "azylgo-private-ai-20260831-release-evidence-eu",
+        member: "serviceAccount:azylgo-ai-release-proof@azylgo-private-ai-20260831.iam.gserviceaccount.com",
+        role: null,
+        condition: [{
+          title: "phase-b-exact-release-evidence-prefixes",
+          description: "Phase B receives generation-qualified object references and may get objects only below the immutable Phase-A and Phase-B release prefixes.",
+          expression: "resource.name.startsWith(\"projects/_/buckets/azylgo-private-ai-20260831-release-evidence-eu/objects/private-ai-release/phase-a/\") || resource.name.startsWith(\"projects/_/buckets/azylgo-private-ai-20260831-release-evidence-eu/objects/private-ai-release/phase-b/\")",
+        }],
+      },
+      after_unknown: { role: true },
+    },
+  };
+  const directory = await mkdtemp(join(tmpdir(), "azylgo-phase-b-migration-harness-"));
+  const harnessPath = join(directory, "phase-b-migration-harness.ps1");
+  const harness = `
+Set-StrictMode -Version Latest
+$ErrorActionPreference = "Stop"
+$ProjectId = "azylgo-private-ai-20260831"
+${powerShellFunction(wrapper, "ConvertTo-CompactJson")}
+${powerShellFunction(wrapper, "Test-ExactPhaseBReleaseEvidenceReaderMigration")}
+$planJson = @'
+${JSON.stringify(migrationPlan)}
+'@
+$resourceJson = @'
+${JSON.stringify(migrationResource)}
+'@
+function New-Plan { return $planJson | ConvertFrom-Json -Depth 50 }
+function New-Resource { return $resourceJson | ConvertFrom-Json -Depth 50 }
+function Assert-Allowed {
+  param($Resource, $Plan, [string]$Name)
+  if (-not (Test-ExactPhaseBReleaseEvidenceReaderMigration -Resource $Resource -Actions @($Resource.change.actions) -Plan $Plan)) {
+    throw "ASSERT_ALLOWED:$Name"
+  }
+}
+function Assert-Blocked {
+  param($Resource, $Plan, [string]$Name)
+  if (Test-ExactPhaseBReleaseEvidenceReaderMigration -Resource $Resource -Actions @($Resource.change.actions) -Plan $Plan) {
+    throw "ASSERT_BLOCKED:$Name"
+  }
+}
+$plan = New-Plan
+$resource = New-Resource
+Assert-Allowed $resource $plan "provider-normalized-bucket-and-unknown-role"
+$resource.change.before.bucket = "azylgo-private-ai-20260831-release-evidence-eu"
+$resource.change.after.role = "projects/azylgo-private-ai-20260831/roles/azylgoPhaseBReleaseEvidenceGet"
+$resource.change.after_unknown.role = $false
+Assert-Allowed $resource $plan "canonical-bucket-and-known-role"
+$resource = New-Resource
+$resource.change.before.bucket = "b/unrelated-bucket"
+Assert-Blocked $resource $plan "wrong-before-bucket"
+$resource = New-Resource
+$plan = New-Plan
+$plan.configuration.root_module.resources[0].expressions.role.references[0] = "unexpected.role"
+Assert-Blocked $resource $plan "wrong-role-reference"
+$resource = New-Resource
+$plan = New-Plan
+$resource.change.after_unknown.role = $false
+Assert-Blocked $resource $plan "unresolved-role-without-unknown-marker"
+$resource = New-Resource
+$resource.change.after.condition[0].description = "weaker condition"
+Assert-Blocked $resource (New-Plan) "wrong-condition-description"
+`;
+  try {
+    await writeFile(harnessPath, harness, "utf8");
+    const result = spawnSync("pwsh", ["-NoLogo", "-NoProfile", "-NonInteractive", "-File", harnessPath], {
+      encoding: "utf8",
+      timeout: 30_000,
+      windowsHide: true,
+      maxBuffer: 2_000_000,
+    });
+    assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
 });
 
 test("fixed create-only provision lock serializes the full body in an executable deterministic mock harness", async () => {
