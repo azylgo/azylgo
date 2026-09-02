@@ -107,16 +107,18 @@ These shared integration points are intentionally outside this infrastructure mo
 
 ## Keyless GitHub-to-GCP handoff
 
-Foundation provisioning creates one Workload Identity Pool provider and one minimal service account. GitHub environments replace the branch-shaped OIDC subject, so the provider accepts only one of these exact environment subjects:
+Foundation provisioning creates one Workload Identity Pool provider and three capability-separated service accounts. This repository was created after GitHub's 2026-07-15 immutable-subject cutoff, so its default OIDC subject includes the permanent owner and repository IDs. GitHub environments replace the branch-shaped context, and the provider accepts only one of these exact immutable environment subjects:
 
-- `sub == repo:azylgo/azylgo:environment:private-ai-image-release-phase-a`;
-- `sub == repo:azylgo/azylgo:environment:private-ai-image-release-phase-b`;
-- `sub == repo:azylgo/azylgo:environment:production`.
+- `sub == repo:azylgo@311873853/azylgo@1319572211:environment:private-ai-image-release-phase-a`;
+- `sub == repo:azylgo@311873853/azylgo@1319572211:environment:private-ai-image-release-phase-b`;
+- `sub == repo:azylgo@311873853/azylgo@1319572211:environment:production`.
 
 Every accepted subject must also satisfy all of these independent claims:
 
 - `repository == azylgo/azylgo`;
+- `repository_id == 1319572211`;
 - `repository_owner == azylgo`;
+- `repository_owner_id == 311873853`;
 - `ref == refs/heads/main`.
 
 Each subject has one exact `principal://.../subject/...` service-account binding: Phase A can impersonate only the image-build submitter, Phase B only the Phase-B orchestrator, and `production` only the Cloudflare secret importer. There is no repository-wide `principalSet` binding, so one protected environment cannot borrow another environment's authority.

@@ -216,12 +216,16 @@ test("GitHub WIF accepts only azylgo/azylgo main and can only add two capability
   ]);
   assert.match(foundation, /issuer_uri = "https:\/\/token\.actions\.githubusercontent\.com\/"/);
   assert.match(foundation, /\(\$\{local\.github_subject_condition\}\)/);
-  assert.match(locals, /github_repo\s+=\s+"azylgo\/azylgo"/);
+  assert.match(locals, /github_repo_owner\s+=\s+"azylgo"/);
+  assert.match(locals, /github_repo_name\s+=\s+"azylgo"/);
+  assert.match(locals, /github_repository_owner_id\s+=\s+"311873853"/);
+  assert.match(locals, /github_repository_id\s+=\s+"1319572211"/);
+  assert.match(locals, /github_immutable_repo\s+=\s+"\$\{local\.github_repo_owner\}@\$\{local\.github_repository_owner_id\}\/\$\{local\.github_repo_name\}@\$\{local\.github_repository_id\}"/);
   assert.match(locals, /github_ref\s+=\s+"refs\/heads\/main"/);
   const allowedSubjects = [
-    "repo:${local.github_repo}:environment:private-ai-image-release-phase-a",
-    "repo:${local.github_repo}:environment:private-ai-image-release-phase-b",
-    "repo:${local.github_repo}:environment:production",
+    "repo:${local.github_immutable_repo}:environment:private-ai-image-release-phase-a",
+    "repo:${local.github_immutable_repo}:environment:private-ai-image-release-phase-b",
+    "repo:${local.github_immutable_repo}:environment:production",
   ];
   for (const subject of allowedSubjects) {
     assert.equal(locals.split(subject).length - 1, 1);
@@ -229,6 +233,11 @@ test("GitHub WIF accepts only azylgo/azylgo main and can only add two capability
   assert.match(locals, /github_subject_condition\s+=\s+join\(" \|\| "/);
   assert.match(locals, /assertion\.sub == '\$\{subject\}'/);
   assert.doesNotMatch(locals, /environment:\*|assertion\.sub\.startsWith|assertion\.sub\.contains/);
+  assert.doesNotMatch(locals, /repo:\$\{local\.github_repo\}:environment/);
+  assert.match(foundation, /"attribute\.repository_id"\s+=\s+"assertion\.repository_id"/);
+  assert.match(foundation, /"attribute\.repository_owner_id"\s+=\s+"assertion\.repository_owner_id"/);
+  assert.match(foundation, /assertion\.repository_id == '\$\{local\.github_repository_id\}'/);
+  assert.match(foundation, /assertion\.repository_owner_id == '\$\{local\.github_repository_owner_id\}'/);
   assert.doesNotMatch(foundation, /repo:\$\{local\.github_repo\}:ref:\$\{local\.github_ref\}/);
   assert.match(foundation, /member\s+=\s+"principal:\/\/iam\.googleapis\.com\/\$\{google_iam_workload_identity_pool\.github\[0\]\.name\}\/subject\/\$\{local\.github_environment_subjects\.production\}"/);
   assert.match(imageRelease, /member\s+=\s+"principal:\/\/iam\.googleapis\.com\/\$\{google_iam_workload_identity_pool\.github\[0\]\.name\}\/subject\/\$\{local\.github_environment_subjects\.image_release_phase_a\}"/);

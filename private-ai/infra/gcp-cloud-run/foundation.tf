@@ -245,12 +245,15 @@ resource "google_iam_workload_identity_pool_provider" "github" {
   description                        = "Exact repository and main-branch provider for Cloudflare-to-GCP secret handoff."
 
   attribute_mapping = {
-    "google.subject"       = "assertion.sub"
-    "attribute.repository" = "assertion.repository"
-    "attribute.ref"        = "assertion.ref"
+    "google.subject"                = "assertion.sub"
+    "attribute.repository"          = "assertion.repository"
+    "attribute.repository_id"       = "assertion.repository_id"
+    "attribute.repository_owner"    = "assertion.repository_owner"
+    "attribute.repository_owner_id" = "assertion.repository_owner_id"
+    "attribute.ref"                 = "assertion.ref"
   }
 
-  attribute_condition = "(${local.github_subject_condition}) && assertion.repository == '${local.github_repo}' && assertion.repository_owner == 'azylgo' && assertion.ref == '${local.github_ref}'"
+  attribute_condition = "(${local.github_subject_condition}) && assertion.repository == '${local.github_repo}' && assertion.repository_id == '${local.github_repository_id}' && assertion.repository_owner == '${local.github_repo_owner}' && assertion.repository_owner_id == '${local.github_repository_owner_id}' && assertion.ref == '${local.github_ref}'"
 
   oidc {
     issuer_uri = "https://token.actions.githubusercontent.com/"

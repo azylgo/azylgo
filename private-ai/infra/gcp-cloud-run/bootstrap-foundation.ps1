@@ -378,22 +378,24 @@ function New-FoundationPlan {
       }
       exactGithubWifSubjectRestriction = [ordered]@{
         allowed = $true
-        from = "principalSet://iam.googleapis.com/projects/$ExpectedProjectNumber/locations/global/workloadIdentityPools/azylgo-github-main/attribute.repository/azylgo/azylgo"
         entries = @(
           [ordered]@{
             address = "google_service_account_iam_member.github_image_release_wif[0]"
             serviceAccountId = "projects/$ProjectId/serviceAccounts/azylgo-image-submit@$ProjectId.iam.gserviceaccount.com"
-            to = "principal://iam.googleapis.com/projects/$ExpectedProjectNumber/locations/global/workloadIdentityPools/azylgo-github-main/subject/repo:azylgo/azylgo:environment:private-ai-image-release-phase-a"
+            from = "principal://iam.googleapis.com/projects/$ExpectedProjectNumber/locations/global/workloadIdentityPools/azylgo-github-main/subject/repo:azylgo/azylgo:environment:private-ai-image-release-phase-a"
+            to = "principal://iam.googleapis.com/projects/$ExpectedProjectNumber/locations/global/workloadIdentityPools/azylgo-github-main/subject/repo:azylgo@311873853/azylgo@1319572211:environment:private-ai-image-release-phase-a"
           },
           [ordered]@{
             address = "google_service_account_iam_member.github_phase_b_wif[0]"
             serviceAccountId = "projects/$ProjectId/serviceAccounts/azylgo-ai-release-proof@$ProjectId.iam.gserviceaccount.com"
-            to = "principal://iam.googleapis.com/projects/$ExpectedProjectNumber/locations/global/workloadIdentityPools/azylgo-github-main/subject/repo:azylgo/azylgo:environment:private-ai-image-release-phase-b"
+            from = "principal://iam.googleapis.com/projects/$ExpectedProjectNumber/locations/global/workloadIdentityPools/azylgo-github-main/subject/repo:azylgo/azylgo:environment:private-ai-image-release-phase-b"
+            to = "principal://iam.googleapis.com/projects/$ExpectedProjectNumber/locations/global/workloadIdentityPools/azylgo-github-main/subject/repo:azylgo@311873853/azylgo@1319572211:environment:private-ai-image-release-phase-b"
           },
           [ordered]@{
             address = "google_service_account_iam_member.github_wif[0]"
             serviceAccountId = "projects/$ProjectId/serviceAccounts/azylgo-cf-secret-import@$ProjectId.iam.gserviceaccount.com"
-            to = "principal://iam.googleapis.com/projects/$ExpectedProjectNumber/locations/global/workloadIdentityPools/azylgo-github-main/subject/repo:azylgo/azylgo:environment:production"
+            from = "principal://iam.googleapis.com/projects/$ExpectedProjectNumber/locations/global/workloadIdentityPools/azylgo-github-main/subject/repo:azylgo/azylgo:environment:production"
+            to = "principal://iam.googleapis.com/projects/$ExpectedProjectNumber/locations/global/workloadIdentityPools/azylgo-github-main/subject/repo:azylgo@311873853/azylgo@1319572211:environment:production"
           }
         )
       }
@@ -734,15 +736,18 @@ function Test-ExactGithubWifSubjectRestriction {
   $allowed = @{
     "google_service_account_iam_member.github_image_release_wif[0]" = [ordered]@{
       serviceAccount = "azylgo-image-submit@$ProjectId.iam.gserviceaccount.com"
-      subject        = "repo:azylgo/azylgo:environment:private-ai-image-release-phase-a"
+      legacySubject  = "repo:azylgo/azylgo:environment:private-ai-image-release-phase-a"
+      subject        = "repo:azylgo@311873853/azylgo@1319572211:environment:private-ai-image-release-phase-a"
     }
     "google_service_account_iam_member.github_phase_b_wif[0]" = [ordered]@{
       serviceAccount = "azylgo-ai-release-proof@$ProjectId.iam.gserviceaccount.com"
-      subject        = "repo:azylgo/azylgo:environment:private-ai-image-release-phase-b"
+      legacySubject  = "repo:azylgo/azylgo:environment:private-ai-image-release-phase-b"
+      subject        = "repo:azylgo@311873853/azylgo@1319572211:environment:private-ai-image-release-phase-b"
     }
     "google_service_account_iam_member.github_wif[0]" = [ordered]@{
       serviceAccount = "azylgo-cf-secret-import@$ProjectId.iam.gserviceaccount.com"
-      subject        = "repo:azylgo/azylgo:environment:production"
+      legacySubject  = "repo:azylgo/azylgo:environment:production"
+      subject        = "repo:azylgo@311873853/azylgo@1319572211:environment:production"
     }
   }
   $address = [string]$Resource.address
@@ -752,7 +757,7 @@ function Test-ExactGithubWifSubjectRestriction {
   $before = $Resource.change.before
   $after = $Resource.change.after
   $pool = "iam.googleapis.com/projects/$ProjectNumber/locations/global/workloadIdentityPools/azylgo-github-main"
-  $expectedBefore = "principalSet://$pool/attribute.repository/azylgo/azylgo"
+  $expectedBefore = "principal://$pool/subject/$($allowed[$address].legacySubject)"
   $expectedAfter = "principal://$pool/subject/$($allowed[$address].subject)"
   $expectedServiceAccountId = "projects/$ProjectId/serviceAccounts/$($allowed[$address].serviceAccount)"
   return (
