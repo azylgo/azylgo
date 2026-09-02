@@ -448,10 +448,14 @@ test("production workflow probes credentials before expensive validation and sco
       "utf8",
     ),
   ]);
-  const firstSelector = workflow.indexOf("node scripts/select-cloudflare-deploy-credential.mjs\n");
+  const firstSelector = workflow.search(/node scripts\/select-cloudflare-deploy-credential\.mjs\r?\n/);
   const translations = workflow.indexOf("npm run check:i18n");
   const build = workflow.indexOf("npm run build", firstSelector);
   const tests = workflow.indexOf("npm run test:unit");
+  const privateAiReadiness = workflow.indexOf(
+    "Wait for the exact private AI Worker and capability before any production mutation",
+  );
+  const mutationWindow = workflow.indexOf("Open the bounded production mutation window");
   const emailMutation = workflow.indexOf("node scripts/ensure-cloudflare-email-sending.mjs");
   const smokeSecretGeneration = workflow.indexOf(
     "Generate the runner-private release smoke signing secret",
@@ -497,7 +501,9 @@ test("production workflow probes credentials before expensive validation and sco
       && translations < firstSelector
       && firstSelector < build
       && build < tests
-      && tests < emailMutation
+      && tests < privateAiReadiness
+      && privateAiReadiness < mutationWindow
+      && mutationWindow < emailMutation
       && emailMutation < d1Mutation,
   );
   assert.equal(

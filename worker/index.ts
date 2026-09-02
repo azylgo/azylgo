@@ -1,18 +1,20 @@
 /** Cloudflare Worker entry point for the vinext-starter template. */
 import { handleImageOptimization, DEFAULT_DEVICE_SIZES, DEFAULT_IMAGE_SIZES } from "vinext/server/image-optimization";
 import handler from "vinext/server/app-router-entry";
-import {
-  analyzeDocumentWithAi,
-  decodeAnalysisFilename,
-  MAX_ANALYSIS_FILE_BYTES,
-  verifyDocumentAnalysisRequest,
-} from "../lib/document-analysis";
 import { AZYLGO_RELEASE } from "../lib/release";
 import { reconcileStaleReleaseSmoke } from "../lib/release-smoke-reconciler";
+import { reconcileExpiredV118Uploads } from "../db/v118-cleanup";
+import { drainV118ObjectDeletionQueue } from "../db/v118-document-delete";
 import { handleReleaseSmokeEmail } from "./release-smoke-email";
+import {
+  PrivateAiDocumentAnalysisWorkflow,
+  drainPrivateAiR2CleanupOutbox,
+  reconcilePrivateAiResultAcknowledgements,
+} from "./private-ai-document-analysis-workflow";
+
+export { PrivateAiDocumentAnalysisWorkflow };
 
 type Env = CloudflareEnv & {
-  AI?: Ai;
   DB?: D1Database;
   BUCKET?: R2Bucket;
   AZYLGO_BUILD_SHA?: string;
@@ -41,6 +43,8 @@ const R2_ACCOUNT_ID_PATTERN = /^[a-f0-9]{32}$/i;
 const BUILD_SHA_PATTERN = /^[a-f0-9]{40}$/;
 const CANONICAL_PUBLIC_HOST = "azylgo.pl";
 const PUBLIC_ALIAS_HOSTS = new Set(["www.azylgo.pl", "app.azylgo.pl"]);
+const RELEASE_SMOKE_RECONCILE_CRON = "17 * * * *";
+const PRIVATE_AI_ACK_RECONCILE_CRON = "*/5 * * * *";
 
 export function normalizeBuildSha(value: unknown) {
   const candidate = String(value || "").trim().toLowerCase();
@@ -117,17 +121,6 @@ function withSecurityHeaders(request: Request, response: Response, env: Env): Re
   });
 }
 
-function internalJson(body: Record<string, unknown>, status: number) {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: {
-      "content-type": "application/json; charset=utf-8",
-      "cache-control": "no-store",
-      "x-content-type-options": "nosniff",
-    },
-  });
-}
-
 function canonicalPublicHostRedirect(url: URL): Response | null {
   if (!PUBLIC_ALIAS_HOSTS.has(url.hostname.toLowerCase())) return null;
 
@@ -176,47 +169,6 @@ function healthResponse(request: Request, env: Env) {
   });
 }
 
-async function handleInternalDocumentAnalysis(request: Request, env: Env) {
-  if (request.method !== "POST") return internalJson({ error: "Method not allowed." }, 405);
-  const contentLength = Number(request.headers.get("content-length") ?? 0);
-  if (Number.isFinite(contentLength) && contentLength > MAX_ANALYSIS_FILE_BYTES) {
-    return internalJson({ error: "Document too large." }, 413);
-  }
-
-  const contentType = request.headers.get("content-type")?.toLowerCase() ?? "";
-  if (!["application/pdf", "image/jpeg", "image/png", "image/webp"].includes(contentType)) {
-    return internalJson({ error: "Unsupported document type." }, 415);
-  }
-
-  const filenameHeader = request.headers.get("x-azylgo-filename") ?? "";
-  const timestamp = request.headers.get("x-azylgo-timestamp") ?? "";
-  const nonce = request.headers.get("x-azylgo-nonce") ?? "";
-  const signature = request.headers.get("x-azylgo-signature") ?? "";
-  if (!timestamp || !nonce || !signature || !filenameHeader) return internalJson({ error: "Unauthorized." }, 401);
-  const body = await request.arrayBuffer();
-  if (body.byteLength === 0 || body.byteLength > MAX_ANALYSIS_FILE_BYTES) {
-    return internalJson({ error: "Invalid document size." }, body.byteLength > MAX_ANALYSIS_FILE_BYTES ? 413 : 400);
-  }
-
-  const verified = await verifyDocumentAnalysisRequest({
-    body,
-    contentType,
-    filenameHeader,
-    timestamp,
-    nonce,
-    signature,
-  });
-  if (!verified) return internalJson({ error: "Unauthorized." }, 401);
-  if (!env.AI) return internalJson({ error: "Document analysis unavailable." }, 503);
-
-  try {
-    const filename = decodeAnalysisFilename(filenameHeader) || "dokument";
-    return internalJson(await analyzeDocumentWithAi(env.AI, { body, contentType, filename }), 200);
-  } catch {
-    return internalJson({ error: "Document analysis failed." }, 503);
-  }
-}
-
 const worker = {
   async email(message: ForwardableEmailMessage, env: Env): Promise<void> {
     await handleReleaseSmokeEmail(message, env);
@@ -224,11 +176,57 @@ const worker = {
 
   async scheduled(controller: ScheduledController, env: Env): Promise<void> {
     if (!env.DB || !env.BUCKET) throw new Error("RELEASE_SMOKE_RECONCILE_UNAVAILABLE");
-    await reconcileStaleReleaseSmoke({
-      bindings: { db: env.DB, bucket: env.BUCKET },
-      now: new Date(controller.scheduledTime),
-      maxItems: 25,
-    });
+    if (controller.cron === PRIVATE_AI_ACK_RECONCILE_CRON) {
+      try {
+        await reconcilePrivateAiResultAcknowledgements(
+          { DB: env.DB, BUCKET: env.BUCKET, PRIVATE_AI_SERVICE: env.PRIVATE_AI_SERVICE },
+          { limit: 25, minimumAgeMinutes: 1 },
+        );
+      } catch {
+        throw new Error("PRIVATE_AI_ACK_RECONCILE_INCOMPLETE");
+      }
+      return;
+    }
+    if (controller.cron !== RELEASE_SMOKE_RECONCILE_CRON) {
+      throw new Error("SCHEDULED_MAINTENANCE_TRIGGER_INVALID");
+    }
+    let maintenanceFailed = false;
+    try {
+      await reconcileStaleReleaseSmoke({
+        bindings: { db: env.DB, bucket: env.BUCKET },
+        now: new Date(controller.scheduledTime),
+        maxItems: 25,
+      });
+    } catch {
+      maintenanceFailed = true;
+    }
+    try {
+      await drainPrivateAiR2CleanupOutbox(
+        { DB: env.DB, BUCKET: env.BUCKET },
+        { limit: 25, minimumAgeMinutes: 15, includeStaging: true },
+      );
+    } catch {
+      maintenanceFailed = true;
+    }
+    try {
+      await reconcilePrivateAiResultAcknowledgements(
+        { DB: env.DB, BUCKET: env.BUCKET, PRIVATE_AI_SERVICE: env.PRIVATE_AI_SERVICE },
+        { limit: 25, minimumAgeMinutes: 1 },
+      );
+    } catch {
+      maintenanceFailed = true;
+    }
+    try {
+      await reconcileExpiredV118Uploads(env.DB, { sessionLimit: 50, documentLimit: 500 });
+    } catch {
+      maintenanceFailed = true;
+    }
+    try {
+      await drainV118ObjectDeletionQueue({ db: env.DB, bucket: env.BUCKET }, { limit: 25 });
+    } catch {
+      maintenanceFailed = true;
+    }
+    if (maintenanceFailed) throw new Error("SCHEDULED_MAINTENANCE_INCOMPLETE");
   },
 
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
@@ -242,10 +240,6 @@ const worker = {
 
     if (url.pathname === "/favicon.ico" && request.method === "GET") {
       return withSecurityHeaders(request, await env.ASSETS.fetch(new Request(new URL("/favicon.svg", request.url))), env);
-    }
-
-    if (url.pathname === "/api/internal/document-analysis") {
-      return withSecurityHeaders(request, await handleInternalDocumentAnalysis(request, env), env);
     }
 
     if (url.pathname === "/_vinext/image") {

@@ -117,6 +117,10 @@ all of these artifacts for the same deployed build SHA.
   minimal verified accounts through the existing durable 16-minute account
   deletion quiescence path for completion by a later run. Unexpected account,
   OAuth or object shape blocks deletion rather than widening scope.
+- The separate `*/5 * * * *` trigger is limited to retrying durable private-AI
+  result acknowledgements older than one minute. It exists so publication-before-ACK
+  recovery stays inside the private runtime's 15-minute result-retention window;
+  it never reruns inference or reads dossier facts.
 - Every remote migration requires a recorded D1 Time Travel recovery bookmark,
   an exact approved pending-migration suffix and a reviewed rollback decision.
   Rolling application code back does not automatically reverse a D1 migration.

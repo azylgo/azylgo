@@ -7,7 +7,8 @@ const MIGRATION_NAME = "0020_intake_r1_v2.sql";
 const PROCEDURE_MIGRATION_NAME = "0023_intake_r1_procedure_unknown.sql";
 const LIFE_TO_LAW_IDEMPOTENCY_MIGRATION_NAME = "0024_life_to_law_idempotency.sql";
 const ROLLBACK_BRIDGE_MIGRATION_NAME = "0025_intake_procedure_rollback_bridge.sql";
-const LATEST_MIGRATION_NAME = ROLLBACK_BRIDGE_MIGRATION_NAME;
+const PRIVATE_AI_RECEIPT_MIGRATION_NAME = "0026_private_ai_analysis_receipts.sql";
+const LATEST_MIGRATION_NAME = PRIVATE_AI_RECEIPT_MIGRATION_NAME;
 const drizzleDirectory = new URL("../drizzle/", import.meta.url);
 const read = (path) => readFile(new URL(path, import.meta.url), "utf8");
 
@@ -490,6 +491,9 @@ test("0020, runtime bootstrap, journal, and Drizzle registration remain aligned"
     journal,
     config,
     database,
+    privateAiMigration,
+    portalSchema,
+    v118Schema,
   ] = await Promise.all([
     read("../drizzle/0020_intake_r1_v2.sql"),
     read("../db/intake-r1-schema.ts"),
@@ -498,12 +502,16 @@ test("0020, runtime bootstrap, journal, and Drizzle registration remain aligned"
     read("../drizzle/meta/_journal.json"),
     read("../drizzle.config.ts"),
     read("../db/index.ts"),
+    read("../drizzle/0026_private_ai_analysis_receipts.sql"),
+    read("../db/schema.ts"),
+    read("../db/v118-schema.ts"),
   ]);
 
   assert.match(journal, /"idx": 20[\s\S]*"tag": "0020_intake_r1_v2"/);
   assert.match(journal, /"idx": 23[\s\S]*"tag": "0023_intake_r1_procedure_unknown"/);
   assert.match(journal, /"idx": 24[\s\S]*"tag": "0024_life_to_law_idempotency"/);
   assert.match(journal, /"idx": 25[\s\S]*"tag": "0025_intake_procedure_rollback_bridge"/);
+  assert.match(journal, /"idx": 26[\s\S]*"tag": "0026_private_ai_analysis_receipts"/);
   const procedureMigration = await read("../drizzle/0023_intake_r1_procedure_unknown.sql");
   const rollbackBridgeMigration = await read("../drizzle/0025_intake_procedure_rollback_bridge.sql");
   assert.match(procedureMigration, /ALTER TABLE intake_r1_drafts ADD COLUMN procedure_status/);
@@ -548,4 +556,20 @@ test("0020, runtime bootstrap, journal, and Drizzle registration remain aligned"
   assert.match(documentBootstrap, /NEW\.original_filename LIKE 'ag1\.%'/);
   assert.match(documentBootstrap, /NEW\.updated_at IS OLD\.updated_at/);
   assert.match(processingBootstrap, /source_size_bytes BETWEEN 1 AND 128000000/);
+
+  for (const table of [
+    "private_ai_analysis_attempts",
+    "private_ai_analysis_receipts",
+    "private_ai_r2_cleanup_outbox",
+  ]) {
+    assert.match(privateAiMigration, new RegExp("CREATE TABLE `" + table + "`"), table);
+    assert.match(portalSchema, new RegExp(`sqliteTable\\("${table}"`), table);
+  }
+  for (const field of ["objectVersion", "extractedObjectVersion", "extractedDigest"]) {
+    assert.match(portalSchema, new RegExp(`${field}:`), field);
+    assert.match(v118Schema, new RegExp(`${field}:`), field);
+  }
+  assert.match(v118Schema, /analysisRequestedByAccountId: text\("analysis_requested_by_account_id"\)/);
+  assert.match(privateAiMigration, /`attempt_number` integer NOT NULL/);
+  assert.match(portalSchema, /attemptNumber: integer\("attempt_number"\)\.notNull\(\)/);
 });

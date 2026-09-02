@@ -71,6 +71,8 @@ API source, priority and rule ID prove ownership; foreign and future rules are
 preserved. The hourly `17 * * * *` stale-state
 reconciler is a bounded, fail-closed fallback for exact expired OAuth rows,
 captures and minimal synthetic accounts; it does not replace primary cleanup.
+The separate `*/5 * * * *` trigger performs only bounded private-AI result-ACK
+recovery for already published durable receipts, within the runtime result TTL.
 The complete self-mode onboarding and initialized-workspace flow on the exact
 built artifact with ephemeral bindings remains deterministic defense in depth.
 It does not turn the live credential/start checks into evidence of provider UI,

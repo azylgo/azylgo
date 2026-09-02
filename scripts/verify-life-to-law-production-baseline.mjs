@@ -7,6 +7,16 @@ import { pathToFileURL } from "node:url";
 export const EXPECTED_DOMAINS = Object.freeze(["azylgo.pl"]);
 export const EXPECTED_AUTH_EMAIL_SENDER = "no-reply@auth.azylgo.pl";
 export const EXPECTED_RELEASE_SMOKE_CRON = "17 * * * *";
+export const EXPECTED_PRIVATE_AI_ACK_CRON = "*/5 * * * *";
+export const EXPECTED_PRIVATE_AI_SERVICE = Object.freeze({
+  binding: "PRIVATE_AI_SERVICE",
+  service: "azylgo-private-ai-eu",
+});
+export const EXPECTED_PRIVATE_AI_WORKFLOW = Object.freeze({
+  name: "azylgo-private-ai-document-analysis",
+  binding: "PRIVATE_AI_DOCUMENT_ANALYSIS",
+  class_name: "PrivateAiDocumentAnalysisWorkflow",
+});
 export const EXPECTED_FLAGS = Object.freeze({
   AZYLGO_LIFE_TO_LAW_ENABLED: "true",
   AZYLGO_INTAKE_R1_ENABLED: "true",
@@ -23,18 +33,19 @@ export const FORBIDDEN_BINDING_KEYS = Object.freeze([
   "durable_objects",
   "hyperdrive",
   "queues",
-  "services",
   "vectorize",
-  "workflows",
 ]);
 
 function exactScheduledReconciliation(config) {
   if (
     !config.triggers
     || JSON.stringify(Object.keys(config.triggers)) !== JSON.stringify(["crons"])
-    || JSON.stringify(config.triggers.crons) !== JSON.stringify([EXPECTED_RELEASE_SMOKE_CRON])
+    || JSON.stringify(config.triggers.crons) !== JSON.stringify([
+      EXPECTED_RELEASE_SMOKE_CRON,
+      EXPECTED_PRIVATE_AI_ACK_CRON,
+    ])
   ) {
-    fail(`triggers must contain only the release-smoke cron ${EXPECTED_RELEASE_SMOKE_CRON}.`);
+    fail(`triggers must contain only the release-smoke cron and private-AI ACK recovery cron.`);
   }
 }
 
@@ -81,8 +92,20 @@ function exactStaticBindings(config, { sourceConfig }) {
     fail(`ASSETS must bind ${expectedDirectory}.`);
   }
   if (config.images?.binding !== "IMAGES") fail("IMAGES binding is required.");
-  if (config.ai?.binding !== "AI" || Object.keys(config.ai).length !== 1) {
-    fail("AI must be the exact Workers AI binding required by document analysis.");
+  if (Object.hasOwn(config, "ai")) fail("hosted Workers AI bindings are forbidden.");
+  if (
+    !Array.isArray(config.services)
+    || config.services.length !== 1
+    || JSON.stringify(config.services[0]) !== JSON.stringify(EXPECTED_PRIVATE_AI_SERVICE)
+  ) {
+    fail("PRIVATE_AI_SERVICE must be the only exact Worker service binding.");
+  }
+  if (
+    !Array.isArray(config.workflows)
+    || config.workflows.length !== 1
+    || JSON.stringify(config.workflows[0]) !== JSON.stringify(EXPECTED_PRIVATE_AI_WORKFLOW)
+  ) {
+    fail("PRIVATE_AI_DOCUMENT_ANALYSIS must be the only exact Workflow binding.");
   }
 }
 

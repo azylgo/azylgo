@@ -611,7 +611,7 @@ test("requires authentication before parsing or downloading case documents", asy
   assert.equal(analysisDownload.status, 401);
 });
 
-test("rejects unsigned requests to the internal document-analysis channel", async () => {
+test("does not expose the removed hosted document-analysis channel", async () => {
   const workerUrl = new URL("../dist/server/index.js", import.meta.url);
   workerUrl.searchParams.set("analysis-signature-guard-test", `${process.pid}-${Date.now()}`);
   const { default: worker } = await import(workerUrl.href);
@@ -621,13 +621,8 @@ test("rejects unsigned requests to the internal document-analysis channel", asyn
     body: "%PDF-1.7\nunsigned\n%%EOF",
   }), {
     ASSETS: { fetch: async () => new Response("Not found", { status: 404 }) },
-    AI: {
-      toMarkdown: async () => { throw new Error("AI must not be called"); },
-      run: async () => { throw new Error("AI must not be called"); },
-    },
   }, { waitUntil() {}, passThroughOnException() {} });
-  assert.equal(response.status, 401);
-  assert.deepEqual(await response.json(), { error: "Unauthorized." });
+  assert.equal(response.status, 404);
 });
 
 test("keeps case details and case API closed on the public Worker host", async () => {

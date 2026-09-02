@@ -2,6 +2,11 @@ import { env } from "cloudflare:workers";
 import type { PortalUser } from "../lib/portal-auth";
 import type { DocumentAnalysis } from "../lib/document-analysis";
 import {
+  createPrivateAiWorkflowToken,
+  privateAiProviderPhase,
+  sanitizePrivateAiFailure,
+} from "../lib/private-ai-document-analysis";
+import {
   coarseContextFromOnboarding,
   nextActionFromOnboarding,
   normalizeConditionalAnswers,
@@ -14,7 +19,13 @@ import {
   type V118OnboardingInput,
   type V118ReviewLevel,
 } from "../lib/v118-case-reconstruction";
-import { getDashboard, PortalActionError, type PortalDashboard } from "./portal";
+import {
+  activePrivateAiAnalysisAdmission,
+  getDashboard,
+  PortalActionError,
+  type PortalDashboard,
+  type PrivateAiAnalysisAdmission,
+} from "./portal";
 
 type RuntimeEnv = CloudflareEnv & { DB?: D1Database };
 
@@ -70,6 +81,8 @@ export type V118ProfileDocument = {
   summary: string;
   missingPageWarnings: string[];
   warnings: string[];
+  failureCode: string | null;
+  failureReason: string;
   createdAt: string;
 };
 
@@ -223,11 +236,13 @@ const V118_SCHEMA = [
     content_type TEXT NOT NULL,
     size_bytes INTEGER NOT NULL,
     digest TEXT NOT NULL,
+    object_version TEXT NOT NULL DEFAULT '',
     duplicate_of_document_id TEXT,
     sequence_index INTEGER NOT NULL,
     upload_status TEXT NOT NULL DEFAULT 'stored' CHECK (upload_status IN ('stored', 'failed', 'deleted')),
     analysis_status TEXT NOT NULL DEFAULT 'not_started' CHECK (analysis_status IN ('not_started', 'processing', 'needs_review', 'failed', 'unavailable')),
     analysis_provider TEXT NOT NULL DEFAULT '',
+    analysis_requested_by_account_id TEXT,
     detected_type TEXT NOT NULL DEFAULT '',
     detected_title TEXT NOT NULL DEFAULT '',
     authority TEXT NOT NULL DEFAULT '',
@@ -239,6 +254,8 @@ const V118_SCHEMA = [
     important_dates_json TEXT NOT NULL DEFAULT '[]',
     warnings_json TEXT NOT NULL DEFAULT '[]',
     extracted_object_key TEXT,
+    extracted_object_version TEXT,
+    extracted_digest TEXT,
     failure_reason TEXT NOT NULL DEFAULT '',
     uploaded_by_account_id TEXT NOT NULL,
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -247,6 +264,7 @@ const V118_SCHEMA = [
     FOREIGN KEY (session_id) REFERENCES v118_upload_sessions(id),
     FOREIGN KEY (profile_id) REFERENCES person_profiles(id),
     FOREIGN KEY (duplicate_of_document_id) REFERENCES v118_profile_documents(id),
+    FOREIGN KEY (analysis_requested_by_account_id) REFERENCES accounts(id),
     FOREIGN KEY (uploaded_by_account_id) REFERENCES accounts(id)
   )`,
   `CREATE TABLE IF NOT EXISTS v118_audit_events (
@@ -398,7 +416,7 @@ async function documentsForProfile(db: D1Database, profileId: string): Promise<V
     `SELECT id, session_id, profile_id, original_filename, content_type, size_bytes, digest,
       duplicate_of_document_id, sequence_index, upload_status, analysis_status, detected_type,
       detected_title, authority, case_number, document_date, summary,
-      missing_page_warnings_json, warnings_json, created_at
+       missing_page_warnings_json, warnings_json, failure_reason, created_at
      FROM v118_profile_documents
      WHERE profile_id = ? AND deleted_at IS NULL
      ORDER BY created_at DESC, sequence_index DESC`,
@@ -407,7 +425,7 @@ async function documentsForProfile(db: D1Database, profileId: string): Promise<V
     digest: string; duplicate_of_document_id: string | null; sequence_index: number;
     upload_status: V118ProfileDocument["uploadStatus"]; analysis_status: V118ProfileDocument["analysisStatus"];
     detected_type: string; detected_title: string; authority: string; case_number: string; document_date: string | null;
-    summary: string; missing_page_warnings_json: string; warnings_json: string; created_at: string;
+    summary: string; missing_page_warnings_json: string; warnings_json: string; failure_reason: string; created_at: string;
   }>();
   return rows.results.map((row) => ({
     id: row.id,
@@ -429,6 +447,8 @@ async function documentsForProfile(db: D1Database, profileId: string): Promise<V
     summary: row.summary,
     missingPageWarnings: stringArray(row.missing_page_warnings_json),
     warnings: stringArray(row.warnings_json),
+    failureCode: sanitizePrivateAiFailure(row.failure_reason).code,
+    failureReason: sanitizePrivateAiFailure(row.failure_reason).reason,
     createdAt: row.created_at,
   }));
 }
@@ -753,9 +773,6 @@ export async function getV118DocumentForAnalysis(user: PortalUser, documentId: s
     id: string; profile_id: string; object_key: string; original_filename: string; content_type: string; size_bytes: number;
   }>();
   if (!row || !accessibleProfile(dashboard, row.profile_id)) throw new PortalActionError("Nie znaleziono dokumentu.", 404);
-  await db.prepare(
-    "UPDATE v118_profile_documents SET analysis_status = 'processing', failure_reason = '', updated_at = CURRENT_TIMESTAMP WHERE id = ?",
-  ).bind(documentId).run();
   return {
     id: row.id,
     profileId: row.profile_id,
@@ -765,6 +782,76 @@ export async function getV118DocumentForAnalysis(user: PortalUser, documentId: s
     sizeBytes: Number(row.size_bytes),
     accountId: dashboard.account.id,
   };
+}
+
+type V118AnalysisAdmissionRow = {
+  analysis_status: string;
+  analysis_provider: string;
+  analysis_requested_by_account_id: string | null;
+};
+
+const V118_ANALYSIS_RESTARTABLE_STATUSES = new Set(["not_started", "needs_review", "failed", "unavailable"]);
+
+async function currentV118AnalysisAdmission(db: D1Database, documentId: string) {
+  return db.prepare(
+    `SELECT analysis_status, analysis_provider, analysis_requested_by_account_id
+     FROM v118_profile_documents
+     WHERE id = ? AND deleted_at IS NULL`,
+  ).bind(documentId).first<V118AnalysisAdmissionRow>();
+}
+
+export async function claimV118DocumentAnalysisAttempt(
+  db: D1Database,
+  documentId: string,
+  requestedByAccountId: string,
+): Promise<PrivateAiAnalysisAdmission> {
+  const current = await currentV118AnalysisAdmission(db, documentId);
+  if (!current) throw new PortalActionError("Nie znaleziono dokumentu.", 404);
+  const active = activePrivateAiAnalysisAdmission({
+    status: current.analysis_status,
+    provider: current.analysis_provider,
+    requestedByAccountId: current.analysis_requested_by_account_id,
+  });
+  if (active) return active;
+  if (!V118_ANALYSIS_RESTARTABLE_STATUSES.has(current.analysis_status)) {
+    throw new PortalActionError("Nie można teraz rozpocząć analizy dokumentu.", 409);
+  }
+
+  const token = createPrivateAiWorkflowToken();
+  const provider = privateAiProviderPhase(token, "pending");
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const result = await db.prepare(
+      `UPDATE v118_profile_documents SET
+         analysis_status = 'processing', analysis_provider = ?, analysis_requested_by_account_id = ?,
+         failure_reason = '', updated_at = CURRENT_TIMESTAMP
+       WHERE id = ? AND deleted_at IS NULL
+         AND analysis_status IN ('not_started', 'needs_review', 'failed', 'unavailable')`,
+    ).bind(provider, requestedByAccountId, documentId).run();
+    if (Number(result.meta.changes ?? 0) === 1) {
+      return { state: "started", token, provider, requestedByAccountId };
+    }
+
+    const winner = await currentV118AnalysisAdmission(db, documentId);
+    if (!winner) throw new PortalActionError("Nie znaleziono dokumentu.", 404);
+    const existing = activePrivateAiAnalysisAdmission({
+      status: winner.analysis_status,
+      provider: winner.analysis_provider,
+      requestedByAccountId: winner.analysis_requested_by_account_id,
+    });
+    if (existing) return existing;
+    if (!V118_ANALYSIS_RESTARTABLE_STATUSES.has(winner.analysis_status)) break;
+  }
+  throw new PortalActionError("Nie można teraz rozpocząć analizy dokumentu.", 409);
+}
+
+export async function startV118DocumentAnalysis(user: PortalUser, documentId: string) {
+  const document = await getV118DocumentForAnalysis(user, documentId);
+  const db = database();
+  const admission = await claimV118DocumentAnalysisAttempt(db, document.id, document.accountId);
+  if (admission.state === "started") {
+    await audit(db, document.accountId, document.profileId, "v118.document_analysis_started", document.id);
+  }
+  return { document, admission };
 }
 
 function reviewLevelForDocument(type: string): V118ReviewLevel {
@@ -857,7 +944,13 @@ export async function completeV118DocumentAnalysis(
   });
 }
 
-export async function failV118DocumentAnalysis(user: PortalUser, documentId: string, unavailable: boolean, reason: string) {
+export async function failV118DocumentAnalysis(
+  user: PortalUser,
+  documentId: string,
+  unavailable: boolean,
+  reason: string,
+  expectedProvider?: string,
+) {
   const dashboard = await getDashboard(user);
   assertLegacyV118Account(dashboard);
   const db = database();
@@ -865,9 +958,15 @@ export async function failV118DocumentAnalysis(user: PortalUser, documentId: str
   const row = await db.prepare("SELECT profile_id FROM v118_profile_documents WHERE id = ? AND deleted_at IS NULL")
     .bind(documentId).first<{ profile_id: string }>();
   if (!row || !accessibleProfile(dashboard, row.profile_id)) throw new PortalActionError("Nie znaleziono dokumentu.", 404);
-  await db.prepare(
-    "UPDATE v118_profile_documents SET analysis_status = ?, failure_reason = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
-  ).bind(unavailable ? "unavailable" : "failed", reason.slice(0, 500), documentId).run();
+  const statement = expectedProvider
+    ? db.prepare(
+        `UPDATE v118_profile_documents SET analysis_status = ?, failure_reason = ?, updated_at = CURRENT_TIMESTAMP
+         WHERE id = ? AND analysis_status = 'processing' AND analysis_provider = ? AND deleted_at IS NULL`,
+      ).bind(unavailable ? "unavailable" : "failed", reason.slice(0, 500), documentId, expectedProvider)
+    : db.prepare(
+        "UPDATE v118_profile_documents SET analysis_status = ?, failure_reason = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+      ).bind(unavailable ? "unavailable" : "failed", reason.slice(0, 500), documentId);
+  await statement.run();
   await audit(db, dashboard.account.id, row.profile_id, unavailable ? "v118.document_analysis_unavailable" : "v118.document_analysis_failed", documentId);
 }
 

@@ -236,6 +236,8 @@ export const caseDocuments = sqliteTable("case_documents", {
   originalFilename: text("original_filename").notNull(),
   contentType: text("content_type").notNull(),
   sizeBytes: integer("size_bytes").notNull(),
+  digest: text("digest").notNull().default(""),
+  objectVersion: text("object_version").notNull().default(""),
   category: text("category").notNull().default("other"),
   note: text("note").notNull().default(""),
   uploadedByAccountId: text("uploaded_by_account_id").notNull().references(() => accounts.id),
@@ -254,6 +256,8 @@ export const caseDocumentAnalyses = sqliteTable("case_document_analyses", {
   status: text("status").notNull().default("pending"),
   provider: text("provider").notNull().default(""),
   extractedObjectKey: text("extracted_object_key"),
+  extractedObjectVersion: text("extracted_object_version"),
+  extractedDigest: text("extracted_digest"),
   detectedType: text("detected_type").notNull().default(""),
   detectedTitle: text("detected_title").notNull().default(""),
   authority: text("authority").notNull().default(""),
@@ -274,6 +278,95 @@ export const caseDocumentAnalyses = sqliteTable("case_document_analyses", {
   uniqueIndex("case_document_analysis_document_unique").on(table.documentId),
   index("case_document_analysis_case_idx").on(table.caseId, table.status),
   check("case_document_analysis_status_check", sql`${table.status} IN ('pending', 'processing', 'ready', 'needs_review', 'failed', 'unavailable')`),
+]);
+
+export const privateAiAnalysisAttempts = sqliteTable("private_ai_analysis_attempts", {
+  id: text("id").primaryKey(),
+  kind: text("kind").notNull(),
+  documentId: text("document_id").notNull(),
+  workflowToken: text("workflow_token").notNull(),
+  operation: text("operation").notNull(),
+  attemptNumber: integer("attempt_number").notNull(),
+  jobId: text("job_id").notNull(),
+  attemptId: text("attempt_id").notNull(),
+  idempotencyKey: text("idempotency_key").notNull(),
+  manifestId: text("manifest_id").notNull().default(""),
+  inputDigest: text("input_digest").notNull().default(""),
+  sourceDigest: text("source_digest").notNull().default(""),
+  sourceVersionId: text("source_version_id").notNull().default(""),
+  status: text("status").notNull().default("active"),
+  errorCode: text("error_code").notNull().default(""),
+  createdAt: text("created_at").notNull().default(sql`CURRENT_TIMESTAMP`),
+  updatedAt: text("updated_at").notNull().default(sql`CURRENT_TIMESTAMP`),
+}, (table) => [
+  uniqueIndex("private_ai_attempt_identity_unique").on(table.attemptId),
+  uniqueIndex("private_ai_attempt_idempotency_unique").on(table.idempotencyKey),
+  uniqueIndex("private_ai_attempt_number_unique")
+    .on(table.kind, table.documentId, table.workflowToken, table.operation, table.attemptNumber),
+  index("private_ai_attempt_active_idx")
+    .on(table.kind, table.documentId, table.workflowToken, table.operation, table.status, table.attemptNumber),
+  check("private_ai_attempt_kind_check", sql`${table.kind} IN ('case', 'v118')`),
+  check("private_ai_attempt_operation_check", sql`${table.operation} IN ('ocr-layout', 'extract-facts')`),
+  check("private_ai_attempt_number_check", sql`${table.attemptNumber} >= 1`),
+  check("private_ai_attempt_status_check", sql`${table.status} IN ('active', 'retryable_terminal', 'published', 'failed')`),
+]);
+
+export const privateAiAnalysisReceipts = sqliteTable("private_ai_analysis_receipts", {
+  id: text("id").primaryKey(),
+  kind: text("kind").notNull(),
+  documentId: text("document_id").notNull(),
+  workflowToken: text("workflow_token").notNull(),
+  operation: text("operation").notNull(),
+  attemptNumber: integer("attempt_number").notNull(),
+  jobId: text("job_id").notNull(),
+  attemptId: text("attempt_id").notNull(),
+  manifestId: text("manifest_id").notNull(),
+  inputDigest: text("input_digest").notNull(),
+  resultDigest: text("result_digest").notNull(),
+  sourceDigest: text("source_digest").notNull(),
+  sourceVersionId: text("source_version_id").notNull(),
+  claimsJson: text("claims_json").notNull(),
+  unknownsJson: text("unknowns_json").notNull(),
+  extractedObjectKey: text("extracted_object_key"),
+  extractedObjectVersion: text("extracted_object_version"),
+  extractedDigest: text("extracted_digest"),
+  publishedAt: text("published_at").notNull().default(sql`CURRENT_TIMESTAMP`),
+  ackStartedAt: text("ack_started_at"),
+  ackAttempts: integer("ack_attempts").notNull().default(0),
+  ackLastError: text("ack_last_error").notNull().default(""),
+  ackTerminalAt: text("ack_terminal_at"),
+  ackTerminalCode: text("ack_terminal_code").notNull().default(""),
+  ackedAt: text("acked_at"),
+}, (table) => [
+  uniqueIndex("private_ai_receipt_job_unique").on(table.jobId),
+  uniqueIndex("private_ai_receipt_operation_unique")
+    .on(table.kind, table.documentId, table.workflowToken, table.operation),
+  index("private_ai_receipt_document_idx").on(table.kind, table.documentId, table.publishedAt),
+  index("private_ai_receipt_ack_pending_idx")
+    .on(table.ackedAt, table.ackTerminalAt, table.publishedAt, table.ackAttempts),
+  check("private_ai_receipt_kind_check", sql`${table.kind} IN ('case', 'v118')`),
+  check("private_ai_receipt_operation_check", sql`${table.operation} IN ('ocr-layout', 'extract-facts')`),
+  check("private_ai_receipt_attempt_number_check", sql`${table.attemptNumber} >= 1`),
+]);
+
+export const privateAiR2CleanupOutbox = sqliteTable("private_ai_r2_cleanup_outbox", {
+  id: text("id").primaryKey(),
+  objectKey: text("object_key").notNull(),
+  kind: text("kind").notNull(),
+  documentId: text("document_id").notNull(),
+  workflowToken: text("workflow_token").notNull(),
+  reason: text("reason").notNull(),
+  status: text("status").notNull().default("pending"),
+  attempts: integer("attempts").notNull().default(0),
+  lastError: text("last_error").notNull().default(""),
+  createdAt: text("created_at").notNull().default(sql`CURRENT_TIMESTAMP`),
+  updatedAt: text("updated_at").notNull().default(sql`CURRENT_TIMESTAMP`),
+  completedAt: text("completed_at"),
+}, (table) => [
+  uniqueIndex("private_ai_r2_cleanup_object_unique").on(table.objectKey),
+  index("private_ai_r2_cleanup_pending_idx").on(table.status, table.attempts, table.createdAt),
+  check("private_ai_r2_cleanup_kind_check", sql`${table.kind} IN ('case', 'v118')`),
+  check("private_ai_r2_cleanup_status_check", sql`${table.status} IN ('pending', 'done')`),
 ]);
 
 export const caseDocumentRequirements = sqliteTable("case_document_requirements", {
@@ -437,4 +530,3 @@ export const codeLookupAttempts = sqliteTable("code_lookup_attempts", {
   success: integer("success", { mode: "boolean" }).notNull().default(false),
   attemptedAt: text("attempted_at").notNull().default(sql`CURRENT_TIMESTAMP`),
 }, (table) => [index("code_attempt_idx").on(table.accountId, table.attemptedAt)]);
-
