@@ -13,6 +13,7 @@ export const SBOM_MEDIA_TYPE = "application/spdx+json";
 export const IN_TOTO_STATEMENT_TYPE = "https://in-toto.io/Statement/v0.1";
 export const IN_TOTO_PAYLOAD_TYPE = "application/vnd.in-toto+json";
 export const SIGSTORE_BUNDLE_MEDIA_TYPE = "application/vnd.dev.sigstore.bundle.v0.3+json";
+const SUPPORTED_REKOR_KIND_VERSIONS = new Set(["dsse/0.0.1", "hashedrekord/0.0.2"]);
 
 function fail(code) { throw new Error(code); }
 
@@ -120,9 +121,10 @@ export function validateSbomAttestationBundle({ bundle, ...values }) {
   const entries = bundle.verificationMaterial?.tlogEntries;
   if (!Array.isArray(entries) || entries.length < 1) fail("SBOM_ATTESTATION_TLOG_MISSING");
   for (const entry of entries) {
+    const rekorKindVersion = `${entry?.kindVersion?.kind || ""}/${entry?.kindVersion?.version || ""}`;
     if (!entry || typeof entry !== "object" || !/^(0|[1-9]\d*)$/.test(entry.logIndex || "")
       || !/^(0|[1-9]\d*)$/.test(entry.integratedTime || "") || typeof entry.logId?.keyId !== "string" || !entry.logId.keyId
-      || entry.kindVersion?.kind !== "hashedrekord" || entry.kindVersion?.version !== "0.0.2"
+      || !SUPPORTED_REKOR_KIND_VERSIONS.has(rekorKindVersion)
       || typeof entry.canonicalizedBody !== "string" || !entry.canonicalizedBody
       || (!entry.inclusionPromise?.signedEntryTimestamp && !entry.inclusionProof?.rootHash)) {
       fail("SBOM_ATTESTATION_TLOG_INVALID");
