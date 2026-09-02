@@ -12,6 +12,11 @@ import {
   uploadEvidenceCreateOnly,
 } from "../private-ai/release/cloud-run-images/generate-distributed-preflight.mjs";
 import {
+  IN_TOTO_PAYLOAD_TYPE,
+  IN_TOTO_STATEMENT_TYPE,
+  SBOM_REFERENCE_PREDICATE_TYPE,
+  SIGSTORE_BUNDLE_MEDIA_TYPE,
+  createSbomReferencePredicate,
   sha256Hex,
   validatePhaseABuildSet,
   validatePhaseAIndexHeader,
@@ -28,7 +33,7 @@ async function json(path) { return JSON.parse(await readFile(path, "utf8")); }
 
 test("release spec declares exactly nine deployable images and stays fail-closed", async () => {
   const spec = await json(specPath);
-  assert.equal(spec.schemaVersion, "azylgo.private-ai.cloud-run-image-release-spec.v2");
+  assert.equal(spec.schemaVersion, "azylgo.private-ai.cloud-run-image-release-spec.v3");
   assert.equal(spec.status, "candidate-disabled");
   assert.equal(spec.repository, "azylgo/azylgo");
   assert.equal(spec.ref, "refs/heads/main");
@@ -59,6 +64,17 @@ test("release spec declares exactly nine deployable images and stays fail-closed
   assert.equal(spec.twoPhaseRelease.phaseA.managedCloudBuildCount, 1);
   assert.equal(spec.twoPhaseRelease.phaseA.automaticRetryCount, 0);
   assert.equal(spec.twoPhaseRelease.phaseA.postBuildEvidenceRequired, false);
+  assert.equal(spec.twoPhaseRelease.phaseA.evidenceSchemaVersion, "azylgo.private-ai.cloud-run-phase-a-evidence.v2");
+  assert.deepEqual(spec.evidenceExpectations.sbom, {
+    format: "spdx-json",
+    mediaType: "application/spdx+json",
+    digest: "sha256",
+    storage: "phase-a-generation-qualified-gcs",
+    attestationMode: "content-addressed-reference",
+    predicateSchemaVersion: "azylgo.private-ai.sbom-reference.v1",
+    predicateType: "https://azylgo.pl/schemas/private-ai/sbom-reference.v1.json",
+    transparencyLog: "required",
+  });
   assert.equal(spec.twoPhaseRelease.phaseB.managedCloudBuildCount, 0);
   assert.equal(spec.twoPhaseRelease.phaseB.automaticRetryCount, 0);
   assert.equal(spec.twoPhaseRelease.phaseB.candidatePromotionAllowed, false);
@@ -218,14 +234,22 @@ async function fixture() {
     return {
       imageName: name,
       reference: `${spec.region}-docker.pkg.dev/${spec.bootstrap.projectId}/${spec.bootstrap.artifactRegistryRepository}/${definition.target}@${manifestDigest}`,
-      manifestDigest, sbomSha256: hex("c"), signatureBundleSha256: hex("d"), provenanceSha256: hex("e"),
+      manifestDigest,
+      sbomSha256: hex("c"),
+      sbomBytes: 1234,
+      sbomFormat: "spdx-json",
+      sbomReferencePredicateSha256: hex("a"),
+      sbomAttestationPredicateType: "https://azylgo.pl/schemas/private-ai/sbom-reference.v1.json",
+      sbomAttestationBundleSha256: hex("b"),
+      signatureBundleSha256: hex("d"),
+      provenanceSha256: hex("e"),
       signerPublicKeySha256: spec.bootstrap.cosignPublicKeySha256,
       runtimeVersions: Object.fromEntries(Object.entries(definition.runtimeVersions).map(([key, value]) => [key, value === "probe-after-build" ? "3.12.11" : value])),
       verified: true,
     };
   };
   const buildSet = {
-    schemaVersion: "azylgo.private-ai.cloud-run-image-build-set.v2",
+    schemaVersion: "azylgo.private-ai.cloud-run-image-build-set.v3",
     repository: spec.repository, ref: spec.ref, sourceSha: "2".repeat(40), region: spec.region,
     profileId: spec.cloudRunProfileId,
     builderExecution: {
@@ -317,6 +341,60 @@ test("Phase-A index recursively binds exact registry targets, runtime versions a
     const specSha256 = buildSet.specSha256;
     const buildId = buildSet.builderExecution.buildId;
     const prefix = `gs://${spec.bootstrap.releaseEvidenceBucket}/${spec.twoPhaseRelease.phaseA.evidencePrefix}/${sourceSha}/${specSha256}/${buildId}`;
+    const evidenceBytes = new Map();
+    for (const [name, record] of [...Object.entries(buildSet.dependencies), ...Object.entries(buildSet.images)]) {
+      const sbomRelativePath = `${name}/sbom.spdx.json`;
+      const rawSbom = Buffer.from(canonicalJson({ SPDXID: "SPDXRef-DOCUMENT", name, spdxVersion: "SPDX-2.3" }) + "\n");
+      record.sbomSha256 = sha256Hex(rawSbom);
+      record.sbomBytes = rawSbom.length;
+      const referenceValues = {
+        imageName: name,
+        reference: record.reference,
+        manifestDigest: record.manifestDigest,
+        repository: buildSet.repository,
+        ref: buildSet.ref,
+        sourceSha,
+        specSha256,
+        sbomRelativePath,
+        sbomSha256: record.sbomSha256,
+        sbomBytes: record.sbomBytes,
+      };
+      const predicate = createSbomReferencePredicate(referenceValues);
+      const predicateBytes = Buffer.from(canonicalJson(predicate) + "\n");
+      record.sbomReferencePredicateSha256 = sha256Hex(predicateBytes);
+      const statement = {
+        _type: IN_TOTO_STATEMENT_TYPE,
+        subject: [{
+          name: record.reference.slice(0, record.reference.lastIndexOf("@")),
+          digest: { sha256: record.manifestDigest.slice("sha256:".length) },
+        }],
+        predicateType: SBOM_REFERENCE_PREDICATE_TYPE,
+        predicate,
+      };
+      const bundle = {
+        mediaType: SIGSTORE_BUNDLE_MEDIA_TYPE,
+        dsseEnvelope: {
+          payloadType: IN_TOTO_PAYLOAD_TYPE,
+          payload: Buffer.from(canonicalJson(statement)).toString("base64"),
+          signatures: [{ keyid: "", sig: "c2lnbmF0dXJl" }],
+        },
+        verificationMaterial: {
+          tlogEntries: [{
+            logIndex: "0",
+            integratedTime: "0",
+            logId: { keyId: "cmVrb3ItdjIta2V5" },
+            kindVersion: { kind: "hashedrekord", version: "0.0.2" },
+            canonicalizedBody: "cmVrb3ItdjItY2Fub25pY2FsLWJvZHk=",
+            inclusionPromise: { signedEntryTimestamp: "c2lnbmVkLWVudHJ5LXRpbWVzdGFtcA==" },
+          }],
+        },
+      };
+      const bundleBytes = Buffer.from(canonicalJson(bundle) + "\n");
+      record.sbomAttestationBundleSha256 = sha256Hex(bundleBytes);
+      evidenceBytes.set(sbomRelativePath, rawSbom);
+      evidenceBytes.set(`${name}/sbom-reference.json`, predicateBytes);
+      evidenceBytes.set(`${name}/sbom-reference.bundle.json`, bundleBytes);
+    }
     const buildSetBytes = Buffer.from(canonicalJson(buildSet));
     const objects = [
       { object: `${prefix}/build-set.json#1`, relativePath: "build-set.json", sha256: sha256Hex(buildSetBytes) },
@@ -324,7 +402,13 @@ test("Phase-A index recursively binds exact registry targets, runtime versions a
     ];
     let generation = 3;
     for (const [name, record] of [...Object.entries(buildSet.dependencies), ...Object.entries(buildSet.images)]) {
-      for (const [file, sha256] of [["sbom.spdx.json", record.sbomSha256], ["signature.bundle.json", record.signatureBundleSha256], ["slsa-provenance.json", record.provenanceSha256]]) {
+      for (const [file, sha256] of [
+        ["sbom.spdx.json", record.sbomSha256],
+        ["sbom-reference.json", record.sbomReferencePredicateSha256],
+        ["sbom-reference.bundle.json", record.sbomAttestationBundleSha256],
+        ["signature.bundle.json", record.signatureBundleSha256],
+        ["slsa-provenance.json", record.provenanceSha256],
+      ]) {
         objects.push({ object: `${prefix}/${name}/${file}#${generation}`, relativePath: `${name}/${file}`, sha256 });
         generation += 1;
       }
@@ -344,7 +428,7 @@ test("Phase-A index recursively binds exact registry targets, runtime versions a
     const values = { spec, index, indexBytes, expectedObject, expectedSha256: sha256Hex(indexBytes), sourceSha };
     const header = validatePhaseAIndexHeader(values);
     assert.equal(header.status, "header-verified");
-    assert.equal(verifyPhaseAEvidence({ ...values, buildSetBytes }).status, "verified");
+    assert.equal(verifyPhaseAEvidence({ ...values, buildSetBytes, evidenceBytes }).status, "verified");
 
     const tagged = structuredClone(buildSet);
     tagged.images.gpu_supervisor.reference = tagged.images.gpu_supervisor.reference.replace("@sha256:", ":latest@sha256:");
@@ -355,10 +439,33 @@ test("Phase-A index recursively binds exact registry targets, runtime versions a
     const wrongRuntime = structuredClone(buildSet);
     wrongRuntime.images.gpu_supervisor.runtimeVersions.extra = "unexpected";
     assert.throws(() => validatePhaseABuildSet({ spec, index, buildSet: wrongRuntime }), /PHASE_A_IMAGE_RECORD_INVALID/);
+    const legacyBuildSet = structuredClone(buildSet);
+    legacyBuildSet.schemaVersion = "azylgo.private-ai.cloud-run-image-build-set.v2";
+    assert.throws(() => validatePhaseABuildSet({ spec, index, buildSet: legacyBuildSet }), /PHASE_A_BUILD_SET_BINDING_INVALID/);
+    const incompleteRecord = structuredClone(buildSet);
+    delete incompleteRecord.images.gpu_supervisor.sbomAttestationBundleSha256;
+    assert.throws(() => validatePhaseABuildSet({ spec, index, buildSet: incompleteRecord }), /PHASE_A_IMAGE_RECORD_INVALID/);
     assert.throws(() => validatePhaseAIndexHeader({ ...values, expectedObject: expectedObject.replace(/#4$/, "") }),
       /PHASE_A_INDEX_OBJECT_NOT_GENERATION_QUALIFIED/);
     assert.throws(() => verifyPhaseAEvidence({ ...values, buildSetBytes: Buffer.from("tampered") }),
       /PHASE_A_BUILD_SET_DIGEST_MISMATCH/);
+    const tamperedEvidence = new Map(evidenceBytes);
+    tamperedEvidence.set("gpu_supervisor/sbom.spdx.json", Buffer.from("tampered"));
+    assert.throws(() => verifyPhaseAEvidence({ ...values, buildSetBytes, evidenceBytes: tamperedEvidence }),
+      /PHASE_A_SBOM_CONTENT_INVALID/);
+    const missingBundleIndex = structuredClone(index);
+    missingBundleIndex.objects = missingBundleIndex.objects.filter(
+      (item) => item.relativePath !== "gpu_supervisor/sbom-reference.bundle.json",
+    );
+    const missingBundleIndexBytes = Buffer.from(canonicalJson(missingBundleIndex) + "\n");
+    assert.throws(() => verifyPhaseAEvidence({
+      ...values,
+      index: missingBundleIndex,
+      indexBytes: missingBundleIndexBytes,
+      expectedSha256: sha256Hex(missingBundleIndexBytes),
+      buildSetBytes,
+      evidenceBytes,
+    }), /PHASE_A_INDEXED_ATTESTATION_MISSING:gpu_supervisor\/sbom-reference\.bundle\.json/);
   } finally {
     await rm(context.directory, { recursive: true, force: true });
   }

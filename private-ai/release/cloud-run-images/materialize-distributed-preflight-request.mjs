@@ -35,7 +35,7 @@ async function main() {
     || !/^[a-z0-9][a-z0-9/_-]{8,300}$/.test(args["evidence-prefix"])
     || !/^gs:\/\/[a-z0-9][a-z0-9._-]{1,61}[a-z0-9]\/[A-Za-z0-9._/-]+\.json#[1-9]\d*$/.test(args["gpu-evidence-object"])
     || !/^[a-f0-9]{64}$/.test(args["gpu-evidence-sha256"])
-    || spec.schemaVersion !== "azylgo.private-ai.cloud-run-image-release-spec.v2"
+    || spec.schemaVersion !== "azylgo.private-ai.cloud-run-image-release-spec.v3"
     || phaseB.schemaVersion !== "azylgo.private-ai.cloud-run-phase-b-plan.v1"
     || phaseB.status !== "confirmed" || phaseB.phase !== "B" || phaseB.sourceSha !== args["source-sha"]
     || phaseB.evidencePrefix !== args["evidence-prefix"]

@@ -6,6 +6,14 @@ const BUILD_ID = /^[A-Za-z0-9._-]{8,128}$/;
 const DIGEST_REFERENCE = /^[a-z0-9.-]+\/[a-z0-9._/-]+@sha256:[a-f0-9]{64}$/;
 const QUALIFIED_GCS_OBJECT = /^gs:\/\/([a-z0-9][a-z0-9._-]{1,61}[a-z0-9])\/([A-Za-z0-9._/-]+)#([1-9]\d*)$/;
 
+export const SBOM_REFERENCE_SCHEMA_VERSION = "azylgo.private-ai.sbom-reference.v1";
+export const SBOM_REFERENCE_PREDICATE_TYPE = "https://azylgo.pl/schemas/private-ai/sbom-reference.v1.json";
+export const SBOM_FORMAT = "spdx-json";
+export const SBOM_MEDIA_TYPE = "application/spdx+json";
+export const IN_TOTO_STATEMENT_TYPE = "https://in-toto.io/Statement/v0.1";
+export const IN_TOTO_PAYLOAD_TYPE = "application/vnd.in-toto+json";
+export const SIGSTORE_BUNDLE_MEDIA_TYPE = "application/vnd.dev.sigstore.bundle.v0.3+json";
+
 function fail(code) { throw new Error(code); }
 
 function normalize(value, depth = 0) {
@@ -19,6 +27,132 @@ function normalize(value, depth = 0) {
 
 export function canonicalJson(value) { return JSON.stringify(normalize(value)); }
 export function sha256Hex(value) { return createHash("sha256").update(value).digest("hex"); }
+
+function exactKeys(value, keys, code) {
+  if (!value || typeof value !== "object" || Array.isArray(value)
+    || canonicalJson(Object.keys(value).sort()) !== canonicalJson([...keys].sort())) fail(code);
+}
+
+function decodeBase64(value, code) {
+  if (typeof value !== "string" || value.length === 0 || value.length % 4 !== 0
+    || !/^[A-Za-z0-9+/]+={0,2}$/.test(value)) fail(code);
+  const bytes = Buffer.from(value, "base64");
+  if (bytes.toString("base64") !== value) fail(code);
+  return bytes;
+}
+
+function expectedSbomReferencePredicate(values) {
+  const { imageName, reference, manifestDigest, repository, ref, sourceSha, specSha256,
+    sbomRelativePath, sbomSha256, sbomBytes } = values;
+  if (typeof imageName !== "string" || !/^[a-z0-9_]+$/.test(imageName)
+    || !DIGEST_REFERENCE.test(reference || "") || !/^sha256:[a-f0-9]{64}$/.test(manifestDigest || "")
+    || reference.slice(reference.lastIndexOf("@") + 1) !== manifestDigest
+    || typeof repository !== "string" || !repository || typeof ref !== "string" || !ref
+    || !GIT_SHA.test(sourceSha || "") || !SHA256.test(specSha256 || "")
+    || sbomRelativePath !== `${imageName}/sbom.spdx.json` || !SHA256.test(sbomSha256 || "")
+    || !Number.isSafeInteger(sbomBytes) || sbomBytes < 1) fail("SBOM_REFERENCE_INPUT_INVALID");
+  return {
+    schemaVersion: SBOM_REFERENCE_SCHEMA_VERSION,
+    subject: { imageName, reference, manifestDigest },
+    source: { repository, ref, sourceSha, specSha256 },
+    sbom: {
+      format: SBOM_FORMAT,
+      mediaType: SBOM_MEDIA_TYPE,
+      relativePath: sbomRelativePath,
+      sha256: sbomSha256,
+      bytes: sbomBytes,
+    },
+  };
+}
+
+export function createSbomReferencePredicate(values) {
+  return expectedSbomReferencePredicate(values);
+}
+
+export function validateSbomReferencePredicate({ predicate, ...values }) {
+  exactKeys(predicate, ["schemaVersion", "subject", "source", "sbom"], "SBOM_REFERENCE_PREDICATE_INVALID");
+  exactKeys(predicate.subject, ["imageName", "reference", "manifestDigest"], "SBOM_REFERENCE_PREDICATE_INVALID");
+  exactKeys(predicate.source, ["repository", "ref", "sourceSha", "specSha256"], "SBOM_REFERENCE_PREDICATE_INVALID");
+  exactKeys(predicate.sbom, ["format", "mediaType", "relativePath", "sha256", "bytes"], "SBOM_REFERENCE_PREDICATE_INVALID");
+  if (canonicalJson(predicate) !== canonicalJson(expectedSbomReferencePredicate(values))) {
+    fail("SBOM_REFERENCE_PREDICATE_INVALID");
+  }
+  return predicate;
+}
+
+function expectedSbomReferenceStatement(values) {
+  const predicate = expectedSbomReferencePredicate(values);
+  return {
+    _type: IN_TOTO_STATEMENT_TYPE,
+    subject: [{
+      name: values.reference.slice(0, values.reference.lastIndexOf("@")),
+      digest: { sha256: values.manifestDigest.slice("sha256:".length) },
+    }],
+    predicateType: SBOM_REFERENCE_PREDICATE_TYPE,
+    predicate,
+  };
+}
+
+export function validateSbomReferenceStatement({ statement, ...values }) {
+  exactKeys(statement, ["_type", "subject", "predicateType", "predicate"], "SBOM_REFERENCE_STATEMENT_INVALID");
+  if (!Array.isArray(statement.subject) || statement.subject.length !== 1) fail("SBOM_REFERENCE_STATEMENT_INVALID");
+  exactKeys(statement.subject[0], ["name", "digest"], "SBOM_REFERENCE_STATEMENT_INVALID");
+  exactKeys(statement.subject[0].digest, ["sha256"], "SBOM_REFERENCE_STATEMENT_INVALID");
+  validateSbomReferencePredicate({ predicate: statement.predicate, ...values });
+  if (canonicalJson(statement) !== canonicalJson(expectedSbomReferenceStatement(values))) {
+    fail("SBOM_REFERENCE_STATEMENT_INVALID");
+  }
+  return statement;
+}
+
+function statementFromDsseEnvelope(envelope, values, code) {
+  if (!envelope || typeof envelope !== "object" || Array.isArray(envelope)
+    || envelope.payloadType !== IN_TOTO_PAYLOAD_TYPE || !Array.isArray(envelope.signatures)
+    || envelope.signatures.length < 1 || envelope.signatures.some((item) => typeof item?.sig !== "string" || !item.sig)) fail(code);
+  let statement;
+  try { statement = JSON.parse(decodeBase64(envelope.payload, code).toString("utf8")); } catch { fail(code); }
+  try { return validateSbomReferenceStatement({ statement, ...values }); } catch { fail(code); }
+}
+
+export function validateSbomAttestationBundle({ bundle, ...values }) {
+  if (bundle?.mediaType !== SIGSTORE_BUNDLE_MEDIA_TYPE) fail("SBOM_ATTESTATION_BUNDLE_INVALID");
+  statementFromDsseEnvelope(bundle.dsseEnvelope, values, "SBOM_ATTESTATION_BUNDLE_INVALID");
+  const entries = bundle.verificationMaterial?.tlogEntries;
+  if (!Array.isArray(entries) || entries.length < 1) fail("SBOM_ATTESTATION_TLOG_MISSING");
+  for (const entry of entries) {
+    if (!entry || typeof entry !== "object" || !/^(0|[1-9]\d*)$/.test(entry.logIndex || "")
+      || !/^(0|[1-9]\d*)$/.test(entry.integratedTime || "") || typeof entry.logId?.keyId !== "string" || !entry.logId.keyId
+      || entry.kindVersion?.kind !== "hashedrekord" || entry.kindVersion?.version !== "0.0.2"
+      || typeof entry.canonicalizedBody !== "string" || !entry.canonicalizedBody
+      || (!entry.inclusionPromise?.signedEntryTimestamp && !entry.inclusionProof?.rootHash)) {
+      fail("SBOM_ATTESTATION_TLOG_INVALID");
+    }
+  }
+  return bundle;
+}
+
+function jsonDocuments(value) {
+  const text = Buffer.isBuffer(value) ? value.toString("utf8").trim() : String(value || "").trim();
+  if (!text) fail("SBOM_VERIFY_OUTPUT_INVALID");
+  try {
+    const parsed = JSON.parse(text);
+    return Array.isArray(parsed) ? parsed : [parsed];
+  } catch {
+    try { return text.split(/\r?\n/).filter(Boolean).map((line) => JSON.parse(line)); } catch { fail("SBOM_VERIFY_OUTPUT_INVALID"); }
+  }
+}
+
+export function validateCosignSbomVerificationOutput({ output, ...values }) {
+  const documents = jsonDocuments(output);
+  for (const document of documents) {
+    const envelope = document?.dsseEnvelope || document;
+    try {
+      statementFromDsseEnvelope(envelope, values, "SBOM_VERIFY_OUTPUT_INVALID");
+      return document;
+    } catch { /* A stale attestation of the same type is not sufficient. */ }
+  }
+  fail("SBOM_EXACT_ATTESTATION_NOT_VERIFIED");
+}
 
 export function parseQualifiedGcsObject(value, code = "GCS_OBJECT_NOT_GENERATION_QUALIFIED") {
   const match = QUALIFIED_GCS_OBJECT.exec(value || "");
@@ -36,6 +170,10 @@ function validateImageRecord(record, name, definition, spec) {
   if (record?.imageName !== name || record.verified !== true || !DIGEST_REFERENCE.test(record.reference || "")
     || !record.reference.startsWith(expectedPrefix) || record.reference.includes(":latest")
     || record.manifestDigest !== `sha256:${record.reference.slice(-64)}` || !SHA256.test(record.sbomSha256 || "")
+    || !Number.isSafeInteger(record.sbomBytes) || record.sbomBytes < 1 || record.sbomFormat !== SBOM_FORMAT
+    || record.sbomAttestationPredicateType !== SBOM_REFERENCE_PREDICATE_TYPE
+    || !SHA256.test(record.sbomReferencePredicateSha256 || "")
+    || !SHA256.test(record.sbomAttestationBundleSha256 || "")
     || !SHA256.test(record.signatureBundleSha256 || "") || !SHA256.test(record.provenanceSha256 || "")
     || record.signerPublicKeySha256 !== spec.bootstrap.cosignPublicKeySha256
     || !record.runtimeVersions || canonicalJson(Object.keys(record.runtimeVersions).sort()) !== canonicalJson(expectedRuntimeKeys)
@@ -46,7 +184,7 @@ function validateImageRecord(record, name, definition, spec) {
 }
 
 export function validatePhaseABuildSet({ spec, index, buildSet }) {
-  if (buildSet?.schemaVersion !== "azylgo.private-ai.cloud-run-image-build-set.v2"
+  if (buildSet?.schemaVersion !== "azylgo.private-ai.cloud-run-image-build-set.v3"
     || buildSet.repository !== spec.repository || buildSet.ref !== spec.ref
     || buildSet.sourceSha !== index.sourceSha || buildSet.specSha256 !== index.specSha256
     || buildSet.region !== spec.region || buildSet.profileId !== spec.cloudRunProfileId
@@ -140,9 +278,46 @@ export function verifyPhaseAEvidence(values) {
   ]) {
     for (const [relativePath, expected] of [
       [`${name}/sbom.spdx.json`, record.sbomSha256],
+      [`${name}/sbom-reference.json`, record.sbomReferencePredicateSha256],
+      [`${name}/sbom-reference.bundle.json`, record.sbomAttestationBundleSha256],
       [`${name}/signature.bundle.json`, record.signatureBundleSha256],
       [`${name}/slsa-provenance.json`, record.provenanceSha256],
     ]) if (indexed.get(relativePath) !== expected) fail("PHASE_A_INDEXED_ATTESTATION_MISSING:" + relativePath);
+    if (values.evidenceBytes) {
+      const sbomRelativePath = `${name}/sbom.spdx.json`;
+      const predicateRelativePath = `${name}/sbom-reference.json`;
+      const bundleRelativePath = `${name}/sbom-reference.bundle.json`;
+      const sbomBytes = values.evidenceBytes.get(sbomRelativePath);
+      const predicateBytes = values.evidenceBytes.get(predicateRelativePath);
+      const bundleBytes = values.evidenceBytes.get(bundleRelativePath);
+      if (!sbomBytes || sha256Hex(sbomBytes) !== record.sbomSha256 || sbomBytes.length !== record.sbomBytes) {
+        fail("PHASE_A_SBOM_CONTENT_INVALID:" + name);
+      }
+      if (!predicateBytes || sha256Hex(predicateBytes) !== record.sbomReferencePredicateSha256) {
+        fail("PHASE_A_SBOM_REFERENCE_DIGEST_INVALID:" + name);
+      }
+      if (!bundleBytes || sha256Hex(bundleBytes) !== record.sbomAttestationBundleSha256) {
+        fail("PHASE_A_SBOM_BUNDLE_DIGEST_INVALID:" + name);
+      }
+      const expected = {
+        imageName: name,
+        reference: record.reference,
+        manifestDigest: record.manifestDigest,
+        repository: buildSet.repository,
+        ref: buildSet.ref,
+        sourceSha: buildSet.sourceSha,
+        specSha256: buildSet.specSha256,
+        sbomRelativePath,
+        sbomSha256: record.sbomSha256,
+        sbomBytes: record.sbomBytes,
+      };
+      let predicate;
+      let bundle;
+      try { predicate = JSON.parse(Buffer.from(predicateBytes).toString("utf8")); } catch { fail("PHASE_A_SBOM_REFERENCE_INVALID:" + name); }
+      try { bundle = JSON.parse(Buffer.from(bundleBytes).toString("utf8")); } catch { fail("PHASE_A_SBOM_BUNDLE_INVALID:" + name); }
+      try { validateSbomReferencePredicate({ predicate, ...expected }); } catch { fail("PHASE_A_SBOM_REFERENCE_INVALID:" + name); }
+      try { validateSbomAttestationBundle({ bundle, ...expected }); } catch { fail("PHASE_A_SBOM_BUNDLE_INVALID:" + name); }
+    }
   }
   return { ...header, status: "verified", gpuSupervisorImage: buildSet.images.gpu_supervisor.reference,
     gpuSupervisorSignatureBundleSha256: buildSet.images.gpu_supervisor.signatureBundleSha256,

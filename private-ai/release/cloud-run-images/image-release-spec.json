@@ -1,5 +1,5 @@
 {
-  "schemaVersion": "azylgo.private-ai.cloud-run-image-release-spec.v2",
+  "schemaVersion": "azylgo.private-ai.cloud-run-image-release-spec.v3",
   "releaseId": "cloud-run-images-candidate-2026-09-01",
   "status": "candidate-disabled",
   "repository": "azylgo/azylgo",
@@ -25,7 +25,7 @@
       "automaticRetryCount": 0,
       "postBuildEvidenceRequired": false,
       "evidencePrefix": "private-ai-release/phase-a",
-      "evidenceSchemaVersion": "azylgo.private-ai.cloud-run-phase-a-evidence.v1"
+      "evidenceSchemaVersion": "azylgo.private-ai.cloud-run-phase-a-evidence.v2"
     },
     "phaseB": {
       "managedCloudBuildCount": 0,
@@ -283,7 +283,16 @@
   },
   "evidenceExpectations": {
     "imageReference": "europe-west4-docker.pkg.dev/<project>/<repository>/<target>@sha256:<digest>",
-    "sbom": { "format": "spdx-json", "digest": "sha256", "attachedAsCosignAttestation": true },
+    "sbom": {
+      "format": "spdx-json",
+      "mediaType": "application/spdx+json",
+      "digest": "sha256",
+      "storage": "phase-a-generation-qualified-gcs",
+      "attestationMode": "content-addressed-reference",
+      "predicateSchemaVersion": "azylgo.private-ai.sbom-reference.v1",
+      "predicateType": "https://azylgo.pl/schemas/private-ai/sbom-reference.v1.json",
+      "transparencyLog": "required"
+    },
     "signature": { "format": "cosign-bundle", "algorithm": "gcp-kms-managed", "verifyBeforeAttestation": true },
     "provenance": { "format": "slsa-provenance", "buildKitMode": "max" },
     "runtimeProbe": { "network": "none", "actualVersionsWrittenOnlyAfterBuild": true }

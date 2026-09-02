@@ -32,16 +32,25 @@ async function main() {
     expectedSha256: args["expected-index-sha256"].toLowerCase(),
     sourceSha: args["source-sha"].toLowerCase(),
   };
-  const result = args["build-set"]
-    ? verifyPhaseAEvidence({ ...values, buildSetBytes: await readFile(resolve(args["build-set"])) })
-    : validatePhaseAIndexHeader(values);
+  let evidenceBytes;
   if (args["evidence-root"]) {
     if (!args["build-set"]) fail("EVIDENCE_ROOT_REQUIRES_BUILD_SET");
     const root = resolve(args["evidence-root"]);
+    evidenceBytes = new Map();
     for (const item of index.objects) {
       const bytes = await readFile(join(root, ...item.relativePath.split("/"))).catch(() => null);
       if (!bytes || sha256Hex(bytes) !== item.sha256) throw new Error("PHASE_A_INDEXED_EVIDENCE_DIGEST_MISMATCH:" + item.relativePath);
+      evidenceBytes.set(item.relativePath, bytes);
     }
+  }
+  const result = args["build-set"]
+    ? verifyPhaseAEvidence({
+      ...values,
+      buildSetBytes: await readFile(resolve(args["build-set"])),
+      evidenceBytes,
+    })
+    : validatePhaseAIndexHeader(values);
+  if (evidenceBytes) {
     result.indexedEvidenceVerified = true;
   }
   await writeFile(resolve(args.output), canonicalJson(result) + "\n", { flag: "wx", mode: 0o600 });
