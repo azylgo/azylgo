@@ -915,10 +915,11 @@ test("application bridge is content-free, asynchronous, fail-closed and has no h
 });
 
 test("production reconstructs exact bindings and capability gate precedes every mutation", async () => {
-  const [configText, release, readiness] = await Promise.all([
+  const [configText, release, readiness, artifactValidator] = await Promise.all([
     read("../wrangler.jsonc"),
     read("../.github/workflows/deploy-cloudflare-production.yml"),
     read("../scripts/verify-private-ai-main-readiness.mjs"),
+    read("../scripts/validate-artifact.sh"),
   ]);
   const config = JSON.parse(configText);
   assert.equal(config.ai, undefined);
@@ -944,6 +945,10 @@ test("production reconstructs exact bindings and capability gate precedes every 
   assert.match(readiness, /status: 204/);
   assert.match(release, /--expected-source-sha "\$\{GITHUB_SHA\}"/);
   assert.doesNotMatch(readiness, /\/v1\/jobs|job-inputs|result-ack/);
+  assert.match(artifactValidator, /Object\.hasOwn\(config, "ai"\)/);
+  assert.match(artifactValidator, /binding: "PRIVATE_AI_SERVICE"[\s\S]*service: "azylgo-private-ai-eu"/);
+  assert.match(artifactValidator, /binding: "PRIVATE_AI_DOCUMENT_ANALYSIS"[\s\S]*class_name: "PrivateAiDocumentAnalysisWorkflow"/);
+  assert.doesNotMatch(artifactValidator, /config\.ai\?\.binding !== "AI"|must contain the AI binding used by document analysis/);
 });
 
 test("readiness resolves one exact 100 percent deployment version tagged for the expected source", async () => {

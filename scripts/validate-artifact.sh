@@ -42,6 +42,15 @@ const database = config.d1_databases?.find((item) => item.binding === "DB");
 const bucket = config.r2_buckets?.find((item) => item.binding === "BUCKET");
 const emailBindings = Array.isArray(config.send_email) ? config.send_email : [];
 const email = emailBindings[0];
+const privateAiServices = [{
+  binding: "PRIVATE_AI_SERVICE",
+  service: "azylgo-private-ai-eu",
+}];
+const privateAiWorkflows = [{
+  name: "azylgo-private-ai-document-analysis",
+  binding: "PRIVATE_AI_DOCUMENT_ANALYSIS",
+  class_name: "PrivateAiDocumentAnalysisWorkflow",
+}];
 
 if (!database || !bucket) {
   throw new Error("Worker artifact must contain the logical DB and BUCKET bindings");
@@ -61,6 +70,16 @@ if (config.assets?.binding !== "ASSETS" || config.images?.binding !== "IMAGES") 
   throw new Error("Worker artifact must contain the ASSETS and IMAGES bindings");
 }
 
+if (Object.hasOwn(config, "ai")) {
+  throw new Error("Worker artifact must not contain the hosted AI binding");
+}
+if (JSON.stringify(config.services) !== JSON.stringify(privateAiServices)) {
+  throw new Error("Worker artifact must contain only the exact private AI service binding");
+}
+if (JSON.stringify(config.workflows) !== JSON.stringify(privateAiWorkflows)) {
+  throw new Error("Worker artifact must contain only the exact private AI document-analysis workflow binding");
+}
+
 if (process.env.WORKERS_CI === "1") {
   if (database.database_name !== "azylgo-portal" || database.database_id) {
     throw new Error("Workers build must provision the account-owned azylgo-portal D1 binding");
@@ -68,15 +87,11 @@ if (process.env.WORKERS_CI === "1") {
   if (bucket.bucket_name !== "azylgo-documents") {
     throw new Error("Workers build must use the account-owned azylgo-documents R2 binding");
   }
-  if (config.ai?.binding !== "AI") {
-    throw new Error("Workers build must contain the AI binding used by document analysis");
-  }
 }
 NODE
 
 if [[ "${WORKERS_CI:-}" == "1" ]]; then
-  echo "Validated production Cloudflare Worker artifact and exact draft bindings."
+  echo "Validated production Cloudflare Worker artifact and exact private runtime bindings."
 else
-  echo "Validated local Cloudflare Worker artifact and logical binding names."
+  echo "Validated local Cloudflare Worker artifact and exact private runtime bindings."
 fi
-
