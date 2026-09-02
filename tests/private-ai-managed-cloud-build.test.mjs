@@ -54,6 +54,9 @@ test("private-AI image publication uses one exact managed regional Cloud Build p
   assert.match(workflow, /runs-on: ubuntu-24\.04/);
   assert.match(workflow, /service_account: \$\{\{ needs\.confirm_phase_a\.outputs\.submitter_service_account \}\}/);
   assert.match(workflow, /git archive --format=tar/);
+  assert.match(workflow, /install -d -m 0755 "\$\{SOURCE_ROOT\}\/release-confirmation"/);
+  assert.match(workflow, /install -m 0644 release-confirmation\/confirmed-phase-a\.json "\$\{SOURCE_ROOT\}\/release-confirmation\/confirmed-plan\.json"/);
+  assert.doesNotMatch(workflow, /install -m 0600[^\n]*confirmed-plan\.json/);
   assert.match(workflow, /materialize-managed-cloud-build\.mjs/);
   assert.equal((workflow.match(/gcloud builds submit/g) || []).length, 1);
   assert.equal((workflow.match(/gcloud storage buckets describe/g) || []).length, 1);
