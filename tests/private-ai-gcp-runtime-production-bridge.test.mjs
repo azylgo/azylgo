@@ -180,6 +180,10 @@ test("activation is bound to an exact S0-S1 production manifest generation and s
   assert.match(wrapper, /azylgo\.private-ai\.runtime-stage-production-receipt\.v1/);
   assert.match(wrapper, /receipt\.production\.manifest\.object -cne \$manifestObject/);
   assert.match(wrapper, /workflow\.workflowSha -cne \$promotionSha/);
+  assert.match(wrapper, /Test-ExactJsonProperties \$receipt\.mutations @\([\s\S]*?"createOrVerifyExactExisting", "objectsCreatedOrVerified", "readbackVerified"/);
+  assert.match(wrapper, /receipt\.mutations\.createOrVerifyExactExisting -ne \$true/);
+  assert.match(wrapper, /receipt\.mutations\.objectsCreatedOrVerified -ne 4/);
+  assert.doesNotMatch(wrapper, /receipt\.mutations\.(?:createOnlyUploads|objectsCreated)(?:\s|-)/);
 });
 
 test("candidate apply emits the exact source-bound canonical job-contract receipt envelope", async () => {

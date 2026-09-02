@@ -788,9 +788,12 @@ function Assert-ActivationPromotionContract {
         [string]$receipt.workflow.workflowSha -cne $promotionSha -or
         [string]$receipt.workflow.runId -cnotmatch "^[1-9][0-9]*$" -or
         [string]$receipt.workflow.runAttempt -cnotmatch "^[1-9][0-9]*$" -or
-        -not (Test-ExactJsonProperties $receipt.mutations @("createOnlyUploads", "objectsCreated", "readbackVerified")) -or
-        [bool]$receipt.mutations.createOnlyUploads -ne $true -or
-        [int64]$receipt.mutations.objectsCreated -ne 4 -or [bool]$receipt.mutations.readbackVerified -ne $true) {
+        -not (Test-ExactJsonProperties $receipt.mutations @(
+          "createOrVerifyExactExisting", "objectsCreatedOrVerified", "readbackVerified"
+        )) -or
+        [bool]$receipt.mutations.createOrVerifyExactExisting -ne $true -or
+        [int64]$receipt.mutations.objectsCreatedOrVerified -ne 4 -or
+        [bool]$receipt.mutations.readbackVerified -ne $true) {
       Stop-Safely "ACTIVATION_STAGE_PRODUCTION_RECEIPT_CONTRACT_INVALID"
     }
     return [ordered]@{
