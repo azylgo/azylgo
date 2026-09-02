@@ -26,16 +26,16 @@ function powerShellFunction(value, name) {
   assert.fail(`unterminated PowerShell function: ${name}`);
 }
 
-test("foundation wrapper exposes only offline plan, GET-only preflight and digest-confirmed provision", async () => {
+test("foundation wrapper exposes offline plans, GET-only preflights and digest-confirmed applies", async () => {
   const wrapper = await source("bootstrap-foundation.ps1");
-  assert.match(wrapper, /ValidateSet\("plan", "preflight", "provision"\)/);
+  assert.match(wrapper, /ValidateSet\("plan", "preflight", "provision", "activation-plan", "activation-preflight", "activate"\)/);
   assert.match(wrapper, /ConfirmPlanDigest/);
   assert.match(wrapper, /FOUNDATION_PLAN_DIGEST_CONFIRMATION_MISMATCH/);
   assert.match(wrapper, /wrapperSha256\s*=\s*\$wrapperSha256/);
   assert.match(wrapper, /sourceSha256\s*=\s*Get-ModuleSourceDigest/);
   assert.match(wrapper, /tfvarsSha256\s*=\s*\$Inputs\.sha256/);
   assert.match(wrapper, /Get-Sha256Text \(ConvertTo-CompactJson \$contract\)/);
-  assert.ok(wrapper.indexOf('if ($Action -eq "plan")') < wrapper.indexOf("$Tooling = Get-Tooling"));
+  assert.ok(wrapper.indexOf('if ($Action -in @("plan", "activation-plan"))') < wrapper.indexOf("$Tooling = Get-Tooling"));
   assert.match(wrapper, /api\s*=\s*\[ordered\]@\{[\s\S]*?readOnly\s*=\s*\$true[\s\S]*?methods\s*=\s*@\("GET"\)/);
 });
 
@@ -46,8 +46,8 @@ test("Terraform state bucket is distinct, exact europe-west4 and created only in
   assert.match(wrapper, /TerraformStateBucket -notmatch "\(\?:terraform-state\|tfstate\)"/);
   assert.match(wrapper, /\$Region = "europe-west4"/);
   assert.equal((wrapper.match(/"storage", "buckets", "create"/g) ?? []).length, 1);
-  const provision = wrapper.slice(wrapper.indexOf('$FailureCode = "FOUNDATION_PROVISION_FAILED"'));
-  assert.match(provision, /if \(\$State\.bucketStatus -eq "absent"\) \{[\s\S]*?New-ExactTerraformStateBucket/);
+  const provision = wrapper.slice(wrapper.indexOf('$Mode = if ($IsActivationAction)'));
+  assert.match(provision, /if \(-not \$IsActivationAction -and \$State\.bucketStatus -eq "absent"\) \{[\s\S]*?New-ExactTerraformStateBucket/);
   assert.match(wrapper, /--default-storage-class=STANDARD/);
   assert.match(wrapper, /--uniform-bucket-level-access/);
   assert.match(wrapper, /--public-access-prevention/);
@@ -82,7 +82,7 @@ test("provision blocks destructive replacement and permits only exact IAM author
   const wrapper = await source("bootstrap-foundation.ps1");
   assert.match(wrapper, /"-var=provision_resources=true"/);
   assert.match(wrapper, /"-var=activate_runtime=false"/);
-  assert.match(wrapper, /\$plan\.variables\.activate_runtime\.value -ne \$false/);
+  assert.match(wrapper, /\$plan\.variables\.activate_runtime\.value -ne \$expectedActivation/);
   assert.match(wrapper, /PSObject\.Properties\["provision_runtime_candidate"\]/);
   assert.match(wrapper, /PSObject\.Properties\["runtime_image_source_sha"\]/);
   assert.match(wrapper, /\$runtimeImageSourceSha -cnotmatch "\^\[a-f0-9\]\{40\}\$"/);
@@ -116,7 +116,7 @@ test("provision blocks destructive replacement and permits only exact IAM author
   assert.match(wrapper, /FOUNDATION_GITHUB_WIF_SUBJECT_RESTRICTION_INCOMPLETE/);
   assert.match(wrapper, /\$counts\.wifSubjectRestriction -notin @\(0, 3\)/);
   assert.match(wrapper, /\$ExpectedProjectNumber = "291639796625"/);
-  assert.match(wrapper, /deleteOrReplace\s*=\s*"forbiddenExceptExactAuthorityMigrations"/);
+  assert.match(wrapper, /"forbiddenExceptExactAuthorityMigrations"/);
   assert.match(wrapper, /exactGithubWifSubjectRestriction = \[ordered\]@\{/);
   assert.equal((wrapper.match(/serviceAccountId = "projects\/\$ProjectId\/serviceAccounts\/azylgo-(?:image-submit|ai-release-proof|cf-secret-import)@\$ProjectId\.iam\.gserviceaccount\.com"/g) ?? []).length, 3);
   assert.equal((wrapper.match(/from = "principal:\/\/iam\.googleapis\.com\/projects\/\$ExpectedProjectNumber\/locations\/global\/workloadIdentityPools\/azylgo-github-main\/subject\/repo:azylgo\/azylgo:environment:(?:private-ai-image-release-phase-a|private-ai-image-release-phase-b|production)"/g) ?? []).length, 3);
@@ -367,7 +367,7 @@ test("candidate provision publishes one canonical same-plan launch descriptor cr
     && stagingReadbackDeleteIndex < finalReadbackDeleteIndex && finalReadbackDeleteIndex < backendDeleteIndex
     && backendDeleteIndex < planDeleteIndex && planDeleteIndex < dataDeleteIndex);
   assert.match(provision, /\$postApplyPlanSha256 -cne \[string\]\$summary\.sha256/);
-  assert.match(provision, /if \(\$summary\.provisionRuntimeCandidate -eq \$true\) \{[\s\S]*?Publish-RuntimeEvidenceLaunchDescriptor[\s\S]*?\}\s*else \{[\s\S]*?published\s*= \$false[\s\S]*?readbackVerified\s*= \$false/);
+  assert.match(provision, /elseif \(\$summary\.provisionRuntimeCandidate -eq \$true\) \{[\s\S]*?Publish-RuntimeEvidenceLaunchDescriptor[\s\S]*?\}\s*else \{[\s\S]*?published\s*= \$false[\s\S]*?readbackVerified\s*= \$false/);
   assert.match(provision, /else \{[\s\S]*?verifiedStagingObject\s*= \$null[\s\S]*?object\s*= \$null[\s\S]*?stagingReadbackVerified\s*= \$false/);
 
   const outputIndex = publisher.indexOf('"-chdir=$ModulePath", "output", "-json", "runtime_evidence_job_contract"');
@@ -403,6 +403,8 @@ test("candidate provision publishes one canonical same-plan launch descriptor cr
     "taskCount", "parallelism", "maxRetries", "externalTimeoutSeconds", "internalDeadlineSeconds",
     "candidatePhaseOnly", "executionAuthorityActive", "executionOverridesAllowed",
     "inertAfterActivation", "launchDescriptorObject", "launchDescriptorPublisher",
+    "gatewayService", "candidateManifest", "candidateProfile", "phaseB", "outputObject",
+    "casBucket", "privateOrigin", "container", "hmacSecret", "network", "stageCandidateReceipt",
   ]);
   assert.match(publisher, /\$actualContractKeys\.Count -ne \$expectedContractKeys\.Count/);
   assert.match(publisher, /\$actualContractKeySet -cne \$expectedContractKeySet/);
@@ -428,6 +430,13 @@ test("candidate provision publishes one canonical same-plan launch descriptor cr
   assert.match(wrapper, /launchDescriptorPublished\s*= \[bool\]\$TerraformPlan\.launchDescriptor\.published/);
   assert.match(wrapper, /verifiedStagingObject\s*= \$TerraformPlan\.launchDescriptor\.verifiedStagingObject/);
   assert.match(wrapper, /stagingReadbackVerified\s*= \[bool\]\$TerraformPlan\.launchDescriptor\.stagingReadbackVerified/);
+  assert.match(publisher, /azylgo\.private-ai\.runtime-evidence-job-contract-receipt\.v1/);
+  assert.match(publisher, /runtime-candidates\/\$\(\$Summary\.runtimeImageSourceSha\)\/\$\(\$contract\.policySha256\)\/runtime-evidence-job-contract\.json/);
+  assert.match(publisher, /stageCandidateReceipt\s+=\s+\$contract\.stageCandidateReceipt/);
+  assert.match(publisher, /launchDescriptor = \[ordered\]@\{\s*object\s+=\s+\$generationQualifiedLaunchObject\s*rawSha256\s+=\s+\$descriptorBytesSha256/);
+  assert.match(publisher, /"--if-generation-match=0", "--content-type=application\/json", "--quiet"/);
+  assert.match(publisher, /\$qualifiedJobContractObject = "\$jobContractObject#\$jobContractGeneration"/);
+  assert.match(wrapper, /jobContract = \[ordered\]@\{[\s\S]*?rawSha256/);
   assert.doesNotMatch(wrapper, /descriptorPayload|launchDescriptorContent|rawLaunchDescriptor|accessToken\s*=\s*\$TerraformPlan/i);
   assert.equal((wrapper.match(/"storage", "rm"/g) ?? []).length, 1);
   assert.doesNotMatch(wrapper, /"storage", "objects", "delete"|"storage", "rm", \$(?:stagingObject|verifiedStagingObject|expectedLaunchObject|generationQualifiedLaunchObject)/i);

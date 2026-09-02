@@ -63,11 +63,13 @@ test("Terraform is fail-closed and separates the isolated candidate from traffic
   ]);
   assert.match(variables, /variable "provision_resources"[\s\S]*?default\s+=\s+false/);
   assert.match(variables, /variable "provision_runtime_candidate"[\s\S]*?default\s+=\s+false/);
+  assert.match(variables, /variable "provision_connector_candidate"[\s\S]*?default\s+=\s+false/);
   assert.match(variables, /variable "activate_runtime"[\s\S]*?default\s+=\s+false/);
   assert.match(locals, /runtime_count\s+=\s+var\.provision_resources && var\.provision_runtime_candidate \? 1 : 0/);
+  assert.match(locals, /connector_count\s+=\s+var\.provision_resources && var\.provision_runtime_candidate && var\.provision_connector_candidate \? 1 : 0/);
   assert.match(locals, /traffic_count\s+=\s+var\.provision_resources && var\.provision_runtime_candidate && var\.activate_runtime \? 1 : 0/);
   assert.match(services, /count = local\.runtime_count/);
-  assert.match(connector, /count = local\.traffic_count/);
+  assert.match(connector, /count = local\.connector_count/);
   const network = await text("network.tf");
   assert.match(network, /resource "google_compute_network" "runtime" \{\s+count = local\.enabled_count/);
   assert.match(network, /resource "google_compute_subnetwork" "runtime" \{\s+count = local\.enabled_count/);
@@ -147,7 +149,7 @@ test("artifacts and generation-CAS metadata use only private GCS and restricted 
   assert.match(foundation, /gcs_state_encrypter/);
   assert.doesNotMatch(foundation, /gateway_state_envelope/);
   assert.match(foundation, /roles\/cloudkms\.cryptoKeyEncrypterDecrypter/);
-  assert.equal((foundation.match(/roles\/cloudkms\.cryptoKeyEncrypterDecrypter/g) || []).length, 1);
+  assert.equal((foundation.match(/roles\/cloudkms\.cryptoKeyEncrypterDecrypter/g) || []).length, 2);
   assert.match(network, /private_ip_google_access = true/);
   assert.match(network, /199\.36\.153\.4\/30/);
   assert.match(network, /restricted\.googleapis\.com\./);

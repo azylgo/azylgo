@@ -10,8 +10,14 @@ variable "provision_runtime_candidate" {
   default     = false
 }
 
+variable "provision_connector_candidate" {
+  description = "Connector candidate gate: after Gate A, create only the outbound Worker Pool and its exact-version tunnel-token accessor. This does not activate the application-serving runtime or authorize user traffic."
+  type        = bool
+  default     = false
+}
+
 variable "activate_runtime" {
-  description = "Gate B: attach the outbound Cloudflare connector to an already provisioned runtime candidate. Requires complete activation evidence."
+  description = "Gate B: activate an already provisioned runtime and connector candidate. Requires complete activation evidence."
   type        = bool
   default     = false
 }
@@ -49,13 +55,13 @@ variable "artifact_bucket_name" {
 }
 
 variable "runtime_manifest_bucket_name" {
-  description = "Existing private GCS bucket containing the generated runtime manifest and immutable candidate profile. The bucket is mounted read-only."
+  description = "Foundation-managed fixed private GCS bucket containing immutable candidate, profile and production runtime manifests. The bucket is mounted read-only by runtime services."
   type        = string
-  default     = "disabled-until-reviewed"
+  default     = "azylgo-private-ai-20260831-runtime-manifest-eu"
 
   validation {
-    condition     = !var.provision_runtime_candidate || (can(regex("^[a-z0-9][a-z0-9._-]{1,220}[a-z0-9]$", var.runtime_manifest_bucket_name)) && !strcontains(lower(var.runtime_manifest_bucket_name), "replace") && !strcontains(lower(var.runtime_manifest_bucket_name), "disabled"))
-    error_message = "provision_runtime_candidate requires the exact private runtime-manifest bucket."
+    condition     = var.runtime_manifest_bucket_name == "azylgo-private-ai-20260831-runtime-manifest-eu"
+    error_message = "runtime_manifest_bucket_name is fixed to the foundation-managed production runtime-manifest bucket."
   }
 }
 
@@ -66,14 +72,12 @@ variable "runtime_manifest_object_path" {
 
   validation {
     condition = !var.provision_runtime_candidate || (
-      can(regex("^[A-Za-z0-9][A-Za-z0-9._/-]{2,900}\\.json$", var.runtime_manifest_object_path)) &&
-      !startswith(var.runtime_manifest_object_path, "/") &&
-      !strcontains(var.runtime_manifest_object_path, "\\") &&
-      !contains(split("/", var.runtime_manifest_object_path), "..") &&
-      !strcontains(lower(var.runtime_manifest_object_path), "replace") &&
-      !strcontains(lower(var.runtime_manifest_object_path), "disabled")
+      can(regex(
+        "^runtime-candidates/${var.runtime_image_source_sha}/[a-f0-9]{64}/model-manifest\\.json$",
+        var.runtime_manifest_object_path,
+      ))
     )
-    error_message = "provision_runtime_candidate requires an exact relative runtime-manifest JSON object path without traversal or placeholders."
+    error_message = "provision_runtime_candidate requires runtime-candidates/<source-sha>/<manifest-canonical-sha>/model-manifest.json."
   }
 }
 
@@ -85,6 +89,106 @@ variable "runtime_image_source_sha" {
   validation {
     condition     = !var.provision_runtime_candidate || can(regex("^[a-f0-9]{40}$", var.runtime_image_source_sha))
     error_message = "provision_runtime_candidate requires the exact 40-character lowercase runtime image source SHA."
+  }
+}
+
+variable "runtime_candidate_stage_receipt_object" {
+  description = "Generation-qualified create-only controller stage receipt bound to the exact runtime source SHA."
+  type        = string
+  default     = ""
+
+  validation {
+    condition = !var.provision_runtime_candidate || can(regex(
+      "^gs://azylgo-private-ai-20260831-runtime-manifest-eu/runtime-candidates/${var.runtime_image_source_sha}/[a-f0-9]{64}/stage-candidate-receipt\\.json#[1-9][0-9]*$",
+      var.runtime_candidate_stage_receipt_object,
+    ))
+    error_message = "Gate A requires the generation-qualified source-bound stage-candidate receipt in the fixed runtime-manifest bucket."
+  }
+}
+
+variable "runtime_candidate_stage_receipt_sha256" {
+  description = "Raw lowercase SHA-256 of runtime_candidate_stage_receipt_object."
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = !var.provision_runtime_candidate || can(regex("^[a-f0-9]{64}$", var.runtime_candidate_stage_receipt_sha256))
+    error_message = "Gate A requires the exact raw SHA-256 of the stage-candidate receipt."
+  }
+}
+
+variable "runtime_promotion_sha" {
+  description = "Exact reviewed S1 Git commit that staged the production-active runtime manifest. It must differ from the S0 runtime image source SHA."
+  type        = string
+  default     = ""
+
+  validation {
+    condition = !var.activate_runtime || (
+      can(regex("^[a-f0-9]{40}$", var.runtime_promotion_sha)) &&
+      var.runtime_promotion_sha != var.runtime_image_source_sha
+    )
+    error_message = "activate_runtime requires a distinct exact 40-character lowercase S1 promotion SHA."
+  }
+}
+
+variable "runtime_production_manifest_canonical_sha256" {
+  description = "Canonical SHA-256 recorded by the verified stage-production receipt and embedded in the immutable production manifest object path."
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = !var.activate_runtime || can(regex("^[a-f0-9]{64}$", var.runtime_production_manifest_canonical_sha256))
+    error_message = "activate_runtime requires the exact canonical production-manifest SHA-256."
+  }
+}
+
+variable "runtime_production_manifest_raw_sha256" {
+  description = "Raw SHA-256 of the exact generation-qualified canonical production manifest bytes, including their canonical newline."
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = !var.activate_runtime || can(regex("^[a-f0-9]{64}$", var.runtime_production_manifest_raw_sha256))
+    error_message = "activate_runtime requires the exact raw production-manifest SHA-256."
+  }
+}
+
+variable "runtime_production_manifest_object" {
+  description = "Exact generation-qualified stage-production manifest object, bound to S0, S1 and its canonical digest. Runtime services mount the corresponding immutable object name only after activation."
+  type        = string
+  default     = ""
+
+  validation {
+    condition = !var.activate_runtime || can(regex(
+      "^gs://azylgo-private-ai-20260831-runtime-manifest-eu/runtime-candidates/${var.runtime_image_source_sha}/promotions/${var.runtime_promotion_sha}/${var.runtime_production_manifest_canonical_sha256}/model-manifest\\.production\\.json#[1-9][0-9]*$",
+      var.runtime_production_manifest_object,
+    ))
+    error_message = "activate_runtime requires the exact generation-qualified S0/S1 production manifest object."
+  }
+}
+
+variable "runtime_stage_production_receipt_sha256" {
+  description = "Raw SHA-256 of the exact canonical stage-production receipt bytes."
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = !var.activate_runtime || can(regex("^[a-f0-9]{64}$", var.runtime_stage_production_receipt_sha256))
+    error_message = "activate_runtime requires the exact raw stage-production receipt SHA-256."
+  }
+}
+
+variable "runtime_stage_production_receipt_object" {
+  description = "Exact generation-qualified stage-production receipt whose immutable path binds S0, S1, workflow run/attempt and raw receipt digest."
+  type        = string
+  default     = ""
+
+  validation {
+    condition = !var.activate_runtime || can(regex(
+      "^gs://azylgo-private-ai-20260831-runtime-manifest-eu/runtime-candidates/${var.runtime_image_source_sha}/promotions/${var.runtime_promotion_sha}/release-controller/stage-production/[1-9][0-9]*/[1-9][0-9]*/${var.runtime_stage_production_receipt_sha256}/receipt\\.json#[1-9][0-9]*$",
+      var.runtime_stage_production_receipt_object,
+    ))
+    error_message = "activate_runtime requires the exact generation-qualified S0/S1 stage-production receipt object with its raw digest in the path."
   }
 }
 
@@ -132,14 +236,12 @@ variable "runtime_evidence_profile_object_path" {
 
   validation {
     condition = !var.provision_runtime_candidate || (
-      can(regex("^[A-Za-z0-9][A-Za-z0-9._/-]{2,900}\\.json$", var.runtime_evidence_profile_object_path)) &&
-      !startswith(var.runtime_evidence_profile_object_path, "/") &&
-      !strcontains(var.runtime_evidence_profile_object_path, "\\") &&
-      !contains(split("/", var.runtime_evidence_profile_object_path), "..") &&
-      !strcontains(lower(var.runtime_evidence_profile_object_path), "replace") &&
-      !strcontains(lower(var.runtime_evidence_profile_object_path), "disabled")
+      can(regex(
+        "^runtime-candidates/${var.runtime_image_source_sha}/${var.runtime_evidence_candidate_profile_sha256}/profile\\.release\\.json$",
+        var.runtime_evidence_profile_object_path,
+      ))
     )
-    error_message = "Gate A requires an exact immutable candidate-profile JSON object path without traversal or placeholders."
+    error_message = "Gate A requires runtime-candidates/<source-sha>/<profile-canonical-sha>/profile.release.json."
   }
 }
 
@@ -232,13 +334,13 @@ variable "images" {
   }
 
   validation {
-    condition = !var.activate_runtime || (
+    condition = !(var.provision_connector_candidate || var.activate_runtime) || (
       can(regex(
         "^europe-west4-docker\\.pkg\\.dev/[a-z][a-z0-9-]{4,28}[a-z0-9]/[a-z][a-z0-9._-]{1,254}/[a-z][a-z0-9._/-]{1,254}@sha256:[a-f0-9]{64}$",
         var.images.cloudflared,
       )) && !strcontains(lower(var.images.cloudflared), "replace")
     )
-    error_message = "activate_runtime requires the exact digest-qualified cloudflared image."
+    error_message = "provision_connector_candidate and activate_runtime require the exact digest-qualified cloudflared image."
   }
 }
 
@@ -274,13 +376,13 @@ variable "secret_versions" {
   }
 
   validation {
-    condition = !var.activate_runtime || (
+    condition = !(var.provision_connector_candidate || var.activate_runtime) || (
       can(regex("^[A-Za-z][A-Za-z0-9_-]{0,254}$", var.secret_versions.tunnel_token.secret_id)) &&
       can(regex("^[1-9][0-9]*$", var.secret_versions.tunnel_token.version)) &&
       lower(var.secret_versions.tunnel_token.version) != "latest" &&
       !strcontains(lower(var.secret_versions.tunnel_token.secret_id), "replace")
     )
-    error_message = "activate_runtime requires the exact immutable numeric Cloudflare tunnel-token version."
+    error_message = "provision_connector_candidate and activate_runtime require the exact immutable numeric Cloudflare tunnel-token version."
   }
 
   validation {

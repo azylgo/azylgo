@@ -24,7 +24,9 @@ test("runtime refuses the candidate manifest and every floating deployment image
   assert.ok(blockers.includes("MANIFEST_NOT_ACTIVE"));
   assert.ok(blockers.includes("MANIFEST_ACTIVATION_DISABLED"));
   assert.equal(blockers.some((blocker) => blocker.startsWith("MODEL_ARTIFACT_NOT_PINNED:")), false);
-  assert.ok(blockers.includes("MODEL_RUNTIME_VERSION_NOT_PINNED:grounded-drafting"));
+  assert.equal(blockers.some((blocker) => blocker.startsWith("MODEL_RUNTIME_VERSION_NOT_PINNED:")), false);
+  assert.equal(blockers.some((blocker) => blocker.startsWith("MODEL_EXECUTION_DEVICE_INVALID:")), false);
+  assert.equal(blockers.some((blocker) => blocker.startsWith("MODEL_GPU_RESIDENCY_NOT_MEASURED:")), false);
   assert.deepEqual(imagePinBlockers({}), [
     "IMAGE_NOT_PINNED:AZYLGO_RUNTIME_IMAGE",
     "IMAGE_NOT_PINNED:AZYLGO_OCR_IMAGE",

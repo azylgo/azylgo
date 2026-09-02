@@ -137,7 +137,7 @@ resource "google_secret_manager_secret_iam_member" "model_token_access" {
 }
 
 resource "google_secret_manager_secret_iam_member" "connector_token_access" {
-  count = local.traffic_count
+  count = local.connector_count
 
   project   = var.project_id
   secret_id = google_secret_manager_secret.runtime["tunnel_token"].id
@@ -215,6 +215,14 @@ resource "google_kms_crypto_key_iam_member" "gcs_state_encrypter" {
   count = local.enabled_count
 
   crypto_key_id = google_kms_crypto_key.runtime_state[0].id
+  role          = "roles/cloudkms.cryptoKeyEncrypterDecrypter"
+  member        = "serviceAccount:${data.google_storage_project_service_account.gcs[0].email_address}"
+}
+
+resource "google_kms_crypto_key_iam_member" "gcs_runtime_manifest_encrypter" {
+  count = local.enabled_count
+
+  crypto_key_id = google_kms_crypto_key.runtime_manifest[0].id
   role          = "roles/cloudkms.cryptoKeyEncrypterDecrypter"
   member        = "serviceAccount:${data.google_storage_project_service_account.gcs[0].email_address}"
 }

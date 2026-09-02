@@ -113,7 +113,7 @@ test("measured compatibility evidence is content-free, hashed and cannot activat
   assert.equal(manifest.deploymentProfile.defaultUrlEnabled, false);
   assert.equal(manifest.deploymentProfile.maximumInstances, 1);
   assert.equal(manifest.deploymentProfile.containerConcurrency, 1);
-  assert.equal(manifest.deploymentProfile.evidenceDigest, null);
+  assert.equal(manifest.deploymentProfile.evidenceDigest, digest);
   assert.equal(manifest.deploymentProfile.compatibilityProof.evidenceSha256, digest);
   assert.equal(cloudflare.runtime.state, "not-provisioned");
   assert.equal(cloudflare.deploymentReady, false);

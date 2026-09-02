@@ -1,0 +1,5 @@
+# Release evidence is hashed byte-for-byte. Keep its checkout representation
+# identical on Windows and Linux so a reviewed digest cannot drift by CRLF.
+private-ai/**/*.json text eol=lf
+private-ai/**/.dockerignore text eol=lf
+private-ai/**/.gcloudignore text eol=lf

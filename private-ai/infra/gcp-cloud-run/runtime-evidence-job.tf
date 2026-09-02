@@ -293,6 +293,20 @@ resource "google_storage_bucket_iam_member" "runtime_evidence_launch_reader" {
   }
 }
 
+resource "google_storage_bucket_iam_member" "phase_b_runtime_evidence_launch_reader" {
+  count = local.runtime_evidence_authority_count
+
+  bucket = google_storage_bucket.runtime_evidence_launch[0].name
+  role   = google_project_iam_custom_role.runtime_evidence_object_reader[0].name
+  member = "serviceAccount:${google_service_account.phase_b_orchestrator[0].email}"
+
+  condition {
+    title       = "exact-phase-b-runtime-evidence-launch-object"
+    description = "Allow the Phase-B controller to get only the exact source-bound launch descriptor before Job execution; no listing or mutation is allowed."
+    expression  = "resource.name == \"projects/_/buckets/${local.runtime_evidence_launch_bucket_name}/objects/${local.runtime_evidence_launch_object_name}\""
+  }
+}
+
 resource "google_storage_bucket_iam_member" "runtime_evidence_output_writer" {
   count = local.runtime_evidence_authority_count
 
@@ -511,5 +525,29 @@ resource "google_cloud_run_v2_job_iam_member" "phase_b_executes_runtime_evidence
   location = local.region
   name     = google_cloud_run_v2_job.runtime_evidence[0].name
   role     = "roles/run.invoker"
+  member   = "serviceAccount:${google_service_account.phase_b_orchestrator[0].email}"
+}
+
+resource "google_project_iam_custom_role" "phase_b_runtime_evidence_reader" {
+  count = local.enabled_count
+
+  project     = var.project_id
+  role_id     = "azylgoRuntimeEvidenceRead"
+  title       = "AzylGo runtime evidence read"
+  description = "Get only the exact runtime-evidence Job and its executions; no list, update or delete permission."
+  stage       = "GA"
+  permissions = [
+    "run.executions.get",
+    "run.jobs.get",
+  ]
+}
+
+resource "google_cloud_run_v2_job_iam_member" "phase_b_reads_runtime_evidence" {
+  count = local.runtime_evidence_authority_count
+
+  project  = var.project_id
+  location = local.region
+  name     = google_cloud_run_v2_job.runtime_evidence[0].name
+  role     = google_project_iam_custom_role.phase_b_runtime_evidence_reader[0].name
   member   = "serviceAccount:${google_service_account.phase_b_orchestrator[0].email}"
 }

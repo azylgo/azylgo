@@ -5,9 +5,11 @@ import test from "node:test";
 const root = new URL("../", import.meta.url);
 
 test("private AI model candidate is fixed, fine-tune-ready and fail-closed", async () => {
-  const [manifest, staging] = await Promise.all([
+  const [manifest, staging, imageSpec, compatibilityProof] = await Promise.all([
     readFile(new URL("private-ai/model-manifest.candidate.json", root), "utf8").then(JSON.parse),
     readFile(new URL("private-ai/artifacts/attempts/staging-20260901-2.success.json", root), "utf8").then(JSON.parse),
+    readFile(new URL("private-ai/release/cloud-run-images/image-release-spec.json", root), "utf8").then(JSON.parse),
+    readFile(new URL("private-ai/infra/gcp/cloud-run-proof/evidence.2026-09-01.json", root), "utf8").then(JSON.parse),
   ]);
   const expectedRevisions = new Map([
     ["ocr-layout", "c5630abae1d940eafe0697512a0325494b02ab42"],
@@ -15,6 +17,14 @@ test("private AI model candidate is fixed, fine-tune-ready and fail-closed", asy
     ["multilingual-retrieval", "5617a9f61b028005a4858fdac845db406aefb181"],
     ["structured-reasoning", "6cee5e81ee83917806bbde320786a8fb61efebee"],
     ["grounded-drafting", "6cee5e81ee83917806bbde320786a8fb61efebee"],
+  ]);
+  const specialist = imageSpec.buildDependencies.specialist_runtime_base.runtimeVersions;
+  const expectedRuntimeVersions = new Map([
+    ["ocr-layout", `paddleocr-${specialist.paddleocr}+paddlepaddle-${specialist.paddlepaddle}`],
+    ["document-translation", `transformers-${specialist.transformers}+torch-${specialist.torch}`],
+    ["multilingual-retrieval", `sentence-transformers-${specialist["sentence-transformers"]}+transformers-${specialist.transformers}+torch-${specialist.torch}`],
+    ["structured-reasoning", `vllm-${imageSpec.baseImages.vllm.runtime.vllm}+cuda-${imageSpec.baseImages.vllm.runtime.cuda}`],
+    ["grounded-drafting", `vllm-${imageSpec.baseImages.vllm.runtime.vllm}+cuda-${imageSpec.baseImages.vllm.runtime.cuda}`],
   ]);
 
   assert.equal(manifest.status, "candidate-disabled");
@@ -36,11 +46,18 @@ test("private AI model candidate is fixed, fine-tune-ready and fail-closed", asy
     assert.equal(model.artifact.revision, expectedRevisions.get(model.role));
     const artifact = staging.artifacts.find(({ modelId }) => modelId === model.modelId);
     assert.equal(model.artifact.sha256, artifact.rootDigest);
-    assert.equal(model.runtime.version, null);
+    assert.equal(model.runtime.version, expectedRuntimeVersions.get(model.role));
+    const usesGpu = ["structured-reasoning", "grounded-drafting"].includes(model.role);
+    assert.equal(model.runtime.quantization, usesGpu ? "MXFP4" : "none");
+    assert.equal(model.runtime.executionDevice, usesGpu ? "serial-gpu" : "cpu");
+    assert.equal(model.runtime.gpuResidentMiB, usesGpu ? compatibilityProof.measurements.peakVramMiB : 0);
     assert.ok(model.evalGate);
   }
   assert.equal(manifest.activation.evidence, undefined);
-  assert.equal(manifest.deploymentProfile.evidenceDigest, null);
+  assert.equal(
+    manifest.deploymentProfile.evidenceDigest,
+    manifest.deploymentProfile.compatibilityProof.evidenceSha256,
+  );
   assert.equal(manifest.artifactStaging.status, "verified");
   assert.equal(manifest.artifactStaging.remoteEvidenceSha256, staging.gcs.evidenceSha256);
   assert.equal(manifest.artifactStaging.localEvidenceSha256, staging.localOrchestratorEvidenceSha256);

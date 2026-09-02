@@ -1,0 +1,100 @@
+{
+  "schemaVersion": "azylgo.private-ai.deployment-profile.v1",
+  "profileId": "gcp-cloud-run-europe-west4-split-l4-v1",
+  "status": "candidate-disabled",
+  "region": "europe-west4",
+  "execution": {
+    "serviceCount": 5,
+    "minimumInstancesPerService": 0,
+    "maximumInstancesPerService": 1,
+    "requestConcurrencyPerService": 1,
+    "requestTimeoutSeconds": 1800,
+    "billing": "instance-based-while-allocated",
+    "startupCpuBoost": true,
+    "coldStartBoundary": "ingress-proxy-listens-immediately-and-holds-first-request-until-local-backend-port-is-ready",
+    "defaultRunAppUrlsDisabled": true
+  },
+  "services": {
+    "gateway": {
+      "serviceCpu": 6,
+      "serviceMemoryMiB": 9728,
+      "gpuCount": 0,
+      "containers": {
+        "gateway-runtime": { "cpu": 4, "memoryMiB": 8192 },
+        "immediate-boundary-and-model-router": { "cpu": 1, "memoryMiB": 1024 },
+        "secret-bootstrap": { "cpu": 1, "memoryMiB": 512 }
+      }
+    },
+    "ocr": {
+      "serviceCpu": 8,
+      "serviceMemoryMiB": 32768,
+      "gpuCount": 0,
+      "containers": {
+        "specialist-adapter": { "cpu": 6, "memoryMiB": 30720 },
+        "immediate-listening-proxy": { "cpu": 1, "memoryMiB": 1024 },
+        "secret-bootstrap": { "cpu": 1, "memoryMiB": 1024 }
+      }
+    },
+    "translation": {
+      "serviceCpu": 8,
+      "serviceMemoryMiB": 32768,
+      "gpuCount": 0,
+      "containers": {
+        "specialist-adapter": { "cpu": 6, "memoryMiB": 30720 },
+        "immediate-listening-proxy": { "cpu": 1, "memoryMiB": 1024 },
+        "secret-bootstrap": { "cpu": 1, "memoryMiB": 1024 }
+      }
+    },
+    "retrieval": {
+      "serviceCpu": 6,
+      "serviceMemoryMiB": 16384,
+      "gpuCount": 0,
+      "containers": {
+        "specialist-adapter": { "cpu": 4, "memoryMiB": 14336 },
+        "immediate-listening-proxy": { "cpu": 1, "memoryMiB": 1024 },
+        "secret-bootstrap": { "cpu": 1, "memoryMiB": 1024 }
+      }
+    },
+    "gpu": {
+      "serviceCpu": 8,
+      "serviceMemoryMiB": 32768,
+      "gpuModel": "NVIDIA L4",
+      "gpuCount": 1,
+      "gpuZonalRedundancyDisabled": true,
+      "scheduler": "single-resident-shared-roles",
+      "maximumConcurrentGpuModels": 1,
+      "containers": {
+        "gpu-supervisor": { "cpu": 6, "memoryMiB": 30720, "gpuCount": 1 },
+        "immediate-listening-proxy": { "cpu": 1, "memoryMiB": 1024, "gpuCount": 0 },
+        "secret-bootstrap": { "cpu": 1, "memoryMiB": 1024, "gpuCount": 0 }
+      }
+    }
+  },
+  "storage": {
+    "modelArtifacts": "read-only-gcs-volume",
+    "durableJobState": "private-gcs-object-generation-cas-bounded-content-free-metadata",
+    "durableResults": "none-results-remain-tmpfs-only-and-expire-on-restart",
+    "plaintextScratch": "memory-empty-dir",
+    "plaintextPersistentStorageAllowed": false
+  },
+  "network": {
+    "publicInbound": false,
+    "runtimeEgress": "all-traffic-through-private-vpc-with-deny-default",
+    "originHostname": "private-ai-origin.azylgo.pl",
+    "originHttpsPort": 8443,
+    "originTlsVerification": "verify_full",
+    "cloudflareConnector": "outbound-only-cloud-run-worker-pool",
+    "cloudflareTunnelProtocol": "quic"
+  },
+  "activation": {
+    "allowed": false,
+    "blockers": [
+      "CLOUD_RUN_DISTRIBUTED_PREFLIGHT_NOT_EXECUTED",
+      "GCS_FUSE_ARTIFACT_LOAD_PERFORMANCE_EVIDENCE_MISSING",
+      "IMMUTABLE_IMAGE_AND_ARTIFACT_DIGESTS_NOT_RECORDED",
+      "ORIGIN_CERTIFICATE_DNS_AND_ACTIVE_EVIDENCE_MISSING",
+      "PRIVATE_ROUTING_TLS_HMAC_REPLAY_EVIDENCE_MISSING",
+      "NO_EGRESS_AND_SCALE_TO_ZERO_RECOVERY_EVIDENCE_MISSING"
+    ]
+  }
+}
