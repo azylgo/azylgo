@@ -79,6 +79,7 @@ jobs:
       contents: read
     outputs:
       project_id: ${{ steps.values.outputs.project_id }}
+      project_number: ${{ steps.values.outputs.project_number }}
       cloud_build_region: ${{ steps.values.outputs.cloud_build_region }}
       wif_provider: ${{ steps.values.outputs.wif_provider }}
       submitter_service_account: ${{ steps.values.outputs.submitter_service_account }}
@@ -154,6 +155,22 @@ jobs:
         with:
           version: 543.0.0
           project_id: ${{ needs.confirm_phase_a.outputs.project_id }}
+      - name: Verify exact source-staging bucket ownership
+        shell: bash
+        env:
+          CLOUD_BUILD_PROJECT: ${{ needs.confirm_phase_a.outputs.project_id }}
+          EXPECTED_PROJECT_NUMBER: ${{ needs.confirm_phase_a.outputs.project_number }}
+          CONFIRMED_SPEC_SHA256: ${{ inputs.confirm_spec_sha256 }}
+        run: |
+          set -euo pipefail
+          SOURCE_STAGING_BUCKET="${CLOUD_BUILD_PROJECT}_cloudbuild"
+          BUCKET_BINDING="$(gcloud storage buckets describe "gs://${SOURCE_STAGING_BUCKET}" \
+            --project "${CLOUD_BUILD_PROJECT}" --raw --format='value(name,projectNumber)')"
+          read -r OBSERVED_BUCKET OBSERVED_PROJECT_NUMBER <<< "${BUCKET_BINDING}"
+          test "${OBSERVED_BUCKET}" = "${SOURCE_STAGING_BUCKET}"
+          test "${OBSERVED_PROJECT_NUMBER}" = "${EXPECTED_PROJECT_NUMBER}"
+          SOURCE_STAGING_DIR="gs://${SOURCE_STAGING_BUCKET}/source/private-ai/${GITHUB_SHA}/${CONFIRMED_SPEC_SHA256}/${GITHUB_RUN_ID}/${GITHUB_RUN_ATTEMPT}"
+          printf 'CLOUD_BUILD_SOURCE_STAGING_DIR=%s\n' "${SOURCE_STAGING_DIR}" >> "${GITHUB_ENV}"
       - name: Materialize exact tracked-source Cloud Build request
         shell: bash
         run: |
@@ -181,6 +198,7 @@ jobs:
           BUILD_ID="$(gcloud builds submit . \
             --config private-ai/release/cloud-run-images/managed-cloud-build.json \
             --ignore-file private-ai/release/cloud-run-images/cloud-build-source.ignore \
+            --gcs-source-staging-dir "${CLOUD_BUILD_SOURCE_STAGING_DIR}" \
             --project "${CLOUD_BUILD_PROJECT}" --region "${CLOUD_BUILD_REGION}" \
             --async --format='value(id)')"
           popd

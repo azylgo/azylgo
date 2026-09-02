@@ -56,6 +56,14 @@ test("private-AI image publication uses one exact managed regional Cloud Build p
   assert.match(workflow, /git archive --format=tar/);
   assert.match(workflow, /materialize-managed-cloud-build\.mjs/);
   assert.equal((workflow.match(/gcloud builds submit/g) || []).length, 1);
+  assert.equal((workflow.match(/gcloud storage buckets describe/g) || []).length, 1);
+  assert.match(workflow, /--raw --format='value\(name,projectNumber\)'/);
+  assert.match(workflow, /test "\$\{OBSERVED_BUCKET\}" = "\$\{SOURCE_STAGING_BUCKET\}"/);
+  assert.match(workflow, /test "\$\{OBSERVED_PROJECT_NUMBER\}" = "\$\{EXPECTED_PROJECT_NUMBER\}"/);
+  assert.equal((workflow.match(/--gcs-source-staging-dir/g) || []).length, 1);
+  assert.match(workflow, /source\/private-ai\/\$\{GITHUB_SHA\}\/\$\{CONFIRMED_SPEC_SHA256\}\/\$\{GITHUB_RUN_ID\}\/\$\{GITHUB_RUN_ATTEMPT\}/);
+  assert.doesNotMatch(workflow, /gcloud storage buckets list/);
+  assert.match(emitter, /project_number: wifProviderMatch\[1\]/);
   assert.match(workflow, /options: \[plan, phase-a, phase-b\]/);
   assert.match(workflow, /Authenticate keylessly as the Phase-B orchestrator only/);
   assert.doesNotMatch(workflow, /self-hosted|AZYLGO_RUNNER_IMAGE_SHA256|builder_service_account/);
