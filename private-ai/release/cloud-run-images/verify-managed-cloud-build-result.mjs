@@ -6,6 +6,7 @@ import { pathToFileURL } from "node:url";
 import {
   canonicalJson,
   cloudBuildExecutionProfileDigest,
+  materializeCloudBuildConfig,
   validateCloudBuildExecutionProfile,
 } from "./cloud-build-execution-profile.mjs";
 
@@ -24,13 +25,18 @@ function parseArguments(values) {
 export function verifyManagedCloudBuildResult({ spec, build, sourceSha, buildId }) {
   const profile = validateCloudBuildExecutionProfile(spec, { requireProvisioned: true });
   const expectedServiceAccount = `projects/${profile.projectId}/serviceAccounts/${spec.bootstrap.cloudBuildServiceAccount}`;
+  const expectedStep = materializeCloudBuildConfig({ spec, sourceSha }).steps[0];
+  const expectedEnvironment = expectedStep.env.map((entry) => entry === "AZYLGO_CLOUD_BUILD_ID=$BUILD_ID"
+    ? `AZYLGO_CLOUD_BUILD_ID=${buildId}` : entry);
   if (build.status !== "SUCCESS" || build.id !== buildId || build.projectId !== profile.projectId
     || build.serviceAccount !== expectedServiceAccount
     || build.timeout !== `${profile.timeoutSeconds}s` || build.queueTtl !== `${profile.queueTtlSeconds}s`
     || build.options?.machineType !== profile.machineType || Number(build.options?.diskSizeGb) !== profile.diskSizeGb
     || build.options?.logging !== profile.logging || build.steps?.length !== 1
-    || build.steps[0]?.name !== profile.executorImage
-    || !build.steps[0]?.env?.includes(`GITHUB_SHA=${sourceSha}`)) {
+    || build.steps[0]?.id !== expectedStep.id || build.steps[0]?.name !== expectedStep.name
+    || build.steps[0]?.entrypoint !== expectedStep.entrypoint
+    || canonicalJson(build.steps[0]?.args) !== canonicalJson(expectedStep.args)
+    || canonicalJson(build.steps[0]?.env) !== canonicalJson(expectedEnvironment)) {
     fail("CLOUD_BUILD_TERMINAL_CONTRACT_MISMATCH");
   }
   return {
