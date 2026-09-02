@@ -159,9 +159,14 @@ test("provision blocks destructive replacement and permits only exact IAM author
   assert.match(wrapper, /\$counts\.wifSubjectRestriction -notin @\(0, 3\)/);
   assert.match(wrapper, /@\(\$bucket, "b\/\$bucket"\) -ccontains \[string\]\$before\.bucket/);
   assert.match(wrapper, /\$afterRoleUnknown[\s\S]*PSObject\.Properties\["role"\]/);
+  assert.match(wrapper, /\$afterRoleProperty = \$after\.PSObject\.Properties\["role"\]/);
+  assert.doesNotMatch(
+    powerShellFunction(wrapper, "Test-ExactPhaseBReleaseEvidenceReaderMigration"),
+    /\[string\]\$after\.role/,
+  );
   assert.match(wrapper, /google_project_iam_custom_role\.phase_b_release_evidence_reader\[0\]\.name/);
   assert.match(wrapper, /google_storage_bucket\.release_evidence\[0\]\.name/);
-  assert.match(wrapper, /\[string\]::IsNullOrEmpty\(\[string\]\$after\.role\) -and \$afterRoleUnknown/);
+  assert.match(wrapper, /\$afterRoleKnown -or \$afterRoleDeferred/);
   assert.match(wrapper, /Test-ExactPhaseBReleaseEvidenceReaderMigration[\s\S]*-Plan \$plan/);
   assert.match(wrapper, /\$afterConditions\[0\]\.description -ceq \$expectedDescription/);
   assert.match(wrapper, /\$ExpectedProjectNumber = "291639796625"/);
@@ -215,7 +220,6 @@ test("provision blocks destructive replacement and permits only exact IAM author
       after: {
         bucket: "azylgo-private-ai-20260831-release-evidence-eu",
         member: "serviceAccount:azylgo-ai-release-proof@azylgo-private-ai-20260831.iam.gserviceaccount.com",
-        role: null,
         condition: [{
           title: "phase-b-exact-release-evidence-prefixes",
           description: "Phase B receives generation-qualified object references and may get objects only below the immutable Phase-A and Phase-B release prefixes.",
@@ -257,9 +261,16 @@ $plan = New-Plan
 $resource = New-Resource
 Assert-Allowed $resource $plan "provider-normalized-bucket-and-unknown-role"
 $resource.change.before.bucket = "azylgo-private-ai-20260831-release-evidence-eu"
-$resource.change.after.role = "projects/azylgo-private-ai-20260831/roles/azylgoPhaseBReleaseEvidenceGet"
+$resource.change.after | Add-Member -MemberType NoteProperty -Name role -Value "projects/azylgo-private-ai-20260831/roles/azylgoPhaseBReleaseEvidenceGet"
 $resource.change.after_unknown.role = $false
 Assert-Allowed $resource $plan "canonical-bucket-and-known-role"
+$resource = New-Resource
+$resource.change.after | Add-Member -MemberType NoteProperty -Name role -Value "projects/azylgo-private-ai-20260831/roles/azylgoPhaseBReleaseEvidenceGet"
+Assert-Blocked $resource (New-Plan) "known-role-with-unknown-marker"
+$resource.change.after_unknown.role = "true"
+Assert-Blocked $resource (New-Plan) "known-role-with-non-boolean-marker"
+$resource.change.after_unknown.PSObject.Properties.Remove("role")
+Assert-Allowed $resource (New-Plan) "known-role-without-unknown-marker"
 $resource = New-Resource
 $resource.change.before.bucket = "b/unrelated-bucket"
 Assert-Blocked $resource $plan "wrong-before-bucket"
@@ -271,6 +282,24 @@ $resource = New-Resource
 $plan = New-Plan
 $resource.change.after_unknown.role = $false
 Assert-Blocked $resource $plan "unresolved-role-without-unknown-marker"
+$resource = New-Resource
+$resource.change.after_unknown.role = "true"
+Assert-Blocked $resource (New-Plan) "unresolved-role-with-non-boolean-marker"
+$resource = New-Resource
+$resource.change.after_unknown.role = 1
+Assert-Blocked $resource (New-Plan) "unresolved-role-with-numeric-marker"
+$resource = New-Resource
+$resource.change.after_unknown.PSObject.Properties.Remove("role")
+Assert-Blocked $resource (New-Plan) "unresolved-role-without-marker"
+$resource = New-Resource
+$resource.change.after | Add-Member -MemberType NoteProperty -Name role -Value $null
+Assert-Allowed $resource (New-Plan) "explicit-null-role-with-unknown-marker"
+$resource = New-Resource
+$resource.change.after | Add-Member -MemberType NoteProperty -Name role -Value ""
+Assert-Blocked $resource (New-Plan) "empty-role-with-unknown-marker"
+$resource = New-Resource
+$resource.change.after | Add-Member -MemberType NoteProperty -Name role -Value "projects/azylgo-private-ai-20260831/roles/unexpected"
+Assert-Blocked $resource (New-Plan) "wrong-known-role-despite-unknown-marker"
 $resource = New-Resource
 $resource.change.after.condition[0].description = "weaker condition"
 Assert-Blocked $resource (New-Plan) "wrong-condition-description"
