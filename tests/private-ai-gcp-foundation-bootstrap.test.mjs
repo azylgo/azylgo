@@ -38,6 +38,10 @@ test("foundation wrapper exposes offline plans, GET-only preflights and digest-c
   assert.match(wrapper, /Get-Sha256Text \(ConvertTo-CompactJson \$contract\)/);
   assert.ok(wrapper.indexOf('if ($Action -in @("plan", "activation-plan"))') < wrapper.indexOf("$Tooling = Get-Tooling"));
   assert.match(wrapper, /api\s*=\s*\[ordered\]@\{[\s\S]*?readOnly\s*=\s*\$true[\s\S]*?methods\s*=\s*@\("GET"\)/);
+  assert.ok(wrapper.includes('$Suffix -notmatch "^\\.[a-z0-9]+(?:[.-][a-z0-9]+)*$"'));
+  const tempSuffixes = [...wrapper.matchAll(/New-PrivateTempPath "([^"]+)"/g)].map((match) => match[1]);
+  assert.ok(tempSuffixes.length >= 12);
+  for (const suffix of tempSuffixes) assert.match(suffix, /^\.[a-z0-9]+(?:[.-][a-z0-9]+)*$/);
 });
 
 test("offline foundation plan accepts the reviewed disabled production inputs", async () => {
