@@ -5,10 +5,16 @@ import { readFile } from "node:fs/promises";
 const spec = JSON.parse(await readFile(process.argv[2], "utf8"));
 const phase = process.argv[3];
 if (!["phase-a", "phase-b"].includes(phase)) throw new Error("USAGE");
+const wifProvider = spec.bootstrap.githubWifProvider;
+const wifProviderMatch = typeof wifProvider === "string"
+  ? /^projects\/([1-9][0-9]*)\/locations\/global\/workloadIdentityPools\/[^/]+\/providers\/[^/]+$/.exec(wifProvider)
+  : null;
+if (!wifProviderMatch) throw new Error("WORKFLOW_VALUE_INVALID:wif_provider");
 const common = {
   project_id: spec.bootstrap.projectId,
+  project_number: wifProviderMatch[1],
   cloud_build_region: spec.cloudBuildExecution.region,
-  wif_provider: spec.bootstrap.githubWifProvider,
+  wif_provider: wifProvider,
 };
 const values = phase === "phase-a" ? {
   ...common,

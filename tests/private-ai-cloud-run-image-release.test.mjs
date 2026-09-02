@@ -128,6 +128,13 @@ test("workflow is main-only, keyless and separates one managed Phase-A build fro
   assert.match(workflow, /run-phase-b-release\.mjs/);
   assert.match(workflow, /materialize-managed-cloud-build\.mjs/);
   assert.match(workflow, /gcloud builds submit/);
+  const ownershipCheck = workflow.indexOf("Verify exact source-staging bucket ownership");
+  const managedSubmit = workflow.indexOf("gcloud builds submit");
+  assert.ok(ownershipCheck >= 0 && ownershipCheck < managedSubmit);
+  assert.match(workflow, /gcloud storage buckets describe[\s\S]*--raw --format='value\(name,projectNumber\)'/);
+  assert.match(workflow, /test "\$\{OBSERVED_PROJECT_NUMBER\}" = "\$\{EXPECTED_PROJECT_NUMBER\}"/);
+  assert.match(workflow, /--gcs-source-staging-dir "\$\{CLOUD_BUILD_SOURCE_STAGING_DIR\}"/);
+  assert.doesNotMatch(workflow, /gcloud storage buckets list/);
   assert.match(workflow, /--region "\$\{CLOUD_BUILD_REGION\}"/);
   assert.equal((workflow.match(/gcloud builds submit/g) || []).length, 1);
   assert.match(workflow, /gcloud builds submit[\s\S]*--async --format='value\(id\)'/);
