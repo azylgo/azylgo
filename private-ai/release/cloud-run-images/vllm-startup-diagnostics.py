@@ -41,7 +41,25 @@ def verify_self() -> None:
         fail("VLLM_STARTUP_DIAGNOSTICS_DIGEST_MISMATCH")
 
 
-def diagnostic_popen(command: Any, *args: Any, **kwargs: Any) -> subprocess.Popen[Any]:
+class DiagnosedProcess:
+    """Transparent Popen proxy that emits the otherwise hidden child code once."""
+
+    def __init__(self, process: subprocess.Popen[Any]) -> None:
+        self._process = process
+        self._reported = False
+
+    def poll(self) -> int | None:
+        return_code = self._process.poll()
+        if return_code is not None and not self._reported:
+            self._reported = True
+            print(f"AZYLGO_VLLM_CHILD_EXIT returnCode={return_code}", flush=True)
+        return return_code
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._process, name)
+
+
+def diagnostic_popen(command: Any, *args: Any, **kwargs: Any) -> Any:
     if isinstance(command, (list, tuple)):
         values = list(command)
         is_vllm_server = len(values) >= 3 \
@@ -63,6 +81,7 @@ def diagnostic_popen(command: Any, *args: Any, **kwargs: Any) -> subprocess.Pope
         kwargs["stdout"] = None
         kwargs["stderr"] = None
         print("AZYLGO_VLLM_STARTUP_DIAGNOSTICS enabled", flush=True)
+        return DiagnosedProcess(_ORIGINAL_POPEN(command, *args, **kwargs))
     return _ORIGINAL_POPEN(command, *args, **kwargs)
 
 

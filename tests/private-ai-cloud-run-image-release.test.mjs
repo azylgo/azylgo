@@ -506,6 +506,8 @@ test("Phase B mounts self-verifying vLLM startup diagnostics, consumes GPU evide
   assert.match(diagnosticsLauncher, /kwargs\["stdout"\] = None/);
   assert.match(diagnosticsLauncher, /kwargs\["stderr"\] = None/);
   assert.match(diagnosticsLauncher, /"VLLM_LOGGING_LEVEL": "INFO"/);
+  assert.match(diagnosticsLauncher, /AZYLGO_VLLM_CHILD_EXIT returnCode=\{return_code\}/);
+  assert.match(diagnosticsLauncher, /return DiagnosedProcess\(_ORIGINAL_POPEN\(command, \*args, \*\*kwargs\)\)/);
   assert.match(diagnosticsLauncher, /actual = hashlib\.sha256\(path\.read_bytes\(\)\)\.hexdigest\(\)/);
   assert.doesNotMatch(diagnosticsLauncher, /shell\s*=\s*True/);
   assert.match(runner, /const stagedGpuObject = gpuObject/);
