@@ -69,7 +69,7 @@
     "context": ".",
     "requirementsInput": "private-ai/release/cloud-run-images/specialist-runtime.requirements.in",
     "requirementsLock": "private-ai/release/cloud-run-images/specialist-runtime.requirements.lock",
-    "requirementsLockSha256": "adbd042f8e14f65fa5451b6452f75bb3736eae0d0ac14981024fb59c8368d7f5",
+    "requirementsLockSha256": "45ec1bd952b555e09933077b10874617b0500e4b1a94fb8aa12f0137792a8245",
     "finalInstallNetwork": "none",
     "requiredDirectPackages": {
       "numpy": "2.3.5",
@@ -78,7 +78,7 @@
       "pillow": "12.3.0",
       "sentence-transformers": "6.0.1",
       "sentencepiece": "0.2.2",
-      "torch": "2.13.0",
+      "torch": "2.13.0+cpu",
       "transformers": "5.16.1"
     },
     "actualRuntimeVersions": null
@@ -186,7 +186,7 @@
       "dockerfile": "private-ai/runtime/specialist-adapter.Dockerfile",
       "context": "private-ai/runtime",
       "buildArgs": { "SPECIALIST_BASE_IMAGE": "buildOutputs.specialistRuntimeBase.digestReference" },
-      "runtimeVersions": { "python": "3.12.11", "sentencepiece": "0.2.2", "torch": "2.13.0", "transformers": "5.16.1" }
+      "runtimeVersions": { "python": "3.12.11", "sentencepiece": "0.2.2", "torch": "2.13.0+cpu", "transformers": "5.16.1" }
     },
     "retrieval": {
       "target": "retrieval",
@@ -194,7 +194,7 @@
       "dockerfile": "private-ai/runtime/specialist-adapter.Dockerfile",
       "context": "private-ai/runtime",
       "buildArgs": { "SPECIALIST_BASE_IMAGE": "buildOutputs.specialistRuntimeBase.digestReference" },
-      "runtimeVersions": { "python": "3.12.11", "numpy": "2.3.5", "sentence-transformers": "6.0.1", "torch": "2.13.0", "transformers": "5.16.1" }
+      "runtimeVersions": { "python": "3.12.11", "numpy": "2.3.5", "sentence-transformers": "6.0.1", "torch": "2.13.0+cpu", "transformers": "5.16.1" }
     },
     "gpu_supervisor": {
       "target": "gpu-supervisor",
@@ -227,7 +227,7 @@
         "pillow": "12.3.0",
         "sentence-transformers": "6.0.1",
         "sentencepiece": "0.2.2",
-        "torch": "2.13.0",
+        "torch": "2.13.0+cpu",
         "transformers": "5.16.1"
       }
     },

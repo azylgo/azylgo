@@ -4,9 +4,10 @@ FROM ${PYTHON_IMAGE} AS wheel-fetch
 COPY private-ai/release/cloud-run-images/specialist-runtime.requirements.lock /tmp/requirements.lock
 RUN python -m pip download \
     --disable-pip-version-check \
+    --find-links=https://download.pytorch.org/whl/cpu/torch/ \
     --only-binary=:all: \
     --require-hashes \
-    --destination /wheelhouse \
+    --dest /wheelhouse \
     --requirement /tmp/requirements.lock
 
 FROM ${PYTHON_IMAGE}

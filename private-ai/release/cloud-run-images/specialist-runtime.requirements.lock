@@ -1,5 +1,5 @@
 # Generated from specialist-runtime.requirements.in for CPython 3.12 linux/amd64.
-# Input SHA-256: 0d34dc51b82ea79e9792d2d515d59ac49dbcb30ea92132fc36d29a6d024abb40
+# Input SHA-256: d29dc0b7316d4e79680bca647c8e031881bd4b1bed54152ddba2d6c7640e6c40
 # Wheel count: 89
 # Every hash is the exact wheel selected by the reviewed cross-platform resolver.
 
@@ -81,7 +81,7 @@ six==1.17.0 --hash=sha256:4721f391ed90541fddacab5acf947aa0d3dc7d27b2e1e8eda2be89
 sympy==1.14.0 --hash=sha256:e091cc3e99d2141a0ba2847328f5479b05d94a6635cb96148ccb3f34671bd8f5
 threadpoolctl==3.6.0 --hash=sha256:43a0b8fd5a2928500110039e43a5eed8480b918967083ea48dc3ab9f13c4a7fb
 tokenizers==0.23.1 --hash=sha256:5075b405006415ea148a992d093699c66eb01952bf59f4d5727089a98bda45a4
-torch==2.13.0 --hash=sha256:796633c4cdf0fe2cdced72d8f88f22e73dbcfce83132763162f6d4bff13b820b
+torch==2.13.0+cpu --hash=sha256:4ca4a9394b0c771238a4f73590fdbbc4debad85ed0fa63d026ae1b085da7d6e2
 tqdm==4.70.0 --hash=sha256:7f585706bfddbdebf89daac705b2dfcc16890130727d3197ca62c732b4310953
 transformers==5.16.1 --hash=sha256:2f2d5b98a5ad3718713653734298fa620754ed683702a635ebb587df3ed29c7e
 typer==0.27.2 --hash=sha256:b3a5fc4342d5fc8fda8fc3010b1cf117e9249aab7fae800c2eff62fd3842d97d
