@@ -108,7 +108,7 @@
     "schemaVersion": "azylgo.private-ai.cloud-build-execution-profile.v1",
     "projectId": "azylgo-private-ai-20260831",
     "region": "europe-west4",
-    "machineType": "E2_HIGHCPU_32",
+    "machineType": "E2_HIGHCPU_8",
     "diskSizeGb": 500,
     "timeoutSeconds": 7200,
     "queueTtlSeconds": 600,
