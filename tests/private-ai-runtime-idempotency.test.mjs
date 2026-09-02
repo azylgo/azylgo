@@ -121,7 +121,7 @@ test("a restart-failed logical job accepts a fresh runtime attempt without repla
   await assert.rejects(store.claim(request), { code: "JOB_ATTEMPT_SUPERSEDED" });
 });
 
-test("one absolute job deadline aborts model I/O and fails the bound attempt", async (t) => {
+test("one absolute job deadline aborts model I/O and fails the bound attempt", { timeout: 30_000 }, async (t) => {
   const root = await mkdtemp(join(tmpdir(), "azylgo-private-ai-deadline-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const store = new IdempotencyStore({ metadataDirectory: join(root, "meta"), scratchDirectory: join(root, "scratch") });
@@ -134,6 +134,8 @@ test("one absolute job deadline aborts model I/O and fails the bound attempt", a
     idempotencyKey: "secret-idempotency-key-deadline-1234567890",
   };
   await store.stageInput(deadlineRequest.jobId, deadlineRequest.inputDigest, input);
+  let markModelRunStarted;
+  const modelRunStarted = new Promise((resolve) => { markModelRunStarted = resolve; });
   const orchestrator = new PrivateAiOrchestrator({
     store,
     maxQueueDepth: 5,
@@ -141,6 +143,8 @@ test("one absolute job deadline aborts model I/O and fails the bound attempt", a
     logger: { emit() {} },
     modelClient: {
       async run(_request, _bundle, execution) {
+        markModelRunStarted();
+        execution.signal.throwIfAborted();
         return new Promise((_resolve, reject) => {
           execution.signal.addEventListener("abort", () => reject(execution.signal.reason), { once: true });
         });
@@ -148,6 +152,7 @@ test("one absolute job deadline aborts model I/O and fails the bound attempt", a
     },
   });
   await orchestrator.submit(deadlineRequest);
+  await modelRunStarted;
   const stateDeadline = performance.now() + 10_000;
   while (performance.now() < stateDeadline) {
     if ((await store.findByJobId(deadlineRequest.jobId)).status === "failed") break;
