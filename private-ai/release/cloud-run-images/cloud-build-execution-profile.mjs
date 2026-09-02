@@ -48,7 +48,7 @@ export function validateCloudBuildExecutionProfile(spec, { requireProvisioned = 
     || profile.schemaVersion !== "azylgo.private-ai.cloud-build-execution-profile.v1"
     || profile.projectId !== spec?.bootstrap?.projectId
     || profile.region !== spec?.region
-    || profile.machineType !== "E2_HIGHCPU_32"
+    || profile.machineType !== "E2_HIGHCPU_8"
     || profile.diskSizeGb !== 500
     || profile.timeoutSeconds !== 7200
     || profile.queueTtlSeconds !== 600

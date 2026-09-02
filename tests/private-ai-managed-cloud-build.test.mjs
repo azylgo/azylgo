@@ -27,7 +27,7 @@ test("private-AI image publication uses one exact managed regional Cloud Build p
     schemaVersion: "azylgo.private-ai.cloud-build-execution-profile.v1",
     projectId: "azylgo-private-ai-20260831",
     region: "europe-west4",
-    machineType: "E2_HIGHCPU_32",
+    machineType: "E2_HIGHCPU_8",
     diskSizeGb: 500,
     timeoutSeconds: 7200,
     queueTtlSeconds: 600,
@@ -93,7 +93,7 @@ test("private-AI image publication uses one exact managed regional Cloud Build p
   assert.equal(config.steps[0].name, provisioned.cloudBuildExecution.executorImage);
   assert.equal(config.serviceAccount,
     `projects/${provisioned.bootstrap.projectId}/serviceAccounts/${provisioned.bootstrap.cloudBuildServiceAccount}`);
-  assert.equal(config.options.machineType, "E2_HIGHCPU_32");
+  assert.equal(config.options.machineType, "E2_HIGHCPU_8");
   assert.equal(config.options.diskSizeGb, 500);
   assert.equal(config.timeout, "7200s");
   assert.equal(config.queueTtl, "600s");
