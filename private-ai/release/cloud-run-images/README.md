@@ -12,6 +12,8 @@ The build identity builds nine deployable images plus `specialist_runtime_base` 
 
 `verify-phase-a-evidence.mjs` recursively verifies the index and build set. Phase B accepts only an exact `phase-a-evidence.json#GENERATION` and raw index SHA-256; a tag, wrong target, wrong project/region/repository, stale runtime-version key, changed source/spec or unqualified object is rejected before paid GPU work.
 
+The keyless submitter can call enabled project services through only `roles/serviceusage.serviceUsageConsumer`. For the exact existing `gs://azylgo-private-ai-20260831_cloudbuild` source-staging bucket it has only bucket-metadata/list access through `roles/storage.legacyBucketReader` and create-only upload access through `roles/storage.objectCreator`. It has no object update/delete role, no `roles/storage.objectUser`, and no project-wide Storage role. The dedicated build service account remains distinct and executes the submitted build.
+
 ## Phase B: GPU proof, then distributed preflight
 
 `validate-image-release-spec.mjs confirm-phase-b` has its own exact phrase and WIF identity. The Phase-B orchestrator is distinct from the Cloud Build submitter, image builder and workload service accounts. Phase B contains zero Cloud Build submissions.
