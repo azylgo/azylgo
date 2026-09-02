@@ -66,8 +66,29 @@ test("private-AI image toolchain is locked to independently verified bytes", asy
   assert.equal(sha256(requirementsLock), lock.specialistWheelLock.requirementsLockSha256);
   assert.equal(spec.specialistRuntime.requirementsLock, lock.specialistWheelLock.requirementsLock);
   assert.equal(spec.specialistRuntime.requirementsLockSha256, lock.specialistWheelLock.requirementsLockSha256);
+  assert.equal(spec.specialistRuntime.requiredDirectPackages.torch, lock.specialistWheelLock.torchCpuWheel.version);
+  assert.equal(lock.specialistWheelLock.torchCpuWheel.asset,
+    "torch-2.13.0+cpu-cp312-cp312-manylinux_2_28_x86_64.whl");
+  assert.equal(lock.specialistWheelLock.torchCpuWheel.sourcePage,
+    "https://download.pytorch.org/whl/cpu/torch/");
+  assert.equal(lock.specialistWheelLock.torchCpuWheel.url,
+    "https://download-r2.pytorch.org/whl/cpu/torch-2.13.0%2Bcpu-cp312-cp312-manylinux_2_28_x86_64.whl");
+  assert.equal(lock.specialistWheelLock.torchCpuWheel.sha256,
+    "4ca4a9394b0c771238a4f73590fdbbc4debad85ed0fa63d026ae1b085da7d6e2");
+  assert.equal(lock.specialistWheelLock.torchCpuWheel.sizeBytes, 191817609);
+  assert.deepEqual(lock.specialistWheelLock.torchCpuWheel.metadata, {
+    requiresPython: ">=3.10",
+    cudaDependencies: false,
+  });
+  assert.ok(lock.specialistWheelLock.torchCpuWheel.verification.includes("official-index-sha256-fragment-match"));
+  assert.ok(lock.specialistWheelLock.torchCpuWheel.verification.includes("independent-local-sha256"));
+  assert.ok(lock.specialistWheelLock.torchCpuWheel.verification.includes("embedded-metadata-no-cuda-dependencies"));
+  assert.match(requirementsInput.toString("utf8"), /^torch==2\.13\.0\+cpu$/m);
+  assert.match(requirementsLock.toString("utf8"),
+    /^torch==2\.13\.0\+cpu --hash=sha256:4ca4a9394b0c771238a4f73590fdbbc4debad85ed0fa63d026ae1b085da7d6e2$/m);
+  assert.doesNotMatch(requirementsLock.toString("utf8"), /^(?:cuda-bindings|cuda-toolkit|nvidia-[^=]+|triton)==/m);
   assert.equal(lock.specialistWheelLock.wheelCount, 89);
-  assert.equal(lock.specialistWheelLock.wheelBytes, 936675714);
+  assert.equal(lock.specialistWheelLock.wheelBytes, 601888031);
 
   for (const resolved of [
     "SPECIALIST_TRANSITIVE_WHEEL_LOCK_NOT_RECORDED",

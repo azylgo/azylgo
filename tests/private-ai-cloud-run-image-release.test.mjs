@@ -44,6 +44,10 @@ test("release spec declares exactly nine deployable images and stays fail-closed
   assert.equal(spec.specialistRuntime.requirementsLock,
     "private-ai/release/cloud-run-images/specialist-runtime.requirements.lock");
   assert.match(spec.specialistRuntime.requirementsLockSha256, /^[a-f0-9]{64}$/);
+  assert.equal(spec.specialistRuntime.requiredDirectPackages.torch, "2.13.0+cpu");
+  assert.equal(spec.buildDependencies.specialist_runtime_base.runtimeVersions.torch, "2.13.0+cpu");
+  assert.equal(spec.images.translation.runtimeVersions.torch, "2.13.0+cpu");
+  assert.equal(spec.images.retrieval.runtimeVersions.torch, "2.13.0+cpu");
   assert.equal(spec.activation.blockers.includes("SPECIALIST_TRANSITIVE_WHEEL_LOCK_NOT_RECORDED"), false);
   assert.equal(spec.activation.allowed, false);
   assert.ok(spec.activation.blockers.includes("IMMUTABLE_IMAGE_BUILD_NOT_EXECUTED"));
@@ -78,9 +82,16 @@ test("release spec declares exactly nine deployable images and stays fail-closed
   }
 });
 
-test("specialist final image installs only a hash-complete offline wheelhouse", async () => {
+test("specialist image downloads exact CPU wheels and installs only an offline wheelhouse", async () => {
   const dockerfile = await readFile(join(releaseDirectory, "specialist-runtime.Dockerfile"), "utf8");
+  const wheelFetchStage = dockerfile.slice(0, dockerfile.lastIndexOf("FROM ${PYTHON_IMAGE}"));
   const finalStage = dockerfile.slice(dockerfile.lastIndexOf("FROM ${PYTHON_IMAGE}"));
+  assert.match(wheelFetchStage,
+    /^[ \t]*--find-links=https:\/\/download\.pytorch\.org\/whl\/cpu\/torch\/[ \t]+\\[ \t]*$/m);
+  assert.equal((wheelFetchStage.match(/--find-links=/g) || []).length, 1);
+  assert.match(wheelFetchStage, /^[ \t]*--dest[ \t]+\/wheelhouse[ \t]+\\[ \t]*$/m);
+  assert.doesNotMatch(wheelFetchStage,
+    /--destination\b|--(?:extra-)?index-url|download\.pytorch\.org\/whl\/(?:test|cu\d+)\//);
   assert.match(finalStage, /RUN --network=none python -m pip install/);
   assert.match(finalStage, /--no-index/);
   assert.match(finalStage, /--only-binary=:all:/);

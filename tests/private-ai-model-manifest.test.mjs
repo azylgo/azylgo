@@ -3,6 +3,8 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 
 const root = new URL("../", import.meta.url);
+// Model labels expose the public release; immutable image evidence keeps the local +cpu build identity.
+const publicVersion = (version) => version.split("+", 1)[0];
 
 test("private AI model candidate is fixed, fine-tune-ready and fail-closed", async () => {
   const [manifest, staging, imageSpec, compatibilityProof] = await Promise.all([
@@ -19,10 +21,11 @@ test("private AI model candidate is fixed, fine-tune-ready and fail-closed", asy
     ["grounded-drafting", "6cee5e81ee83917806bbde320786a8fb61efebee"],
   ]);
   const specialist = imageSpec.buildDependencies.specialist_runtime_base.runtimeVersions;
+  assert.equal(specialist.torch, "2.13.0+cpu");
   const expectedRuntimeVersions = new Map([
     ["ocr-layout", `paddleocr-${specialist.paddleocr}+paddlepaddle-${specialist.paddlepaddle}`],
-    ["document-translation", `transformers-${specialist.transformers}+torch-${specialist.torch}`],
-    ["multilingual-retrieval", `sentence-transformers-${specialist["sentence-transformers"]}+transformers-${specialist.transformers}+torch-${specialist.torch}`],
+    ["document-translation", `transformers-${specialist.transformers}+torch-${publicVersion(specialist.torch)}`],
+    ["multilingual-retrieval", `sentence-transformers-${specialist["sentence-transformers"]}+transformers-${specialist.transformers}+torch-${publicVersion(specialist.torch)}`],
     ["structured-reasoning", `vllm-${imageSpec.baseImages.vllm.runtime.vllm}+cuda-${imageSpec.baseImages.vllm.runtime.cuda}`],
     ["grounded-drafting", `vllm-${imageSpec.baseImages.vllm.runtime.vllm}+cuda-${imageSpec.baseImages.vllm.runtime.cuda}`],
   ]);

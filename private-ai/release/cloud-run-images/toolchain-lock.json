@@ -117,11 +117,28 @@
   },
   "specialistWheelLock": {
     "platform": "CPython 3.12 linux/amd64",
+    "torchCpuWheel": {
+      "version": "2.13.0+cpu",
+      "asset": "torch-2.13.0+cpu-cp312-cp312-manylinux_2_28_x86_64.whl",
+      "sourcePage": "https://download.pytorch.org/whl/cpu/torch/",
+      "url": "https://download-r2.pytorch.org/whl/cpu/torch-2.13.0%2Bcpu-cp312-cp312-manylinux_2_28_x86_64.whl",
+      "sizeBytes": 191817609,
+      "sha256": "4ca4a9394b0c771238a4f73590fdbbc4debad85ed0fa63d026ae1b085da7d6e2",
+      "metadata": {
+        "requiresPython": ">=3.10",
+        "cudaDependencies": false
+      },
+      "verification": [
+        "official-index-sha256-fragment-match",
+        "independent-local-sha256",
+        "embedded-metadata-no-cuda-dependencies"
+      ]
+    },
     "requirementsInput": "private-ai/release/cloud-run-images/specialist-runtime.requirements.in",
-    "requirementsInputSha256": "0d34dc51b82ea79e9792d2d515d59ac49dbcb30ea92132fc36d29a6d024abb40",
+    "requirementsInputSha256": "d29dc0b7316d4e79680bca647c8e031881bd4b1bed54152ddba2d6c7640e6c40",
     "requirementsLock": "private-ai/release/cloud-run-images/specialist-runtime.requirements.lock",
-    "requirementsLockSha256": "adbd042f8e14f65fa5451b6452f75bb3736eae0d0ac14981024fb59c8368d7f5",
+    "requirementsLockSha256": "45ec1bd952b555e09933077b10874617b0500e4b1a94fb8aa12f0137792a8245",
     "wheelCount": 89,
-    "wheelBytes": 936675714
+    "wheelBytes": 601888031
   }
 }
