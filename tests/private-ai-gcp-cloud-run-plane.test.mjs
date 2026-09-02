@@ -302,14 +302,33 @@ test("managed image-release bootstrap is regional, keyless and separates submitt
   assert.match(builderSourceReader, /role\s+=\s+"roles\/storage\.legacyObjectReader"/);
   assert.match(builderSourceReader, /google_service_account\.image_builder\[0\]\.email/);
   assert.doesNotMatch(builderSourceReader, /condition|roles\/storage\.(?:objectViewer|objectUser|objectAdmin|admin)/);
+  const builderKmsSigner = bootstrap.match(
+    /resource "google_kms_crypto_key_iam_member" "image_builder_signer" \{[\s\S]*?\n\}/,
+  )?.[0] ?? "";
+  assert.match(builderKmsSigner, /count\s+=\s+local\.enabled_count/);
+  assert.match(builderKmsSigner, /crypto_key_id\s+=\s+google_kms_crypto_key\.image_signing\[0\]\.id/);
+  assert.match(builderKmsSigner, /role\s+=\s+"roles\/cloudkms\.signerVerifier"/);
+  assert.match(builderKmsSigner, /google_service_account\.image_builder\[0\]\.email/);
+  const builderKmsMetadataViewer = bootstrap.match(
+    /resource "google_kms_crypto_key_iam_member" "image_builder_metadata_viewer" \{[\s\S]*?\n\}/,
+  )?.[0] ?? "";
+  assert.match(builderKmsMetadataViewer, /count\s+=\s+local\.enabled_count/);
+  assert.match(builderKmsMetadataViewer, /crypto_key_id\s+=\s+google_kms_crypto_key\.image_signing\[0\]\.id/);
+  assert.match(builderKmsMetadataViewer, /role\s+=\s+"roles\/cloudkms\.viewer"/);
+  assert.match(builderKmsMetadataViewer, /google_service_account\.image_builder\[0\]\.email/);
+  assert.equal((bootstrap.match(/roles\/cloudkms\.viewer/g) || []).length, 1);
+  const phaseBPublicKeyViewer = bootstrap.match(
+    /resource "google_kms_crypto_key_iam_member" "phase_b_public_key_viewer" \{[\s\S]*?\n\}/,
+  )?.[0] ?? "";
+  assert.match(phaseBPublicKeyViewer, /role\s+=\s+"roles\/cloudkms\.publicKeyViewer"/);
+  assert.doesNotMatch(phaseBPublicKeyViewer, /roles\/cloudkms\.viewer/);
   assert.match(bootstrap, /roles\/artifactregistry\.writer/);
-  assert.match(bootstrap, /roles\/cloudkms\.signerVerifier/);
   assert.match(bootstrap, /roles\/storage\.objectCreator/);
   assert.match(bootstrap, /roles\/storage\.objectViewer/);
   assert.doesNotMatch(bootstrap, /roles\/(?:owner|editor)|roles\/storage\.(?:admin|objectAdmin|objectUser)|service_account_key|serviceAccountTokenCreator/);
   for (const projectBinding of bootstrap.matchAll(
     /resource "google_project_iam_member" "[^"]+" \{[\s\S]*?\n\}/g,
-  )) assert.doesNotMatch(projectBinding[0], /roles\/storage\./);
+  )) assert.doesNotMatch(projectBinding[0], /roles\/(?:storage\.|cloudkms\.viewer)/);
   assert.match(bootstrap, /public_access_prevention\s+=\s+"enforced"/);
   assert.match(bootstrap, /uniform_bucket_level_access\s+=\s+true/);
   assert.match(bootstrap, /retention_period\s+=\s+2592000/);

@@ -100,6 +100,10 @@ test("private-AI image publication uses one exact managed regional Cloud Build p
   assert.doesNotMatch(entrypoint, /service-account-key|key-file|retry build|gcloud builds submit|gcloud["'], \["run"/);
   assert.doesNotMatch(entrypoint, /productionGpuEvidence|distributedNetworkEvidence|governanceEvidence|activeManifestObject/);
   assert.match(docs, /create-only GCS evidence writes using `ifGenerationMatch=0`/);
+  assert.match(docs, /`roles\/cloudkms\.signerVerifier` plus `roles\/cloudkms\.viewer`/);
+  assert.match(docs, /exact `image-signing` CryptoKey/);
+  assert.match(docs, /`cloudkms\.cryptoKeys\.get` and `cloudkms\.cryptoKeyVersions\.get`/);
+  assert.match(docs, /Neither role is granted project-wide/);
 
   const provisioned = structuredClone(spec);
   provisioned.bootstrap.cloudBuildSubmitterServiceAccount =
