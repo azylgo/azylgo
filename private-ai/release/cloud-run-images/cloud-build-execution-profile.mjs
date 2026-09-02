@@ -100,7 +100,7 @@ export function materializeCloudBuildConfig({ spec, sourceSha }) {
         "--spec", "private-ai/release/cloud-run-images/image-release-spec.json",
         "--confirmed-plan", "release-confirmation/confirmed-plan.json",
         "--repository-root", "/workspace",
-        "--output-directory", "/workspace/release-evidence",
+        "--output-directory", "/tmp/azylgo-private-ai-release-evidence",
       ],
       env: [
         `AZYLGO_CLOUD_BUILD_EXECUTION_PROFILE_SHA256=${profileSha256}`,

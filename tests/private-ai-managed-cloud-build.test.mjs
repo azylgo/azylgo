@@ -119,6 +119,8 @@ test("private-AI image publication uses one exact managed regional Cloud Build p
   assert.equal(config.timeout, "7200s");
   assert.equal(config.queueTtl, "600s");
   assert.ok(config.steps[0].env.includes(`GITHUB_SHA=${sourceSha}`));
+  assert.ok(config.steps[0].args.includes("/tmp/azylgo-private-ai-release-evidence"));
+  assert.equal(config.steps[0].args.includes("/workspace/release-evidence"), false);
   assert.match(cloudBuildExecutionProfileDigest(provisioned), /^[a-f0-9]{64}$/);
 
   const buildId = "f44768d3-772b-4412-a45d-baca60a23a52";
