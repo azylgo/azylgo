@@ -295,6 +295,13 @@ test("managed image-release bootstrap is regional, keyless and separates submitt
   assert.match(submitterSourceCreator, /bucket\s+=\s+"\$\{var\.project_id\}_cloudbuild"/);
   assert.match(submitterSourceCreator, /role\s+=\s+"roles\/storage\.objectCreator"/);
   assert.match(submitterSourceCreator, /google_service_account\.image_release_submitter\[0\]\.email/);
+  const builderSourceReader = bootstrap.match(
+    /resource "google_storage_bucket_iam_member" "image_builder_source_reader" \{[\s\S]*?\n\}/,
+  )?.[0] ?? "";
+  assert.match(builderSourceReader, /bucket\s+=\s+"\$\{var\.project_id\}_cloudbuild"/);
+  assert.match(builderSourceReader, /role\s+=\s+"roles\/storage\.legacyObjectReader"/);
+  assert.match(builderSourceReader, /google_service_account\.image_builder\[0\]\.email/);
+  assert.doesNotMatch(builderSourceReader, /condition|roles\/storage\.(?:objectViewer|objectUser|objectAdmin|admin)/);
   assert.match(bootstrap, /roles\/artifactregistry\.writer/);
   assert.match(bootstrap, /roles\/cloudkms\.signerVerifier/);
   assert.match(bootstrap, /roles\/storage\.objectCreator/);

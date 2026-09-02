@@ -296,6 +296,14 @@ resource "google_service_account_iam_member" "submitter_acts_as_builder" {
   member             = "serviceAccount:${google_service_account.image_release_submitter[0].email}"
 }
 
+resource "google_storage_bucket_iam_member" "image_builder_source_reader" {
+  count = local.enabled_count
+
+  bucket = "${var.project_id}_cloudbuild"
+  role   = "roles/storage.legacyObjectReader"
+  member = "serviceAccount:${google_service_account.image_builder[0].email}"
+}
+
 resource "google_artifact_registry_repository_iam_member" "image_builder_writer" {
   count = local.enabled_count
 
