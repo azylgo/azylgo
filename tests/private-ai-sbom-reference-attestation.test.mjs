@@ -64,12 +64,13 @@ function bundle(statementValue = statement(), overrides = {}) {
     dsseEnvelope: envelope(statementValue),
     verificationMaterial: {
       tlogEntries: [{
-        logIndex: "0",
-        integratedTime: "0",
+        logIndex: "2689955698",
+        integratedTime: "1788378779",
         logId: { keyId: "cmVrb3ItdjIta2V5" },
-        kindVersion: { kind: "hashedrekord", version: "0.0.2" },
-        canonicalizedBody: "cmVrb3ItdjItY2Fub25pY2FsLWJvZHk=",
+        kindVersion: { kind: "dsse", version: "0.0.1" },
+        canonicalizedBody: "cHJvZHVjdGlvbi1zaGFwZWQtZHNzZS1ib2R5",
         inclusionPromise: { signedEntryTimestamp: "c2lnbmVkLWVudHJ5LXRpbWVzdGFtcA==" },
+        inclusionProof: { logIndex: "2568051436", rootHash: "cmVrb3Itcm9vdC1oYXNo", treeSize: "2568051452", hashes: [] },
         ...overrides,
       }],
     },
@@ -107,12 +108,19 @@ test("compact SBOM reference is deterministic and does not embed the SPDX docume
   assert.equal(validateSbomReferencePredicate({ predicate: first, ...values }), first);
 });
 
-test("exact DSSE statement and Rekor v2 bundle accept integratedTime zero", () => {
+test("exact statement accepts the production Cosign DSSE entry and the hashedrekord zero-time alternate", () => {
   const values = referenceValues();
   const exactStatement = statement(values);
   const exactBundle = bundle(exactStatement);
   assert.equal(validateSbomReferenceStatement({ statement: exactStatement, ...values }), exactStatement);
   assert.equal(validateSbomAttestationBundle({ bundle: exactBundle, ...values }), exactBundle);
+  const hashedrekord = bundle(exactStatement, {
+    logIndex: "0",
+    integratedTime: "0",
+    kindVersion: { kind: "hashedrekord", version: "0.0.2" },
+    inclusionProof: undefined,
+  });
+  assert.equal(validateSbomAttestationBundle({ bundle: hashedrekord, ...values }), hashedrekord);
 });
 
 test("Cosign JSONL verification output must contain the exact attestation", () => {
@@ -166,7 +174,8 @@ test("bundle validation fails closed on missing or malformed Rekor evidence", ()
   for (const invalid of [
     { integratedTime: "-1" },
     { logIndex: "-1" },
-    { kindVersion: { kind: "dsse", version: "0.0.1" } },
+    { kindVersion: { kind: "dsse", version: "0.0.2" } },
+    { kindVersion: { kind: "hashedrekord", version: "0.0.1" } },
     { canonicalizedBody: "" },
     { inclusionPromise: undefined, inclusionProof: undefined },
   ]) {
@@ -198,8 +207,8 @@ test("publisher never sends full SPDX to Cosign and never disables transparency 
   assert.doesNotMatch(publisher, /"--predicate", sbomPath/);
   assert.doesNotMatch(publisher, /"--type", "spdxjson"/);
   assert.doesNotMatch(publisher, /tlog-upload|insecure-ignore-tlog/);
-  assert.match(contract, /kindVersion\?\.kind !== "hashedrekord"/);
-  assert.match(contract, /kindVersion\?\.version !== "0\.0\.2"/);
+  assert.match(contract, /SUPPORTED_REKOR_KIND_VERSIONS/);
+  assert.match(contract, /"dsse\/0\.0\.1", "hashedrekord\/0\.0\.2"/);
   assert.equal(spec.schemaVersion, "azylgo.private-ai.cloud-run-image-release-spec.v3");
   assert.equal(spec.twoPhaseRelease.phaseA.evidenceSchemaVersion, "azylgo.private-ai.cloud-run-phase-a-evidence.v2");
   assert.equal(spec.evidenceExpectations.sbom.predicateType, SBOM_REFERENCE_PREDICATE_TYPE);
