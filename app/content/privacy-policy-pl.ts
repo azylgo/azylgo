@@ -95,12 +95,12 @@ export const privacyPolicyPl = {
     },
     providers: {
       heading: "5. Dostawcy i udostępnianie",
-      infrastructure: "Cloudflare zapewnia hosting, bazę danych D1, magazyn plików R2, wysyłkę wiadomości systemowych, zabezpieczenia, logi techniczne i — po uruchomieniu analizy dokumentu — Workers AI. Google działa jako dostawca tożsamości wyłącznie wtedy, gdy użytkownik wybierze logowanie Google.",
+      infrastructure: "Cloudflare zapewnia hosting aplikacji, bazę danych D1, magazyn plików R2, wysyłkę wiadomości systemowych, zabezpieczenia i logi techniczne. Google Cloud zapewnia w UE wydzielone zasoby obliczeniowe, prywatną sieć i techniczny magazyn potrzebny do działania samodzielnie utrzymywanej usługi AI AzylGo oraz działa w tym zakresie jako podmiot przetwarzający. Usługa AI jest dostępna wyłącznie przez prywatną sieć i prywatne powiązanie usług. Jest to odrębne od opcjonalnego logowania Google: Google działa jako dostawca tożsamości tylko wtedy, gdy użytkownik wybierze ten sposób logowania.",
       sharing: "Dokumenty mogą zostać udostępnione uprawnionemu profilowi lub organizacji tylko przez funkcję dostępu uruchomioną przez użytkownika. Dostawcy mogą przetwarzać dane poza Europejskim Obszarem Gospodarczym na podstawie stosowanych przez nich mechanizmów ochrony danych.",
     },
     artificialIntelligence: {
       heading: "6. AI i decyzje",
-      processing: "Analiza dokumentu przez Cloudflare Workers AI rozpoczyna się dopiero po świadomym działaniu użytkownika. Plik i wynik służą odczytaniu i uporządkowaniu treści. AzylGo nie używa danych sprawy do trenowania własnych modeli, a Cloudflare deklaruje, że treści klientów Workers AI nie są używane do trenowania modeli bez wyraźnej zgody.",
+      processing: "Analiza dokumentu rozpoczyna się dopiero po świadomym działaniu użytkownika. Plik jest szyfrowany przed przekazaniem prywatną siecią do własnej usługi AI AzylGo w UE; nie korzystamy z hostowanego modelu ani zewnętrznego zastępstwa. Dane sprawy nie służą do trenowania modeli. Wynik jest zawsze roboczy i wymaga sprawdzenia przez człowieka. Automatyczny odczyt obsługuje obecnie JPG, PNG i WEBP; pliki PDF pozostają bezpiecznie zapisane i wymagają sprawdzenia ręcznego.",
       limitations: "OCR i AI mogą się mylić. AzylGo nie podejmuje wyłącznie zautomatyzowanych decyzji wywołujących skutki prawne i nie zastępuje sprawdzenia oryginalnego dokumentu ani porady uprawnionej osoby.",
     },
     retention: {

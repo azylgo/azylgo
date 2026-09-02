@@ -42,9 +42,19 @@
   "images": {
     "binding": "IMAGES"
   },
-  "ai": {
-    "binding": "AI"
-  },
+  "services": [
+    {
+      "binding": "PRIVATE_AI_SERVICE",
+      "service": "azylgo-private-ai-eu"
+    }
+  ],
+  "workflows": [
+    {
+      "name": "azylgo-private-ai-document-analysis",
+      "binding": "PRIVATE_AI_DOCUMENT_ANALYSIS",
+      "class_name": "PrivateAiDocumentAnalysisWorkflow"
+    }
+  ],
   "observability": {
     "enabled": true,
     "logs": {

@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { getLegacyWorkspaceMessages } from "../../../content";
 import type { PortalCaseDetail } from "../../../../db/portal";
 import CaseInterview from "./CaseInterview";
@@ -97,6 +97,9 @@ export default function CaseWorkspace({ initialCase }: { initialCase: PortalCase
   const [busy, setBusy] = useState("");
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
+  const analysisPollRef = useRef<AbortController | null>(null);
+
+  useEffect(() => () => analysisPollRef.current?.abort(), []);
 
   async function send(action: string, payload: Record<string, string | boolean>) {
     setBusy(action);
@@ -224,14 +227,51 @@ export default function CaseWorkspace({ initialCase }: { initialCase: PortalCase
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ documentId }),
       });
-      const data = await response.json() as PortalCaseDetail & { error?: string };
-      if (!response.ok) throw new Error(data.error || c.generalError);
+      const data = await response.json() as PortalCaseDetail & { error?: string; state?: PortalCaseDetail };
+      if (!response.ok) {
+        if (data.state) setPortalCase(data.state);
+        throw new Error(data.error || c.generalError);
+      }
       setPortalCase(data);
-      setNotice(c.analysisHumanReview);
+      if (response.status === 202) {
+        setNotice(c.analysisPending);
+        analysisPollRef.current?.abort();
+        const controller = new AbortController();
+        analysisPollRef.current = controller;
+        void pollDocumentAnalysis(documentId, controller);
+      } else {
+        setNotice(c.analysisHumanReview);
+      }
     } catch (requestError) {
       setError(requestError instanceof Error ? requestError.message : c.generalError);
     } finally {
       setBusy("");
+    }
+  }
+
+  async function pollDocumentAnalysis(documentId: string, controller: AbortController) {
+    try {
+      for (let attempt = 0; attempt < 120; attempt += 1) {
+        await new Promise((resolve) => window.setTimeout(resolve, 5_000));
+        if (controller.signal.aborted) return;
+        const refreshResponse = await fetch(`/api/portal/case?caseId=${encodeURIComponent(portalCase.id)}`, {
+          cache: "no-store",
+          signal: controller.signal,
+        });
+        const refreshed = await refreshResponse.json() as PortalCaseDetail & { error?: string };
+        if (!refreshResponse.ok) throw new Error(refreshed.error || c.generalError);
+        setPortalCase(refreshed);
+        const analysis = refreshed.documents.find((document) => document.id === documentId)?.analysis;
+        if (!analysis || analysis.status !== "processing") {
+          if (analysis?.status === "needs_review" || analysis?.status === "ready") setNotice(c.analysisHumanReview);
+          return;
+        }
+      }
+      setNotice(c.analysisPollingStopped);
+    } catch {
+      if (!controller.signal.aborted) setNotice(c.analysisPollingStopped);
+    } finally {
+      if (analysisPollRef.current === controller) analysisPollRef.current = null;
     }
   }
 
@@ -364,7 +404,7 @@ export default function CaseWorkspace({ initialCase }: { initialCase: PortalCase
             <div className="case-document-list">
               {portalCase.documents.map((document) => {
                 const analysis = document.analysis;
-                const isAnalyzing = busy === `analyze_document:${document.id}`;
+                const isAnalyzing = busy === `analyze_document:${document.id}` || analysis?.status === "processing";
                 const showResult = analysis && ["ready", "needs_review"].includes(analysis.status);
                 return (
                   <article className="case-document-card" key={document.id}>
@@ -383,7 +423,7 @@ export default function CaseWorkspace({ initialCase }: { initialCase: PortalCase
                         <strong>{c.analysisTitle}</strong>
                         <p>{c.analysisConsent}</p>
                       </div>
-                      <button className="case-secondary" type="button" onClick={() => analyzeDocument(document.id)} disabled={Boolean(busy)}>
+                      <button className="case-secondary" type="button" onClick={() => analyzeDocument(document.id)} disabled={Boolean(busy) || analysis?.status === "processing"}>
                         {isAnalyzing ? c.analyzingDocument : c.analyzeDocument}
                       </button>
                     </div>

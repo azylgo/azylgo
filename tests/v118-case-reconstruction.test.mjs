@@ -174,8 +174,13 @@ test("v1.18 document endpoints keep the approved limits and safe file checks", a
   assert.match(upload, /SHA-256/);
   assert.match(upload, /sameOrigin/);
   assert.doesNotMatch(upload, /searchParams\.get\(["']profile/i);
-  assert.match(analysis, /analyzeDocumentWithAi/);
-  assert.match(analysis, /completeV118DocumentAnalysis/);
+  assert.match(analysis, /PRIVATE_AI_DOCUMENT_ANALYSIS/);
+  assert.match(analysis, /ensurePrivateAiDocumentAnalysisWorkflow\(workflow, \{ kind: "v118", documentId, token \}\)/);
+  assert.match(analysis, /healTerminalPrivateAiWorkflowAdmission/);
+  assert.match(analysis, /operationId: token/);
+  assert.match(analysis, /}, 202\)/);
+  assert.match(analysis, /PRIVATE_AI_PDF_UNSUPPORTED/);
+  assert.doesNotMatch(analysis, /analyzeDocumentWithAi|completeV118DocumentAnalysis/);
   assert.doesNotMatch(analysis, /deadlineDays|daysLeft/);
   assert.match(reconstruction, /sameOrigin/);
   assert.match(reconstruction, /saveV118Supplemental/);

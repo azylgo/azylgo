@@ -11,11 +11,30 @@ const CLOUDFLARE_WORKERS_STUB =
     export function waitUntil(promise) {
       return Promise.resolve(promise);
     }
+    export class WorkflowEntrypoint {
+      constructor(ctx, env) {
+        this.ctx = ctx;
+        this.env = env;
+      }
+    }
+  `);
+
+const CLOUDFLARE_WORKFLOWS_STUB =
+  "data:text/javascript," + encodeURIComponent(`
+    export class NonRetryableError extends Error {
+      constructor(message, name = "NonRetryableError") {
+        super(message);
+        this.name = name;
+      }
+    }
   `);
 
 export async function resolve(specifier, context, nextResolve) {
   if (specifier === "cloudflare:workers") {
     return { url: CLOUDFLARE_WORKERS_STUB, shortCircuit: true };
+  }
+  if (specifier === "cloudflare:workflows") {
+    return { url: CLOUDFLARE_WORKFLOWS_STUB, shortCircuit: true };
   }
   try {
     return await nextResolve(specifier, context);

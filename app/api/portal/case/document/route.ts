@@ -56,6 +56,11 @@ async function detectContentType(file: File) {
   return null;
 }
 
+async function digest(file: File) {
+  const bytes = new Uint8Array(await crypto.subtle.digest("SHA-256", await file.arrayBuffer()));
+  return `sha256:${Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("")}`;
+}
+
 function safeFailure(error: unknown, operation: string) {
   if (error instanceof PortalActionError) return jsonError(error.message, error.status);
   console.error(JSON.stringify({ message: operation, error: error instanceof Error ? error.message : String(error) }));
@@ -91,16 +96,20 @@ export async function POST(request: Request) {
     const portalCase = await getPortalCase(user, caseId);
     const objectKey = `case-documents/${portalCase.profileId}/${caseId}/${crypto.randomUUID()}`;
     const bucket = portalBucket();
-    await bucket.put(objectKey, file, {
+    const fileDigest = await digest(file);
+    const stored = await bucket.put(objectKey, file, {
       httpMetadata: { contentType },
-      customMetadata: { caseId, profileId: portalCase.profileId },
+      customMetadata: { caseId, profileId: portalCase.profileId, digest: fileDigest },
     });
+    if (!stored?.version) throw new Error("CASE_DOCUMENT_R2_VERSION_MISSING");
     try {
       return NextResponse.json(await registerCaseDocument(user, caseId, {
         objectKey,
         originalFilename: safeFilename(file.name),
         contentType,
         sizeBytes: file.size,
+        digest: fileDigest,
+        objectVersion: stored.version,
         category,
         note,
         requirementId: requirementId || null,

@@ -7,7 +7,8 @@ const MIGRATION_NAME = "0020_intake_r1_v2.sql";
 const PROCEDURE_MIGRATION_NAME = "0023_intake_r1_procedure_unknown.sql";
 const LIFE_TO_LAW_IDEMPOTENCY_MIGRATION_NAME = "0024_life_to_law_idempotency.sql";
 const ROLLBACK_BRIDGE_MIGRATION_NAME = "0025_intake_procedure_rollback_bridge.sql";
-const LATEST_MIGRATION_NAME = ROLLBACK_BRIDGE_MIGRATION_NAME;
+const PRIVATE_AI_RECEIPT_MIGRATION_NAME = "0026_private_ai_analysis_receipts.sql";
+const LATEST_MIGRATION_NAME = PRIVATE_AI_RECEIPT_MIGRATION_NAME;
 const drizzleDirectory = new URL("../drizzle/", import.meta.url);
 const read = (path) => readFile(new URL(path, import.meta.url), "utf8");
 
@@ -504,6 +505,7 @@ test("0020, runtime bootstrap, journal, and Drizzle registration remain aligned"
   assert.match(journal, /"idx": 23[\s\S]*"tag": "0023_intake_r1_procedure_unknown"/);
   assert.match(journal, /"idx": 24[\s\S]*"tag": "0024_life_to_law_idempotency"/);
   assert.match(journal, /"idx": 25[\s\S]*"tag": "0025_intake_procedure_rollback_bridge"/);
+  assert.match(journal, /"idx": 26[\s\S]*"tag": "0026_private_ai_analysis_receipts"/);
   const procedureMigration = await read("../drizzle/0023_intake_r1_procedure_unknown.sql");
   const rollbackBridgeMigration = await read("../drizzle/0025_intake_procedure_rollback_bridge.sql");
   assert.match(procedureMigration, /ALTER TABLE intake_r1_drafts ADD COLUMN procedure_status/);

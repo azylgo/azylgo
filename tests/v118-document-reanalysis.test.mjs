@@ -3,21 +3,25 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 
 test("document reanalysis supersedes old OCR observations and proceeding candidates", async () => {
-  const wrapper = await readFile(new URL("../db/v118-document-analysis.ts", import.meta.url), "utf8");
+  const workflow = await readFile(new URL("../worker/private-ai-document-analysis-workflow.ts", import.meta.url), "utf8");
   const route = await readFile(new URL("../app/api/portal/v118/documents/analysis/route.ts", import.meta.url), "utf8");
-  assert.match(wrapper, /superseded_at = CURRENT_TIMESTAMP/);
-  assert.match(wrapper, /status = 'superseded'/);
-  assert.match(wrapper, /source_type = 'ocr'/);
-  assert.match(wrapper, /source_type = 'document'/);
-  assert.match(wrapper, /completeV118DocumentAnalysis/);
-  assert.match(route, /completeV118DocumentAnalysisSafely/);
+  assert.match(workflow, /superseded_at = CURRENT_TIMESTAMP/);
+  assert.match(workflow, /status = 'superseded'/);
+  assert.match(workflow, /source_type = 'ocr'/);
+  assert.match(workflow, /source_type = 'document'/);
+  assert.match(workflow, /status = 'processing' AND analysis_provider = \?/);
+  assert.match(route, /ensurePrivateAiDocumentAnalysisWorkflow/);
+  assert.doesNotMatch(route, /completeV118DocumentAnalysisSafely|analyzeDocumentWithAi/);
 });
 
 test("reanalysis keeps the original uploaded file and reapplies the subject boundary", async () => {
-  const wrapper = await readFile(new URL("../db/v118-document-analysis.ts", import.meta.url), "utf8");
+  const workflow = await readFile(new URL("../worker/private-ai-document-analysis-workflow.ts", import.meta.url), "utf8");
   const route = await readFile(new URL("../app/api/portal/v118/documents/analysis/route.ts", import.meta.url), "utf8");
-  assert.doesNotMatch(wrapper, /DELETE FROM v118_profile_documents/);
-  assert.doesNotMatch(wrapper, /portalBucket\(\)\.delete/);
+  assert.doesNotMatch(workflow, /DELETE FROM v118_profile_documents/);
+  assert.doesNotMatch(route, /portalBucket\(\)\.delete/);
   assert.match(route, /getV118DocumentSubject/);
-  assert.match(route, /suppressV118DocumentCandidatesForNonOwner/);
+  assert.match(workflow, /v118_document_subjects/);
+  assert.match(workflow, /subject_type[\s\S]*?profile_owner/);
+  assert.match(workflow, /verification_status = CASE/);
+  assert.match(workflow, /v118_document_bundles SET status = 'needs_review'/);
 });

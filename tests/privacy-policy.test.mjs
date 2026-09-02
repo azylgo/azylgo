@@ -32,7 +32,13 @@ test("privacy policy is public, linked and discloses the Google data boundary", 
   assert.match(copy, /email: "email"/);
   assert.match(copy, /profile: "profile"/);
   assert.match(copy, /Nie uzyskujemy dostępu do Gmaila, Dysku Google ani kontaktów/);
-  assert.match(copy, /Cloudflare Workers AI/);
+  assert.match(copy, /samodzielnie utrzymywanej usługi AI AzylGo/);
+  assert.match(copy, /Google Cloud zapewnia w UE wydzielone zasoby obliczeniowe, prywatną sieć/);
+  assert.match(copy, /odrębne od opcjonalnego logowania Google/);
+  assert.match(copy, /wyłącznie przez prywatną sieć/);
+  assert.match(copy, /nie korzystamy z hostowanego modelu ani zewnętrznego zastępstwa/);
+  assert.match(copy, /pliki PDF pozostają bezpiecznie zapisane i wymagają sprawdzenia ręcznego/);
+  assert.doesNotMatch(copy, /Cloudflare Workers AI/);
   assert.doesNotMatch(copy, /(?:30|90) dni/);
   assert.match(landing, /href="\/polityka-prywatnosci"/);
   assert.match(accountActions, /href="\/polityka-prywatnosci"/);

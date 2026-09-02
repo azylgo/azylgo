@@ -6,6 +6,10 @@ import {
   ensureAccountDeletionLockSchema,
 } from "../lib/account-deletion-lock";
 import type { DocumentAnalysis, DocumentImportantDate } from "../lib/document-analysis";
+import {
+  createPrivateAiWorkflowToken,
+  privateAiProviderPhase,
+} from "../lib/private-ai-document-analysis";
 import { interviewPlanPl } from "../app/content/interview-plan-pl";
 import {
   interviewDefinition,
@@ -46,6 +50,33 @@ export class PortalActionError extends Error {
     this.name = "PortalActionError";
     this.status = status;
   }
+}
+
+export type PrivateAiAnalysisAdmission = {
+  state: "started" | "existing";
+  token: string;
+  provider: string;
+  requestedByAccountId: string;
+};
+
+const ACTIVE_PRIVATE_AI_PROVIDER = /^private-ai:(pending|ocr|publishing):(pai_[0-9a-f]{32})$/;
+
+export function activePrivateAiAnalysisAdmission(row: {
+  status: string;
+  provider: string;
+  requestedByAccountId: string | null;
+}): PrivateAiAnalysisAdmission | null {
+  if (row.status !== "processing") return null;
+  const match = ACTIVE_PRIVATE_AI_PROVIDER.exec(row.provider);
+  if (!match || !row.requestedByAccountId) {
+    throw new PortalActionError("Analiza dokumentu jest już w toku.", 409);
+  }
+  return {
+    state: "existing",
+    token: match[2],
+    provider: row.provider,
+    requestedByAccountId: row.requestedByAccountId,
+  };
 }
 
 export type PortalAccount = {
@@ -541,6 +572,8 @@ const SCHEMA_STATEMENTS = [
     original_filename TEXT NOT NULL,
     content_type TEXT NOT NULL,
     size_bytes INTEGER NOT NULL,
+    digest TEXT NOT NULL DEFAULT '',
+    object_version TEXT NOT NULL DEFAULT '',
     category TEXT NOT NULL DEFAULT 'other' CHECK (category IN ('decision', 'letter', 'identity', 'evidence', 'medical', 'other')),
     note TEXT NOT NULL DEFAULT '',
     uploaded_by_account_id TEXT NOT NULL,
@@ -557,6 +590,8 @@ const SCHEMA_STATEMENTS = [
     status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'processing', 'ready', 'needs_review', 'failed', 'unavailable')),
     provider TEXT NOT NULL DEFAULT '',
     extracted_object_key TEXT,
+    extracted_object_version TEXT,
+    extracted_digest TEXT,
     detected_type TEXT NOT NULL DEFAULT '',
     detected_title TEXT NOT NULL DEFAULT '',
     authority TEXT NOT NULL DEFAULT '',
@@ -576,6 +611,47 @@ const SCHEMA_STATEMENTS = [
     FOREIGN KEY (document_id) REFERENCES case_documents(id),
     FOREIGN KEY (case_id) REFERENCES portal_cases(id),
     FOREIGN KEY (requested_by_account_id) REFERENCES accounts(id)
+  )`,
+  `CREATE TABLE IF NOT EXISTS private_ai_analysis_receipts (
+    id TEXT PRIMARY KEY,
+    kind TEXT NOT NULL CHECK (kind IN ('case', 'v118')),
+    document_id TEXT NOT NULL,
+    workflow_token TEXT NOT NULL,
+    operation TEXT NOT NULL CHECK (operation IN ('ocr-layout', 'extract-facts')),
+    job_id TEXT NOT NULL UNIQUE,
+    attempt_id TEXT NOT NULL,
+    manifest_id TEXT NOT NULL,
+    input_digest TEXT NOT NULL,
+    result_digest TEXT NOT NULL,
+    source_digest TEXT NOT NULL,
+    source_version_id TEXT NOT NULL,
+    claims_json TEXT NOT NULL,
+    unknowns_json TEXT NOT NULL,
+    extracted_object_key TEXT,
+    extracted_object_version TEXT,
+    extracted_digest TEXT,
+    published_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    ack_started_at TEXT,
+    ack_attempts INTEGER NOT NULL DEFAULT 0,
+    ack_last_error TEXT NOT NULL DEFAULT '',
+    ack_terminal_at TEXT,
+    ack_terminal_code TEXT NOT NULL DEFAULT '',
+    acked_at TEXT,
+    UNIQUE (kind, document_id, workflow_token, operation)
+  )`,
+  `CREATE TABLE IF NOT EXISTS private_ai_r2_cleanup_outbox (
+    id TEXT PRIMARY KEY,
+    object_key TEXT NOT NULL UNIQUE,
+    kind TEXT NOT NULL CHECK (kind IN ('case', 'v118')),
+    document_id TEXT NOT NULL,
+    workflow_token TEXT NOT NULL,
+    reason TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'done')),
+    attempts INTEGER NOT NULL DEFAULT 0,
+    last_error TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    completed_at TEXT
   )`,
   `CREATE TABLE IF NOT EXISTS case_document_requirements (
     id TEXT PRIMARY KEY,
@@ -740,6 +816,9 @@ const SCHEMA_STATEMENTS = [
   "CREATE INDEX IF NOT EXISTS task_due_status_idx ON case_tasks(due_date, status)",
   "CREATE INDEX IF NOT EXISTS case_document_case_idx ON case_documents(case_id, deleted_at, created_at)",
   "CREATE INDEX IF NOT EXISTS case_document_analysis_case_idx ON case_document_analyses(case_id, status)",
+  "CREATE INDEX IF NOT EXISTS private_ai_receipt_document_idx ON private_ai_analysis_receipts(kind, document_id, published_at)",
+  "CREATE INDEX IF NOT EXISTS private_ai_receipt_ack_pending_idx ON private_ai_analysis_receipts(acked_at, ack_terminal_at, published_at, ack_attempts)",
+  "CREATE INDEX IF NOT EXISTS private_ai_r2_cleanup_pending_idx ON private_ai_r2_cleanup_outbox(status, attempts, created_at)",
   "CREATE INDEX IF NOT EXISTS case_requirement_case_idx ON case_document_requirements(case_id, status)",
   "CREATE UNIQUE INDEX IF NOT EXISTS case_requirement_template_unique ON case_document_requirements(case_id, template_key) WHERE template_key IS NOT NULL",
   "CREATE INDEX IF NOT EXISTS case_reminder_due_idx ON case_reminders(status, remind_on)",
@@ -2890,7 +2969,7 @@ export async function saveCaseModuleResult(
 export async function registerCaseDocument(
   user: PortalUser,
   caseId: string,
-  file: { objectKey: string; originalFilename: string; contentType: string; sizeBytes: number; category: string; note: string; requirementId: string | null },
+  file: { objectKey: string; originalFilename: string; contentType: string; sizeBytes: number; digest: string; objectVersion: string; category: string; note: string; requirementId: string | null },
 ) {
   const current = await getPortalCase(user, caseId);
   const { account } = await ensureAccount(user);
@@ -2905,9 +2984,13 @@ export async function registerCaseDocument(
   const statements = [
     db.prepare(
       `INSERT INTO case_documents
-       (id, case_id, profile_id, object_key, original_filename, content_type, size_bytes, category, note, uploaded_by_account_id)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    ).bind(documentId, caseId, current.profileId, file.objectKey, file.originalFilename, file.contentType, file.sizeBytes, file.category, file.note, account.id),
+       (id, case_id, profile_id, object_key, original_filename, content_type, size_bytes, digest, object_version,
+        category, note, uploaded_by_account_id)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ).bind(
+      documentId, caseId, current.profileId, file.objectKey, file.originalFilename, file.contentType,
+      file.sizeBytes, file.digest, file.objectVersion, file.category, file.note, account.id,
+    ),
     db.prepare("UPDATE portal_cases SET updated_at = CURRENT_TIMESTAMP WHERE id = ?").bind(caseId),
     caseEventStatement(db, caseId, account.id, "document", "system.document_uploaded", file.originalFilename),
   ];
@@ -2944,20 +3027,82 @@ export async function getCaseDocument(user: PortalUser, documentId: string): Pro
   };
 }
 
+type CaseAnalysisAdmissionRow = {
+  status: string;
+  provider: string;
+  requested_by_account_id: string | null;
+};
+
+const CASE_ANALYSIS_RESTARTABLE_STATUSES = new Set(["pending", "ready", "needs_review", "failed", "unavailable"]);
+
+async function currentCaseAnalysisAdmission(
+  db: D1Database,
+  documentId: string,
+  caseId: string,
+) {
+  return db.prepare(
+    `SELECT status, provider, requested_by_account_id
+     FROM case_document_analyses
+     WHERE document_id = ? AND case_id = ?`,
+  ).bind(documentId, caseId).first<CaseAnalysisAdmissionRow>();
+}
+
+export async function claimCaseDocumentAnalysisAttempt(
+  db: D1Database,
+  documentId: string,
+  caseId: string,
+  requestedByAccountId: string,
+): Promise<PrivateAiAnalysisAdmission> {
+  const current = await currentCaseAnalysisAdmission(db, documentId, caseId);
+  const active = current && activePrivateAiAnalysisAdmission({
+    status: current.status,
+    provider: current.provider,
+    requestedByAccountId: current.requested_by_account_id,
+  });
+  if (active) return active;
+  if (current && !CASE_ANALYSIS_RESTARTABLE_STATUSES.has(current.status)) {
+    throw new PortalActionError("Nie można teraz rozpocząć analizy dokumentu.", 409);
+  }
+
+  const token = createPrivateAiWorkflowToken();
+  const provider = privateAiProviderPhase(token, "pending");
+  const analysisId = crypto.randomUUID();
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const result = await db.prepare(
+      `INSERT INTO case_document_analyses
+        (id, document_id, case_id, status, provider, requested_by_account_id)
+       VALUES (?, ?, ?, 'processing', ?, ?)
+       ON CONFLICT(document_id) DO UPDATE SET
+         status = 'processing', provider = excluded.provider,
+         requested_by_account_id = excluded.requested_by_account_id,
+         failure_reason = '', analyzed_at = NULL, updated_at = CURRENT_TIMESTAMP
+       WHERE case_document_analyses.status IN ('pending', 'ready', 'needs_review', 'failed', 'unavailable')`,
+    ).bind(analysisId, documentId, caseId, provider, requestedByAccountId).run();
+    if (Number(result.meta.changes ?? 0) === 1) {
+      return { state: "started", token, provider, requestedByAccountId };
+    }
+
+    const winner = await currentCaseAnalysisAdmission(db, documentId, caseId);
+    const existing = winner && activePrivateAiAnalysisAdmission({
+      status: winner.status,
+      provider: winner.provider,
+      requestedByAccountId: winner.requested_by_account_id,
+    });
+    if (existing) return existing;
+    if (!winner || !CASE_ANALYSIS_RESTARTABLE_STATUSES.has(winner.status)) break;
+  }
+  throw new PortalActionError("Nie można teraz rozpocząć analizy dokumentu.", 409);
+}
+
 export async function startCaseDocumentAnalysis(user: PortalUser, documentId: string) {
   const document = await getCaseDocument(user, documentId);
   const { account } = await ensureAccount(user);
   const db = portalDb();
-  await db.prepare(
-    `INSERT INTO case_document_analyses
-      (id, document_id, case_id, status, requested_by_account_id)
-     VALUES (?, ?, ?, 'processing', ?)
-     ON CONFLICT(document_id) DO UPDATE SET
-       status = 'processing', requested_by_account_id = excluded.requested_by_account_id,
-       failure_reason = '', updated_at = CURRENT_TIMESTAMP`,
-  ).bind(crypto.randomUUID(), document.id, document.caseId, account.id).run();
-  await audit(db, account.id, "case.document_analysis_started", document.profileId, document.id);
-  return document;
+  const admission = await claimCaseDocumentAnalysisAttempt(db, document.id, document.caseId, account.id);
+  if (admission.state === "started") {
+    await audit(db, account.id, "case.document_analysis_started", document.profileId, document.id);
+  }
+  return { document, admission };
 }
 
 export async function completeCaseDocumentAnalysis(
@@ -3007,14 +3152,21 @@ export async function failCaseDocumentAnalysis(
   documentId: string,
   status: "failed" | "unavailable",
   reason: string,
+  expectedProvider?: string,
 ) {
   const document = await getCaseDocument(user, documentId);
   const { account } = await ensureAccount(user);
   const db = portalDb();
-  await db.prepare(
-    `UPDATE case_document_analyses SET status = ?, failure_reason = ?, updated_at = CURRENT_TIMESTAMP
-     WHERE document_id = ? AND case_id = ?`,
-  ).bind(status, reason.slice(0, 500), document.id, document.caseId).run();
+  const statement = expectedProvider
+    ? db.prepare(
+        `UPDATE case_document_analyses SET status = ?, failure_reason = ?, updated_at = CURRENT_TIMESTAMP
+         WHERE document_id = ? AND case_id = ? AND status = 'processing' AND provider = ?`,
+      ).bind(status, reason.slice(0, 500), document.id, document.caseId, expectedProvider)
+    : db.prepare(
+        `UPDATE case_document_analyses SET status = ?, failure_reason = ?, updated_at = CURRENT_TIMESTAMP
+         WHERE document_id = ? AND case_id = ?`,
+      ).bind(status, reason.slice(0, 500), document.id, document.caseId);
+  await statement.run();
   await audit(db, account.id, `case.document_analysis_${status}`, document.profileId, document.id);
 }
 

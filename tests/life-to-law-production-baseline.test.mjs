@@ -18,11 +18,20 @@ test("checked-in v1 config enables onboarding intake with one restricted auth ma
     name: "AUTH_EMAIL",
     allowed_sender_addresses: ["no-reply@auth.azylgo.pl"],
   }]);
-  assert.deepEqual(config.ai, { binding: "AI" });
+  assert.equal(config.ai, undefined);
+  assert.deepEqual(config.services, [{
+    binding: "PRIVATE_AI_SERVICE",
+    service: "azylgo-private-ai-eu",
+  }]);
+  assert.deepEqual(config.workflows, [{
+    name: "azylgo-private-ai-document-analysis",
+    binding: "PRIVATE_AI_DOCUMENT_ANALYSIS",
+    class_name: "PrivateAiDocumentAnalysisWorkflow",
+  }]);
   assert.deepEqual(config.triggers, { crons: ["17 * * * *"] });
   assert.equal(config.secrets_store_secrets, undefined);
   assert.deepEqual(config.routes.map((route) => route.pattern), ["azylgo.pl"]);
-  for (const forbidden of ["services", "queues", "durable_objects"]) {
+  for (const forbidden of ["queues", "durable_objects"]) {
     assert.equal(config[forbidden], undefined);
   }
 });
@@ -47,7 +56,7 @@ test("canonical v1 baseline rejects legacy admin, review, processor and schedule
       ...config,
       services: [{ binding: "INTAKE_PROCESSING_SERVICE", service: "legacy-processor" }],
     }, { sourceConfig: true }),
-    /services is not allowed/,
+    /PRIVATE_AI_SERVICE must be the only exact Worker service binding/,
   );
   for (const triggers of [
     undefined,
@@ -101,6 +110,10 @@ test("generated Wrangler config accepts only the build-local entry point", async
       store_id: "0123456789abcdef0123456789abcdef",
       secret_name: "intake-pii-current",
     }],
+    services: [{
+      binding: "PRIVATE_AI_SERVICE",
+      service: "azylgo-private-ai-eu",
+    }],
   };
   assert.equal(verifyLifeToLawBaseline(generated, { sourceConfig: false }), true);
   assert.throws(
@@ -115,9 +128,59 @@ test("generated Wrangler config accepts only the build-local entry point", async
     /entry point is invalid/,
   );
   assert.throws(
-    () => verifyLifeToLawBaseline({ ...generated, ai: undefined }, { sourceConfig: false }),
-    /exact Workers AI binding/,
+    () => verifyLifeToLawBaseline({ ...generated, ai: { binding: "AI" } }, { sourceConfig: false }),
+    /hosted Workers AI bindings are forbidden/,
   );
+  for (const services of [
+    [],
+    [{ binding: "PRIVATE_AI_SERVICE", service: "foreign-private-ai" }],
+    [{ binding: "PRIVATE_AI_SERVICE", service: "azylgo-private-ai-eu", remote: true }],
+    [
+      { binding: "PRIVATE_AI_SERVICE", service: "azylgo-private-ai-eu" },
+      { binding: "FOREIGN_SERVICE", service: "foreign-worker" },
+    ],
+  ]) {
+    assert.throws(
+      () => verifyLifeToLawBaseline({ ...generated, services }, { sourceConfig: false }),
+      /PRIVATE_AI_SERVICE must be the only exact Worker service binding/,
+    );
+  }
+  for (const workflows of [
+    [],
+    [{ name: "foreign", binding: "PRIVATE_AI_DOCUMENT_ANALYSIS", class_name: "PrivateAiDocumentAnalysisWorkflow" }],
+    [{ name: "azylgo-private-ai-document-analysis", binding: "PRIVATE_AI_DOCUMENT_ANALYSIS", class_name: "ForeignWorkflow" }],
+  ]) {
+    assert.throws(
+      () => verifyLifeToLawBaseline({ ...generated, workflows }, { sourceConfig: false }),
+      /PRIVATE_AI_DOCUMENT_ANALYSIS must be the only exact Workflow binding/,
+    );
+  }
+});
+
+test("production deployment reconstructs the exact private AI service and Workflow bindings", async () => {
+  const workflow = await readFile(
+    new URL("../.github/workflows/deploy-cloudflare-production.yml", import.meta.url),
+    "utf8",
+  );
+  assert.equal((workflow.match(/config\.services =/g) || []).length, 1);
+  assert.equal((workflow.match(/config\.workflows =/g) || []).length, 1);
+  assert.match(workflow, /config\.services = \[\{[\s\S]*?binding: "PRIVATE_AI_SERVICE",[\s\S]*?service: "azylgo-private-ai-eu",[\s\S]*?\}\];/);
+  assert.match(workflow, /config\.workflows = \[\{[\s\S]*?name: "azylgo-private-ai-document-analysis",[\s\S]*?binding: "PRIVATE_AI_DOCUMENT_ANALYSIS",[\s\S]*?class_name: "PrivateAiDocumentAnalysisWorkflow",[\s\S]*?\}\];/);
+  assert.doesNotMatch(workflow, /binding: "(?:INTAKE_PROCESSING_SERVICE|FOREIGN_SERVICE)"/);
+});
+
+test("production waits for private AI capability before any production mutation", async () => {
+  const workflow = await readFile(
+    new URL("../.github/workflows/deploy-cloudflare-production.yml", import.meta.url),
+    "utf8",
+  );
+  const readiness = workflow.indexOf("Wait for the exact private AI Worker and capability before any production mutation");
+  const mutationWindow = workflow.indexOf("Open the bounded production mutation window");
+  const migrations = workflow.indexOf("Apply reviewed additive D1 migrations");
+  const deployment = workflow.indexOf("Deploy Worker with complete v1 bindings");
+  assert.ok(readiness > 0 && readiness < mutationWindow && mutationWindow < migrations && migrations < deployment);
+  assert.match(workflow, /verify-private-ai-main-readiness\.mjs/);
+  assert.match(workflow, /--timeout-ms 900000/);
 });
 
 test("baseline CLI recognizes the checked-in config on every host path separator", async () => {

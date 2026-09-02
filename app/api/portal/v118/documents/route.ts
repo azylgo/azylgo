@@ -93,10 +93,11 @@ export async function POST(request: Request) {
     const fileDigest = await digest(file);
     const documentId = crypto.randomUUID();
     objectKey = `profile-inbox/${profileId}/${sessionId}/${documentId}`;
-    await portalBucket().put(objectKey, file, {
+    const stored = await portalBucket().put(objectKey, file, {
       httpMetadata: { contentType },
       customMetadata: { profileId, sessionId, digest: fileDigest },
     });
+    if (!stored?.version) throw new Error("V118_DOCUMENT_R2_VERSION_MISSING");
     const registered = await registerV118ProfileDocumentAtomically(user, {
       id: documentId,
       profileId,
@@ -106,6 +107,7 @@ export async function POST(request: Request) {
       contentType,
       sizeBytes: file.size,
       digest: fileDigest,
+      objectVersion: stored.version,
     });
     return response({
       state: await getV118WorkspaceState(user),
