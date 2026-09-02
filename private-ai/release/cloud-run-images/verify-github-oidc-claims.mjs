@@ -35,7 +35,11 @@ function exactArgs(argv) {
   if (values.size !== 3 || !values.has("--workload-identity-provider") || !values.has("--environment") || !values.has("--output")) {
     fail("USAGE");
   }
-  return Object.fromEntries([...values].map(([key, value]) => [key.slice(2), value]));
+  return {
+    workloadIdentityProvider: values.get("--workload-identity-provider"),
+    environment: values.get("--environment"),
+    output: values.get("--output"),
+  };
 }
 
 function decodePayload(token) {

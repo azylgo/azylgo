@@ -3,6 +3,8 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import {
   captureAndVerifyClaims,
   sanitizeAndVerifyClaims,
@@ -122,4 +124,24 @@ test("image release checks immutable claims before either Google auth action", a
     assert.match(job, new RegExp(`--environment "${expectedEnvironment}"`));
     assert.ok(job.includes(`--output ${evidencePath}`));
   }
+});
+
+test("CLI maps the exact kebab-case workflow arguments before requesting GitHub OIDC", () => {
+  const script = fileURLToPath(new URL("../private-ai/release/cloud-run-images/verify-github-oidc-claims.mjs", import.meta.url));
+  const result = spawnSync(process.execPath, [
+    script,
+    "--workload-identity-provider", workloadIdentityProvider,
+    "--environment", environment,
+    "--output", join(tmpdir(), "must-not-be-created-without-oidc-context.json"),
+  ], {
+    encoding: "utf8",
+    env: {
+      ...process.env,
+      ACTIONS_ID_TOKEN_REQUEST_URL: "",
+      ACTIONS_ID_TOKEN_REQUEST_TOKEN: "",
+    },
+  });
+  assert.notEqual(result.status, 0);
+  assert.match(`${result.stdout}\n${result.stderr}`, /GITHUB_OIDC_REQUEST_CONTEXT_MISSING/);
+  assert.doesNotMatch(`${result.stdout}\n${result.stderr}`, /GITHUB_OIDC_WORKLOAD_IDENTITY_PROVIDER_INVALID/);
 });
