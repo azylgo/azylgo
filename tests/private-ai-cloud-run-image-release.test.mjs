@@ -487,7 +487,8 @@ test("Phase B replaces the exact dynamic env set, consumes GPU evidence once, an
     readFile(join(releaseDirectory, "materialize-phase-b-release.mjs"), "utf8"),
     readFile(join(releaseDirectory, "run-managed-cloud-build-release.mjs"), "utf8"),
   ]);
-  assert.match(runner, /"--service-account"[\s\S]*?"--max-retries", "0",\s*\n\s*"--container", "gpu-proof"/);
+  assert.match(runner, /"--service-account"[\s\S]*?"--max-retries", "0", "--quiet",\s*\n\s*"--container", "gpu-proof"/);
+  assert.doesNotMatch(runner, /"--container", "gpu-proof"[^\]]*"--quiet"/);
   assert.match(runner, /--remove-env-vars=\$\{dynamicEnvironmentKeys\.join\(","\)\}/);
   assert.match(runner, /--update-env-vars=\$\{environmentFlag\(phaseB\.gpuProof\.dynamicEnvironment\)\}/);
   assert.doesNotMatch(runner, /--set-env-vars/);
