@@ -897,6 +897,8 @@ test("application bridge is content-free, asynchronous, fail-closed and has no h
   assert.match(workflow, /poll-\$\{job\.operation\}-\$\{attempt \+ 1\}/);
   assert.match(workflow, /status = 'processing' AND provider = \?/);
   assert.match(workflow, /status = 'processing' AND analysis_provider = \?/);
+  assert.match(vite, /config: \(config\) => \{[\s\S]*Object\.assign\([\s\S]*productionBindingConfig[\s\S]*localBindingConfig/);
+  assert.doesNotMatch(vite, /config: isCloudflareWorkersBuild/);
 
   for (const route of [caseRoute, v118Route]) {
     const postSurface = route.split("export async function GET", 1)[0];

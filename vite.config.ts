@@ -88,9 +88,14 @@ export default defineConfig(async () => {
         viteEnvironment: { name: "rsc", childEnvironments: ["ssr"] },
         inspectorPort: false,
         remoteBindings: false,
-        config: isCloudflareWorkersBuild
-          ? productionBindingConfig
-          : localBindingConfig,
+        config: (config) => {
+          Object.assign(
+            config,
+            isCloudflareWorkersBuild
+              ? productionBindingConfig
+              : localBindingConfig,
+          );
+        },
       }),
     ],
   };
