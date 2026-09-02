@@ -10,7 +10,7 @@ on:
         default: plan
         options: [plan, phase-a, phase-b]
       confirm_source_sha:
-        description: Exact 40-character main commit.
+        description: Exact 40-character image-source S0 commit. Phase B may execute newer reviewed tooling from R without rebuilding S0 images.
         required: false
         type: string
       confirm_spec_sha256:
@@ -27,6 +27,10 @@ on:
         type: string
       phase_a_index_sha256:
         description: Phase B only - exact raw SHA-256 of the Phase-A evidence index.
+        required: false
+        type: string
+      resume_execution_id:
+        description: Phase B only - optional exact prior RUN_ID-RUN_ATTEMPT whose immutable prefix is being byte-identically resumed.
         required: false
         type: string
 
@@ -48,10 +52,16 @@ jobs:
     steps:
       - name: Require the canonical repository and main ref
         shell: bash
+        env:
+          REQUESTED_OPERATION: ${{ inputs.operation }}
+          RESUME_EXECUTION_ID: ${{ inputs.resume_execution_id }}
         run: |
           test "${GITHUB_REPOSITORY}" = "azylgo/azylgo"
           test "${GITHUB_REF}" = "refs/heads/main"
           test "${GITHUB_EVENT_NAME}" = "workflow_dispatch"
+          if test "${REQUESTED_OPERATION}" != "phase-b"; then
+            test -z "${RESUME_EXECUTION_ID}"
+          fi
       - name: Check out the exact triggering commit
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
@@ -268,19 +278,42 @@ jobs:
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           ref: ${{ github.sha }}
+          fetch-depth: 0
           persist-credentials: false
+      - name: Materialize the exact immutable Phase-B image-source tree
+        shell: bash
+        env:
+          IMAGE_SOURCE_SHA: ${{ inputs.confirm_source_sha }}
+        run: |
+          set -euo pipefail
+          [[ "${IMAGE_SOURCE_SHA}" =~ ^[a-f0-9]{40}$ ]]
+          test "$(git rev-parse --verify HEAD)" = "${GITHUB_SHA}"
+          git cat-file -e "${IMAGE_SOURCE_SHA}^{commit}"
+          git merge-base --is-ancestor "${IMAGE_SOURCE_SHA}" "${GITHUB_SHA}"
+          IMAGE_SOURCE_ROOT="${RUNNER_TEMP}/private-ai-image-source"
+          test ! -e "${IMAGE_SOURCE_ROOT}"
+          install -d -m 0700 "${IMAGE_SOURCE_ROOT}"
+          git archive --format=tar "${IMAGE_SOURCE_SHA}" | tar --extract --file=- --directory "${IMAGE_SOURCE_ROOT}"
+          printf 'IMAGE_SOURCE_SHA=%s\nIMAGE_SOURCE_ROOT=%s\n' "${IMAGE_SOURCE_SHA}" "${IMAGE_SOURCE_ROOT}" >> "${GITHUB_ENV}"
       - name: Confirm Phase B before any identity token is issued
-        run: >-
-          node private-ai/release/cloud-run-images/validate-image-release-spec.mjs confirm-phase-b
-          --spec "${RELEASE_SPEC}" --source-sha "${GITHUB_SHA}"
-          --confirm-source-sha "${{ inputs.confirm_source_sha }}"
-          --confirm-spec-sha256 "${{ inputs.confirm_spec_sha256 }}"
-          --confirm-phrase "${{ inputs.confirm_phrase }}"
-          --repository-root "${GITHUB_WORKSPACE}" --output confirmed-phase-b.json
+        shell: bash
+        env:
+          RESUME_EXECUTION_ID: ${{ inputs.resume_execution_id }}
+        run: |
+          set -euo pipefail
+          EXECUTION_ID="${RESUME_EXECUTION_ID:-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}}"
+          [[ "${EXECUTION_ID}" =~ ^[1-9][0-9]{0,19}-[1-9][0-9]{0,19}$ ]]
+          node private-ai/release/cloud-run-images/validate-image-release-spec.mjs confirm-phase-b \
+            --spec "${IMAGE_SOURCE_ROOT}/${RELEASE_SPEC}" --source-sha "${IMAGE_SOURCE_SHA}" \
+            --confirm-source-sha "${{ inputs.confirm_source_sha }}" \
+            --confirm-spec-sha256 "${{ inputs.confirm_spec_sha256 }}" \
+            --confirm-phrase "${{ inputs.confirm_phrase }}" \
+            --execution-id "${EXECUTION_ID}" \
+            --repository-root "${IMAGE_SOURCE_ROOT}" --output "${GITHUB_WORKSPACE}/confirmed-phase-b.json"
       - name: Emit validated Phase-B bootstrap values
         id: values
         shell: bash
-        run: node private-ai/release/cloud-run-images/emit-workflow-values.mjs "${RELEASE_SPEC}" phase-b >> "${GITHUB_OUTPUT}"
+        run: node private-ai/release/cloud-run-images/emit-workflow-values.mjs "${IMAGE_SOURCE_ROOT}/${RELEASE_SPEC}" phase-b >> "${GITHUB_OUTPUT}"
       - name: Preserve exact Phase-B plan
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
@@ -303,6 +336,7 @@ jobs:
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           ref: ${{ github.sha }}
+          fetch-depth: 0
           persist-credentials: false
       - name: Restore exact Phase-B confirmation
         uses: actions/download-artifact@fa0a91b85d4f404e444e00e005971372dc801d16 # v4.1.8
@@ -311,11 +345,23 @@ jobs:
           path: release-confirmation
       - name: Validate Phase-A input syntax before WIF
         shell: bash
+        env:
+          IMAGE_SOURCE_SHA: ${{ inputs.confirm_source_sha }}
         run: |
+          set -euo pipefail
           test "${GITHUB_REPOSITORY}" = "azylgo/azylgo"
           test "${GITHUB_REF}" = "refs/heads/main"
+          [[ "${IMAGE_SOURCE_SHA}" =~ ^[a-f0-9]{40}$ ]]
+          test "$(git rev-parse --verify HEAD)" = "${GITHUB_SHA}"
+          git cat-file -e "${IMAGE_SOURCE_SHA}^{commit}"
+          git merge-base --is-ancestor "${IMAGE_SOURCE_SHA}" "${GITHUB_SHA}"
           [[ "${{ inputs.phase_a_index_object }}" =~ ^gs://.+\.json#[1-9][0-9]*$ ]]
           [[ "${{ inputs.phase_a_index_sha256 }}" =~ ^[a-f0-9]{64}$ ]]
+          IMAGE_SOURCE_ROOT="${RUNNER_TEMP}/private-ai-image-source"
+          test ! -e "${IMAGE_SOURCE_ROOT}"
+          install -d -m 0700 "${IMAGE_SOURCE_ROOT}"
+          git archive --format=tar "${IMAGE_SOURCE_SHA}" | tar --extract --file=- --directory "${IMAGE_SOURCE_ROOT}"
+          printf 'IMAGE_SOURCE_SHA=%s\nIMAGE_SOURCE_ROOT=%s\n' "${IMAGE_SOURCE_SHA}" "${IMAGE_SOURCE_ROOT}" >> "${GITHUB_ENV}"
       - name: Verify immutable GitHub identity before WIF
         shell: bash
         run: >-
@@ -341,10 +387,10 @@ jobs:
           install -d -m 0700 phase-b-control-evidence
           gcloud storage cp "${{ inputs.phase_a_index_object }}" phase-b-control-evidence/phase-a-evidence.json
           node private-ai/release/cloud-run-images/verify-phase-a-evidence.mjs \
-            --spec "${RELEASE_SPEC}" --index phase-b-control-evidence/phase-a-evidence.json \
+            --spec "${IMAGE_SOURCE_ROOT}/${RELEASE_SPEC}" --index phase-b-control-evidence/phase-a-evidence.json \
             --expected-index-object "${{ inputs.phase_a_index_object }}" \
             --expected-index-sha256 "${{ inputs.phase_a_index_sha256 }}" \
-            --source-sha "${GITHUB_SHA}" --output phase-b-control-evidence/phase-a-header.json
+            --source-sha "${IMAGE_SOURCE_SHA}" --output phase-b-control-evidence/phase-a-header.json
           install -d -m 0700 phase-b-control-evidence/phase-a-objects
           node -e 'const fs=require("fs"),x=JSON.parse(fs.readFileSync(process.argv[1],"utf8"));fs.writeFileSync(process.argv[2],x.objects.map(v=>`${v.object}\t${v.sha256}\t${v.relativePath}`).join("\n")+"\n",{flag:"wx",mode:0o600})' \
             phase-b-control-evidence/phase-a-header.json phase-b-control-evidence/phase-a-objects.tsv
@@ -355,39 +401,53 @@ jobs:
             test "$(sha256sum "${TARGET}" | cut -d' ' -f1)" = "${EXPECTED_SHA}"
           done < phase-b-control-evidence/phase-a-objects.tsv
           node private-ai/release/cloud-run-images/verify-phase-a-evidence.mjs \
-            --spec "${RELEASE_SPEC}" --index phase-b-control-evidence/phase-a-evidence.json \
+            --spec "${IMAGE_SOURCE_ROOT}/${RELEASE_SPEC}" --index phase-b-control-evidence/phase-a-evidence.json \
             --build-set phase-b-control-evidence/phase-a-objects/build-set.json \
             --evidence-root phase-b-control-evidence/phase-a-objects \
             --expected-index-object "${{ inputs.phase_a_index_object }}" \
             --expected-index-sha256 "${{ inputs.phase_a_index_sha256 }}" \
-            --source-sha "${GITHUB_SHA}" --output phase-b-control-evidence/phase-a-verification.json
+            --source-sha "${IMAGE_SOURCE_SHA}" --output phase-b-control-evidence/phase-a-verification.json
       - name: Materialize exact Phase-B execution contract
         shell: bash
         env:
           CONFIRMED_SPEC_SHA256: ${{ inputs.confirm_spec_sha256 }}
           PHASE_A_INDEX_SHA256: ${{ inputs.phase_a_index_sha256 }}
         run: |
-          EXECUTION_ID="${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
-          EVIDENCE_PREFIX="private-ai-release/phase-b/${GITHUB_SHA}/${CONFIRMED_SPEC_SHA256}/${PHASE_A_INDEX_SHA256}"
+          set -euo pipefail
+          EXECUTION_ID="$(node -e 'const fs=require("fs"),x=JSON.parse(fs.readFileSync(process.argv[1],"utf8"));process.stdout.write(String(x.executionId||""))' release-confirmation/confirmed-phase-b.json)"
+          [[ "${EXECUTION_ID}" =~ ^[1-9][0-9]{0,19}-[1-9][0-9]{0,19}$ ]]
+          EVIDENCE_PREFIX="private-ai-release/phase-b/${IMAGE_SOURCE_SHA}/${CONFIRMED_SPEC_SHA256}/${PHASE_A_INDEX_SHA256}"
           node private-ai/release/cloud-run-images/materialize-phase-b-release.mjs \
-            --spec "${RELEASE_SPEC}" --confirmed-plan release-confirmation/confirmed-phase-b.json \
+            --spec "${IMAGE_SOURCE_ROOT}/${RELEASE_SPEC}" --confirmed-plan release-confirmation/confirmed-phase-b.json \
             --phase-a-verification phase-b-control-evidence/phase-a-verification.json \
             --phase-a-index phase-b-control-evidence/phase-a-evidence.json \
             --build-set phase-b-control-evidence/phase-a-objects/build-set.json \
-            --repository-root "${GITHUB_WORKSPACE}" --source-sha "${GITHUB_SHA}" \
+            --repository-root "${IMAGE_SOURCE_ROOT}" --source-sha "${IMAGE_SOURCE_SHA}" \
             --execution-id "${EXECUTION_ID}" --evidence-prefix "${EVIDENCE_PREFIX}" \
             --output phase-b-control-evidence/phase-b-plan.json
       - name: Execute Phase B once with no rebuild and no automatic retry
         shell: bash
         run: >-
           node private-ai/release/cloud-run-images/run-phase-b-release.mjs
-          --spec "${RELEASE_SPEC}"
+          --spec "${IMAGE_SOURCE_ROOT}/${RELEASE_SPEC}"
           --phase-b-plan phase-b-control-evidence/phase-b-plan.json
           --phase-a-verification phase-b-control-evidence/phase-a-verification.json
           --phase-a-index phase-b-control-evidence/phase-a-evidence.json
           --build-set phase-b-control-evidence/phase-a-objects/build-set.json
-          --repository-root "${GITHUB_WORKSPACE}"
+          --repository-root "${IMAGE_SOURCE_ROOT}"
           --output-directory phase-b-control-evidence/final
+      - name: Publish exact R producer binding for the S0 Phase-B evidence
+        shell: bash
+        run: |
+          set -euo pipefail
+          node private-ai/release/cloud-run-images/materialize-phase-b-producer-receipt.mjs \
+            --spec "${IMAGE_SOURCE_ROOT}/${RELEASE_SPEC}" \
+            --phase-b-plan phase-b-control-evidence/phase-b-plan.json \
+            --phase-a-verification phase-b-control-evidence/phase-a-verification.json \
+            --phase-b-evidence phase-b-control-evidence/final/phase-b-evidence.json \
+            --phase-b-upload-receipt phase-b-control-evidence/final/phase-b-upload-receipt.json \
+            --repository-root "${GITHUB_WORKSPACE}" \
+            --output-directory phase-b-control-evidence/final
       - name: Preserve content-free Phase-B control evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2

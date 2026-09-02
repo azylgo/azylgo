@@ -33,7 +33,7 @@ export async function materializePhaseBRelease({ spec, confirmedPlan, phaseA, ph
   if (confirmedPlan?.schemaVersion !== "azylgo.private-ai.cloud-run-image-plan.v2"
     || confirmedPlan.status !== "phase-b-confirmed" || confirmedPlan.phase !== "B"
     || confirmedPlan.mutationAllowed !== true || confirmedPlan.sourceSha !== sourceSha
-    || confirmedPlan.specSha256 !== specSha256
+    || confirmedPlan.specSha256 !== specSha256 || confirmedPlan.executionId !== executionId
     || validation.phaseBBlockers.filter((code) => code !== "PHASE_A_EVIDENCE_INPUT_REQUIRED").length !== 0
     || phaseA?.schemaVersion !== "azylgo.private-ai.cloud-run-phase-a-verification.v1" || phaseA.status !== "verified"
     || phaseA.sourceSha !== sourceSha || phaseA.specSha256 !== specSha256

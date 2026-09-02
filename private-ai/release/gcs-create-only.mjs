@@ -72,6 +72,115 @@ function validTimeout(timeoutMs) {
   return Number.isSafeInteger(timeoutMs) && timeoutMs >= 1 && timeoutMs <= 120_000;
 }
 
+function validAccessToken(token) {
+  return typeof token === "string" && token.length >= TOKEN_MIN_LENGTH && token.length <= TOKEN_MAX_LENGTH
+    && !/[\u0000-\u0020\u007f-\u009f]/u.test(token);
+}
+
+async function exactExistingBytes({ bytes, object, accessTokenProvider, fetchImpl, timeoutMs }) {
+  const target = parseUnqualifiedJsonGcsObject(object);
+  let token;
+  try {
+    token = await accessTokenProvider();
+  } catch {
+    throw codedError("GCS_ACCESS_TOKEN_UNAVAILABLE");
+  }
+  if (!validAccessToken(token)) throw codedError("GCS_ACCESS_TOKEN_INVALID");
+
+  const controller = new AbortController();
+  const headers = { Authorization: `Bearer ${token}` };
+  let timeoutId;
+  let timedOut = false;
+  const timeout = new Promise((_, reject) => {
+    timeoutId = setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+      reject(codedError("GCS_CREATE_ONLY_EXISTING_READ_TIMEOUT"));
+    }, timeoutMs);
+  });
+  const request = async (url) => {
+    try {
+      return await Promise.race([Promise.resolve().then(() => fetchImpl(url, {
+        method: "GET",
+        headers,
+        redirect: "error",
+        signal: controller.signal,
+      })), timeout]);
+    } catch (error) {
+      if (timedOut) throw codedError("GCS_CREATE_ONLY_EXISTING_READ_TIMEOUT");
+      if (error?.code?.startsWith?.("GCS_CREATE_ONLY_")) throw error;
+      throw codedError("GCS_CREATE_ONLY_EXISTING_READ_TRANSPORT_FAILED");
+    }
+  };
+  try {
+    const metadataUrl = new URL(`https://storage.googleapis.com/storage/v1/b/${encodeURIComponent(target.bucket)}/o/${encodeURIComponent(target.name)}`);
+    metadataUrl.searchParams.set("fields", "bucket,name,generation,size");
+    const metadataResponse = await request(metadataUrl);
+    if (!metadataResponse?.ok) {
+      const status = Number.isSafeInteger(metadataResponse?.status) ? metadataResponse.status : 0;
+      throw codedError(`GCS_CREATE_ONLY_EXISTING_METADATA_HTTP_${status}`);
+    }
+    let metadata;
+    try {
+      metadata = await Promise.race([Promise.resolve().then(() => metadataResponse.json()), timeout]);
+    } catch (error) {
+      if (timedOut) throw codedError("GCS_CREATE_ONLY_EXISTING_READ_TIMEOUT");
+      if (error?.code?.startsWith?.("GCS_CREATE_ONLY_")) throw error;
+      throw codedError("GCS_CREATE_ONLY_EXISTING_METADATA_INVALID");
+    }
+    if (metadata === null || typeof metadata !== "object" || Array.isArray(metadata)
+      || metadata.bucket !== target.bucket || metadata.name !== target.name
+      || typeof metadata.generation !== "string" || !GENERATION.test(metadata.generation)
+      || String(metadata.size) !== String(bytes.byteLength)) {
+      throw codedError("GCS_CREATE_ONLY_EXISTING_METADATA_INVALID");
+    }
+
+    const mediaUrl = new URL(metadataUrl);
+    mediaUrl.searchParams.delete("fields");
+    mediaUrl.searchParams.set("alt", "media");
+    mediaUrl.searchParams.set("generation", metadata.generation);
+    mediaUrl.searchParams.set("ifGenerationMatch", metadata.generation);
+    const mediaResponse = await request(mediaUrl);
+    if (!mediaResponse?.ok) {
+      const status = Number.isSafeInteger(mediaResponse?.status) ? mediaResponse.status : 0;
+      throw codedError(`GCS_CREATE_ONLY_EXISTING_MEDIA_HTTP_${status}`);
+    }
+    const declaredLength = mediaResponse.headers?.get?.("content-length");
+    if (declaredLength !== null && declaredLength !== undefined
+      && String(declaredLength) !== String(bytes.byteLength)) {
+      throw codedError("GCS_CREATE_ONLY_EXISTING_BYTES_MISMATCH");
+    }
+    let existing;
+    try {
+      if (typeof mediaResponse.arrayBuffer !== "function") {
+        throw codedError("GCS_CREATE_ONLY_EXISTING_MEDIA_INVALID");
+      }
+      existing = Buffer.from(await Promise.race([
+        Promise.resolve().then(() => mediaResponse.arrayBuffer()),
+        timeout,
+      ]));
+    } catch (error) {
+      if (timedOut) throw codedError("GCS_CREATE_ONLY_EXISTING_READ_TIMEOUT");
+      if (error?.code?.startsWith?.("GCS_CREATE_ONLY_")) throw error;
+      throw codedError("GCS_CREATE_ONLY_EXISTING_MEDIA_INVALID");
+    }
+    if (existing.length !== bytes.byteLength || !existing.equals(Buffer.from(bytes))) {
+      throw codedError("GCS_CREATE_ONLY_EXISTING_BYTES_MISMATCH");
+    }
+    return Object.freeze({
+      object: `${object}#${metadata.generation}`,
+      bucket: target.bucket,
+      name: target.name,
+      generation: metadata.generation,
+      resumed: true,
+    });
+  } finally {
+    clearTimeout(timeoutId);
+    headers.Authorization = "";
+    token = undefined;
+  }
+}
+
 export async function uploadGcsBytesCreateOnly({
   bytes,
   object,
@@ -91,8 +200,7 @@ export async function uploadGcsBytesCreateOnly({
   } catch {
     throw codedError("GCS_ACCESS_TOKEN_UNAVAILABLE");
   }
-  if (typeof token !== "string" || token.length < TOKEN_MIN_LENGTH || token.length > TOKEN_MAX_LENGTH
-    || /[\u0000-\u0020\u007f-\u009f]/u.test(token)) {
+  if (!validAccessToken(token)) {
     throw codedError("GCS_ACCESS_TOKEN_INVALID");
   }
 
@@ -155,4 +263,22 @@ export async function uploadGcsBytesCreateOnly({
     headers.Authorization = "";
     token = undefined;
   }
+}
+
+export async function uploadGcsBytesCreateOnlyOrVerify(options = {}) {
+  const { bytes, object, accessTokenProvider = gcloudAccessToken, fetchImpl = globalThis.fetch,
+    timeoutMs = UPLOAD_TIMEOUT_MS } = options;
+  if (!(bytes instanceof Uint8Array) || !validTimeout(timeoutMs) || typeof fetchImpl !== "function"
+    || typeof accessTokenProvider !== "function") {
+    throw codedError("GCS_CREATE_ONLY_INPUT_INVALID");
+  }
+  try {
+    const created = await uploadGcsBytesCreateOnly({
+      bytes, object, accessTokenProvider, fetchImpl, timeoutMs,
+    });
+    return Object.freeze({ ...created, resumed: false });
+  } catch (error) {
+    if (!isGcsCreateOnlyAlreadyExists(error)) throw error;
+  }
+  return exactExistingBytes({ bytes, object, accessTokenProvider, fetchImpl, timeoutMs });
 }
