@@ -1009,16 +1009,23 @@ function Test-ExactPhaseBReleaseEvidenceReaderMigration {
   $afterRoleUnknown = $false
   if ($null -ne $afterUnknownProperty -and $null -ne $afterUnknownProperty.Value) {
     $roleUnknownProperty = $afterUnknownProperty.Value.PSObject.Properties["role"]
-    $afterRoleUnknown = $null -ne $roleUnknownProperty -and $roleUnknownProperty.Value -eq $true
+    if ($null -ne $roleUnknownProperty -and -not ($roleUnknownProperty.Value -is [bool])) {
+      return $false
+    }
+    $afterRoleUnknown = $null -ne $roleUnknownProperty -and [bool]$roleUnknownProperty.Value
   }
+  $afterRoleProperty = $after.PSObject.Properties["role"]
+  $afterRoleKnown = $null -ne $afterRoleProperty -and $afterRoleProperty.Value -is [string] -and
+    [string]$afterRoleProperty.Value -ceq $expectedRole -and -not $afterRoleUnknown
+  $afterRoleDeferred = ($null -eq $afterRoleProperty -or $null -eq $afterRoleProperty.Value) -and
+    $afterRoleUnknown
   $afterConditions = @($after.condition)
   return (
     @($bucket, "b/$bucket") -ccontains [string]$before.bucket -and
     [string]$after.bucket -ceq $bucket -and
     [string]$before.member -ceq $member -and [string]$after.member -ceq $member -and
     [string]$before.role -ceq "roles/storage.objectViewer" -and @($before.condition).Count -eq 0 -and
-    ([string]$after.role -ceq $expectedRole -or
-      ([string]::IsNullOrEmpty([string]$after.role) -and $afterRoleUnknown)) -and
+    ($afterRoleKnown -or $afterRoleDeferred) -and
     $afterConditions.Count -eq 1 -and
     [string]$afterConditions[0].title -ceq "phase-b-exact-release-evidence-prefixes" -and
     [string]$afterConditions[0].expression -ceq $expectedExpression -and
