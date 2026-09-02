@@ -292,6 +292,20 @@ test("private-AI prerequisite spec and tracked GCP contract bind the exact narro
   );
 });
 
+test("normalized GCP DNS authorization remains valid when the plan verifies it again", () => {
+  const normalized = verifyGcpDnsAuthorization(gcpDnsAuthorization, spec);
+  const reverified = verifyGcpDnsAuthorization(normalized, spec);
+  const plan = buildPrivateAiPrerequisitePlan({
+    spec,
+    secretsStoreId: storeId,
+    gcpDnsAuthorization: normalized,
+  });
+
+  assert.deepEqual(reverified, normalized);
+  assert.equal(plan.certificateDnsAuthorization.record.name, normalized.record.name);
+  assert.equal(plan.certificateDnsAuthorization.record.name.endsWith("."), false);
+});
+
 test("GCP contract rejects public routing and targets outside Certificate Manager", () => {
   assert.throws(() => verifyGcpDnsAuthorization({
     ...gcpDnsAuthorization,
