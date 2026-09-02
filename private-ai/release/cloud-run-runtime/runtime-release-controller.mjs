@@ -42,6 +42,10 @@ import {
   validateWorkflowBinding,
 } from "./runtime-release-contract.mjs";
 import { validateReleaseSpec } from "../cloud-run-images/validate-image-release-spec.mjs";
+import {
+  isGcsCreateOnlyAlreadyExists,
+  uploadGcsBytesCreateOnly,
+} from "../gcs-create-only.mjs";
 
 const GIT_SHA = /^[a-f0-9]{40}$/;
 const SHA256 = /^[a-f0-9]{64}$/;
@@ -431,9 +435,10 @@ export function assertTerminalExecution(value, jobContract, expectedExecution = 
 }
 
 export class GcsRecords {
-  constructor({ runCommand, tempRoot }) {
+  constructor({ runCommand, tempRoot, createOnlyUpload = uploadGcsBytesCreateOnly }) {
     this.runCommand = runCommand;
     this.tempRoot = tempRoot;
+    this.createOnlyUpload = createOnlyUpload;
     this.counter = 0;
   }
 
@@ -459,10 +464,8 @@ export class GcsRecords {
 
   async uploadBytes(bytes, object, code) {
     parseUnqualifiedObject(object, `${code}_OBJECT_INVALID`);
-    const path = join(this.tempRoot, `${String(this.counter += 1).padStart(3, "0")}-${code.toLowerCase()}-upload.json`);
-    await writeExclusive(path, bytes);
-    this.runCommand("gcloud", ["storage", "cp", path, object, "--if-generation-match=0"]);
-    const qualified = this.describe(object);
+    const uploaded = await this.createOnlyUpload({ bytes, object });
+    const qualified = uploaded.object;
     const readback = join(this.tempRoot, `${String(this.counter += 1).padStart(3, "0")}-${code.toLowerCase()}-readback.json`);
     this.runCommand("gcloud", ["storage", "cp", qualified, readback]);
     const actual = await readFile(readback);
@@ -476,19 +479,20 @@ export class GcsRecords {
 
   async uploadDeterministicBytes(bytes, object, code) {
     parseUnqualifiedObject(object, `${code}_OBJECT_INVALID`);
-    const path = join(this.tempRoot, `${String(this.counter += 1).padStart(3, "0")}-${code.toLowerCase()}-deterministic.json`);
-    await writeExclusive(path, bytes);
     let created = true;
-    try {
-      this.runCommand("gcloud", ["storage", "cp", path, object, "--if-generation-match=0"]);
-    } catch {
-      created = false;
-    }
     let qualified;
     try {
-      qualified = this.describe(object);
-    } catch {
-      fail(`${code}_CREATE_OR_VERIFY_FAILED`);
+      qualified = (await this.createOnlyUpload({ bytes, object })).object;
+    } catch (error) {
+      if (!isGcsCreateOnlyAlreadyExists(error)) throw error;
+      created = false;
+    }
+    if (!created) {
+      try {
+        qualified = this.describe(object);
+      } catch {
+        fail(`${code}_CREATE_OR_VERIFY_FAILED`);
+      }
     }
     const readback = join(this.tempRoot, `${String(this.counter += 1).padStart(3, "0")}-${code.toLowerCase()}-deterministic-readback.json`);
     this.runCommand("gcloud", ["storage", "cp", qualified, readback]);
@@ -1158,6 +1162,7 @@ export async function runController({
   repositoryRoot = process.cwd(),
   runCommand = defaultCommand,
   runGitCommand = defaultGitCommand,
+  createOnlyUpload = uploadGcsBytesCreateOnly,
 }) {
   const expectedWorkflowSha = args.operation === "stage-production"
     ? args.promotion
@@ -1179,7 +1184,7 @@ export async function runController({
   }
   const inputReference = reference(args["input-object"], args["input-sha256"]);
   const tempRoot = await mkdtemp(join(tmpdir(), "azylgo-runtime-release-"));
-  const records = new GcsRecords({ runCommand, tempRoot });
+  const records = new GcsRecords({ runCommand, tempRoot, createOnlyUpload });
   try {
     if (args.operation === "stage-candidate") return await stageCandidate({
       records, inputReference, sourceSha: args.s0, repositoryRoot, outputDirectory, workflow,

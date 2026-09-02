@@ -3,9 +3,10 @@
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
-import { basename, dirname, resolve } from "node:path";
+import { dirname, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { canonicalJson, sha256Hex, validatePhaseABuildSet, validateProductionGpuEvidence } from "./phase-evidence-contract.mjs";
+import { uploadGcsBytesCreateOnly } from "../gcs-create-only.mjs";
 
 const SHA256 = /^[a-f0-9]{64}$/;
 const QUALIFIED_OBJECT = /^gs:\/\/[a-z0-9][a-z0-9._-]{1,61}[a-z0-9]\/[A-Za-z0-9._/-]+\.json#[1-9]\d*$/;
@@ -37,8 +38,8 @@ async function writeExclusive(path, bytes) {
   await writeFile(path, bytes, { flag: "wx", mode: 0o600 });
 }
 
-function uploadCreateOnly(path, object) {
-  run("gcloud", ["storage", "cp", path, object, "--if-generation-match=0"], { code: "CREATE_ONLY_UPLOAD_FAILED" });
+async function uploadCreateOnly(path, object) {
+  return uploadGcsBytesCreateOnly({ bytes: await readFile(path), object });
 }
 
 function describeObject(object) {
@@ -176,8 +177,8 @@ async function main() {
     distributedPreflightJob: phaseB.distributedPreflight.job,
   }) + "\n");
   const bucketRoot = `gs://${spec.bootstrap.releaseEvidenceBucket}/${exactPrefix}`;
-  uploadCreateOnly(intentPath, `${bucketRoot}/intent.json`);
-  for (const [name, path] of localInputs) uploadCreateOnly(path, `${bucketRoot}/${name}`);
+  await uploadCreateOnly(intentPath, `${bucketRoot}/intent.json`);
+  for (const [name, path] of localInputs) await uploadCreateOnly(path, `${bucketRoot}/${name}`);
 
   const gpuJobBefore = run("gcloud", ["run", "jobs", "describe", phaseB.gpuProof.job,
     "--project", spec.bootstrap.projectId, "--region", spec.region, "--format=json"], { code: "GPU_JOB_DESCRIBE_FAILED" });
@@ -235,7 +236,7 @@ async function main() {
     "--source-sha", phaseB.sourceSha, "--execution-id", phaseB.executionId, "--evidence-prefix", exactPrefix,
     "--gpu-evidence-object", stagedGpuObject, "--gpu-evidence-sha256", sha256Hex(gpuBytes), "--output", requestPath],
   { code: "DISTRIBUTED_PREFLIGHT_REQUEST_FAILED" });
-  uploadCreateOnly(requestPath, `${bucketRoot}/request.json`);
+  await uploadCreateOnly(requestPath, `${bucketRoot}/request.json`);
 
   const preflightJobBefore = run("gcloud", ["run", "jobs", "describe", phaseB.distributedPreflight.job,
     "--project", spec.bootstrap.projectId, "--region", spec.region, "--format=json"], { code: "PREFLIGHT_JOB_DESCRIBE_FAILED" });
@@ -276,8 +277,8 @@ async function main() {
       execution: preflightExecutionName, image: phaseB.distributedPreflight.image },
   }) + "\n");
   const finalObject = `${bucketRoot}/phase-b-evidence.json`;
-  uploadCreateOnly(finalPath, finalObject);
-  const qualifiedFinalObject = describeObject(finalObject);
+  const finalUpload = await uploadCreateOnly(finalPath, finalObject);
+  const qualifiedFinalObject = finalUpload.object;
   process.stdout.write(canonicalJson({ status: "ok", phase: "B", activationAllowedByThisRecordAlone: false,
     evidenceIndex: qualifiedFinalObject, evidenceIndexSha256: await fileSha256(finalPath) }) + "\n");
 }

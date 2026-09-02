@@ -42,6 +42,7 @@ import {
   assertTerminalExecution,
   expectedRuntimeEvidenceEnvironment,
 } from "../private-ai/release/cloud-run-runtime/runtime-release-controller.mjs";
+import { GcsCreateOnlyAlreadyExistsError } from "../private-ai/release/gcs-create-only.mjs";
 
 const sourceSha = "a".repeat(40);
 const reviewSha = "b".repeat(40);
@@ -96,6 +97,17 @@ function fakeGcsRunner(store) {
       return JSON.stringify({ bucket: match[1], name: match[2], generation: existing.generation });
     }
     throw new Error(`unexpected fake gcloud invocation: ${args.join(" ")}`);
+  };
+}
+
+function fakeGcsCreateOnly(store) {
+  let nextGeneration = 100;
+  return async ({ bytes, object }) => {
+    if (store.has(object)) throw new GcsCreateOnlyAlreadyExistsError();
+    const generation = String(nextGeneration += 1);
+    store.set(object, { bytes: Buffer.from(bytes), generation });
+    const match = /^gs:\/\/([^/]+)\/(.+)$/u.exec(object);
+    return Object.freeze({ object: `${object}#${generation}`, bucket: match[1], name: match[2], generation });
   };
 }
 
@@ -505,7 +517,9 @@ test("run-evidence commits a fixed-path create-only one-shot intent before its s
   const tempRoot = await mkdtemp(join(tmpdir(), "azylgo-runtime-intent-"));
   try {
     const store = new Map();
-    const records = new GcsRecords({ runCommand: fakeGcsRunner(store), tempRoot });
+    const records = new GcsRecords({
+      runCommand: fakeGcsRunner(store), tempRoot, createOnlyUpload: fakeGcsCreateOnly(store),
+    });
     const object = `gs://${manifestBucket}/runtime-candidates/${sourceSha}/${jobContractReference.sha256}/runtime-evidence-execution-intent.json`;
     const upload = await records.uploadJson(intent, object, "EXECUTION_INTENT");
     const intentReference = { object: upload.object, sha256: upload.rawSha256 };
@@ -517,13 +531,13 @@ test("run-evidence commits a fixed-path create-only one-shot intent before its s
     });
     await assert.rejects(
       records.uploadJson(intent, object, "EXECUTION_INTENT"),
-      /412 precondition failed/u,
+      /GCS_CREATE_ONLY_ALREADY_EXISTS/u,
     );
     const wrongAttempt = structuredClone(intent);
     wrongAttempt.workflow.runAttempt = "2";
     await assert.rejects(
       records.uploadJson(wrongAttempt, object, "EXECUTION_INTENT"),
-      /412 precondition failed/u,
+      /GCS_CREATE_ONLY_ALREADY_EXISTS/u,
     );
   } finally {
     await rm(tempRoot, { recursive: true, force: true });
@@ -545,7 +559,9 @@ test("deterministic release objects resume only by byte-exact verification while
   const tempRoot = await mkdtemp(join(tmpdir(), "azylgo-runtime-resume-"));
   try {
     const store = new Map();
-    const records = new GcsRecords({ runCommand: fakeGcsRunner(store), tempRoot });
+    const records = new GcsRecords({
+      runCommand: fakeGcsRunner(store), tempRoot, createOnlyUpload: fakeGcsCreateOnly(store),
+    });
     const object = `gs://${manifestBucket}/runtime-candidates/${sourceSha}/${digest("deterministic")}/model-manifest.json`;
     const first = await records.uploadDeterministicJson({ status: "candidate-disabled", sourceSha }, object, "CANDIDATE_MANIFEST");
     const resumed = await records.uploadDeterministicJson({ sourceSha, status: "candidate-disabled" }, object, "CANDIDATE_MANIFEST");
@@ -556,6 +572,21 @@ test("deterministic release objects resume only by byte-exact verification while
       records.uploadDeterministicJson({ status: "production-active", sourceSha }, object, "CANDIDATE_MANIFEST"),
       /CANDIDATE_MANIFEST_EXISTING_OBJECT_CONFLICT/u,
     );
+
+    let gcloudCalls = 0;
+    const failClosed = new GcsRecords({
+      tempRoot,
+      runCommand: () => {
+        gcloudCalls += 1;
+        throw new Error("unexpected describe or readback");
+      },
+      createOnlyUpload: async () => { throw new Error("GCS_CREATE_ONLY_HTTP_500"); },
+    });
+    await assert.rejects(
+      failClosed.uploadDeterministicJson({ sourceSha, status: "candidate-disabled" }, object, "CANDIDATE_MANIFEST"),
+      /GCS_CREATE_ONLY_HTTP_500/u,
+    );
+    assert.equal(gcloudCalls, 0);
   } finally {
     await rm(tempRoot, { recursive: true, force: true });
   }

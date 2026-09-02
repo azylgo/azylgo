@@ -491,6 +491,11 @@ test("Phase B replaces the exact dynamic env set, consumes GPU evidence once, an
   assert.match(materializer, /dynamicEnvironment/);
   assert.match(materializer, /staticEnvironment/);
   assert.doesNotMatch(runner, /gcloud["'], \["builds"|gcloud builds submit/);
+  assert.doesNotMatch(runner, /gcloud["'], \["storage", "cp"[^\n]*--if-generation-match=0/u);
+  assert.match(runner, /await uploadCreateOnly\(intentPath/u);
+  assert.match(runner, /for \(const \[name, path\] of localInputs\) await uploadCreateOnly\(path/u);
+  assert.match(runner, /await uploadCreateOnly\(requestPath/u);
+  assert.match(runner, /const finalUpload = await uploadCreateOnly\(finalPath/u);
   assert.doesNotMatch(phaseAEntrypoint, /productionGpuEvidence|distributedNetworkEvidence|governanceEvidence|activeManifestObject/);
   assert.doesNotMatch(phaseAEntrypoint, /\["run", "jobs"/);
 });
