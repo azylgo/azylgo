@@ -1,0 +1,52 @@
+{
+  "apiVersion": "run.googleapis.com/v1",
+  "kind": "Job",
+  "metadata": {
+    "annotations": {
+      "azylgo.pl/private-ai-policy-sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "run.googleapis.com/launch-stage": "GA"
+    },
+    "name": "azylgo-private-ai-production-gpu-proof",
+    "namespace": "291639796625"
+  },
+  "spec": {
+    "template": {
+      "spec": {
+        "parallelism": 1,
+        "taskCount": 1,
+        "template": {
+          "metadata": {
+            "annotations": {
+              "run.googleapis.com/execution-environment": "gen2"
+            }
+          },
+          "spec": {
+            "containers": [
+              {
+                "args": [
+                  "--one-shot-proof"
+                ],
+                "env": [],
+                "image": "europe-west4-docker.pkg.dev/azylgo-private-ai-20260831/azylgo-private-ai/gpu-supervisor@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+                "name": "gpu-proof",
+                "resources": {
+                  "limits": {
+                    "cpu": "4",
+                    "memory": "16Gi",
+                    "nvidia.com/gpu": "1"
+                  }
+                }
+              }
+            ],
+            "maxRetries": 0,
+            "nodeSelector": {
+              "run.googleapis.com/accelerator": "nvidia-l4"
+            },
+            "serviceAccountName": "azylgo-ai-gpu-proof@azylgo-private-ai-20260831.iam.gserviceaccount.com",
+            "timeoutSeconds": "1800"
+          }
+        }
+      }
+    }
+  }
+}

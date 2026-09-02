@@ -6,7 +6,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { canonicalJson, sha256Hex, validatePhaseABuildSet, validateProductionGpuEvidence } from "./phase-evidence-contract.mjs";
-import { uploadGcsBytesCreateOnly } from "../gcs-create-only.mjs";
+import { uploadGcsBytesCreateOnlyOrVerify } from "../gcs-create-only.mjs";
 
 const SHA256 = /^[a-f0-9]{64}$/;
 const QUALIFIED_OBJECT = /^gs:\/\/[a-z0-9][a-z0-9._-]{1,61}[a-z0-9]\/[A-Za-z0-9._/-]+\.json#[1-9]\d*$/;
@@ -39,7 +39,7 @@ async function writeExclusive(path, bytes) {
 }
 
 async function uploadCreateOnly(path, object) {
-  return uploadGcsBytesCreateOnly({ bytes: await readFile(path), object });
+  return uploadGcsBytesCreateOnlyOrVerify({ bytes: await readFile(path), object });
 }
 
 function describeObject(object) {
@@ -50,23 +50,60 @@ function describeObject(object) {
   return `${object}#${description.generation}`;
 }
 
-function jobShape(value, expectedContainerName) {
-  const outer = value.template || value.spec?.template?.spec;
-  const inner = outer?.template || outer?.spec?.template?.spec;
-  const containers = inner?.containers;
-  const container = Array.isArray(containers) ? containers.find((item) => item?.name === expectedContainerName) : null;
+function objectAt(value, path) {
+  let current = value;
+  for (const key of path) {
+    if (current === null || typeof current !== "object" || Array.isArray(current)) return null;
+    current = current[key];
+  }
+  return current !== null && typeof current === "object" && !Array.isArray(current) ? current : null;
+}
+
+export function jobShape(value, expectedContainerName) {
+  if (value === null || typeof value !== "object" || Array.isArray(value)
+    || !/^[a-z][a-z0-9-]{1,61}[a-z0-9]$/.test(expectedContainerName || "")) {
+    fail("CLOUD_RUN_JOB_SHAPE_INVALID");
+  }
+
+  // `gcloud run jobs describe --format=json` currently emits the Knative v1
+  // shape.  The v2 REST shape is kept as an explicit supported variant.  Do
+  // not use recursive/key-name discovery here: an unexpected API shape must
+  // fail closed instead of accidentally validating fields from another node.
+  const layouts = [
+    { id: "gcloud-run-v1", outer: ["spec", "template", "spec"], inner: ["template", "spec"] },
+    { id: "run-v2", outer: ["template"], inner: ["template"] },
+    { id: "run-v2-wrapped-task", outer: ["template"], inner: ["template", "spec"] },
+  ];
+  const matches = layouts.flatMap((layout) => {
+    const outer = objectAt(value, layout.outer);
+    const inner = objectAt(outer, layout.inner);
+    return outer && inner && Array.isArray(inner.containers) ? [{ ...layout, outer, inner }] : [];
+  });
+  if (matches.length !== 1) fail("CLOUD_RUN_JOB_SHAPE_UNSUPPORTED");
+  const { outer, inner } = matches[0];
+  const containers = inner.containers;
+  const matchingContainers = containers.filter((item) => item !== null && typeof item === "object"
+    && !Array.isArray(item) && item.name === expectedContainerName);
+  if (matchingContainers.length !== 1) fail("CLOUD_RUN_JOB_CONTAINER_NOT_EXACT");
+
+  const names = [value.name, value.metadata?.name].filter((item) => typeof item === "string" && item.length > 0);
+  if (new Set(names).size !== 1) fail("CLOUD_RUN_JOB_NAME_AMBIGUOUS");
+  const annotationCandidates = [value.effectiveAnnotations, value.annotations, value.metadata?.annotations]
+    .filter((item) => item !== null && typeof item === "object" && !Array.isArray(item));
+  const annotationShapes = new Set(annotationCandidates.map((item) => canonicalJson(item)));
+  if (annotationShapes.size > 1) fail("CLOUD_RUN_JOB_ANNOTATIONS_AMBIGUOUS");
   return {
-    name: value.name || value.metadata?.name,
-    annotations: value.effectiveAnnotations || value.annotations || value.metadata?.annotations || {},
+    name: names[0],
+    annotations: annotationCandidates[0] || {},
     serviceAccount: inner?.serviceAccount || inner?.serviceAccountName,
     taskCount: outer?.taskCount,
     parallelism: outer?.parallelism,
     maxRetries: inner?.maxRetries,
-    container,
+    container: matchingContainers[0],
   };
 }
 
-function assertJobPolicy({ bytes, expectedJob, expectedServiceAccount, expectedPolicySha256, gpu }) {
+export function assertJobPolicy({ bytes, expectedJob, expectedServiceAccount, expectedPolicySha256, gpu }) {
   const value = JSON.parse(bytes);
   const shape = jobShape(value, gpu ? "gpu-proof" : "distributed-preflight");
   const limits = shape.container?.resources?.limits || {};

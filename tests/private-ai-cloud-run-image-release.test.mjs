@@ -22,6 +22,10 @@ import {
   validatePhaseAIndexHeader,
   verifyPhaseAEvidence,
 } from "../private-ai/release/cloud-run-images/phase-evidence-contract.mjs";
+import {
+  assertJobPolicy,
+  jobShape,
+} from "../private-ai/release/cloud-run-images/run-phase-b-release.mjs";
 
 const repository = resolve(import.meta.dirname, "..");
 const releaseDirectory = join(repository, "private-ai", "release", "cloud-run-images");
@@ -498,6 +502,41 @@ test("Phase B replaces the exact dynamic env set, consumes GPU evidence once, an
   assert.match(runner, /const finalUpload = await uploadCreateOnly\(finalPath/u);
   assert.doesNotMatch(phaseAEntrypoint, /productionGpuEvidence|distributedNetworkEvidence|governanceEvidence|activeManifestObject/);
   assert.doesNotMatch(phaseAEntrypoint, /\["run", "jobs"/);
+});
+
+test("Phase B parses the exact nested gcloud v1 Job JSON and rejects ambiguous or shallower shapes", async () => {
+  const fixturePath = new URL("./fixtures/private-ai-cloud-run/gcloud-v1-gpu-job.json", import.meta.url);
+  const bytes = await readFile(fixturePath, "utf8");
+  const value = JSON.parse(bytes);
+  const shape = jobShape(value, "gpu-proof");
+  assert.equal(shape.name, "azylgo-private-ai-production-gpu-proof");
+  assert.equal(shape.serviceAccount,
+    "azylgo-ai-gpu-proof@azylgo-private-ai-20260831.iam.gserviceaccount.com");
+  assert.equal(shape.taskCount, 1);
+  assert.equal(shape.parallelism, 1);
+  assert.equal(shape.maxRetries, 0);
+  assert.equal(shape.container.name, "gpu-proof");
+  assert.equal(shape.container.resources.limits["nvidia.com/gpu"], "1");
+  assert.doesNotThrow(() => assertJobPolicy({
+    bytes,
+    expectedJob: "azylgo-private-ai-production-gpu-proof",
+    expectedServiceAccount: "azylgo-ai-gpu-proof@azylgo-private-ai-20260831.iam.gserviceaccount.com",
+    expectedPolicySha256: "a".repeat(64),
+    gpu: true,
+  }));
+
+  const shallower = structuredClone(value);
+  shallower.spec.template.spec.containers = shallower.spec.template.spec.template.spec.containers;
+  delete shallower.spec.template.spec.template;
+  assert.throws(() => jobShape(shallower, "gpu-proof"), /CLOUD_RUN_JOB_SHAPE_UNSUPPORTED/u);
+
+  const ambiguous = structuredClone(value);
+  ambiguous.template = {
+    taskCount: 1,
+    parallelism: 1,
+    template: structuredClone(value.spec.template.spec.template.spec),
+  };
+  assert.throws(() => jobShape(ambiguous, "gpu-proof"), /CLOUD_RUN_JOB_SHAPE_UNSUPPORTED/u);
 });
 
 test("distributed preflight uses workload identity and a create-only GCS generation precondition", async () => {

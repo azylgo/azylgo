@@ -5,6 +5,7 @@ import {
   GcsCreateOnlyAlreadyExistsError,
   gcloudAccessToken,
   uploadGcsBytesCreateOnly,
+  uploadGcsBytesCreateOnlyOrVerify,
 } from "../private-ai/release/gcs-create-only.mjs";
 
 const TOKEN = `opaque-${"x".repeat(32)}`;
@@ -200,4 +201,95 @@ test("success receipts must match the exact bucket, object name, and numeric gen
       fetchImpl: async () => successResponse({ json: async () => receipt }),
     }), /GCS_CREATE_ONLY_RECEIPT_INVALID/u);
   }
+});
+
+test("Phase B resumes a create-only 412 only after generation-pinned byte-identical readback", async () => {
+  const bytes = Buffer.from("{\"exact\":true}\n");
+  const calls = [];
+  let tokenCalls = 0;
+  const result = await uploadGcsBytesCreateOnlyOrVerify({
+    bytes,
+    object: OBJECT,
+    accessTokenProvider: async () => {
+      tokenCalls += 1;
+      return TOKEN;
+    },
+    fetchImpl: async (url, init) => {
+      const parsed = new URL(url);
+      calls.push({ url: parsed, init: { ...init, headers: { ...init.headers } } });
+      if (calls.length === 1) return { ok: false, status: 412 };
+      if (calls.length === 2) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            bucket: "release-evidence",
+            name: "dir/child.json",
+            generation: "73",
+            size: String(bytes.length),
+          }),
+        };
+      }
+      return {
+        ok: true,
+        status: 200,
+        headers: { get: (name) => name === "content-length" ? String(bytes.length) : null },
+        arrayBuffer: async () => bytes,
+      };
+    },
+  });
+  assert.deepEqual(result, {
+    object: `${OBJECT}#73`,
+    bucket: "release-evidence",
+    name: "dir/child.json",
+    generation: "73",
+    resumed: true,
+  });
+  assert.equal(tokenCalls, 2);
+  assert.equal(calls.length, 3);
+  assert.equal(calls[0].url.pathname, "/upload/storage/v1/b/release-evidence/o");
+  assert.equal(calls[1].url.pathname, "/storage/v1/b/release-evidence/o/dir%2Fchild.json");
+  assert.equal(calls[1].url.searchParams.get("fields"), "bucket,name,generation,size");
+  assert.equal(calls[2].url.searchParams.get("alt"), "media");
+  assert.equal(calls[2].url.searchParams.get("generation"), "73");
+  assert.equal(calls[2].url.searchParams.get("ifGenerationMatch"), "73");
+  assert.equal(calls[1].init.redirect, "error");
+  assert.equal(calls[2].init.redirect, "error");
+  assert.doesNotMatch(calls.map((item) => item.url.href).join("\n"), new RegExp(TOKEN, "u"));
+});
+
+test("Phase B fails closed when a 412 object differs or cannot be generation-pinned", async () => {
+  const expected = Buffer.from("{\"exact\":true}\n");
+  async function run(existing, metadata = {}) {
+    let call = 0;
+    return uploadGcsBytesCreateOnlyOrVerify({
+      bytes: expected,
+      object: OBJECT,
+      accessTokenProvider: async () => TOKEN,
+      fetchImpl: async () => {
+        call += 1;
+        if (call === 1) return { ok: false, status: 412 };
+        if (call === 2) return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            bucket: "release-evidence", name: "dir/child.json", generation: "73",
+            size: String(expected.length), ...metadata,
+          }),
+        };
+        return {
+          ok: true,
+          status: 200,
+          headers: { get: () => String(existing.length) },
+          arrayBuffer: async () => existing,
+        };
+      },
+    });
+  }
+  await assert.rejects(run(Buffer.from("{\"other\":true}\n")),
+    /GCS_CREATE_ONLY_EXISTING_BYTES_MISMATCH/u);
+  await assert.rejects(run(expected, { generation: "0" }),
+    /GCS_CREATE_ONLY_EXISTING_METADATA_INVALID/u);
+  await assert.rejects(run(expected, { size: String(expected.length + 1) }),
+    /GCS_CREATE_ONLY_EXISTING_METADATA_INVALID/u);
 });
