@@ -53,6 +53,8 @@ test("specialist source has no hosted endpoint, payload logging, training route,
 test("artifact lock tool hashes a pre-staged immutable tree without resolving or downloading a revision", async () => {
   const root = await mkdtemp(join(tmpdir(), "azylgo-artifact-lock-"));
   await mkdir(join(root, "nested"));
+  await writeFile(join(root, "README.md"), "r");
+  await writeFile(join(root, "config.json"), "c");
   await writeFile(join(root, "z.safetensors"), "z");
   await writeFile(join(root, "nested", "a.safetensors"), "a");
   const revision = "1".repeat(40);
@@ -63,11 +65,11 @@ test("artifact lock tool hashes a pre-staged immutable tree without resolving or
     license: "mit",
     root: "",
     repositoryUrl: `https://huggingface.co/BAAI/bge-m3/tree/${revision}`,
-    repositoryFileCount: 2,
-    repositoryBytes: 2,
+    repositoryFileCount: 4,
+    repositoryBytes: 4,
     requiresSafetensors: true,
-    selectedFileCount: 2,
-    selectedBytes: 2,
+    selectedFileCount: 4,
+    selectedBytes: 4,
     reviewedUnsafeFiles: [],
   };
   const result = await buildArtifactLock({
@@ -78,13 +80,17 @@ test("artifact lock tool hashes a pre-staged immutable tree without resolving or
       sourceSpecSha256: "2".repeat(64),
       sources: [source],
       fileProvenance: {
+        "README.md": { sourceId: "model", upstream: { gitOid: "5".repeat(40), lfsSha256: null } },
+        "config.json": { sourceId: "model", upstream: { gitOid: "6".repeat(40), lfsSha256: null } },
         "nested/a.safetensors": { sourceId: "model", upstream: { gitOid: "3".repeat(40), lfsSha256: sha256Hex("a") } },
         "z.safetensors": { sourceId: "model", upstream: { gitOid: "4".repeat(40), lfsSha256: sha256Hex("z") } },
       },
     },
   });
-  assert.deepEqual(result.lock.files.map((entry) => entry.path), ["nested/a.safetensors", "z.safetensors"]);
-  assert.equal(result.lock.files[0].sha256, sha256Hex("a"));
+  assert.deepEqual(result.lock.files.map((entry) => entry.path), [
+    "README.md", "config.json", "nested/a.safetensors", "z.safetensors",
+  ]);
+  assert.equal(result.lock.files[2].sha256, sha256Hex("a"));
   assert.equal(result.lock.schemaVersion, "azylgo.private-ai.artifact-lock.v2");
   assert.match(result.rootDigest, /^[a-f0-9]{64}$/);
 });

@@ -379,7 +379,7 @@ test("workflow is main-only, keyless and separates one managed Phase-A build fro
   for (const match of workflow.matchAll(/uses:\s+([^\s#]+)/g)) assert.match(match[1], /@[a-f0-9]{40}$/);
 });
 
-async function fixture() {
+async function fixture({ pythonCanonicalArtifactOrder = false } = {}) {
   const directory = await mkdtemp(join(tmpdir(), "azylgo-distributed-preflight-"));
   const models = join(directory, "models");
   const inputs = join(directory, "inputs");
@@ -406,18 +406,25 @@ async function fixture() {
     const relativeDirectory = `${artifact.artifactId}/root`;
     const root = join(models, artifact.artifactId, "root");
     await mkdir(root, { recursive: true });
-    const bytes = Buffer.from(`artifact-${index}`, "utf8");
-    await writeFile(join(root, "weights.bin"), bytes);
+    const artifactFiles = pythonCanonicalArtifactOrder && index === 0
+      ? ["README.md", "config.json", "tokenizer.json", "tokenizer_config.json", "weights.bin"]
+      : ["weights.bin"];
+    const lockedFiles = [];
+    for (const path of artifactFiles) {
+      const bytes = Buffer.from(`artifact-${index}-${path}`, "utf8");
+      await writeFile(join(root, path), bytes);
+      lockedFiles.push({
+        path, bytes: bytes.length, sha256: digest(bytes), sourceId: "source",
+        upstream: { gitOid: "1".repeat(40), lfsSha256: null },
+      });
+    }
     const lock = {
       schemaVersion: "azylgo.private-ai.artifact-lock.v2",
       artifactId: artifact.artifactId,
       primary: { modelId: artifact.modelId, revision: artifact.revision, sourceId: "source" },
       sourceSpecSha256: spec.artifactStagingEvidence.sourceSpecSha256,
       sources: [],
-      files: [{
-        path: "weights.bin", bytes: bytes.length, sha256: digest(bytes), sourceId: "source",
-        upstream: { gitOid: "1".repeat(40), lfsSha256: null },
-      }],
+      files: lockedFiles,
     };
     artifact.rootDigest = digest(canonicalJson(lock));
     artifact.objectPath = `synthetic/${artifact.artifactId}/${artifact.rootDigest}`;
@@ -1078,6 +1085,21 @@ test("one-shot preflight binds content-free artifacts, images, runtime versions,
     await assert.rejects(
       generateDistributedPreflight({ requestPath: context.paths.request, outputPath: join(context.directory, "tampered.json") }),
       /ARTIFACT_FILE_DIGEST_MISMATCH/,
+    );
+  } finally {
+    await rm(context.directory, { recursive: true, force: true });
+  }
+});
+
+test("one-shot preflight accepts Python-canonical artifact path ordering", async () => {
+  const context = await fixture({ pythonCanonicalArtifactOrder: true });
+  try {
+    const output = join(context.directory, "python-canonical-order-attestation.json");
+    const attestation = await generateDistributedPreflight({ requestPath: context.paths.request, outputPath: output });
+    assert.equal(attestation.status, "verified");
+    assert.equal(
+      attestation.artifacts.find((artifact) => artifact.artifactId === context.spec.artifacts[0].artifactId)?.fileCount,
+      5,
     );
   } finally {
     await rm(context.directory, { recursive: true, force: true });

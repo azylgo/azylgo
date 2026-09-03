@@ -116,7 +116,9 @@ function validateMetadata(metadata, paths) {
 export async function buildArtifactLock({ modelDirectory, artifactMetadata }) {
   if (isAbsolute(modelDirectory) === false) modelDirectory = resolve(modelDirectory);
   const root = await realpath(modelDirectory);
-  const discovered = (await listFiles(root)).sort((left, right) => left.path.localeCompare(right.path, "en"));
+  const discovered = (await listFiles(root)).sort((left, right) => (
+    left.path < right.path ? -1 : left.path > right.path ? 1 : 0
+  ));
   if (discovered.length < 1) throw new Error("NO_ARTIFACT_FILES");
   const paths = discovered.map((entry) => entry.path);
   validateMetadata(artifactMetadata, paths);
