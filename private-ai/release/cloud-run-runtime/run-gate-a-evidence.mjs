@@ -41,10 +41,20 @@ const GIT_SHA = /^[a-f0-9]{40}$/;
 const SHA256 = /^[a-f0-9]{64}$/;
 const IMAGE = /^[^\s/@]+(?:\/[^\s/@]+)*@sha256:[a-f0-9]{64}$/;
 const QUALIFIED_GCS = /^gs:\/\/([a-z0-9][a-z0-9._-]+)\/([A-Za-z0-9._/-]+)#([1-9][0-9]*)$/;
+const VLLM_STARTUP_DIAGNOSTICS_PATH = "private-ai/release/cloud-run-images/vllm-startup-diagnostics.py";
+const HARMONY_VOCAB_NAME = "o200k_base.tiktoken";
+const HARMONY_VOCAB_SOURCE_URL = "https://openaipublic.blob.core.windows.net/encodings/o200k_base.tiktoken";
+const HARMONY_VOCAB_SIZE_BYTES = 3_613_922;
+const HARMONY_VOCAB_SHA256 = "446a9538cb6c348e3516120d7c08b09f57c36495e2acfffe59a5bf8b0cfb1a2d";
+const HARMONY_VOCAB_TRANSPORT_SHA256 = "f0aa9360d18c71cedd7d63d2edbb507f6256e1a87701451a8fc93102a90e4f2f";
 
 function fail(code) { const error = new Error(code); error.code = code; throw error; }
 function rawSha256(bytes) { return createHash("sha256").update(bytes).digest("hex"); }
 function digest(value) { return `sha256:${sha256Hex(canonicalJson(value))}`; }
+function exactKeys(value, keys) {
+  return value !== null && typeof value === "object" && !Array.isArray(value)
+    && canonicalJson(Object.keys(value).sort()) === canonicalJson([...keys].sort());
+}
 
 export function isRfc1918Ipv4(value) {
   const octets = String(value || "").split(".");
@@ -82,6 +92,24 @@ function parseQualified(value, code) {
   const match = QUALIFIED_GCS.exec(value || "");
   if (!match || match[2].split("/").some((part) => !part || part === "." || part === "..")) fail(code);
   return Object.freeze({ bucket: match[1], name: match[2], generation: match[3], object: value });
+}
+
+export function validateOfflineHarmonyVocabSource(value, phaseBReference) {
+  if (!exactKeys(value, [
+    "name", "sourceUrl", "sizeBytes", "sha256", "transportObject", "transportSha256",
+  ])) fail("GATE_A_HARMONY_VOCAB_SCHEMA_INVALID");
+  const phaseBObject = parseQualified(phaseBReference, "GATE_A_PHASE_B_REFERENCE_INVALID");
+  const transportObject = parseQualified(value.transportObject, "GATE_A_HARMONY_TRANSPORT_OBJECT_INVALID");
+  const suffix = "/phase-b-evidence.json";
+  if (!phaseBObject.name.endsWith(suffix)) fail("GATE_A_PHASE_B_REFERENCE_INVALID");
+  const phaseBDirectory = phaseBObject.name.slice(0, -suffix.length);
+  if (value.name !== HARMONY_VOCAB_NAME || value.sourceUrl !== HARMONY_VOCAB_SOURCE_URL
+    || value.sizeBytes !== HARMONY_VOCAB_SIZE_BYTES || value.sha256 !== HARMONY_VOCAB_SHA256
+    || value.transportSha256 !== HARMONY_VOCAB_TRANSPORT_SHA256
+    || transportObject.bucket !== phaseBObject.bucket
+    || transportObject.name !== `${phaseBDirectory}/runtime-tools/harmony/${HARMONY_VOCAB_SHA256}`
+      + `/${HARMONY_VOCAB_NAME}.json`) fail("GATE_A_HARMONY_VOCAB_BINDING_INVALID");
+  return Object.freeze({ object: value.transportObject, sha256: value.transportSha256 });
 }
 
 function workflowBinding(environment) {
@@ -271,7 +299,6 @@ function withCanaryEnvironment(shape, manifestPath, diagnostics = undefined) {
   target.environment.AZYLGO_RUNTIME_ENTRYPOINT = "application-serving";
   target.environment.AZYLGO_MANIFEST_PATH = manifestPath;
   if (diagnostics) {
-    target.environment.AZYLGO_VLLM_STARTUP_DIAGNOSTICS_SHA256 = diagnostics.sha256;
     target.command = ["python3"];
     target.args = [diagnostics.path];
   }
@@ -290,7 +317,6 @@ function assertIsolatedBaseline(shape, { sourceSha, stageReceipt }) {
     || environment.AZYLGO_ISOLATED_EVIDENCE_IMAGE_SOURCE_SHA !== sourceSha
     || environment.AZYLGO_ISOLATED_EVIDENCE_PHASE_B_OBJECT !== stageReceipt.phaseB.object
     || environment.AZYLGO_ISOLATED_EVIDENCE_PHASE_B_SHA256 !== stageReceipt.phaseB.sha256
-    || Object.hasOwn(environment, "AZYLGO_VLLM_STARTUP_DIAGNOSTICS_SHA256")
     || Object.hasOwn(environment, "AZYLGO_RUNTIME_REVIEW_SHA")
     || Object.hasOwn(environment, "AZYLGO_RUNTIME_PROMOTION_SHA")
     || shape.invokerIamDisabled !== true || shape.defaultUrlDisabled !== true
@@ -408,8 +434,7 @@ function restoreEnvironment(shape) {
 
 function restoreService(snapshot, projectId, region) {
   const target = snapshot.before.containers.find((container) => container.name === snapshot.containerName);
-  const diagnosticsWasPresent = Object.hasOwn(target.environment, "AZYLGO_VLLM_STARTUP_DIAGNOSTICS_SHA256");
-  const options = diagnosticsWasPresent ? {} : { removeEnvironment: ["AZYLGO_VLLM_STARTUP_DIAGNOSTICS_SHA256"] };
+  const options = {};
   if (snapshot.containerName === "gpu-supervisor") {
     if (target.command.length === 0 && target.args.length === 0) options.clearCommand = true;
     else if (target.command.length === 1) { options.command = target.command[0]; options.args = target.args; }
@@ -480,6 +505,7 @@ export function materializeCanaryManifest({ isolatedManifest, sourceSha, produce
     imageSourceSha: sourceSha, producerSha, publicInbound: false, connectorAttached: false,
     realDossierDataUsed: false, activationEvidenceCompatibilityOnly: true,
     startupDiagnosticsLauncher: bindings.startupDiagnosticsLauncher,
+    offlineHarmonyVocab: bindings.offlineHarmonyVocab,
   };
   return Object.freeze({ candidate: Object.freeze(candidate), canary: Object.freeze(canary), candidateDigest });
 }
@@ -538,13 +564,30 @@ async function main({ environment = process.env } = {}) {
     const phaseBRecord = await downloadExact(phaseBRef.object, phaseBRef.sha256, join(temporary, "phase-b.json"));
     const isolatedRef = stageRecord.value.candidate.manifest;
     const isolatedRecord = await downloadExact(isolatedRef.object, isolatedRef.rawSha256, join(temporary, "isolated.json"));
+    const diagnosticsLauncher = phaseBRecord.value.gpuProof?.startupDiagnosticsLauncher;
+    const offlineHarmonyVocab = phaseBRecord.value.gpuProof?.offlineHarmonyVocab;
+    if (!exactKeys(diagnosticsLauncher, ["object", "sha256", "repositoryPath"])
+      || diagnosticsLauncher.repositoryPath !== VLLM_STARTUP_DIAGNOSTICS_PATH
+      || !SHA256.test(diagnosticsLauncher.sha256 || "")) fail("GATE_A_DIAGNOSTICS_LAUNCHER_INVALID");
+    const phaseBObject = parseQualified(phaseBRef.object, "GATE_A_PHASE_B_REFERENCE_INVALID");
+    const diagnosticsObject = parseQualified(diagnosticsLauncher.object, "GATE_A_DIAGNOSTICS_LAUNCHER_OBJECT_INVALID");
+    const phaseBDirectory = phaseBObject.name.replace(/\/phase-b-evidence\.json$/u, "");
+    if (phaseBDirectory === phaseBObject.name || diagnosticsObject.bucket !== phaseBObject.bucket
+      || diagnosticsObject.name !== `${phaseBDirectory}/runtime-tools/${diagnosticsLauncher.sha256}`
+        + "/vllm-startup-diagnostics.py.json") fail("GATE_A_DIAGNOSTICS_LAUNCHER_PATH_INVALID");
+    const harmonyTransportRef = validateOfflineHarmonyVocabSource(offlineHarmonyVocab, phaseBRef.object);
     const gpuRef = { object: phaseBRecord.value.gpuProof?.evidenceObject,
       sha256: phaseBRecord.value.gpuProof?.evidenceSha256 };
     const distributedRef = { object: phaseBRecord.value.distributedPreflight?.evidenceObject,
       sha256: phaseBRecord.value.distributedPreflight?.evidenceSha256 };
-    const gpuRecord = await downloadExact(gpuRef.object, gpuRef.sha256, join(temporary, "gpu.json"));
-    const distributedRecord = await downloadExact(distributedRef.object, distributedRef.sha256,
-      join(temporary, "distributed.json"));
+    const diagnosticsLauncherPath = join(temporary, "vllm-startup-diagnostics.py.json");
+    const harmonyTransportPath = join(temporary, `${HARMONY_VOCAB_NAME}.json`);
+    const [gpuRecord, distributedRecord, diagnosticsBytes, harmonyTransportRecord] = await Promise.all([
+      downloadExact(gpuRef.object, gpuRef.sha256, join(temporary, "gpu.json")),
+      downloadExact(distributedRef.object, distributedRef.sha256, join(temporary, "distributed.json")),
+      downloadBytesExact(diagnosticsLauncher.object, diagnosticsLauncher.sha256, diagnosticsLauncherPath),
+      downloadExact(harmonyTransportRef.object, harmonyTransportRef.sha256, harmonyTransportPath),
+    ]);
     const networkRef = distributedRecord.value.phaseBInputs?.network;
     const governanceRef = distributedRecord.value.phaseBInputs?.governance;
     const networkRecord = await downloadExact(networkRef.object, networkRef.sha256, join(temporary, "network.json"));
@@ -562,22 +605,13 @@ async function main({ environment = process.env } = {}) {
       distributedRecord: downloadedRecord(distributedRecord, distributedRef),
       networkRecord: downloadedRecord(networkRecord, networkRef),
       governanceRecord: downloadedRecord(bootstrapGovernanceRecord, governanceRef),
+      launcherRecord: Object.freeze({ bytes: diagnosticsBytes, ref: Object.freeze({
+        object: diagnosticsLauncher.object, sha256: diagnosticsLauncher.sha256,
+      }) }),
+      harmonyTransportRecord: downloadedRecord(harmonyTransportRecord, harmonyTransportRef),
     });
-    const diagnosticsLauncher = phaseBRecord.value.gpuProof?.startupDiagnosticsLauncher;
-    if (diagnosticsLauncher?.repositoryPath !== "private-ai/release/cloud-run-images/vllm-startup-diagnostics.py"
-      || !parseQualified(diagnosticsLauncher.object, "GATE_A_DIAGNOSTICS_LAUNCHER_OBJECT_INVALID")
-      || !SHA256.test(diagnosticsLauncher.sha256 || "")) fail("GATE_A_DIAGNOSTICS_LAUNCHER_INVALID");
-    const diagnosticsLauncherPath = join(temporary, "vllm-startup-diagnostics.py.json");
-    const diagnosticsBytes = await downloadBytesExact(diagnosticsLauncher.object, diagnosticsLauncher.sha256,
-      diagnosticsLauncherPath);
     if (!diagnosticsBytes.equals(gitBytes(producerRecord.value.producerWorkflowSha,
       diagnosticsLauncher.repositoryPath))) fail("GATE_A_DIAGNOSTICS_LAUNCHER_SOURCE_MISMATCH");
-    const phaseBObject = parseQualified(phaseBRef.object, "GATE_A_PHASE_B_REFERENCE_INVALID");
-    const diagnosticsObject = parseQualified(diagnosticsLauncher.object, "GATE_A_DIAGNOSTICS_LAUNCHER_OBJECT_INVALID");
-    const phaseBDirectory = phaseBObject.name.replace(/\/phase-b-evidence\.json$/u, "");
-    if (diagnosticsObject.bucket !== phaseBObject.bucket
-      || diagnosticsObject.name !== `${phaseBDirectory}/runtime-tools/${diagnosticsLauncher.sha256}`
-        + "/vllm-startup-diagnostics.py.json") fail("GATE_A_DIAGNOSTICS_LAUNCHER_PATH_INVALID");
     const images = imagesFromBuildSet(buildSetRecord.value);
     const supportImages = {
       "immediate-listening-proxy": buildSetRecord.value.images?.model_proxy?.reference,
@@ -593,6 +627,7 @@ async function main({ environment = process.env } = {}) {
         .map(([key, value]) => [key, value.signatureBundleSha256]))),
       governanceDigest: `sha256:${rawSha256(governanceBytes)}`,
       startupDiagnosticsLauncher: diagnosticsLauncher,
+      offlineHarmonyVocab,
     };
     const materialized = materializeCanaryManifest({ isolatedManifest: isolatedRecord.value,
       sourceSha, producerSha: workflow.workflowSha, bindings });
@@ -637,6 +672,10 @@ async function main({ environment = process.env } = {}) {
       `${bucketRoot}/runtime-tools/${diagnosticsLauncher.sha256}/vllm-startup-diagnostics.py.json`);
     const diagnosticsRuntimePath = `/runtime-manifest/${toolingRoot}/runtime-tools/${diagnosticsLauncher.sha256}`
       + "/vllm-startup-diagnostics.py.json";
+    const harmonyRuntimeReference = await uploadFileCreateOnlyOrVerify(harmonyTransportPath,
+      `${bucketRoot}/runtime-tools/harmony/${offlineHarmonyVocab.sha256}/${offlineHarmonyVocab.name}.json`);
+    const harmonyRuntimePath = `/runtime-manifest/${toolingRoot}/runtime-tools/harmony/${offlineHarmonyVocab.sha256}`
+      + `/${offlineHarmonyVocab.name}.json`;
 
     const renderer = await createPinnedSvgRenderer(corpus.fixturePolicy);
     const cases = await materializeCases(corpus, registry, { renderSvgToPng: renderer });
@@ -669,6 +708,8 @@ async function main({ environment = process.env } = {}) {
       artifactLockPaths, artifactLockObjects,
       startupDiagnosticsLauncher: { source: diagnosticsLauncher, runtime: diagnosticsRuntimeReference,
         path: diagnosticsRuntimePath },
+      offlineHarmonyVocab: { source: offlineHarmonyVocab, runtime: harmonyRuntimeReference,
+        path: harmonyRuntimePath },
       registry, corpus, cases,
       internalTokenPath: "/runtime-secrets/internal/internal_model_token", projectId, region,
       networkName: "azylgo-ai-cloud-run-private", subnetworkName: "azylgo-ai-run-runtime-eu",
@@ -727,11 +768,10 @@ async function main({ environment = process.env } = {}) {
     const manifestMountPath = `/runtime-manifest/${toolingRoot}/canary-manifest.json`;
     for (const snapshot of snapshots) {
       const diagnostics = snapshot.containerName === "gpu-supervisor"
-        ? { sha256: diagnosticsLauncher.sha256, path: diagnosticsRuntimePath } : undefined;
+        ? { path: diagnosticsRuntimePath } : undefined;
       const environment = {
         AZYLGO_RUNTIME_STAGE: "production", AZYLGO_RUNTIME_ENTRYPOINT: "application-serving",
         AZYLGO_MANIFEST_PATH: manifestMountPath,
-        ...(diagnostics ? { AZYLGO_VLLM_STARTUP_DIAGNOSTICS_SHA256: diagnostics.sha256 } : {}),
       };
       updateService(snapshot.serviceName, snapshot.containerName, environment, projectId, region,
         diagnostics ? { command: "python3", args: [diagnostics.path] } : {});
@@ -801,12 +841,14 @@ async function main({ environment = process.env } = {}) {
         execution: executionName },
       sourceEvidence: { phaseBProducer: { object: args["phase-b-producer-object"],
         sha256: args["phase-b-producer-sha256"] }, stageCandidateReceipt: { object: args["stage-object"],
-        sha256: args["stage-sha256"] }, phaseB: phaseBRef, buildSet: buildSetRef, gpuEvidence: gpuRef },
+        sha256: args["stage-sha256"] }, phaseB: phaseBRef, buildSet: buildSetRef, gpuEvidence: gpuRef,
+        offlineHarmonyVocab: harmonyTransportRef },
       tooling: { input: inputReference, sources: sourceReferences, bootstrap: bootstrapReference,
-        canaryManifest: canaryReference, startupDiagnosticsLauncher: diagnosticsRuntimeReference },
+        canaryManifest: canaryReference, startupDiagnosticsLauncher: diagnosticsRuntimeReference,
+        offlineHarmonyVocab: harmonyRuntimeReference },
       canary: { publicInbound: false, connectorAttached: false, realDossierDataUsed: false,
         modelServicesRestored: true, jobRestoredInert: true,
-        startupDiagnosticsLauncher: diagnosticsRuntimeReference },
+        startupDiagnosticsLauncher: diagnosticsRuntimeReference, offlineHarmonyVocab: harmonyRuntimeReference },
       evidence: {
         syntheticEval: evidence["synthetic-eval.json"], runtimeObservation: evidence["runtime-observation.json"],
         noEgressObservation: evidence["no-egress-observation.json"],

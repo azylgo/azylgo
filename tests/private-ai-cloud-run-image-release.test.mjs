@@ -862,7 +862,8 @@ test("Phase B materializes the exact OpenAI Harmony vocabulary before GPU mutati
 });
 
 test("vLLM launcher verifies, materializes, and injects the offline Harmony vocabulary", () => {
-  const python = process.env.PYTHON || (process.platform === "win32" ? "python" : "python3");
+  const python = process.env.AZYLGO_TEST_PYTHON || process.env.PYTHON
+    || (process.platform === "win32" ? "python" : "python3");
   const result = spawnSync(python, [
     join(repository, "tests", "fixtures", "verify-vllm-harmony-offline.py"),
     join(releaseDirectory, "vllm-startup-diagnostics.py"),

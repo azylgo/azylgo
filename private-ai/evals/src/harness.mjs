@@ -7,6 +7,12 @@ const SHA256 = /^(?:sha256:)?[a-f0-9]{64}$/;
 const OPAQUE_ID = /^[A-Za-z0-9_-]{20,120}$/;
 const LANGUAGE = /^[A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8})*$/;
 const IMAGE = /^[^\s/@]+(?:\/[^\s/@]+)*@sha256:[a-f0-9]{64}$/;
+const QUALIFIED_JSON_GCS = /^gs:\/\/([a-z0-9][a-z0-9._-]+)\/([A-Za-z0-9._/-]+\.json)#[1-9][0-9]*$/;
+const HARMONY_VOCAB_NAME = "o200k_base.tiktoken";
+const HARMONY_VOCAB_SOURCE_URL = "https://openaipublic.blob.core.windows.net/encodings/o200k_base.tiktoken";
+const HARMONY_VOCAB_SIZE_BYTES = 3_613_922;
+const HARMONY_VOCAB_SHA256 = "446a9538cb6c348e3516120d7c08b09f57c36495e2acfffe59a5bf8b0cfb1a2d";
+const HARMONY_VOCAB_TRANSPORT_SHA256 = "f0aa9360d18c71cedd7d63d2edbb507f6256e1a87701451a8fc93102a90e4f2f";
 const REQUIRED_PRODUCT_LOCALES = Object.freeze([
   "pl", "en", "uk", "ru", "be", "fr", "ar", "fa-AF", "fa-IR", "ps", "ur", "so", "am",
 ]);
@@ -725,12 +731,28 @@ export function validateRuntimeObservation(observation, manifest, manifestDigest
   } else {
     exactKeys(observation.canary, [
       "schemaVersion", "mode", "candidateManifestDigest", "runtimeManifestDigest", "runtimeManifest",
-      "imageSourceSha", "producerSha", "startupDiagnosticsLauncher", "publicInbound", "connectorAttached",
+      "imageSourceSha", "producerSha", "startupDiagnosticsLauncher", "offlineHarmonyVocab", "publicInbound", "connectorAttached",
       "realDossierDataUsed",
     ], "RUNTIME_CANARY_SCHEMA_INVALID");
     exactKeys(observation.canary.runtimeManifest, ["object", "sha256"], "RUNTIME_CANARY_MANIFEST_REFERENCE_INVALID");
     exactKeys(observation.canary.startupDiagnosticsLauncher, ["source", "runtime", "path"],
       "RUNTIME_CANARY_DIAGNOSTICS_LAUNCHER_INVALID");
+    exactKeys(observation.canary.offlineHarmonyVocab, ["source", "runtime", "path"],
+      "RUNTIME_CANARY_HARMONY_VOCAB_INVALID");
+    exactKeys(observation.canary.offlineHarmonyVocab.source, [
+      "name", "sourceUrl", "sizeBytes", "sha256", "transportObject", "transportSha256",
+    ], "RUNTIME_CANARY_HARMONY_VOCAB_SOURCE_INVALID");
+    exactKeys(observation.canary.offlineHarmonyVocab.runtime, ["object", "sha256"],
+      "RUNTIME_CANARY_HARMONY_VOCAB_RUNTIME_INVALID");
+    const harmonyRuntimeObject = QUALIFIED_JSON_GCS.exec(observation.canary.offlineHarmonyVocab.runtime.object || "");
+    const harmonySourceObject = QUALIFIED_JSON_GCS.exec(observation.canary.offlineHarmonyVocab.source.transportObject || "");
+    const harmonyRuntimePrefix = `runtime-candidates/${observation.canary.imageSourceSha}/gate-a/`
+      + `${observation.canary.producerSha}/`;
+    const harmonyRuntimeSuffix = `/runtime-tools/harmony/${HARMONY_VOCAB_SHA256}/${HARMONY_VOCAB_NAME}.json`;
+    const harmonyRuntimeName = harmonyRuntimeObject?.[2] || "";
+    const harmonyExecutionId = harmonyRuntimeName.startsWith(harmonyRuntimePrefix)
+      && harmonyRuntimeName.endsWith(harmonyRuntimeSuffix)
+      ? harmonyRuntimeName.slice(harmonyRuntimePrefix.length, -harmonyRuntimeSuffix.length) : "";
     if (observation.canary.schemaVersion !== "azylgo.private-ai.gate-a-closed-canary.v1"
       || observation.canary.mode !== "transient-closed-synthetic"
       || observation.canary.candidateManifestDigest !== manifestDigest
@@ -743,6 +765,16 @@ export function validateRuntimeObservation(observation, manifest, manifestDigest
       || !/^[a-f0-9]{64}$/.test(observation.canary.startupDiagnosticsLauncher?.source?.sha256 || "")
       || observation.canary.startupDiagnosticsLauncher?.runtime?.sha256
         !== observation.canary.startupDiagnosticsLauncher?.source?.sha256
+      || observation.canary.offlineHarmonyVocab.source.name !== HARMONY_VOCAB_NAME
+      || observation.canary.offlineHarmonyVocab.source.sourceUrl !== HARMONY_VOCAB_SOURCE_URL
+      || observation.canary.offlineHarmonyVocab.source.sizeBytes !== HARMONY_VOCAB_SIZE_BYTES
+      || observation.canary.offlineHarmonyVocab.source.sha256 !== HARMONY_VOCAB_SHA256
+      || observation.canary.offlineHarmonyVocab.source.transportSha256 !== HARMONY_VOCAB_TRANSPORT_SHA256
+      || !harmonySourceObject || !harmonyRuntimeObject
+      || !harmonySourceObject[2].endsWith(`/runtime-tools/harmony/${HARMONY_VOCAB_SHA256}/${HARMONY_VOCAB_NAME}.json`)
+      || !OPAQUE_ID.test(harmonyExecutionId)
+      || observation.canary.offlineHarmonyVocab.runtime.sha256 !== HARMONY_VOCAB_TRANSPORT_SHA256
+      || observation.canary.offlineHarmonyVocab.path !== `/runtime-manifest/${harmonyRuntimeObject[2]}`
       || observation.canary.publicInbound !== false || observation.canary.connectorAttached !== false
       || observation.canary.realDossierDataUsed !== false) fail("RUNTIME_CANARY_INVALID");
   }

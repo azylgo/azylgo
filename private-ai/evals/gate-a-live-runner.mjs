@@ -22,6 +22,11 @@ const SHA256 = /^[a-f0-9]{64}$/;
 const DIGEST = /^sha256:[a-f0-9]{64}$/;
 const IMAGE = /^[^\s/@]+(?:\/[^\s/@]+)*@sha256:[a-f0-9]{64}$/;
 const GCS = /^gs:\/\/([a-z0-9][a-z0-9._-]+)\/([A-Za-z0-9._/-]+\.json)(?:#([1-9][0-9]*))?$/;
+const HARMONY_VOCAB_NAME = "o200k_base.tiktoken";
+const HARMONY_VOCAB_SOURCE_URL = "https://openaipublic.blob.core.windows.net/encodings/o200k_base.tiktoken";
+const HARMONY_VOCAB_SIZE_BYTES = 3_613_922;
+const HARMONY_VOCAB_SHA256 = "446a9538cb6c348e3516120d7c08b09f57c36495e2acfffe59a5bf8b0cfb1a2d";
+const HARMONY_VOCAB_TRANSPORT_SHA256 = "f0aa9360d18c71cedd7d63d2edbb507f6256e1a87701451a8fc93102a90e4f2f";
 const ROLES = Object.freeze([
   "ocr-layout", "document-translation", "multilingual-retrieval", "structured-reasoning", "grounded-drafting",
 ]);
@@ -66,7 +71,7 @@ export function validateGateAInput(value) {
   exactKeys(value, [
     "schemaVersion", "sourceSha", "producerSha", "executionId", "candidate", "canaryManifest",
     "canaryManifestReference", "profile", "images", "services", "endpoints", "artifactLockPaths",
-    "artifactLockObjects", "startupDiagnosticsLauncher",
+    "artifactLockObjects", "startupDiagnosticsLauncher", "offlineHarmonyVocab",
     "registry", "corpus", "cases", "internalTokenPath", "projectId", "region", "networkName",
     "subnetworkName", "denyFirewallRuleName",
     "stateBucket", "statePrefix", "releaseBucket", "outputPrefix", "denyPolicyDigest", "runnerImage",
@@ -125,6 +130,33 @@ export function validateGateAInput(value) {
       + "/vllm-startup-diagnostics.py.json"
     || canonicalJson(value.canaryManifest.gateAEvidenceCanary.startupDiagnosticsLauncher)
       !== canonicalJson(value.startupDiagnosticsLauncher.source)) fail("GATE_A_DIAGNOSTICS_LAUNCHER_INVALID");
+  exactKeys(value.offlineHarmonyVocab, ["source", "runtime", "path"],
+    "GATE_A_HARMONY_VOCAB_SCHEMA_INVALID");
+  exactKeys(value.offlineHarmonyVocab.source, [
+    "name", "sourceUrl", "sizeBytes", "sha256", "transportObject", "transportSha256",
+  ], "GATE_A_HARMONY_VOCAB_SOURCE_SCHEMA_INVALID");
+  exactKeys(value.offlineHarmonyVocab.runtime, ["object", "sha256"],
+    "GATE_A_HARMONY_VOCAB_RUNTIME_SCHEMA_INVALID");
+  const harmonySourceObject = parseGcs(value.offlineHarmonyVocab.source.transportObject, true,
+    "GATE_A_HARMONY_VOCAB_SOURCE_OBJECT_INVALID");
+  const harmonyRuntimeObject = parseGcs(value.offlineHarmonyVocab.runtime.object, true,
+    "GATE_A_HARMONY_VOCAB_RUNTIME_OBJECT_INVALID");
+  const canaryObject = parseGcs(value.canaryManifestReference.object, true, "GATE_A_CANARY_REFERENCE_INVALID");
+  const harmonyRelativePath = `runtime-tools/harmony/${HARMONY_VOCAB_SHA256}/${HARMONY_VOCAB_NAME}.json`;
+  const expectedRuntimeName = `runtime-candidates/${value.sourceSha}/gate-a/${value.producerSha}`
+    + `/${value.executionId}/${harmonyRelativePath}`;
+  if (value.offlineHarmonyVocab.source.name !== HARMONY_VOCAB_NAME
+    || value.offlineHarmonyVocab.source.sourceUrl !== HARMONY_VOCAB_SOURCE_URL
+    || value.offlineHarmonyVocab.source.sizeBytes !== HARMONY_VOCAB_SIZE_BYTES
+    || value.offlineHarmonyVocab.source.sha256 !== HARMONY_VOCAB_SHA256
+    || value.offlineHarmonyVocab.source.transportSha256 !== HARMONY_VOCAB_TRANSPORT_SHA256
+    || harmonySourceObject.bucket !== value.releaseBucket
+    || !harmonySourceObject.name.endsWith(`/${harmonyRelativePath}`)
+    || harmonyRuntimeObject.bucket !== canaryObject.bucket || harmonyRuntimeObject.name !== expectedRuntimeName
+    || value.offlineHarmonyVocab.runtime.sha256 !== HARMONY_VOCAB_TRANSPORT_SHA256
+    || value.offlineHarmonyVocab.path !== `/runtime-manifest/${expectedRuntimeName}`
+    || canonicalJson(value.canaryManifest.gateAEvidenceCanary.offlineHarmonyVocab)
+      !== canonicalJson(value.offlineHarmonyVocab.source)) fail("GATE_A_HARMONY_VOCAB_INVALID");
   exactKeys(value.artifactLockObjects, ROLES, "GATE_A_ARTIFACT_OBJECT_SET_INVALID");
   exactKeys(value.artifactLockPaths, ROLES, "GATE_A_ARTIFACT_PATH_SET_INVALID");
   if (Object.values(value.artifactLockObjects).some((object) => !GCS.test(object) || object.includes("#"))
@@ -427,6 +459,7 @@ export async function runGateALive({
       candidateManifestDigest: digest(input.candidate), runtimeManifestDigest: digest(input.canaryManifest),
       runtimeManifest: input.canaryManifestReference, imageSourceSha: input.sourceSha, producerSha: input.producerSha,
       startupDiagnosticsLauncher: input.startupDiagnosticsLauncher,
+      offlineHarmonyVocab: input.offlineHarmonyVocab,
       publicInbound: false, connectorAttached: false, realDossierDataUsed: false,
     },
   };

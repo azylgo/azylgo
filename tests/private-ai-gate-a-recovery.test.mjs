@@ -12,9 +12,11 @@ import {
 } from "../private-ai/evals/gate-a-recovery-worker.mjs";
 import {
   runRecovery,
+  validateGateAInput,
 } from "../private-ai/evals/gate-a-live-runner.mjs";
 import {
   isRfc1918Ipv4,
+  validateOfflineHarmonyVocabSource,
 } from "../private-ai/release/cloud-run-runtime/run-gate-a-evidence.mjs";
 import * as sealed from "../private-ai/runtime/src/sealed-input.mjs";
 import { canonicalJson, sha256Digest, sha256Hex } from "../private-ai/runtime/src/canonical.mjs";
@@ -285,6 +287,135 @@ test("Gate-A accepts every RFC1918 range and rejects malformed or public IPv4 ad
   }
 });
 
+test("Gate-A pins the exact Phase-B Harmony transport generation before staging", () => {
+  const sourceSha = "1".repeat(40);
+  const specSha = "2".repeat(64);
+  const phaseAIndexSha = "3".repeat(64);
+  const phaseBDirectory = `private-ai-release/phase-b/${sourceSha}/${specSha}/${phaseAIndexSha}`;
+  const phaseBObject = `gs://azylgo-private-ai-20260831-release-evidence-eu/${phaseBDirectory}/phase-b-evidence.json#41`;
+  const exact = {
+    name: "o200k_base.tiktoken",
+    sourceUrl: "https://openaipublic.blob.core.windows.net/encodings/o200k_base.tiktoken",
+    sizeBytes: 3_613_922,
+    sha256: "446a9538cb6c348e3516120d7c08b09f57c36495e2acfffe59a5bf8b0cfb1a2d",
+    transportObject: `gs://azylgo-private-ai-20260831-release-evidence-eu/${phaseBDirectory}`
+      + "/runtime-tools/harmony/446a9538cb6c348e3516120d7c08b09f57c36495e2acfffe59a5bf8b0cfb1a2d/"
+      + "o200k_base.tiktoken.json#42",
+    transportSha256: "f0aa9360d18c71cedd7d63d2edbb507f6256e1a87701451a8fc93102a90e4f2f",
+  };
+  assert.deepEqual(validateOfflineHarmonyVocabSource(exact, phaseBObject), {
+    object: exact.transportObject,
+    sha256: exact.transportSha256,
+  });
+  assert.throws(() => validateOfflineHarmonyVocabSource({ ...exact, sizeBytes: exact.sizeBytes - 1 }, phaseBObject),
+    /GATE_A_HARMONY_VOCAB_BINDING_INVALID/u);
+  assert.throws(() => validateOfflineHarmonyVocabSource({
+    ...exact,
+    transportObject: exact.transportObject.replace("/runtime-tools/harmony/", "/runtime-tools/unbound/"),
+  }, phaseBObject), /GATE_A_HARMONY_VOCAB_BINDING_INVALID/u);
+  assert.throws(() => validateOfflineHarmonyVocabSource({ ...exact, invented: true }, phaseBObject),
+    /GATE_A_HARMONY_VOCAB_SCHEMA_INVALID/u);
+});
+
+test("Gate-A live input binds the staged Harmony bytes to the canary manifest mount", async () => {
+  const [candidate, registry, corpus] = await Promise.all([
+    readFile(new URL("../private-ai/model-manifest.candidate.json", import.meta.url), "utf8").then(JSON.parse),
+    readFile(new URL("../private-ai/evals/language-registry.v1.json", import.meta.url), "utf8").then(JSON.parse),
+    readFile(new URL("../private-ai/evals/corpus.v1.json", import.meta.url), "utf8").then(JSON.parse),
+  ]);
+  const sourceSha = "1".repeat(40);
+  const producerSha = "2".repeat(40);
+  const executionId = "gatea_123456789_1_abcdef123456";
+  const toolingRoot = `runtime-candidates/${sourceSha}/gate-a/${producerSha}/${executionId}`;
+  const harmonySource = {
+    name: "o200k_base.tiktoken",
+    sourceUrl: "https://openaipublic.blob.core.windows.net/encodings/o200k_base.tiktoken",
+    sizeBytes: 3_613_922,
+    sha256: "446a9538cb6c348e3516120d7c08b09f57c36495e2acfffe59a5bf8b0cfb1a2d",
+    transportObject: "gs://azylgo-private-ai-20260831-release-evidence-eu/private-ai-release/phase-b/"
+      + `${sourceSha}/${"3".repeat(64)}/${"4".repeat(64)}/runtime-tools/harmony/`
+      + "446a9538cb6c348e3516120d7c08b09f57c36495e2acfffe59a5bf8b0cfb1a2d/o200k_base.tiktoken.json#31",
+    transportSha256: "f0aa9360d18c71cedd7d63d2edbb507f6256e1a87701451a8fc93102a90e4f2f",
+  };
+  const launcherSource = {
+    object: "gs://azylgo-private-ai-20260831-release-evidence-eu/private-ai-release/phase-b/launcher.json#32",
+    sha256: "5".repeat(64),
+    repositoryPath: "private-ai/release/cloud-run-images/vllm-startup-diagnostics.py",
+  };
+  const canaryManifest = structuredClone(candidate);
+  canaryManifest.status = "production-active";
+  canaryManifest.activation = { allowed: true, blockers: [], evidence: {} };
+  canaryManifest.gateAEvidenceCanary = {
+    schemaVersion: "azylgo.private-ai.gate-a-closed-canary.v1",
+    mode: "transient-closed-synthetic",
+    candidateManifestDigest: sha256Digest(canonicalJson(candidate)),
+    imageSourceSha: sourceSha,
+    producerSha,
+    publicInbound: false,
+    connectorAttached: false,
+    realDossierDataUsed: false,
+    activationEvidenceCompatibilityOnly: true,
+    startupDiagnosticsLauncher: launcherSource,
+    offlineHarmonyVocab: harmonySource,
+  };
+  const harmonyRuntimeName = `${toolingRoot}/runtime-tools/harmony/${harmonySource.sha256}/${harmonySource.name}.json`;
+  const input = {
+    schemaVersion: "azylgo.private-ai.gate-a-live-input.v1",
+    sourceSha,
+    producerSha,
+    executionId,
+    candidate,
+    canaryManifest,
+    canaryManifestReference: {
+      object: `gs://azylgo-private-ai-20260831-runtime-manifest-eu/${toolingRoot}/canary-manifest.json#33`,
+      sha256: sha256Digest(canonicalJson(canaryManifest)).slice(7),
+    },
+    profile: { profileId: candidate.deploymentProfile.profileId },
+    images: Object.fromEntries([
+      "AZYLGO_RUNTIME_IMAGE", "AZYLGO_OCR_IMAGE", "AZYLGO_TRANSLATION_IMAGE",
+      "AZYLGO_RETRIEVAL_IMAGE", "AZYLGO_GPU_SUPERVISOR_IMAGE",
+    ].map((key, index) => [key, `europe-west4-docker.pkg.dev/project/repo/image-${index}@sha256:${String(index + 1).repeat(64)}`])),
+    services: { deploymentDigest: sha256Digest("deployment"), bindings: [{}, {}, {}, {}] },
+    endpoints: { ocr: "http://10.0.0.2:18081", translation: "http://10.0.0.2:18082",
+      retrieval: "http://10.0.0.2:18083", reasoning: "http://10.0.0.2:18084", drafting: "http://10.0.0.2:18084" },
+    artifactLockPaths: Object.fromEntries(candidate.models.map(({ role }) => [role, `/tmp/azylgo-gate-a/artifact-locks/${role}.json`])),
+    artifactLockObjects: Object.fromEntries(candidate.models.map(({ role }) => [role,
+      `gs://azylgo-private-ai-models-eu-20260831/model/${role}/artifact-lock.json`])),
+    startupDiagnosticsLauncher: {
+      source: launcherSource,
+      runtime: { object: `gs://azylgo-private-ai-20260831-runtime-manifest-eu/${toolingRoot}`
+        + `/runtime-tools/${launcherSource.sha256}/vllm-startup-diagnostics.py.json#34`, sha256: launcherSource.sha256 },
+      path: `/runtime-manifest/${toolingRoot}/runtime-tools/${launcherSource.sha256}/vllm-startup-diagnostics.py.json`,
+    },
+    offlineHarmonyVocab: {
+      source: harmonySource,
+      runtime: { object: `gs://azylgo-private-ai-20260831-runtime-manifest-eu/${harmonyRuntimeName}#35`,
+        sha256: harmonySource.transportSha256 },
+      path: `/runtime-manifest/${harmonyRuntimeName}`,
+    },
+    registry,
+    corpus,
+    cases: Array.from({ length: 61 }, (_, index) => ({ index })),
+    internalTokenPath: "/runtime-secrets/internal/internal_model_token",
+    projectId: "azylgo-private-ai-20260831",
+    region: "europe-west4",
+    networkName: "azylgo-ai-cloud-run-private",
+    subnetworkName: "azylgo-ai-run-runtime-eu",
+    denyFirewallRuleName: "azylgo-ai-runtime-deny-egress",
+    stateBucket: "azylgo-private-ai-state-eu-20260901",
+    statePrefix: `gate-a/${sourceSha}/${producerSha}/${executionId}`,
+    releaseBucket: "azylgo-private-ai-20260831-release-evidence-eu",
+    outputPrefix: `runtime-evidence/${sourceSha}/gate-a/${producerSha}/${executionId}`,
+    denyPolicyDigest: "6".repeat(64),
+    runnerImage: `europe-west4-docker.pkg.dev/project/repo/runtime@sha256:${"7".repeat(64)}`,
+  };
+  assert.equal(validateGateAInput(input), input);
+  const detached = structuredClone(input);
+  detached.offlineHarmonyVocab.runtime.object = detached.offlineHarmonyVocab.runtime.object
+    .replace("/runtime-tools/harmony/", "/runtime-tools/detached/");
+  assert.throws(() => validateGateAInput(detached), /GATE_A_HARMONY_VOCAB_INVALID/u);
+});
+
 test("Gate-A bootstrap and review bind the recovery worker to exact R bytes", async () => {
   const [producer, bootstrap, reviewer, worker] = await Promise.all([
     readFile(new URL("../private-ai/release/cloud-run-runtime/run-gate-a-evidence.mjs", import.meta.url), "utf8"),
@@ -293,6 +424,11 @@ test("Gate-A bootstrap and review bind the recovery worker to exact R bytes", as
     readFile(new URL("../private-ai/evals/gate-a-recovery-worker.mjs", import.meta.url), "utf8"),
   ]);
   for (const text of [producer, reviewer]) assert.match(text, /private-ai\/evals\/gate-a-recovery-worker\.mjs/u);
+  assert.match(producer, /runtime-tools\/harmony\/\$\{offlineHarmonyVocab\.sha256\}/u);
+  assert.match(producer, /harmonyTransportRecord: downloadedRecord\(harmonyTransportRecord, harmonyTransportRef\)/u);
+  assert.match(reviewer, /records\.download\(harmonyTransportRef, "REVIEW_HARMONY_TRANSPORT"\)/u);
+  assert.match(reviewer, /GATE_A_HARMONY_VOCAB_EVIDENCE_CHAIN_INVALID/u);
+  assert.doesNotMatch(producer, /AZYLGO_VLLM_STARTUP_DIAGNOSTICS_SHA256/u);
   assert.match(bootstrap, /descriptor\.files\.length !== 6/u);
   assert.match(worker, /new dependencies\.idempotency\.IdempotencyStore/u);
   assert.match(worker, /class ExactKnownKeyMetadataBackend/u);

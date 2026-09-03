@@ -745,8 +745,6 @@ export function validateCanonicalPhaseBChain({
   requirePhaseReference({ object: phaseB.distributedPreflight.evidenceObject, sha256: phaseB.distributedPreflight.evidenceSha256 },
     distributedRecord.ref, "PHASE_B_DISTRIBUTED_REFERENCE_INVALID");
   const gpuParsed = parseQualifiedGcsObject(gpuRecord.ref.object, "PHASE_B_GPU_OBJECT_INVALID");
-  const diagnosticsParsed = parseQualifiedGcsObject(phaseB.gpuProof.startupDiagnosticsLauncher.object,
-    "PHASE_B_GPU_DIAGNOSTICS_OBJECT_INVALID");
   const distributedParsed = parseQualifiedGcsObject(distributedRecord.ref.object, "PHASE_B_DISTRIBUTED_OBJECT_INVALID");
   const launcherParsed = parseQualifiedGcsObject(
     phaseB.gpuProof.startupDiagnosticsLauncher.object,
@@ -774,12 +772,6 @@ export function validateCanonicalPhaseBChain({
     || phaseB.gpuProof.image !== phaseAVerification.gpuSupervisorImage
     || !IMAGE.test(phaseB.gpuProof.image || "") || phaseB.gpuProof.terminalStateVerified !== true
     || phaseB.gpuProof.dynamicConfigurationScrubbed !== true
-    || phaseB.gpuProof.startupDiagnosticsLauncher.repositoryPath
-      !== "private-ai/release/cloud-run-images/vllm-startup-diagnostics.py"
-    || !SHA256.test(phaseB.gpuProof.startupDiagnosticsLauncher.sha256 || "")
-    || diagnosticsParsed.bucket !== phaseBParsed.bucket
-    || diagnosticsParsed.name !== `${prefix}/runtime-tools/${phaseB.gpuProof.startupDiagnosticsLauncher.sha256}`
-      + "/vllm-startup-diagnostics.py.json"
     || phaseB.distributedPreflight.image !== buildSet.dependencies.distributed_preflight.reference
     || phaseB.distributedPreflight.image !== phaseAVerification.distributedPreflightImage
     || !IMAGE.test(phaseB.distributedPreflight.image || "")

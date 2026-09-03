@@ -307,12 +307,21 @@ export function validateSyntheticEvalEvidence({
   noEgressObservation,
   recoveryObservation,
   phaseBChain,
+  gateAProducer,
   now = Date.now(),
 }) {
   validateLanguageRegistry(registry);
   validateCorpus(corpus, registry);
   const manifestDigest = digestCanonical(candidate);
   validateRuntimeObservation(runtimeObservation, candidate, manifestDigest, now);
+  const observedHarmonyVocab = runtimeObservation.canary?.offlineHarmonyVocab;
+  const phaseBHarmonyVocab = phaseBChain.phaseB?.gpuProof?.offlineHarmonyVocab;
+  if (canonicalJson(observedHarmonyVocab?.source) !== canonicalJson(phaseBHarmonyVocab)
+    || !sameReference(observedHarmonyVocab?.runtime, gateAProducer?.tooling?.offlineHarmonyVocab)
+    || !sameReference(gateAProducer?.sourceEvidence?.offlineHarmonyVocab, {
+      object: phaseBHarmonyVocab?.transportObject,
+      sha256: phaseBHarmonyVocab?.transportSha256,
+    })) fail("GATE_A_HARMONY_VOCAB_EVIDENCE_CHAIN_INVALID");
   validateNoEgressObservation(noEgressObservation, runtimeObservation.manifestDigest,
     runtimeObservation.deploymentDigest, now);
   validateRecoveryObservation(recoveryObservation, runtimeObservation.manifestDigest,
@@ -623,6 +632,7 @@ export function validateGateAProducerReceipt(value, {
   sourceBytes,
   bootstrapBytes,
   phaseB,
+  phaseBEvidence,
   buildSet,
   gpuEvidence,
 }) {
@@ -654,20 +664,31 @@ export function validateGateAProducerReceipt(value, {
     || typeof value.runner.execution !== "string" || value.runner.execution.length < 3) {
     fail("GATE_A_RUNNER_IDENTITY_INVALID");
   }
-  if (!exactKeys(value.sourceEvidence, ["phaseBProducer", "stageCandidateReceipt", "phaseB", "buildSet", "gpuEvidence"])
+  const phaseBHarmonyVocab = phaseBEvidence?.gpuProof?.offlineHarmonyVocab;
+  const phaseBHarmonyReference = {
+    object: phaseBHarmonyVocab?.transportObject,
+    sha256: phaseBHarmonyVocab?.transportSha256,
+  };
+  if (!exactKeys(value.sourceEvidence, [
+    "phaseBProducer", "stageCandidateReceipt", "phaseB", "buildSet", "gpuEvidence", "offlineHarmonyVocab",
+  ])
     || !sameReference(value.sourceEvidence.phaseBProducer, inputs.phaseBProducer)
     || !sameReference(value.sourceEvidence.stageCandidateReceipt, inputs.stage)
     || !sameReference(value.sourceEvidence.phaseB, phaseB)
     || !sameReference(value.sourceEvidence.buildSet, buildSet)
-    || !sameReference(value.sourceEvidence.gpuEvidence, gpuEvidence)) fail("GATE_A_SOURCE_CHAIN_INVALID");
+    || !sameReference(value.sourceEvidence.gpuEvidence, gpuEvidence)
+    || !sameReference(value.sourceEvidence.offlineHarmonyVocab, phaseBHarmonyReference)) {
+    fail("GATE_A_SOURCE_CHAIN_INVALID");
+  }
   if (!exactKeys(value.tooling, [
-    "input", "sources", "bootstrap", "canaryManifest", "startupDiagnosticsLauncher",
+    "input", "sources", "bootstrap", "canaryManifest", "startupDiagnosticsLauncher", "offlineHarmonyVocab",
   ]) || value.tooling.bootstrap.sha256 !== rawSha256(bootstrapBytes)
     || !sameReference(value.tooling.startupDiagnosticsLauncher, value.canary?.startupDiagnosticsLauncher)
+    || !sameReference(value.tooling.offlineHarmonyVocab, value.canary?.offlineHarmonyVocab)
     || !exactKeys(value.tooling.sources, GATE_A_SOURCE_PATHS)) fail("GATE_A_TOOLING_BINDING_INVALID");
   if (!exactKeys(value.canary, [
     "publicInbound", "connectorAttached", "realDossierDataUsed", "modelServicesRestored", "jobRestoredInert",
-    "startupDiagnosticsLauncher",
+    "startupDiagnosticsLauncher", "offlineHarmonyVocab",
   ]) || value.canary.publicInbound !== false || value.canary.connectorAttached !== false
     || value.canary.realDossierDataUsed !== false || value.canary.modelServicesRestored !== true
     || value.canary.jobRestoredInert !== true) fail("GATE_A_CANARY_BOUNDARY_INVALID");
@@ -680,6 +701,16 @@ export function validateGateAProducerReceipt(value, {
   if (canonicalJson(value.evidence) !== canonicalJson(expectedEvidence)) fail("GATE_A_EVIDENCE_BINDING_INVALID");
   const parsed = parseQualifiedGcsObject(receiptReference.object, "GATE_A_PRODUCER_OBJECT_INVALID");
   const expectedPrefix = `runtime-candidates/${inputs.sourceSha}/gate-a/${workflow.workflowSha}/${value.executionId}`;
+  const harmonyRuntimeObject = parseQualifiedGcsObject(value.tooling.offlineHarmonyVocab?.object,
+    "GATE_A_HARMONY_RUNTIME_OBJECT_INVALID");
+  if (!exactKeys(phaseBHarmonyVocab, [
+    "name", "sourceUrl", "sizeBytes", "sha256", "transportObject", "transportSha256",
+  ]) || harmonyRuntimeObject.bucket !== MANIFEST_BUCKET
+    || harmonyRuntimeObject.name !== `${expectedPrefix}/runtime-tools/harmony/${phaseBHarmonyVocab.sha256}`
+      + `/${phaseBHarmonyVocab.name}.json`
+    || value.tooling.offlineHarmonyVocab.sha256 !== phaseBHarmonyVocab.transportSha256) {
+    fail("GATE_A_HARMONY_RUNTIME_BINDING_INVALID");
+  }
   for (const sourcePath of GATE_A_SOURCE_PATHS) {
     const sourceReference = value.tooling.sources[sourcePath];
     if (!exactKeys(sourceReference, ["object", "sha256"])
@@ -775,11 +806,17 @@ export async function runReview({
     const buildSetRef = reference(phaseB.phaseA.buildSetObject, phaseB.phaseA.buildSetSha256);
     const gpuRef = reference(phaseB.gpuProof.evidenceObject, phaseB.gpuProof.evidenceSha256);
     const distributedRef = reference(phaseB.distributedPreflight.evidenceObject, phaseB.distributedPreflight.evidenceSha256);
-    const [phaseARecord, buildSetRecord, gpuRecord, distributedRecord] = await Promise.all([
+    const launcherRef = reference(phaseB.gpuProof.startupDiagnosticsLauncher.object,
+      phaseB.gpuProof.startupDiagnosticsLauncher.sha256);
+    const harmonyTransportRef = reference(phaseB.gpuProof.offlineHarmonyVocab.transportObject,
+      phaseB.gpuProof.offlineHarmonyVocab.transportSha256);
+    const [phaseARecord, buildSetRecord, gpuRecord, distributedRecord, launcherRecord, harmonyTransportRecord] = await Promise.all([
       records.download(phaseARef, "REVIEW_PHASE_A"),
       records.download(buildSetRef, "REVIEW_BUILD_SET"),
       records.download(gpuRef, "REVIEW_GPU"),
       records.download(distributedRef, "REVIEW_DISTRIBUTED"),
+      records.downloadBytes(launcherRef, "REVIEW_GPU_LAUNCHER"),
+      records.download(harmonyTransportRef, "REVIEW_HARMONY_TRANSPORT"),
     ]);
     const networkRef = distributedRecord.value.phaseBInputs.network;
     const bootstrapGovernanceRef = distributedRecord.value.phaseBInputs.governance;
@@ -799,6 +836,8 @@ export async function runReview({
       distributedRecord,
       networkRecord,
       governanceRecord: bootstrapGovernanceRecord,
+      launcherRecord,
+      harmonyTransportRecord,
     });
     const phaseBProducerSha = phaseBProducerRecord.value?.producerWorkflowSha;
     if (!GIT_SHA.test(phaseBProducerSha || "")) fail("REVIEW_PHASE_B_PRODUCER_SHA_INVALID");
@@ -837,6 +876,7 @@ export async function runReview({
       sourceBytes: gateASourceBytes,
       bootstrapBytes: gateABootstrapBytes,
       phaseB: stageReceipt.phaseB,
+      phaseBEvidence: phaseB,
       buildSet: buildSetRecord.value,
       gpuEvidence: gpuRef,
     });
@@ -860,6 +900,7 @@ export async function runReview({
       recoveryObservation: recoveryRecord.value,
       phaseBProducer: phaseBProducerRecord.value,
       phaseBChain,
+      gateAProducer,
       now: now().getTime(),
     });
 
