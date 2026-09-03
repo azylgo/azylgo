@@ -1532,17 +1532,19 @@ test("readiness smoke executes the exact private host and binds capability evide
   assert.equal(wrongVersionResponse.status, 503);
 });
 
-test("main release stays fail-closed until an exact S1 real-dossier reapproval binds the current privacy policy", async () => {
+test("main release accepts only the exact S1 authorization bound to the current privacy policy", async () => {
   const [approvalSource, policySource] = await Promise.all([
     read("../private-ai/governance/dpia-and-operational-approval.2026-09-01.json"),
     read("../app/content/privacy-policy-pl.ts"),
   ]);
   const approval = JSON.parse(approvalSource);
-  assert.equal(approval.processing.realDossierEvaluationAllowed, false);
-  assert.ok(approval.processing.transparencyReferences.includes("app/content/privacy-policy-fixed.ts"));
-  assert.throws(
-    () => validatePrivateAiApplicationGovernance(approval, policySource),
-    /PRIVATE_AI_S1_GOVERNANCE_REAPPROVAL_REQUIRED/,
+  assert.equal(approval.processing.realDossierEvaluationAllowed, true);
+  assert.equal(approval.processing.privateAiApplicationProfile, "S1-sealed-document-analysis");
+  assert.equal(approval.approval.independentReviewClaimed, false);
+  assert.ok(approval.processing.transparencyReferences.includes("app/content/privacy-policy-pl.ts"));
+  assert.equal(
+    validatePrivateAiApplicationGovernance(approval, policySource).profile,
+    "S1-sealed-document-analysis",
   );
   const privacy = await read("../app/content/privacy-policy-pl.ts");
   assert.match(privacy, /Google Cloud zapewnia w UE wydzielone zasoby obliczeniowe, prywatną sieć/);

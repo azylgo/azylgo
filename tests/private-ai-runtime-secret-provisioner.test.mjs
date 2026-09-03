@@ -19,8 +19,14 @@ const SECRET_IDS = [
   "azylgo-private-ai-gateway-tls-key",
   "azylgo-private-ai-input-unwrap-key",
   "azylgo-private-ai-internal-model-token",
-  "azylgo-private-ai-tunnel-hmac",
 ];
+const CONTROL_PLANE_OWNERSHIP = {
+  workflow: ".github/workflows/bootstrap-private-ai-cloudflare-control-plane.yml",
+  secretVersions: [
+    { purpose: "tunnel_hmac", secretId: "azylgo-private-ai-tunnel-hmac" },
+    { purpose: "tunnel_token", secretId: "azylgo-cloudflare-tunnel-token" },
+  ],
+};
 
 const FAKE_GCLOUD = String.raw`
 Set-StrictMode -Version Latest
@@ -261,7 +267,6 @@ if ($mockArgs.Count -ge 4 -and $mockArgs[0] -ceq "secrets" -and
       }
       "azylgo-private-ai-input-unwrap-key" { Assert-RsaPrivateKey $dataPath }
       "azylgo-private-ai-internal-model-token" { Assert-Base64Url32 $dataPath }
-      "azylgo-private-ai-tunnel-hmac" { Assert-Base64Url32 $dataPath }
       default { throw "MOCK_UNEXPECTED_SECRET_ID" }
     }
   }
@@ -327,16 +332,24 @@ async function readJson(path) {
   return JSON.parse(await readFile(path, "utf8"));
 }
 
-test("runtime secret provisioner is fixed to six non-tunnel-token containers and a read-only default", async () => {
+test("runtime secret provisioner owns exactly five base containers and excludes the control-plane handoff", async () => {
   const source = await readFile(SCRIPT_URL, "utf8");
+  const definitions = source.slice(
+    source.indexOf("$SecretDefinitions = @("),
+    source.indexOf("$ControlPlaneHandoffOwnership ="),
+  );
   assert.match(source, /\[string\]\$Action = "plan"/);
   assert.match(source, /ValidateSet\("plan", "provision"\)/);
   assert.deepEqual(
-    [...source.matchAll(/secretId = "(azylgo-private-ai-[a-z-]+)"/g)].map((match) => match[1]),
+    [...definitions.matchAll(/secretId = "(azylgo-private-ai-[a-z-]+)"/g)].map((match) => match[1]),
     SECRET_IDS,
   );
-  assert.doesNotMatch(source, /azylgo-cloudflare-tunnel-token/);
-  assert.match(source, /PROVISION SIX AZYLGO PRIVATE AI RUNTIME SECRET VERSIONS IN \$ProjectId FOR PLAN \$PlanDigest/);
+  assert.doesNotMatch(definitions, /tunnel_hmac|tunnel-hmac|cloudflare-tunnel-token/);
+  assert.match(source, /\$SchemaVersion = "azylgo\.private-ai\.runtime-secret-provision\.v2"/);
+  assert.match(source, /workflow = "\.github\/workflows\/bootstrap-private-ai-cloudflare-control-plane\.yml"/);
+  assert.match(source, /purpose  = "tunnel_hmac"[\s\S]*?secretId = "azylgo-private-ai-tunnel-hmac"/);
+  assert.match(source, /purpose  = "tunnel_token"[\s\S]*?secretId = "azylgo-cloudflare-tunnel-token"/);
+  assert.match(source, /PROVISION FIVE AZYLGO PRIVATE AI BASE RUNTIME SECRET VERSIONS IN \$ProjectId FOR PLAN \$PlanDigest/);
   assert.match(source, /\$ConfirmMutation -cne \$expectedConfirmation/);
   assert.match(source, /\[IO\.FileMode\]::CreateNew/);
   assert.match(source, /SetAccessRuleProtection\(\$true, \$false\)/);
@@ -359,13 +372,15 @@ test("default plan performs reads only and emits a create-new content-free confi
     assert.match(result.stdout, /RUNTIME_SECRET_PROVISIONER_PLANNED/);
     const evidence = await readJson(evidencePath);
     const log = await readFile(context.log, "utf8");
+    assert.equal(evidence.schemaVersion, "azylgo.private-ai.runtime-secret-provision.v2");
     assert.equal(evidence.action, "plan");
     assert.equal(evidence.status, "planned");
     assert.match(evidence.planDigest, /^[a-f0-9]{64}$/);
     assert.equal(
       evidence.confirmation.exactPhrase,
-      `PROVISION SIX AZYLGO PRIVATE AI RUNTIME SECRET VERSIONS IN ${PROJECT} FOR PLAN ${evidence.planDigest}`,
+      `PROVISION FIVE AZYLGO PRIVATE AI BASE RUNTIME SECRET VERSIONS IN ${PROJECT} FOR PLAN ${evidence.planDigest}`,
     );
+    assert.deepEqual(evidence.externalSecretOwnership, CONTROL_PLANE_OWNERSHIP);
     assert.deepEqual(evidence.secrets.map((entry) => entry.secretId), SECRET_IDS);
     assert.equal(evidence.mutations.requested, false);
     assert.equal(evidence.mutations.attemptedAdds, 0);
@@ -373,7 +388,8 @@ test("default plan performs reads only and emits a create-new content-free confi
     assert.equal(evidence.providerOutputRecorded, false);
     assert.equal(evidence.tempStorage.cleaned, true);
     assert.doesNotMatch(log, /secrets\|versions\|add/);
-    assert.equal((log.match(/secrets\|versions\|list/g) ?? []).length, 6);
+    assert.equal((log.match(/secrets\|versions\|list/g) ?? []).length, 5);
+    assert.doesNotMatch(log, /azylgo-private-ai-tunnel-hmac|azylgo-cloudflare-tunnel-token/);
 
     const collision = invoke(context, evidencePath);
     assert.notEqual(collision.status, 0);
@@ -445,14 +461,15 @@ test("exactly confirmed provision generates validated material and adds one vers
     assert.equal(evidence.status, "provisioned");
     assert.equal(evidence.planDigest, plan.planDigest);
     assert.equal(evidence.confirmation.matched, true);
-    assert.equal(evidence.mutations.attemptedAdds, 6);
-    assert.equal(evidence.mutations.addedVersions, 6);
+    assert.equal(evidence.mutations.attemptedAdds, 5);
+    assert.equal(evidence.mutations.addedVersions, 5);
     assert.equal(evidence.mutations.automaticRepeats, 0);
     assert.equal(evidence.tempStorage.cleaned, true);
-    assert.equal(addLines.length, 6);
+    assert.deepEqual(evidence.externalSecretOwnership, CONTROL_PLANE_OWNERSHIP);
+    assert.equal(addLines.length, 5);
     assert.deepEqual(addLines.map((line) => line.split("|")[3]), SECRET_IDS);
     assert.ok(addLines.every((line) => line.includes("--data-file=<private-temp-file>")));
-    assert.deepEqual(evidence.secrets.map((entry) => entry.version), Array(6).fill("1"));
+    assert.deepEqual(evidence.secrets.map((entry) => entry.version), Array(5).fill("1"));
     for (const entry of evidence.secrets) {
       assert.match(entry.payloadSha256, /^[a-f0-9]{64}$/);
       assert.match(entry.containerMetadataSha256, /^[a-f0-9]{64}$/);
@@ -462,7 +479,7 @@ test("exactly confirmed provision generates validated material and adds one vers
     assert.deepEqual(evidence.secrets[1].metadata.san, ["private-ai-origin.azylgo.pl"]);
     assert.equal(evidence.secrets[3].metadata.keyBits, 3072);
     assert.equal(evidence.secrets[4].metadata.randomBytes, 32);
-    assert.equal(evidence.secrets[5].metadata.randomBytes, 32);
+    assert.doesNotMatch(log, /azylgo-private-ai-tunnel-hmac|azylgo-cloudflare-tunnel-token/);
     assert.doesNotMatch(evidenceText, /-----BEGIN |-----END |private-temp-file/);
   }
   finally {

@@ -173,10 +173,13 @@ test("artifacts are unique, content-free and bound to source SHA, run ID and att
   assert.doesNotMatch(workflow, /tunnelTokenValue|hmacValue|rawCloudflarePayload:/i);
 });
 
-test("runbook preserves the two-gate order and names every exact input and output", async () => {
+test("runbook places the exclusive transport handoff before runtime Gate A and names every exact input and output", async () => {
   const docs = await readFile(docsUrl, "utf8");
   assert.match(docs, /standalone `import-hmac` operation is retired and unreachable/);
-  assert.match(docs, /`provision` is run after Gate A/);
+  assert.match(docs, /`provision` is run after the foundation has reserved the private origin and before runtime Gate A/);
+  assert.match(docs, /exclusive producer of the `azylgo-private-ai-tunnel-hmac` and `azylgo-cloudflare-tunnel-token` versions/);
+  assert.match(docs, /provision-runtime-secrets\.ps1` owns only the five base runtime versions/);
+  assert.match(docs, /only accepted Terraform inputs for `secret_versions\.tunnel_hmac` and `secret_versions\.tunnel_token`/);
   assert.match(docs, /`origin_ipv4`/);
   assert.match(docs, /`confirm_plan_digest`/);
   assert.doesNotMatch(docs, /`existing_hmac_version`/);

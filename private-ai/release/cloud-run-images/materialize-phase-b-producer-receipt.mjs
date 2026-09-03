@@ -209,6 +209,66 @@ export function materializePhaseBProducerReceipt({
   return Object.freeze({ value, bytes, sha256, object });
 }
 
+export function validatePhaseBProducerReceipt(value, {
+  reference,
+  imageSourceSha,
+  phaseBReference,
+  phaseAIndexReference,
+  buildSetReference,
+  workflowBytes,
+  executorBytes,
+}) {
+  if (!exactKeys(value, [
+    "activationAllowedByThisRecordAlone", "contentFree", "imageSourceSha", "phaseA", "phaseB", "producer",
+    "producerImplementationSha256", "producerWorkflowSha", "schemaVersion", "status",
+  ]) || value.schemaVersion !== PHASE_B_PRODUCER_RECEIPT_SCHEMA || value.status !== "verified"
+    || value.activationAllowedByThisRecordAlone !== false || value.contentFree !== true
+    || value.imageSourceSha !== imageSourceSha || !GIT_SHA.test(value.producerWorkflowSha || "")
+    || !(workflowBytes instanceof Uint8Array) || !(executorBytes instanceof Uint8Array)) {
+    fail("PHASE_B_PRODUCER_RECEIPT_INVALID");
+  }
+  const exactReceiptReference = exactReference(reference, "PHASE_B_PRODUCER_RECEIPT_REFERENCE_INVALID");
+  const exactPhaseBReference = exactReference(phaseBReference, "PHASE_B_PRODUCER_PHASE_B_REFERENCE_INVALID");
+  const exactPhaseAIndexReference = exactReference(phaseAIndexReference, "PHASE_B_PRODUCER_PHASE_A_INDEX_INVALID");
+  const exactBuildSetReference = exactReference(buildSetReference, "PHASE_B_PRODUCER_BUILD_SET_INVALID");
+  if (!exactKeys(value.producer, [
+    "environment", "eventName", "executor", "executorImplementationSha256", "ref", "repository", "runAttempt", "runId",
+    "serviceAccount", "workflow", "workflowImplementationSha256", "workflowSha",
+  ]) || value.producer.repository !== REPOSITORY || value.producer.ref !== REF || value.producer.eventName !== EVENT
+    || value.producer.workflow !== PHASE_B_WORKFLOW || value.producer.workflowSha !== value.producerWorkflowSha
+    || value.producer.environment !== ENVIRONMENT || value.producer.executor !== PHASE_B_EXECUTOR
+    || !RUN_ID.test(value.producer.runId || "") || !RUN_ID.test(value.producer.runAttempt || "")
+    || !SERVICE_ACCOUNT.test(value.producer.serviceAccount || "")) fail("PHASE_B_PRODUCER_IDENTITY_INVALID");
+  const workflowImplementationSha256 = sha256Hex(workflowBytes);
+  if (value.producerImplementationSha256 !== workflowImplementationSha256
+    || value.producer.workflowImplementationSha256 !== workflowImplementationSha256
+    || value.producer.executorImplementationSha256 !== sha256Hex(executorBytes)) {
+    fail("PHASE_B_PRODUCER_IMPLEMENTATION_INVALID");
+  }
+  if (!exactKeys(value.phaseA, ["buildSet", "evidenceIndex"])
+    || canonicalJson(value.phaseA.evidenceIndex) !== canonicalJson(exactPhaseAIndexReference)
+    || canonicalJson(value.phaseA.buildSet) !== canonicalJson(exactBuildSetReference)) {
+    fail("PHASE_B_PRODUCER_PHASE_A_BINDING_INVALID");
+  }
+  if (!exactKeys(value.phaseB, ["evidence", "executionId", "specSha256"])
+    || canonicalJson(value.phaseB.evidence) !== canonicalJson(exactPhaseBReference)
+    || !EXECUTION_ID.test(value.phaseB.executionId || "") || !SHA256.test(value.phaseB.specSha256 || "")) {
+    fail("PHASE_B_PRODUCER_PHASE_B_BINDING_INVALID");
+  }
+  const receiptBytes = canonicalBytes(value);
+  const receiptSha256 = sha256Hex(receiptBytes);
+  if (exactReceiptReference.sha256 !== receiptSha256) fail("PHASE_B_PRODUCER_RECEIPT_DIGEST_INVALID");
+  const phaseBParsed = parseQualifiedGcsObject(exactPhaseBReference.object, "PHASE_B_PRODUCER_PHASE_B_REFERENCE_INVALID");
+  const receiptParsed = parseQualifiedGcsObject(exactReceiptReference.object, "PHASE_B_PRODUCER_RECEIPT_REFERENCE_INVALID");
+  const expectedName = `${phaseBParsed.name.replace(/\/phase-b-evidence\.json$/u, "")}`
+    + `/producers/${value.producerWorkflowSha}/${value.producer.runId}-${value.producer.runAttempt}`
+    + `/${receiptSha256}/phase-b-producer-receipt.json`;
+  if (receiptParsed.bucket !== phaseBParsed.bucket || receiptParsed.name !== expectedName) {
+    fail("PHASE_B_PRODUCER_RECEIPT_PATH_INVALID");
+  }
+  return value;
+}
+
 function parseArguments(argv) {
   const values = new Map();
   for (let index = 0; index < argv.length; index += 2) {

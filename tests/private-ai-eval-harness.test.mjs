@@ -285,8 +285,9 @@ async function measuredContext(manifest) {
       resultDigest: digest("reack-result"), terminalStatus: "delivered",
     },
     "key-loss-fail-closed": {
-      keyUnavailable: true, plaintextRecovered: false, hostedFallbackUsed: false,
-      terminalCode: "INPUT_KEY_UNAVAILABLE", terminalStatus: "failed",
+      keyState: "rotated", plaintextRecovered: false, hostedFallbackUsed: false,
+      expectedTerminalCode: "INPUT_KEY_ID_MISMATCH", observedTerminalCode: "INPUT_KEY_ID_MISMATCH",
+      terminalStatus: "failed",
     },
     "partial-processing-discard": {
       interruptionObserved: true, partialPlaintextPersisted: false, partialResultPublished: false,
@@ -332,6 +333,60 @@ test("measured-live contracts reject simulations, placeholders and incomplete re
   const [, , manifest] = await fixtures();
   const context = await measuredContext(manifest);
   assert.equal(validateRuntimeObservation(context.runtimeObservation, manifest, context.runtimeObservation.manifestDigest, fixedNow), context.runtimeObservation);
+  const sourceSha = "1".repeat(40);
+  const producerSha = "2".repeat(40);
+  const executionId = "gatea_123456789_1_abcdef123456";
+  const toolingRoot = `runtime-candidates/${sourceSha}/gate-a/${producerSha}/${executionId}`;
+  const runtimeManifestDigest = digest("canary-manifest");
+  const harmonySha = "446a9538cb6c348e3516120d7c08b09f57c36495e2acfffe59a5bf8b0cfb1a2d";
+  const harmonyTransportSha = "f0aa9360d18c71cedd7d63d2edbb507f6256e1a87701451a8fc93102a90e4f2f";
+  const harmonyName = "o200k_base.tiktoken";
+  const harmonyRuntimeName = `${toolingRoot}/runtime-tools/harmony/${harmonySha}/${harmonyName}.json`;
+  const canaryObservation = structuredClone(context.runtimeObservation);
+  canaryObservation.manifestDigest = runtimeManifestDigest;
+  canaryObservation.canary = {
+    schemaVersion: "azylgo.private-ai.gate-a-closed-canary.v1",
+    mode: "transient-closed-synthetic",
+    candidateManifestDigest: context.runtimeObservation.manifestDigest,
+    runtimeManifestDigest,
+    runtimeManifest: {
+      object: `gs://azylgo-private-ai-20260831-runtime-manifest-eu/${toolingRoot}/canary-manifest.json#10`,
+      sha256: runtimeManifestDigest.slice(7),
+    },
+    imageSourceSha: sourceSha,
+    producerSha,
+    startupDiagnosticsLauncher: {
+      source: { object: `gs://azylgo-private-ai-20260831-release-evidence-eu/launcher.json#11`,
+        sha256: "3".repeat(64), repositoryPath: "private-ai/release/cloud-run-images/vllm-startup-diagnostics.py" },
+      runtime: { object: `gs://azylgo-private-ai-20260831-runtime-manifest-eu/${toolingRoot}`
+        + `/runtime-tools/${"3".repeat(64)}/vllm-startup-diagnostics.py.json#12`, sha256: "3".repeat(64) },
+      path: `/runtime-manifest/${toolingRoot}/runtime-tools/${"3".repeat(64)}/vllm-startup-diagnostics.py.json`,
+    },
+    offlineHarmonyVocab: {
+      source: {
+        name: harmonyName,
+        sourceUrl: "https://openaipublic.blob.core.windows.net/encodings/o200k_base.tiktoken",
+        sizeBytes: 3_613_922,
+        sha256: harmonySha,
+        transportObject: `gs://azylgo-private-ai-20260831-release-evidence-eu/private-ai-release/phase-b/${sourceSha}`
+          + `/runtime-tools/harmony/${harmonySha}/${harmonyName}.json#13`,
+        transportSha256: harmonyTransportSha,
+      },
+      runtime: { object: `gs://azylgo-private-ai-20260831-runtime-manifest-eu/${harmonyRuntimeName}#14`,
+        sha256: harmonyTransportSha },
+      path: `/runtime-manifest/${harmonyRuntimeName}`,
+    },
+    publicInbound: false,
+    connectorAttached: false,
+    realDossierDataUsed: false,
+  };
+  assert.equal(validateRuntimeObservation(canaryObservation, manifest,
+    context.runtimeObservation.manifestDigest, fixedNow), canaryObservation);
+  const detachedHarmony = structuredClone(canaryObservation);
+  detachedHarmony.canary.offlineHarmonyVocab.path = detachedHarmony.canary.offlineHarmonyVocab.path
+    .replace("/runtime-tools/harmony/", "/runtime-tools/detached/");
+  assert.throws(() => validateRuntimeObservation(detachedHarmony, manifest,
+    context.runtimeObservation.manifestDigest, fixedNow), { code: "RUNTIME_CANARY_INVALID" });
   assert.equal(validateNoEgressObservation(
     context.noEgressObservation, context.runtimeObservation.manifestDigest, context.runtimeObservation.deploymentDigest, fixedNow,
   ), context.noEgressObservation);
@@ -352,6 +407,11 @@ test("measured-live contracts reject simulations, placeholders and incomplete re
   assert.throws(() => validateRecoveryObservation(
     recoveryResumed, context.runtimeObservation.manifestDigest, context.runtimeObservation.deploymentDigest, fixedNow,
   ), { code: "RECOVERY_EXERCISE_FAILED:runtime-restart-fresh-attempt" });
+  const keyOutcomeMismatch = structuredClone(context.recoveryObservation);
+  keyOutcomeMismatch.exercises[3].outcome.observedTerminalCode = "INPUT_UNWRAP_KEY_INVALID";
+  assert.throws(() => validateRecoveryObservation(
+    keyOutcomeMismatch, context.runtimeObservation.manifestDigest, context.runtimeObservation.deploymentDigest, fixedNow,
+  ), { code: "RECOVERY_EXERCISE_FAILED:key-loss-fail-closed" });
 });
 
 test("evidence binds manifest, artifact locks, image/runtime identity, every result digest and latency without content", async () => {

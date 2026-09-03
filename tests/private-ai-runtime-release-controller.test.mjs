@@ -12,10 +12,13 @@ import {
   PRIVATE_AI_APPLICATION_PROFILE,
   PRIVATE_AI_GOVERNANCE_RECORD_PATH,
   PRIVATE_AI_PRIVACY_POLICY_PATH,
+  PRODUCTION_PREFLIGHT_EXECUTION_SCHEMA,
+  PRODUCTION_PREFLIGHT_SCHEMA,
   PROMOTION_REQUEST_SCHEMA,
   REVIEWED_EVIDENCE_CLAIMS,
   REVIEWED_EVIDENCE_CONTRACTS,
   STAGE_CANDIDATE_RECEIPT_SCHEMA,
+  STAGE_PRODUCTION_BUNDLE_SCHEMA,
   STAGE_PRODUCTION_RECEIPT_SCHEMA,
   TERRAFORM_EVIDENCE_KEYS,
   VERIFY_EVIDENCE_RECEIPT_SCHEMA,
@@ -23,23 +26,31 @@ import {
   canonicalSha256,
   materializePromotionArtifacts,
   materializePromotionBundle,
+  materializeProductionPreflightInputs,
   materializeS0Preflight,
   materializeStageCandidate,
+  materializeStageProductionBundle,
+  productionPreflightObjectName,
   validateActivationMeasurement,
   validateCanonicalPhaseBChain,
   validateExecutionIntent,
   validateJobContractReceipt,
+  validateProductionPreflightArtifact,
+  validateProductionPreflightExecution,
   validateRuntimePromotionSpec,
   validateS0BaseCandidate,
   validatePhaseBGovernanceApproval,
   validateS1GovernanceRecord,
+  validateStageCandidateReceipt,
   validateStageProductionReceipt,
   validateVerificationReceipt,
 } from "../private-ai/release/cloud-run-runtime/runtime-release-contract.mjs";
 import {
   GcsRecords,
   assertCommitChain,
+  assertProductionPreflightJob,
   assertRuntimeEvidenceJob,
+  assertSourceProducerChain,
   assertTerminalExecution,
   expectedRuntimeEvidenceEnvironment,
 } from "../private-ai/release/cloud-run-runtime/runtime-release-controller.mjs";
@@ -48,8 +59,10 @@ import { GcsCreateOnlyAlreadyExistsError } from "../private-ai/release/gcs-creat
 const sourceSha = "a".repeat(40);
 const reviewSha = "b".repeat(40);
 const promotionSha = "c".repeat(40);
+const producerSha = "d".repeat(40);
 const manifestBucket = "azylgo-private-ai-20260831-runtime-manifest-eu";
 const releaseBucket = "azylgo-private-ai-20260831-release-evidence-eu";
+const modelBucket = "azylgo-private-ai-models-eu-20260831";
 
 function digest(value) {
   return createHash("sha256").update(String(value)).digest("hex");
@@ -300,7 +313,7 @@ test("S0 unit inputs are immutable fixtures while stage-production retains exact
 });
 
 test("stage-candidate adds only exact isolatedEvidence and preserves the S0 base digest", async () => {
-  const { candidate, staged } = await baseFixture();
+  const { candidate, staged, stageReceipt } = await baseFixture();
   const stripped = structuredClone(staged.manifest);
   delete stripped.isolatedEvidence;
   assert.deepEqual(stripped, candidate);
@@ -309,6 +322,14 @@ test("stage-candidate adds only exact isolatedEvidence and preserves the S0 base
   assert.equal(staged.manifest.activation.allowed, false);
   assert.equal(staged.manifest.isolatedEvidence.servingAllowed, false);
   assert.equal(staged.manifest.isolatedEvidence.realDossierDataAllowed, false);
+
+  const producedLater = structuredClone(stageReceipt);
+  producedLater.workflow = workflow(producerSha);
+  assert.equal(validateStageCandidateReceipt(producedLater, { sourceSha, producerSha }), producedLater);
+  assert.throws(
+    () => validateStageCandidateReceipt(producedLater, { sourceSha, producerSha: reviewSha }),
+    /WORKFLOW_BINDING_INVALID/u,
+  );
 });
 
 test("Phase-B bootstrap accepts the immutable DPIA operations approval v1 and rejects altered governance", () => {
@@ -865,6 +886,19 @@ test("promotion deterministically maps 12 verified Terraform records into 8 Work
         implementationSha256: digest(`implementation:${key}`),
         recordedAt: "2026-09-02T10:00:00.000Z",
       },
+      sourceEvidence: {
+        stageCandidateReceipt: stageReference,
+        jobContractReceipt: verificationReceipt.jobContractReceipt,
+        phaseB: stageReceipt.phaseB,
+        phaseBProducer: ref(`private-ai-release/phase-b/${sourceSha}/producer.json`, "phase-b-producer"),
+        gateAProducer: ref(`runtime-candidates/${sourceSha}/gate-a/${reviewSha}/producer.json`, "gate-a-producer"),
+        runtimeEvidence: runtimeEvidenceReference,
+        verificationReceipt: verificationReference,
+        syntheticEval: ref(`runtime-evidence/${sourceSha}/gate-a/synthetic-eval.json`, "synthetic-eval"),
+        runtimeObservation: ref(`runtime-evidence/${sourceSha}/gate-a/runtime-observation.json`, "runtime-observation"),
+        noEgressObservation: ref(`runtime-evidence/${sourceSha}/gate-a/no-egress-observation.json`, "no-egress"),
+        recoveryObservation: ref(`runtime-evidence/${sourceSha}/gate-a/recovery-observation.json`, "recovery"),
+      },
       ...(key === "dpia_approval" ? {
         repositoryGovernance: {
           path: PRIVATE_AI_GOVERNANCE_RECORD_PATH,
@@ -980,7 +1014,53 @@ test("promotion deterministically maps 12 verified Terraform records into 8 Work
     rawSha256: sha256Hex(`${canonicalJson(artifact.value)}\n`),
     canonicalSha256: artifact.canonicalSha256,
   });
-  const bundleRawSha256 = sha256Hex(`${canonicalJson(result.bundle)}\n`);
+  const preflight = {
+    schemaVersion: PRODUCTION_PREFLIGHT_SCHEMA,
+    status: "ok",
+    manifestId: result.manifest.value.manifestId,
+    manifestDigest: result.manifest.canonicalSha256,
+    modelCount: result.manifest.value.models.length,
+    inferenceOnly: true,
+    transportProfile: "private-tunnel-hmac",
+    deploymentProfile: result.manifest.value.deploymentProfile.profileId,
+    deploymentDigest: digest("production-deployment"),
+  };
+  const preflightCanonicalSha256 = canonicalSha256(preflight);
+  const preflightArtifact = {
+    object: `gs://${modelBucket}/${productionPreflightObjectName({
+      imageSourceSha: sourceSha,
+      producerSha: reviewSha,
+      promotionSha,
+      manifestDigest: preflight.manifestDigest,
+      deploymentDigest: preflight.deploymentDigest,
+      attestationCanonicalSha256: preflightCanonicalSha256,
+    })}#405`,
+    rawSha256: sha256Hex(`${canonicalJson(preflight)}\n`),
+    canonicalSha256: preflightCanonicalSha256,
+    deploymentDigest: preflight.deploymentDigest,
+  };
+  validateProductionPreflightArtifact(preflightArtifact, {
+    attestation: preflight,
+    imageSourceSha: sourceSha,
+    producerSha: reviewSha,
+    promotionSha,
+  });
+  const preflightExecution = {
+    object: `gs://${releaseBucket}/private-ai-release/phase-b/${sourceSha}/stage-production-preflight/${reviewSha}/${promotionSha}/execution.json#406`,
+    sha256: digest("preflight-execution"),
+  };
+  const preflightManifestInput = {
+    object: `gs://${releaseBucket}/private-ai-release/phase-b/${sourceSha}/stage-production-preflight/${reviewSha}/${promotionSha}/model-manifest.production.json#407`,
+    sha256: sha256Hex(`${canonicalJson(result.manifest.value)}\n`),
+  };
+  const stagedBundle = materializeStageProductionBundle({
+    promotionBundle: result.bundle,
+    preflightAttestation: preflightArtifact,
+    preflightExecution,
+    preflightManifestInput,
+  });
+  assert.equal(stagedBundle.schemaVersion, STAGE_PRODUCTION_BUNDLE_SCHEMA);
+  const bundleRawSha256 = sha256Hex(`${canonicalJson(stagedBundle)}\n`);
   const stageProductionReceipt = {
     schemaVersion: STAGE_PRODUCTION_RECEIPT_SCHEMA,
     status: "verified",
@@ -992,26 +1072,36 @@ test("promotion deterministically maps 12 verified Terraform records into 8 Work
     stageCandidateReceipt: stageReference,
     verificationReceipt: verificationReference,
     promotionBundle: {
-      object: `gs://${manifestBucket}/${productionPrefix}/${canonicalSha256(result.bundle)}/promotion-bundle.json#401`,
+      object: `gs://${manifestBucket}/${productionPrefix}/${canonicalSha256(stagedBundle)}/promotion-bundle.json#401`,
       sha256: bundleRawSha256,
     },
     production: {
       manifest: productionObject("model-manifest.production.json", result.manifest, 402),
       profile: productionObject("profile.release.json", result.profile, 403),
       boundary: productionObject("private-ai-model-manifest.json", result.boundary, 404),
+      preflightAttestation: preflightArtifact,
+      preflightExecution,
+      preflightManifestInput,
     },
     workflow: workflow(promotionSha),
-    mutations: { createOrVerifyExactExisting: true, objectsCreatedOrVerified: 4, readbackVerified: true },
+    mutations: {
+      createOrVerifyExactExisting: true,
+      objectsCreatedOrVerified: 7,
+      readbackVerified: true,
+      oneShotPreflightExecutions: 1,
+      preflightJobScrubbed: true,
+    },
     contentFree: true,
   };
   const stageProductionArgs = {
     sourceSha,
     reviewSha,
     promotionSha,
-    bundle: result.bundle,
+    bundle: stagedBundle,
     requestReference: promotionArgs.requestReference,
     stageReceiptReference: stageReference,
     verificationReceiptReference: verificationReference,
+    preflight,
   };
   assert.equal(validateStageProductionReceipt(stageProductionReceipt, stageProductionArgs), stageProductionReceipt);
   const wrongBundleReference = structuredClone(stageProductionReceipt);
@@ -1098,12 +1188,217 @@ test("promotion deterministically maps 12 verified Terraform records into 8 Work
   }), /ACTIVATION_MEASUREMENT_WORKFLOW:private_routing_tls_INVALID/u);
 });
 
+test("stage-production preflight is recomputed from exact images, verified locks and live L4 inventory", async () => {
+  const [{ candidate }, spec] = await Promise.all([
+    baseFixture(),
+    readFile(new URL("../private-ai/release/cloud-run-images/image-release-spec.json", import.meta.url), "utf8").then(JSON.parse),
+  ]);
+  const manifest = structuredClone(candidate);
+  manifest.status = "production-active";
+  manifest.activation = {
+    allowed: true,
+    blockers: [],
+    evidence: Object.fromEntries([
+      "licenseReviewDigest", "sbomDigest", "containerSignatureDigest", "syntheticEvalDigest",
+      "noEgressTestDigest", "recoveryExerciseDigest", "dpiaApprovalDigest", "independentReviewDigest",
+    ].map((name, index) => [name, String(index + 1).repeat(64)])),
+  };
+  const buildSet = {
+    sourceSha,
+    specSha256: canonicalSha256(spec),
+    images: {},
+  };
+  let marker = 1;
+  for (const [name, definition] of Object.entries(spec.images)) {
+    const manifestDigest = `sha256:${marker.toString(16).padStart(64, "0")}`;
+    buildSet.images[name] = {
+      reference: `europe-west4-docker.pkg.dev/${spec.bootstrap.projectId}/${spec.bootstrap.artifactRegistryRepository}/${definition.target}@${manifestDigest}`,
+      manifestDigest,
+    };
+    marker += 1;
+  }
+  const distributed = {
+    sourceSha,
+    imageBuildSetSha256: sha256Hex(`${canonicalJson(buildSet)}\n`),
+    execution: { modelBucket, modelBucketAccess: "read-only" },
+    images: Object.entries(buildSet.images).map(([imageName, image]) => ({
+      imageName,
+      reference: image.reference,
+      manifestDigest: image.manifestDigest,
+      sbomSha256: digest(`sbom:${imageName}`),
+      signatureBundleSha256: digest(`signature:${imageName}`),
+      provenanceSha256: digest(`provenance:${imageName}`),
+      signerPublicKeySha256: digest("signer"),
+      runtimeVersions: { runtime: "1.0.0" },
+    })),
+    artifacts: spec.artifacts.map((artifact, index) => ({
+      artifactId: artifact.artifactId,
+      modelId: artifact.modelId,
+      revision: artifact.revision,
+      rootDigest: artifact.rootDigest,
+      objectPath: artifact.objectPath,
+      fileCount: index + 1,
+    })),
+  };
+  const gpu = {
+    sourceSha,
+    profileId: manifest.deploymentProfile.profileId,
+    gpu: { model: "NVIDIA L4", count: 1, memoryTotalMiB: 23034 },
+  };
+  const inputs = materializeProductionPreflightInputs({
+    manifest, spec, buildSet, distributed, gpu, imageSourceSha: sourceSha,
+  });
+  assert.deepEqual(Object.keys(inputs.images), [
+    "AZYLGO_RUNTIME_IMAGE", "AZYLGO_OCR_IMAGE", "AZYLGO_TRANSLATION_IMAGE",
+    "AZYLGO_RETRIEVAL_IMAGE", "AZYLGO_GPU_SUPERVISOR_IMAGE",
+  ]);
+  assert.equal(inputs.artifacts.length, 4);
+  assert.equal(inputs.environment.AZYLGO_GPU_MODEL_DIR.endsWith(spec.artifacts[0].objectPath), true);
+  const staticEnvironment = {
+    AZYLGO_GPU_PROOF_PROFILE_ID: spec.cloudRunProfileId,
+    AZYLGO_GPU_PROOF_REGION: spec.region,
+    HF_HUB_OFFLINE: "1",
+    TRANSFORMERS_OFFLINE: "1",
+    VLLM_NO_USAGE_STATS: "1",
+    VLLM_LOGGING_LEVEL: "WARNING",
+    DO_NOT_TRACK: "1",
+    CUDA_VISIBLE_DEVICES: "0",
+    NVIDIA_DRIVER_CAPABILITIES: "compute,utility",
+  };
+  const placeholder = spec.twoPhaseRelease.phaseB.gpuProof.placeholderImage;
+  assert.deepEqual(assertProductionPreflightJob({
+    name: `projects/${spec.bootstrap.projectId}/locations/${spec.region}/jobs/${spec.bootstrap.productionGpuProofJob}`,
+    annotations: { "azylgo.pl/private-ai-policy-sha256": spec.bootstrap.productionGpuProofJobPolicySha256 },
+    template: {
+      taskCount: 1,
+      parallelism: 1,
+      template: {
+        serviceAccount: spec.bootstrap.productionGpuProofServiceAccount,
+        timeout: "1800s",
+        maxRetries: 0,
+        nodeSelector: { accelerator: "nvidia-l4" },
+        containers: [{
+          name: "gpu-proof",
+          image: placeholder,
+          args: ["--one-shot-proof"],
+          env: Object.entries(staticEnvironment).map(([name, value]) => ({ name, value })),
+          resources: { limits: { cpu: "8", memory: "32Gi", "nvidia.com/gpu": "1" } },
+          volumeMounts: [
+            { name: "model-artifacts", mountPath: "/models" },
+            { name: "release-inputs", mountPath: "/release-inputs" },
+            { name: "proof-scratch", mountPath: "/tmp" },
+          ],
+        }],
+        volumes: [
+          { name: "model-artifacts", gcs: { bucket: modelBucket, readOnly: true } },
+          { name: "release-inputs", gcs: { bucket: releaseBucket, readOnly: true } },
+          { name: "proof-scratch", emptyDir: { medium: "MEMORY", sizeLimit: "4Gi" } },
+        ],
+        vpcAccess: {
+          egress: "ALL_TRAFFIC",
+          networkInterfaces: [{
+            network: "azylgo-ai-cloud-run-private",
+            subnetwork: "azylgo-ai-run-runtime-eu",
+            tags: ["azylgo-ai-runtime"],
+          }],
+        },
+      },
+    },
+    terminalCondition: { state: "CONDITION_SUCCEEDED" },
+  }, spec, { image: placeholder, args: ["--one-shot-proof"], environment: staticEnvironment }), {
+    jobName: spec.bootstrap.productionGpuProofJob,
+    verified: true,
+  });
+  const gpuInventory = [{ index: 0, name: "NVIDIA L4", memoryTotalMiB: 23034 }];
+  const attestation = {
+    schemaVersion: PRODUCTION_PREFLIGHT_SCHEMA,
+    status: "ok",
+    manifestId: manifest.manifestId,
+    manifestDigest: canonicalSha256(manifest),
+    modelCount: manifest.models.length,
+    inferenceOnly: true,
+    transportProfile: inputs.transportProfile,
+    deploymentProfile: manifest.deploymentProfile.profileId,
+    deploymentDigest: canonicalSha256({
+      images: inputs.images,
+      artifacts: inputs.artifacts,
+      gpuInventory,
+      deploymentProfile: manifest.deploymentProfile,
+      transportProfile: inputs.transportProfile,
+    }),
+  };
+  const scriptSha256 = digest("reviewed-stage-production-preflight-script");
+  const executionName = `${spec.bootstrap.productionGpuProofJob}-00001`;
+  const envelope = {
+    schemaVersion: PRODUCTION_PREFLIGHT_EXECUTION_SCHEMA,
+    status: "verified",
+    imageSourceSha: sourceSha,
+    producerSha: reviewSha,
+    promotionSha,
+    attestation,
+    gpuInventory,
+    execution: {
+      jobName: spec.bootstrap.productionGpuProofJob,
+      executionName,
+      taskIndex: 0,
+      taskCount: 1,
+      parallelism: 1,
+      maxRetries: 0,
+      scriptSha256,
+    },
+    contentFree: true,
+  };
+  const verified = validateProductionPreflightExecution(envelope, {
+    manifest, spec, buildSet, distributed, gpu, imageSourceSha: sourceSha, producerSha: reviewSha,
+    promotionSha, executionName, scriptSha256,
+  });
+  assert.equal(verified.deploymentDigest, attestation.deploymentDigest);
+  const forged = structuredClone(envelope);
+  forged.gpuInventory[0].memoryTotalMiB += 1;
+  await assert.rejects(async () => validateProductionPreflightExecution(forged, {
+    manifest, spec, buildSet, distributed, gpu, imageSourceSha: sourceSha, producerSha: reviewSha,
+    promotionSha, executionName, scriptSha256,
+  }), /PRODUCTION_PREFLIGHT_GPU_INVENTORY_MISMATCH/u);
+  const [jobScript, controllerSource, iam, variables, bootstrap] = await Promise.all([
+    readFile(new URL("../private-ai/release/cloud-run-runtime/stage-production-preflight-job.mjs", import.meta.url), "utf8"),
+    readFile(new URL("../private-ai/release/cloud-run-runtime/runtime-release-controller.mjs", import.meta.url), "utf8"),
+    readFile(new URL("../private-ai/infra/gcp-cloud-run/image-release-bootstrap.tf", import.meta.url), "utf8"),
+    readFile(new URL("../private-ai/infra/gcp-cloud-run/variables.tf", import.meta.url), "utf8"),
+    readFile(new URL("../private-ai/infra/gcp-cloud-run/bootstrap-foundation.ps1", import.meta.url), "utf8"),
+  ]);
+  assert.match(jobScript, /verifyActivation\(\{ manifest, environment: process\.env, verifyArtifacts: true, gpuInventory \}\)/u);
+  assert.match(jobScript, /ifGenerationMatch=0/u);
+  assert.match(jobScript, /imageSourceSha,[\s\S]+producerSha,[\s\S]+promotionSha,/u);
+  const encodedJobScript = Buffer.from(jobScript).toString("base64");
+  assert.equal(Buffer.from(atob(encodedJobScript), "latin1").toString("utf8"), jobScript);
+  assert.match(controllerSource, /AZYLGO_PREFLIGHT_SCRIPT_B64: scriptBytes\.toString\("base64"\)/u);
+  assert.match(controllerSource, /"show", `\$\{sourceSha\}:private-ai\/release\/cloud-run-images\/image-release-spec\.json`/u);
+  assert.match(controllerSource, /"show", `\$\{reviewSha\}:\$\{STAGE_PRODUCTION_PREFLIGHT_SCRIPT\}`/u);
+  assert.match(controllerSource, /return `\^;\^\$\{entries[\s\S]+join\(";"\)\}`/u);
+  assert.doesNotMatch(controllerSource, /AZYLGO_PREFLIGHT_SCRIPT_B64: scriptBytes\.toString\("base64url"\)/u);
+  assert.match(iam, /role_id\s+=\s+"azylgoProductionPreflightObjects"/u);
+  assert.match(iam, /"storage\.objects\.create"[\s\S]+"storage\.objects\.get"/u);
+  assert.doesNotMatch(iam.slice(iam.indexOf('role_id     = "azylgoProductionPreflightObjects"'),
+    iam.indexOf('resource "google_storage_bucket_iam_member" "phase_b_production_preflight_objects"')), /storage\.objects\.(?:list|delete|update)/u);
+  assert.match(iam, /objects\/release\/activation-preflight\/\$\{var\.runtime_image_source_sha\}\//u);
+  assert.match(variables, /release\/activation-preflight\/\$\{var\.runtime_image_source_sha\}\/reviews/u);
+  assert.match(bootstrap, /runtime-stage-production-receipt\.v3/u);
+  assert.match(bootstrap, /candidateAuthorityRevocation -ne 13/u);
+});
+
 test("R governance binding rejects the historical v1 record and stale privacy-policy bytes", async () => {
   const [approvalSource, policyBytes] = await Promise.all([
     readFile(new URL("../private-ai/governance/dpia-and-operational-approval.2026-09-01.json", import.meta.url), "utf8"),
     readFile(new URL("../app/content/privacy-policy-pl.ts", import.meta.url)),
   ]);
   const historical = JSON.parse(approvalSource);
+  historical.schemaVersion = "azylgo.private-ai.dpia-operations-approval.v1";
+  historical.approval.signatureType = "repository-record-bound-to-file-sha256-and-release-commit";
+  delete historical.approval.independentReviewClaimed;
+  historical.processing.realDossierEvaluationAllowed = false;
+  delete historical.processing.privateAiApplicationProfile;
+  historical.processing.transparencyReferences = ["app/content/privacy-policy-fixed.ts", "docs/architecture/private-ai.md"];
+  delete historical.processing.transparencySha256;
   assert.throws(
     () => validateS1GovernanceRecord(historical, policyBytes),
     /PRIVATE_AI_S1_GOVERNANCE_REAPPROVAL_REQUIRED/u,
@@ -1167,6 +1462,30 @@ test("v2 promotion spec and controller require an ordered S0-R-P ancestry withou
   assert.match(workflowText, /permissions:\s*\n\s*contents: read\s*\n\s*id-token: write/u);
   assert.doesNotMatch(workflowText, /contents: write/u);
 
+  const producerCalls = [];
+  const runProducerGitCommand = (args) => {
+    producerCalls.push(args);
+    if (args[0] === "rev-parse") return { status: 0, stdout: `${producerSha}\n` };
+    return { status: 0, stdout: "" };
+  };
+  assert.deepEqual(assertSourceProducerChain({
+    sourceSha,
+    producerSha,
+    repositoryRoot: "/repo",
+    runGitCommand: runProducerGitCommand,
+  }), { sourceSha, producerSha, verified: true });
+  assert.deepEqual(producerCalls.find((args) => args[0] === "merge-base"), [
+    "merge-base", "--is-ancestor", sourceSha, producerSha,
+  ]);
+  assert.throws(() => assertSourceProducerChain({
+    sourceSha,
+    producerSha,
+    repositoryRoot: "/repo",
+    runGitCommand: (args) => args[0] === "merge-base"
+      ? { status: 1, stdout: "" }
+      : args[0] === "rev-parse" ? { status: 0, stdout: `${producerSha}\n` } : { status: 0, stdout: "" },
+  }), /S0_NOT_ANCESTOR_OF_PRODUCER/u);
+
   const calls = [];
   const exactPromotionDiff = [
     "M\tinfra/cloudflare/private-ai-model-manifest.json",
@@ -1204,7 +1523,7 @@ test("v2 promotion spec and controller require an ordered S0-R-P ancestry withou
   }), /PROMOTION_COMMIT_CONTAINS_NON_ARTIFACT_CHANGES/u);
 });
 
-test("workflow and executor pin authority and contain one non-overridden execute call", async () => {
+test("workflow pins authority and each evidence operation contains one non-overridden execute call", async () => {
   const [workflowText, controllerText, contractText, oidcVerifierText] = await Promise.all([
     readFile(new URL("../.github/workflows/private-ai-runtime-release.yml", import.meta.url), "utf8"),
     readFile(new URL("../private-ai/release/cloud-run-runtime/runtime-release-controller.mjs", import.meta.url), "utf8"),
@@ -1213,9 +1532,13 @@ test("workflow and executor pin authority and contain one non-overridden execute
   ]);
   assert.match(workflowText, /environment: private-ai-image-release-phase-b/);
   assert.match(workflowText, /test "\$\{GITHUB_REF\}" = "refs\/heads\/main"/u);
-  assert.match(workflowText, /test "\$\{GITHUB_SHA\}" = "\$\{INPUT_S0_SHA\}"/u);
-  assert.match(workflowText, /test "\$\{GITHUB_SHA\}" = "\$\{INPUT_REVIEW_SHA\}"/u);
-  assert.match(workflowText, /test "\$\{GITHUB_SHA\}" = "\$\{INPUT_PROMOTION_SHA\}"/u);
+  assert.match(workflowText, /INPUT_PRODUCER_SHA: \$\{\{ inputs\.producer_sha \}\}/u);
+  assert.match(workflowText, /test "\$\{GITHUB_SHA\}" = "\$\{INPUT_PRODUCER_SHA\}"/u);
+  assert.match(workflowText, /git merge-base --is-ancestor "\$\{INPUT_S0_SHA\}" "\$\{INPUT_PRODUCER_SHA\}"/u);
+  assert.match(workflowText, /test "\$\{INPUT_PRODUCER_SHA\}" = "\$\{INPUT_S0_SHA\}"/u);
+  assert.match(workflowText, /test "\$\{INPUT_PRODUCER_SHA\}" = "\$\{INPUT_REVIEW_SHA\}"/u);
+  assert.match(workflowText, /test "\$\{INPUT_PRODUCER_SHA\}" = "\$\{INPUT_PROMOTION_SHA\}"/u);
+  assert.match(workflowText, /--producer "\$\{INPUT_PRODUCER_SHA\}"/u);
   assert.doesNotMatch(workflowText, /\$\{\{\s*runner\.temp\s*\}\}/u);
   assert.match(workflowText, /emit-workflow-values\.mjs "\$\{RELEASE_SPEC\}" phase-b/u);
   assert.match(workflowText, /verify-github-oidc-claims\.mjs/u);
@@ -1231,21 +1554,35 @@ test("workflow and executor pin authority and contain one non-overridden execute
   assert.match(oidcVerifierText, /repo:azylgo@\$\{EXPECTED\.repositoryOwnerId\}\/azylgo@\$\{EXPECTED\.repositoryId\}:environment:\$\{environment\}/u);
   assert.match(oidcVerifierText, /repositoryId: "1319572211"/u);
   assert.match(oidcVerifierText, /repositoryOwnerId: "311873853"/u);
-  assert.equal((controllerText.match(/"run", "jobs", "execute"/g) || []).length, 1);
+  assert.equal((controllerText.match(/"run", "jobs", "execute"/g) || []).length, 2);
   const executeFunction = controllerText.slice(controllerText.indexOf("function executeJobOnce"), controllerText.indexOf("function describeExecution"));
   assert.match(executeFunction, /"--wait"/);
   assert.doesNotMatch(executeFunction, /override|update|retry|--args|--tasks|--max-retries/i);
-  const stageCandidateText = controllerText.slice(
+  const productionPreflightExecuteFunction = controllerText.slice(
+    controllerText.indexOf("function executeProductionPreflightJobOnce"),
+    controllerText.indexOf("async function runEvidence"),
+  );
+  assert.match(productionPreflightExecuteFunction, /"--wait"/u);
+  assert.doesNotMatch(productionPreflightExecuteFunction, /override|update|retry|--args|--tasks|--max-retries/iu);
+  for (const [start, end] of [
+    ["function updateProductionPreflightJob", "function scrubProductionPreflightJob"],
+    ["function scrubProductionPreflightJob", "function executeProductionPreflightJobOnce"],
+  ]) {
+    const updateFunction = controllerText.slice(controllerText.indexOf(start), controllerText.indexOf(end));
+    assert.ok(updateFunction.indexOf('"--quiet"') >= 0);
+    assert.ok(updateFunction.indexOf('"--quiet"') < updateFunction.indexOf('"--container"'));
+  }
+  const phaseBChainText = controllerText.slice(
+    controllerText.indexOf("async function loadCanonicalPhaseBChain"),
     controllerText.indexOf("async function stageCandidate"),
-    controllerText.indexOf("function describeJob"),
   );
   for (const code of ["PHASE_A", "PHASE_A_BUILD_SET", "PHASE_B_GPU", "PHASE_B_DISTRIBUTED"]) {
-    assert.match(stageCandidateText, new RegExp(`records\\.download\\([^)]*"${code}"`, "u"));
+    assert.match(phaseBChainText, new RegExp(`records\\.download\\([^)]*"${code}"`, "u"));
   }
   for (const code of ["PHASE_B_NETWORK", "PHASE_B_GOVERNANCE"]) {
-    assert.match(stageCandidateText, new RegExp(`records\\.downloadExternalJson\\([^)]*"${code}"`, "u"));
+    assert.match(phaseBChainText, new RegExp(`records\\.downloadExternalJson\\([^)]*"${code}"`, "u"));
   }
-  assert.match(stageCandidateText, /validateCanonicalPhaseBChain/u);
+  assert.match(phaseBChainText, /validateCanonicalPhaseBChain/u);
   assert.match(contractText, /verifyPhaseAEvidence\(/u);
   assert.match(contractText, /validateProductionGpuEvidence\(/u);
 });

@@ -66,7 +66,7 @@
     "keyLoss": {
       "allOf": [
         {"$ref": "#/$defs/base"},
-        {"properties": {"exerciseType": {"const": "key-loss-fail-closed"}, "outcome": {"type": "object", "additionalProperties": false, "required": ["keyUnavailable", "plaintextRecovered", "hostedFallbackUsed", "terminalCode", "terminalStatus"], "properties": {"keyUnavailable": {"const": true}, "plaintextRecovered": {"const": false}, "hostedFallbackUsed": {"const": false}, "terminalCode": {"const": "INPUT_KEY_UNAVAILABLE"}, "terminalStatus": {"const": "failed"}}}}}
+        {"properties": {"exerciseType": {"const": "key-loss-fail-closed"}, "outcome": {"type": "object", "additionalProperties": false, "required": ["keyState", "plaintextRecovered", "hostedFallbackUsed", "expectedTerminalCode", "observedTerminalCode", "terminalStatus"], "properties": {"keyState": {"enum": ["rotated", "unavailable"]}, "plaintextRecovered": {"const": false}, "hostedFallbackUsed": {"const": false}, "expectedTerminalCode": {"enum": ["INPUT_KEY_ID_MISMATCH", "INPUT_UNWRAP_KEY_INVALID"]}, "observedTerminalCode": {"enum": ["INPUT_KEY_ID_MISMATCH", "INPUT_UNWRAP_KEY_INVALID"]}, "terminalStatus": {"const": "failed"}}}}}
       ]
     },
     "partialDiscard": {

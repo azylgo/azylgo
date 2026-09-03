@@ -24,7 +24,7 @@ $ErrorActionPreference = "Stop"
 $PSNativeCommandUseErrorActionPreference = $false
 
 $Hostname = "private-ai-origin.azylgo.pl"
-$SchemaVersion = "azylgo.private-ai.runtime-secret-provision.v1"
+$SchemaVersion = "azylgo.private-ai.runtime-secret-provision.v2"
 $SecretDefinitions = @(
   [ordered]@{
     purpose  = "gateway_tls_ca"
@@ -50,13 +50,21 @@ $SecretDefinitions = @(
     purpose  = "internal_model_token"
     secretId = "azylgo-private-ai-internal-model-token"
     fileName = "internal-model-token"
-  },
-  [ordered]@{
-    purpose  = "tunnel_hmac"
-    secretId = "azylgo-private-ai-tunnel-hmac"
-    fileName = "tunnel-hmac"
   }
 )
+$ControlPlaneHandoffOwnership = [ordered]@{
+  workflow = ".github/workflows/bootstrap-private-ai-cloudflare-control-plane.yml"
+  secretVersions = @(
+    [ordered]@{
+      purpose  = "tunnel_hmac"
+      secretId = "azylgo-private-ai-tunnel-hmac"
+    },
+    [ordered]@{
+      purpose  = "tunnel_token"
+      secretId = "azylgo-cloudflare-tunnel-token"
+    }
+  )
+}
 
 $ResolvedGcloud = $null
 $ResolvedGcloudConfig = $null
@@ -486,9 +494,11 @@ function Get-PlanContract {
       encoding  = "PKCS8-PEM"
     }
     symmetricSecrets         = [ordered]@{
+      purposes   = @("internal_model_token")
       byteLength = 32
       encoding   = "canonical-base64url-no-padding"
     }
+    externalSecretOwnership  = $ControlPlaneHandoffOwnership
     secrets                  = @($States | ForEach-Object {
         [ordered]@{
           purpose                 = [string]$_.purpose
@@ -500,7 +510,7 @@ function Get-PlanContract {
 }
 
 function Get-ExactConfirmationPhrase {
-  return "PROVISION SIX AZYLGO PRIVATE AI RUNTIME SECRET VERSIONS IN $ProjectId FOR PLAN $PlanDigest"
+  return "PROVISION FIVE AZYLGO PRIVATE AI BASE RUNTIME SECRET VERSIONS IN $ProjectId FOR PLAN $PlanDigest"
 }
 
 function Get-PayloadSha256 {
@@ -641,7 +651,6 @@ function New-SecretMaterials {
     $unwrapKeyPem = $unwrapRsa.ExportPkcs8PrivateKeyPem().TrimEnd() + "`n"
     Write-NewPrivateText -Path $paths.input_unwrap_key -Value $unwrapKeyPem
     Write-CanonicalBase64UrlSecret -Path $paths.internal_model_token
-    Write-CanonicalBase64UrlSecret -Path $paths.tunnel_hmac
 
     $records = @{}
     $records.gateway_tls_ca = [ordered]@{
@@ -694,7 +703,7 @@ function New-SecretMaterials {
         publicKeySha256 = Get-Sha256Bytes ($unwrapRsa.ExportSubjectPublicKeyInfo())
       }
     }
-    foreach ($purpose in @("internal_model_token", "tunnel_hmac")) {
+    foreach ($purpose in @("internal_model_token")) {
       $records[$purpose] = [ordered]@{
         path          = $paths[$purpose]
         payloadSha256 = Get-PayloadSha256 $paths[$purpose]
@@ -841,6 +850,7 @@ function New-EvidenceObject {
     contentRecorded         = $false
     secretPayloadsRecorded  = $false
     providerOutputRecorded  = $false
+    externalSecretOwnership = $ControlPlaneHandoffOwnership
     secrets                 = @(Get-EvidenceSecretRecords)
   }
 }

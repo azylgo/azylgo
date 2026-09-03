@@ -9,6 +9,7 @@ import {
   PHASE_B_PRODUCER_RECEIPT_SCHEMA,
   PHASE_B_WORKFLOW,
   materializePhaseBProducerReceipt,
+  validatePhaseBProducerReceipt,
 } from "../private-ai/release/cloud-run-images/materialize-phase-b-producer-receipt.mjs";
 import { canonicalJson, sha256Hex } from "../private-ai/release/cloud-run-images/phase-evidence-contract.mjs";
 
@@ -150,6 +151,25 @@ test("old S0 Phase B is deterministically resumed while its producer is bound to
   assert.deepEqual(first.bytes, second.bytes);
   assert.equal(first.object, second.object);
   assert.match(first.object, new RegExp(`/producers/${values.environment.GITHUB_SHA}/40000000001-2/${first.sha256}/phase-b-producer-receipt\\.json$`));
+  const reference = { object: `${first.object}#92`, sha256: first.sha256 };
+  assert.equal(validatePhaseBProducerReceipt(first.value, {
+    reference,
+    imageSourceSha: values.plan.sourceSha,
+    phaseBReference: first.value.phaseB.evidence,
+    phaseAIndexReference: first.value.phaseA.evidenceIndex,
+    buildSetReference: first.value.phaseA.buildSet,
+    workflowBytes: values.workflowBytes,
+    executorBytes: values.executorBytes,
+  }), first.value);
+  assert.throws(() => validatePhaseBProducerReceipt(first.value, {
+    reference,
+    imageSourceSha: values.plan.sourceSha,
+    phaseBReference: first.value.phaseB.evidence,
+    phaseAIndexReference: first.value.phaseA.evidenceIndex,
+    buildSetReference: first.value.phaseA.buildSet,
+    workflowBytes: Buffer.from("different workflow bytes"),
+    executorBytes: values.executorBytes,
+  }), /PHASE_B_PRODUCER_IMPLEMENTATION_INVALID/);
 });
 
 test("producer receipt also supports the normal same-SHA path and fails on non-identical resumed bytes", () => {

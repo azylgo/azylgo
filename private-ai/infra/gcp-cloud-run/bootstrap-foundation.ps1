@@ -429,6 +429,7 @@ function New-FoundationPlan {
           "google_storage_bucket_iam_member.runtime_evidence_launch_reader[0]",
           "google_storage_bucket_iam_member.phase_b_runtime_evidence_launch_reader[0]",
           "google_storage_bucket_iam_member.phase_b_evidence_viewer[0]",
+          "google_storage_bucket_iam_member.phase_b_production_preflight_objects[0]",
           "google_storage_bucket_iam_member.runtime_evidence_output_writer[0]",
           "google_storage_bucket_iam_member.runtime_evidence_state_cas[0]",
           "google_secret_manager_secret_iam_member.runtime_evidence_hmac_access[0]",
@@ -748,6 +749,7 @@ function Assert-ActivationPromotionContract {
   }
   $receiptFile = New-PrivateTempPath ".stage-production-receipt.json"
   $manifestFile = New-PrivateTempPath ".production-manifest.json"
+  $preflightFile = New-PrivateTempPath ".production-preflight.json"
   try {
     Invoke-RequiredNative -Executable $Tooling.gcloud -Arguments @(
       "storage", "cp", $receiptObject, $receiptFile, "--no-clobber", "--quiet"
@@ -775,12 +777,14 @@ function Assert-ActivationPromotionContract {
           "request", "stageCandidateReceipt", "verificationReceipt", "promotionBundle", "production",
           "workflow", "mutations", "contentFree"
         )) -or
-        [string]$receipt.schemaVersion -cne "azylgo.private-ai.runtime-stage-production-receipt.v2" -or
+        [string]$receipt.schemaVersion -cne "azylgo.private-ai.runtime-stage-production-receipt.v3" -or
         [string]$receipt.status -cne "verified" -or [string]$receipt.sourceSha -cne $sourceSha -or
         [string]$receipt.reviewSha -cne $reviewSha -or
         [string]$receipt.promotionSha -cne $promotionSha -or
         [bool]$receipt.activationAllowedByThisRecordAlone -ne $false -or [bool]$receipt.contentFree -ne $true -or
-        -not (Test-ExactJsonProperties $receipt.production @("manifest", "profile", "boundary")) -or
+        -not (Test-ExactJsonProperties $receipt.production @(
+          "manifest", "profile", "boundary", "preflightAttestation", "preflightExecution", "preflightManifestInput"
+        )) -or
         -not (Test-ExactJsonProperties $receipt.production.manifest @("object", "rawSha256", "canonicalSha256")) -or
         [string]$receipt.production.manifest.object -cne $manifestObject -or
         [string]$receipt.production.manifest.rawSha256 -cne $manifestRawSha256 -or
@@ -795,12 +799,70 @@ function Assert-ActivationPromotionContract {
         [string]$receipt.workflow.runId -cnotmatch "^[1-9][0-9]*$" -or
         [string]$receipt.workflow.runAttempt -cnotmatch "^[1-9][0-9]*$" -or
         -not (Test-ExactJsonProperties $receipt.mutations @(
-          "createOrVerifyExactExisting", "objectsCreatedOrVerified", "readbackVerified"
+          "createOrVerifyExactExisting", "objectsCreatedOrVerified", "readbackVerified",
+          "oneShotPreflightExecutions", "preflightJobScrubbed"
         )) -or
         [bool]$receipt.mutations.createOrVerifyExactExisting -ne $true -or
-        [int64]$receipt.mutations.objectsCreatedOrVerified -ne 4 -or
-        [bool]$receipt.mutations.readbackVerified -ne $true) {
+        [int64]$receipt.mutations.objectsCreatedOrVerified -ne 7 -or
+        [bool]$receipt.mutations.readbackVerified -ne $true -or
+        [int64]$receipt.mutations.oneShotPreflightExecutions -ne 1 -or
+        [bool]$receipt.mutations.preflightJobScrubbed -ne $true) {
       Stop-Safely "ACTIVATION_STAGE_PRODUCTION_RECEIPT_CONTRACT_INVALID"
+    }
+    $preflight = $receipt.production.preflightAttestation
+    if (-not (Test-ExactJsonProperties $preflight @(
+          "object", "rawSha256", "canonicalSha256", "deploymentDigest"
+        )) -or
+        -not (Test-ExactJsonProperties $receipt.production.preflightExecution @("object", "sha256")) -or
+        -not (Test-ExactJsonProperties $receipt.production.preflightManifestInput @("object", "sha256")) -or
+        [string]$receipt.production.preflightExecution.object -cnotmatch "^gs://$ProjectId-release-evidence-eu/private-ai-release/phase-b/$sourceSha/.+/stage-production-preflight/$reviewSha/$promotionSha/[1-9][0-9]*/[1-9][0-9]*/$manifestCanonicalSha256/execution\.json#[1-9][0-9]*$" -or
+        [string]$receipt.production.preflightExecution.sha256 -cnotmatch "^[a-f0-9]{64}$" -or
+        [string]$receipt.production.preflightManifestInput.object -cnotmatch "^gs://$ProjectId-release-evidence-eu/private-ai-release/phase-b/$sourceSha/.+/stage-production-preflight/$reviewSha/$promotionSha/[1-9][0-9]*/[1-9][0-9]*/$manifestCanonicalSha256/model-manifest\.production\.json#[1-9][0-9]*$" -or
+        [string]$receipt.production.preflightManifestInput.sha256 -cne $manifestRawSha256) {
+      Stop-Safely "ACTIVATION_PRODUCTION_PREFLIGHT_REFERENCE_INVALID"
+    }
+    $preflightObject = [string]$preflight.object
+    $preflightRawSha256 = [string]$preflight.rawSha256
+    $preflightCanonicalSha256 = [string]$preflight.canonicalSha256
+    $deploymentDigest = [string]$preflight.deploymentDigest
+    $preflightPattern = "^gs://azylgo-private-ai-models-eu-20260831/release/activation-preflight/$sourceSha/reviews/$reviewSha/promotions/$promotionSha/$manifestCanonicalSha256/$deploymentDigest/$preflightCanonicalSha256/preflight\.json#[1-9][0-9]*$"
+    if ($preflightRawSha256 -cnotmatch "^[a-f0-9]{64}$" -or
+        $preflightCanonicalSha256 -cnotmatch "^[a-f0-9]{64}$" -or
+        $deploymentDigest -cnotmatch "^[a-f0-9]{64}$" -or $preflightObject -cnotmatch $preflightPattern) {
+      Stop-Safely "ACTIVATION_PRODUCTION_PREFLIGHT_REFERENCE_INVALID"
+    }
+    Invoke-RequiredNative -Executable $Tooling.gcloud -Arguments @(
+      "storage", "cp", $preflightObject, $preflightFile, "--no-clobber", "--quiet"
+    ) -Failure "ACTIVATION_PRODUCTION_PREFLIGHT_READ_FAILED" | Out-Null
+    $preflightActualRawSha256 = (Get-FileHash -LiteralPath $preflightFile -Algorithm SHA256).Hash.ToLowerInvariant()
+    $preflightBytes = [IO.File]::ReadAllBytes($preflightFile)
+    if ($preflightActualRawSha256 -cne $preflightRawSha256 -or $preflightBytes.Length -lt 3 -or
+        $preflightBytes.Length -gt 1048576 -or $preflightBytes[$preflightBytes.Length - 1] -ne 0x0A) {
+      Stop-Safely "ACTIVATION_PRODUCTION_PREFLIGHT_RAW_SHA256_MISMATCH"
+    }
+    $preflightCanonicalBytes = [byte[]]::new($preflightBytes.Length - 1)
+    [Array]::Copy($preflightBytes, 0, $preflightCanonicalBytes, 0, $preflightCanonicalBytes.Length)
+    $preflightActualCanonicalSha256 = [Convert]::ToHexString(
+      [Security.Cryptography.SHA256]::HashData($preflightCanonicalBytes)
+    ).ToLowerInvariant()
+    $preflightValue = ConvertFrom-ExactJson ([Text.Encoding]::UTF8.GetString($preflightBytes)) `
+      "ACTIVATION_PRODUCTION_PREFLIGHT_JSON_INVALID"
+    $manifestValue = ConvertFrom-ExactJson ([Text.Encoding]::UTF8.GetString($manifestBytes)) `
+      "ACTIVATION_PRODUCTION_MANIFEST_JSON_INVALID"
+    if ($preflightActualCanonicalSha256 -cne $preflightCanonicalSha256 -or
+        -not (Test-ExactJsonProperties $preflightValue @(
+          "schemaVersion", "status", "manifestId", "manifestDigest", "modelCount", "inferenceOnly",
+          "transportProfile", "deploymentProfile", "deploymentDigest"
+        )) -or [string]$preflightValue.schemaVersion -cne "azylgo.private-ai.preflight.v1" -or
+        [string]$preflightValue.status -cne "ok" -or
+        [string]$preflightValue.manifestId -cne [string]$manifestValue.manifestId -or
+        [string]$preflightValue.manifestDigest -cne $manifestCanonicalSha256 -or
+        [int64]$preflightValue.modelCount -ne @($manifestValue.models).Count -or
+        [bool]$preflightValue.inferenceOnly -ne $true -or
+        [string]$preflightValue.transportProfile -cne "private-tunnel-hmac" -or
+        [string]$preflightValue.deploymentProfile -cne [string]$manifestValue.deploymentProfile.profileId -or
+        [string]$preflightValue.deploymentDigest -cne $deploymentDigest) {
+      Stop-Safely "ACTIVATION_PRODUCTION_PREFLIGHT_CONTRACT_INVALID"
     }
     return [ordered]@{
       verified                       = $true
@@ -813,11 +875,20 @@ function Assert-ActivationPromotionContract {
       receiptGenerationQualified     = $true
       manifestGenerationQualified    = $true
       activationAllowedByReceiptAlone = $false
+      preflightObject                 = $preflightObject
+      preflightObjectPath             = $preflightObject.Substring(
+        "gs://azylgo-private-ai-models-eu-20260831/".Length,
+        $preflightObject.LastIndexOf("#") - "gs://azylgo-private-ai-models-eu-20260831/".Length
+      )
+      preflightRawSha256              = $preflightRawSha256
+      preflightCanonicalSha256        = $preflightCanonicalSha256
+      deploymentDigest                = $deploymentDigest
     }
   }
   finally {
     Remove-PrivateTempFile $receiptFile
     Remove-PrivateTempFile $manifestFile
+    Remove-PrivateTempFile $preflightFile
   }
 }
 
@@ -1047,7 +1118,8 @@ function Test-ExactCandidateAuthorityRevocation {
   param(
     [Parameter(Mandatory = $true)]$Resource,
     [Parameter(Mandatory = $true)][object[]]$Actions,
-    [Parameter(Mandatory = $true)][string]$RuntimeStateBucket
+    [Parameter(Mandatory = $true)][string]$RuntimeStateBucket,
+    [Parameter(Mandatory = $true)][string]$RuntimeImageSourceSha
   )
   if ($Actions.Count -ne 1 -or $Actions[0] -cne "delete" -or
       $null -eq $Resource.change.before -or $null -ne $Resource.change.after) {
@@ -1100,6 +1172,15 @@ function Test-ExactCandidateAuthorityRevocation {
         [string]$conditions[0].title -ceq "phase-b-exact-release-evidence-prefixes" -and
         [string]$conditions[0].expression -ceq $expectedExpression
     }
+    "google_storage_bucket_iam_member.phase_b_production_preflight_objects[0]" {
+      $conditions = @($before.condition)
+      $expectedExpression = "resource.name.startsWith(`"projects/_/buckets/azylgo-private-ai-models-eu-20260831/objects/release/activation-preflight/$RuntimeImageSourceSha/`")"
+      return [string]$before.bucket -ceq "azylgo-private-ai-models-eu-20260831" -and
+        [string]$before.role -ceq "projects/$ProjectId/roles/azylgoProductionPreflightObjects" -and
+        [string]$before.member -ceq $phaseBMember -and $conditions.Count -eq 1 -and
+        [string]$conditions[0].title -ceq "exact-s0-production-preflight-create-get" -and
+        [string]$conditions[0].expression -ceq $expectedExpression
+    }
     "google_storage_bucket_iam_member.runtime_evidence_output_writer[0]" {
       return [string]$before.bucket -ceq $releaseEvidenceBucket -and
         [string]$before.role -ceq "projects/$ProjectId/roles/azylgoRuntimeEvidenceObjectWriter" -and
@@ -1143,7 +1224,8 @@ function Get-TerraformPlanSummary {
     [Parameter(Mandatory = $true)][string]$PlanFile,
     [Parameter(Mandatory = $true)][string]$RuntimeStateBucket,
     [Parameter(Mandatory = $true)][string]$ProjectNumber,
-    [Parameter(Mandatory = $true)][ValidateSet("Foundation", "Activation")][string]$Mode
+    [Parameter(Mandatory = $true)][ValidateSet("Foundation", "Activation")][string]$Mode,
+    [string]$ExpectedProductionPreflightObjectPath = ""
   )
   $show = Invoke-RequiredNative -Executable $Tooling.terraform -Arguments @(
     "-chdir=$ModulePath", "show", "-json", $PlanFile
@@ -1184,12 +1266,27 @@ function Get-TerraformPlanSummary {
     $manifestCanonicalSha256 = [string]$plan.variables.runtime_production_manifest_canonical_sha256.value
     $receiptObject = [string]$plan.variables.runtime_stage_production_receipt_object.value
     $receiptSha256 = [string]$plan.variables.runtime_stage_production_receipt_sha256.value
+    $artifactPathsVariable = $plan.variables.PSObject.Properties["artifact_paths"]
+    $artifactPaths = if ($null -eq $artifactPathsVariable -or $null -eq $artifactPathsVariable.Value -or
+        $null -eq $artifactPathsVariable.Value.PSObject.Properties["value"]) {
+      $null
+    } else {
+      $artifactPathsVariable.Value.value
+    }
+    $distributedAttestation = if ($null -eq $artifactPaths -or
+        $null -eq $artifactPaths.PSObject.Properties["distributed_attestation"]) {
+      ""
+    } else {
+      [string]$artifactPaths.distributed_attestation
+    }
     if ($reviewSha -cnotmatch "^[a-f0-9]{40}$" -or $promotionSha -cnotmatch "^[a-f0-9]{40}$" -or
         $reviewSha -ceq $runtimeImageSourceSha -or $promotionSha -ceq $runtimeImageSourceSha -or
         $reviewSha -ceq $promotionSha -or
         $manifestRawSha256 -cnotmatch "^[a-f0-9]{64}$" -or
         $manifestCanonicalSha256 -cnotmatch "^[a-f0-9]{64}$" -or
         $receiptSha256 -cnotmatch "^[a-f0-9]{64}$" -or
+        $ExpectedProductionPreflightObjectPath -cnotmatch "^release/activation-preflight/$runtimeImageSourceSha/reviews/$reviewSha/promotions/$promotionSha/$manifestCanonicalSha256/[a-f0-9]{64}/[a-f0-9]{64}/preflight\.json$" -or
+        $distributedAttestation -cne $ExpectedProductionPreflightObjectPath -or
         $manifestObject -cnotmatch "^gs://azylgo-private-ai-20260831-runtime-manifest-eu/runtime-candidates/$runtimeImageSourceSha/reviews/$reviewSha/promotions/$promotionSha/$manifestCanonicalSha256/model-manifest\.production\.json#[1-9][0-9]*$" -or
         $receiptObject -cnotmatch "^gs://azylgo-private-ai-20260831-runtime-manifest-eu/runtime-candidates/$runtimeImageSourceSha/reviews/$reviewSha/promotions/$promotionSha/release-controller/stage-production/[1-9][0-9]*/[1-9][0-9]*/$receiptSha256/receipt\.json#[1-9][0-9]*$") {
       Stop-Safely "ACTIVATION_TERRAFORM_PLAN_PROMOTION_INVALID"
@@ -1221,7 +1318,8 @@ function Get-TerraformPlanSummary {
       $counts.connectorCandidateExisting += 1
     }
     if ($expectedActivation -and (Test-ExactCandidateAuthorityRevocation -Resource $resource `
-        -Actions $actions -RuntimeStateBucket $RuntimeStateBucket)) {
+        -Actions $actions -RuntimeStateBucket $RuntimeStateBucket `
+        -RuntimeImageSourceSha $runtimeImageSourceSha)) {
       $counts.candidateAuthorityRevocation += 1
       continue
     }
@@ -1249,7 +1347,7 @@ function Get-TerraformPlanSummary {
       else { $counts[$action] += 1 }
     }
   }
-  if ($expectedActivation -and $counts.candidateAuthorityRevocation -ne 12) {
+  if ($expectedActivation -and $counts.candidateAuthorityRevocation -ne 13) {
     Stop-Safely "ACTIVATION_CANDIDATE_AUTHORITY_REVOCATION_INCOMPLETE"
   }
   if ($expectedActivation -and ($counts.runtimeCandidateExisting -ne 1 -or
@@ -1661,9 +1759,19 @@ function Invoke-TerraformFoundationProvision {
     [Parameter(Mandatory = $true)]$Tooling,
     [Parameter(Mandatory = $true)]$Inputs,
     [Parameter(Mandatory = $true)][string]$ProjectNumber,
-    [Parameter(Mandatory = $true)][ValidateSet("Foundation", "Activation")][string]$Mode
+    [Parameter(Mandatory = $true)][ValidateSet("Foundation", "Activation")][string]$Mode,
+    $ActivationPromotion = $null
   )
   $isActivation = $Mode -ceq "Activation"
+  $expectedProductionPreflightObjectPath = if ($isActivation) {
+    if ($null -eq $ActivationPromotion -or
+        [string]::IsNullOrWhiteSpace([string]$ActivationPromotion.preflightObjectPath)) {
+      Stop-Safely "ACTIVATION_PRODUCTION_PREFLIGHT_REFERENCE_INVALID"
+    }
+    [string]$ActivationPromotion.preflightObjectPath
+  } else {
+    ""
+  }
   $backendFile = New-PrivateTempPath ".gcs.tfbackend"
   $planFile = New-PrivateTempPath ".tfplan"
   $provisionLockFile = New-PrivateTempPath ".provision.lock.json"
@@ -1717,7 +1825,8 @@ function Invoke-TerraformFoundationProvision {
           "-var=project_id=$ProjectId"
         ) + $gateArguments) -Failure "FOUNDATION_TERRAFORM_PLAN_FAILED" | Out-Null
         $summary = Get-TerraformPlanSummary -Tooling $Tooling -PlanFile $planFile `
-          -RuntimeStateBucket $Inputs.runtimeStateBucket -ProjectNumber $ProjectNumber -Mode $Mode
+          -RuntimeStateBucket $Inputs.runtimeStateBucket -ProjectNumber $ProjectNumber -Mode $Mode `
+          -ExpectedProductionPreflightObjectPath $expectedProductionPreflightObjectPath
         Invoke-RequiredNative -Executable $Tooling.terraform -Arguments @(
           "-chdir=$ModulePath", "apply", "-input=false", "-lock=true", "-lock-timeout=60s",
           "-no-color", $planFile
@@ -1886,7 +1995,7 @@ try {
     }
   }
   $TerraformPlan = Invoke-TerraformFoundationProvision -Tooling $Tooling -Inputs $Inputs `
-    -ProjectNumber $State.projectNumber -Mode $Mode
+    -ProjectNumber $State.projectNumber -Mode $Mode -ActivationPromotion $ActivationPromotion
   if ($IsActivationAction) {
     $evidence = [ordered]@{
       schemaVersion = 1
@@ -1910,7 +2019,7 @@ try {
         activateRuntime             = $true
         savedPlanApplied            = $true
         exactCandidateAuthorityRevocationsApplied =
-          ($TerraformPlan.changes.candidateAuthorityRevocation -eq 12)
+          ($TerraformPlan.changes.candidateAuthorityRevocation -eq 13)
         destructiveDeleteOrReplaceApplied = $false
       }
       postApply = $TerraformPlan.postApply

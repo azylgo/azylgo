@@ -28,6 +28,7 @@ locals {
   github_environment_subjects = {
     image_release_phase_a = "repo:${local.github_immutable_repo}:environment:private-ai-image-release-phase-a"
     image_release_phase_b = "repo:${local.github_immutable_repo}:environment:private-ai-image-release-phase-b"
+    runtime_evidence_producer = "repo:${local.github_immutable_repo}:environment:private-ai-runtime-evidence-producer"
     production            = "repo:${local.github_immutable_repo}:environment:production"
   }
   github_subject_condition = join(" || ", [

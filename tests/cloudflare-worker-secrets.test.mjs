@@ -786,11 +786,13 @@ test("workflow uses one additive secrets file, confirms it and scrubs it on ever
     "Create the isolated Cloudflare release-smoke mail route",
     "Verify live signup, Cloudflare mail, OAuth credentials and mandatory onboarding",
     "Remove the temporary Cloudflare release-smoke mail route",
+    "Remove the synthetic document-analysis fixture",
     "Expire the signed identity and close the late-write window",
     "Remove all synthetic live auth state after quiescence",
     "Gate promotion on the exact-artifact auth and onboarding smoke",
     "Roll back Worker code after failed deployment verification",
     "Verify rollback restored healthy apex Worker",
+    "Retry scoped document-analysis cleanup after rollback",
     "Retry temporary mail-route removal after failed primary cleanup",
     "Re-establish the late-write barrier after failed primary cleanup",
     "Prove scoped live-auth cleanup after rollback",
@@ -820,6 +822,23 @@ test("workflow uses one additive secrets file, confirms it and scrubs it on ever
     "Require the Cloudflare mail route to remain stable through activation",
     ...boundedPostMutationSteps.slice(7),
   ];
+  const documentAnalysisStepName = "Verify the live portal document-analysis path end to end";
+  const documentAnalysisStepStart = workflow.indexOf("      - name: " + documentAnalysisStepName);
+  const documentAnalysisStepEnd = workflow.indexOf("\n      - name:", documentAnalysisStepStart + 1);
+  assert.ok(documentAnalysisStepStart >= 0, "missing bounded step " + documentAnalysisStepName);
+  assert.match(
+    workflow.slice(documentAnalysisStepStart, documentAnalysisStepEnd < 0 ? undefined : documentAnalysisStepEnd),
+    /timeout-minutes: 25/,
+    "missing twenty-five-minute timeout for " + documentAnalysisStepName,
+  );
+  const mailCleanupIndex = postMutationStepsWithActivation.indexOf(
+    "Remove the temporary Cloudflare release-smoke mail route",
+  );
+  const postMutationStepsWithDocumentAnalysis = [
+    ...postMutationStepsWithActivation.slice(0, mailCleanupIndex + 1),
+    documentAnalysisStepName,
+    ...postMutationStepsWithActivation.slice(mailCleanupIndex + 1),
+  ];
   const activationStepName = "Require the Cloudflare mail route to remain stable through activation";
   const activationStepStart = workflow.indexOf("      - name: " + activationStepName);
   const activationStepEnd = workflow.indexOf("\n      - name:", activationStepStart + 1);
@@ -830,9 +849,9 @@ test("workflow uses one additive secrets file, confirms it and scrubs it on ever
     "missing three-minute timeout for " + activationStepName,
   );
   const expectedPostMutationStepNames = [
-    ...postMutationStepsWithActivation.slice(0, -2),
+    ...postMutationStepsWithDocumentAnalysis.slice(0, -2),
     "Scrub the scoped Cloudflare credential bundle",
-    ...postMutationStepsWithActivation.slice(-2),
+    ...postMutationStepsWithDocumentAnalysis.slice(-2),
   ];
   assert.deepEqual(actualPostMutationStepNames, expectedPostMutationStepNames);
   const firstMutationLineStart = workflow.lastIndexOf("\n", firstProductionMutation) + 1;

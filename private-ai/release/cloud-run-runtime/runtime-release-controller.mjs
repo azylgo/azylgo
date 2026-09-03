@@ -10,6 +10,7 @@ import { canonicalJson, parseQualifiedGcsObject, sha256Hex } from "../cloud-run-
 import {
   JOB_CONTRACT_RECEIPT_SCHEMA,
   EXECUTION_INTENT_SCHEMA,
+  PRODUCTION_PREFLIGHT_EXECUTION_SCHEMA,
   PRIVATE_AI_GOVERNANCE_RECORD_PATH,
   PRIVATE_AI_PRIVACY_POLICY_PATH,
   RUNTIME_EVIDENCE_REVIEW_WORKFLOW,
@@ -23,7 +24,9 @@ import {
   canonicalSha256,
   materializePromotionArtifacts,
   materializePromotionBundle,
+  materializeProductionPreflightInputs,
   materializeS0Preflight,
+  materializeStageProductionBundle,
   materializeStageCandidate,
   parseCanonicalEvidence,
   parseRawBoundJsonEvidence,
@@ -33,6 +36,8 @@ import {
   validateExecutionIntent,
   validateLaunchDescriptorRecord,
   validatePromotionRequest,
+  validateProductionPreflightArtifact,
+  validateProductionPreflightExecution,
   validateRunEvidenceReceipt,
   validateRuntimeEvidence,
   validateRuntimePromotionSpec,
@@ -41,6 +46,7 @@ import {
   validateStageProductionReceipt,
   validateVerificationReceipt,
   validateWorkflowBinding,
+  productionPreflightObjectName,
 } from "./runtime-release-contract.mjs";
 import { validateReleaseSpec } from "../cloud-run-images/validate-image-release-spec.mjs";
 import {
@@ -54,6 +60,8 @@ const GENERATION = /^[1-9][0-9]*$/;
 const UNQUALIFIED_GCS = /^gs:\/\/([a-z0-9][a-z0-9._-]{1,61}[a-z0-9])\/([A-Za-z0-9._/-]+)$/;
 const RUNTIME_MANIFEST_BUCKET = "azylgo-private-ai-20260831-runtime-manifest-eu";
 const RELEASE_EVIDENCE_BUCKET = "azylgo-private-ai-20260831-release-evidence-eu";
+const MODEL_ARTIFACT_BUCKET = "azylgo-private-ai-models-eu-20260831";
+const STAGE_PRODUCTION_PREFLIGHT_SCRIPT = "private-ai/release/cloud-run-runtime/stage-production-preflight-job.mjs";
 const PROMOTION_ARTIFACT_PATHS = Object.freeze([
   "infra/cloudflare/private-ai-model-manifest.json",
   "private-ai/infra/gcp-cloud-run/profile.release.json",
@@ -104,14 +112,15 @@ function parseArguments(values) {
     args[key] = values[index + 1];
   }
   const allowed = new Set([
-    "operation", "s0", "review", "promotion", "input-object", "input-sha256", "output-directory", "confirm",
+    "operation", "s0", "producer", "review", "promotion", "input-object", "input-sha256", "output-directory", "confirm",
   ]);
   if (Object.keys(args).some((key) => !allowed.has(key))) fail("USAGE");
-  for (const key of ["operation", "s0", "output-directory", "confirm"]) if (!args[key]) fail("USAGE");
+  for (const key of ["operation", "s0", "producer", "output-directory", "confirm"]) if (!args[key]) fail("USAGE");
   if (!OPERATIONS.has(args.operation) || args.confirm !== CONFIRMATIONS[args.operation]) {
     fail("OPERATION_NOT_CONFIRMED");
   }
   if (!GIT_SHA.test(args.s0 || "")) fail("S0_SHA_INVALID");
+  if (!GIT_SHA.test(args.producer || "")) fail("PRODUCER_SHA_INVALID");
   if (args.operation === "prepare-promotion-artifacts" || args.operation === "stage-production") {
     if (!GIT_SHA.test(args.review || "") || args.review === args.s0) fail("REVIEW_SHA_INVALID");
   } else if (args.review) {
@@ -122,6 +131,15 @@ function parseArguments(values) {
       || new Set([args.s0, args.review, args.promotion]).size !== 3) fail("PROMOTION_SHA_INVALID");
   } else if (args.promotion) {
     fail("PROMOTION_SHA_NOT_ALLOWED_FOR_NON_PRODUCTION_OPERATION");
+  }
+  if (args.operation === "prepare-s0-candidate" && args.producer !== args.s0) {
+    fail("S0_PREFLIGHT_PRODUCER_SHA_INVALID");
+  }
+  if (args.operation === "prepare-promotion-artifacts" && args.producer !== args.review) {
+    fail("PROMOTION_PREPARATION_PRODUCER_SHA_INVALID");
+  }
+  if (args.operation === "stage-production" && args.producer !== args.promotion) {
+    fail("STAGE_PRODUCTION_PRODUCER_SHA_INVALID");
   }
   if (args.operation !== "prepare-s0-candidate") {
     if (!args["input-object"] || !SHA256.test(args["input-sha256"] || "")) fail("INPUT_REFERENCE_REQUIRED");
@@ -207,6 +225,30 @@ export function assertCommitChain({
     "GIT_HEAD_READ_FAILED")).trim();
   if (head !== expectedHead) fail("WORKFLOW_HEAD_COMMIT_MISMATCH");
   return Object.freeze({ sourceSha, reviewSha, promotionSha: promotionSha ?? null, verified: true });
+}
+
+export function assertSourceProducerChain({
+  sourceSha,
+  producerSha,
+  repositoryRoot,
+  runGitCommand = defaultGitCommand,
+  requireHead = true,
+}) {
+  if (!GIT_SHA.test(sourceSha || "") || !GIT_SHA.test(producerSha || "")) {
+    fail("SOURCE_PRODUCER_COMMIT_CHAIN_INVALID");
+  }
+  gitSuccess(runGitCommand, ["cat-file", "-e", `${sourceSha}^{commit}`], repositoryRoot,
+    "S0_COMMIT_NOT_AVAILABLE");
+  gitSuccess(runGitCommand, ["cat-file", "-e", `${producerSha}^{commit}`], repositoryRoot,
+    "PRODUCER_COMMIT_NOT_AVAILABLE");
+  gitSuccess(runGitCommand, ["merge-base", "--is-ancestor", sourceSha, producerSha], repositoryRoot,
+    "S0_NOT_ANCESTOR_OF_PRODUCER");
+  if (requireHead) {
+    const head = String(gitSuccess(runGitCommand, ["rev-parse", "--verify", "HEAD"], repositoryRoot,
+      "GIT_HEAD_READ_FAILED")).trim();
+    if (head !== producerSha) fail("WORKFLOW_HEAD_COMMIT_MISMATCH");
+  }
+  return Object.freeze({ sourceSha, producerSha, verified: true });
 }
 
 function verifyReviewWorkflowImplementations({ request, reviewedEvidence, reviewedEvidenceMeasurements, reviewSha, repositoryRoot, runGitCommand }) {
@@ -435,6 +477,105 @@ export function assertTerminalExecution(value, jobContract, expectedExecution = 
   return Object.freeze({ shortName: short, executionNameSha256: sha256Hex(short) });
 }
 
+function productionPreflightStaticEnvironment(spec) {
+  return Object.freeze({
+    AZYLGO_GPU_PROOF_PROFILE_ID: spec.cloudRunProfileId,
+    AZYLGO_GPU_PROOF_REGION: spec.region,
+    HF_HUB_OFFLINE: "1",
+    TRANSFORMERS_OFFLINE: "1",
+    VLLM_NO_USAGE_STATS: "1",
+    VLLM_LOGGING_LEVEL: "WARNING",
+    DO_NOT_TRACK: "1",
+    CUDA_VISIBLE_DEVICES: "0",
+    NVIDIA_DRIVER_CAPABILITIES: "compute,utility",
+  });
+}
+
+function productionPreflightJobShape(value) {
+  const outer = value?.template || value?.spec?.template?.spec;
+  const task = outer?.template?.spec || outer?.template || outer?.spec?.template?.spec;
+  const containers = Array.isArray(task?.containers) ? task.containers : [];
+  return Object.freeze({
+    outer,
+    task,
+    container: containers.find((item) => item?.name === "gpu-proof"),
+    annotations: value?.effectiveAnnotations || value?.annotations || value?.metadata?.annotations || {},
+    templateAnnotations: value?.spec?.template?.metadata?.annotations || {},
+    name: value?.name || value?.metadata?.name,
+  });
+}
+
+export function assertProductionPreflightJob(value, spec, expected) {
+  const shape = productionPreflightJobShape(value);
+  const jobName = spec.bootstrap.productionGpuProofJob;
+  const expectedName = `projects/${spec.bootstrap.projectId}/locations/${spec.region}/jobs/${jobName}`;
+  if (!(shape.name === jobName || shape.name === expectedName || String(shape.name || "").endsWith(`/${expectedName}`))) {
+    fail("PRODUCTION_PREFLIGHT_JOB_IDENTITY_MISMATCH");
+  }
+  if (shape.annotations["azylgo.pl/private-ai-policy-sha256"] !== spec.bootstrap.productionGpuProofJobPolicySha256
+    || !shape.outer || !shape.task || !shape.container || Number(shape.outer.taskCount) !== 1
+    || Number(shape.outer.parallelism) !== 1 || Number(shape.task.maxRetries) !== 0
+    || !(String(shape.task.timeout || "") === "1800s" || Number(shape.task.timeoutSeconds) === 1800)
+    || (shape.task.serviceAccount || shape.task.serviceAccountName) !== spec.bootstrap.productionGpuProofServiceAccount
+    || (shape.task.nodeSelector?.accelerator || shape.task.nodeSelector?.["run.googleapis.com/accelerator"]) !== "nvidia-l4") {
+    fail("PRODUCTION_PREFLIGHT_JOB_SHAPE_MISMATCH");
+  }
+  const limits = shape.container.resources?.limits || {};
+  if (shape.container.image !== expected.image
+    || canonicalJson(shape.container.command || []) !== canonicalJson(expected.command || [])
+    || canonicalJson(shape.container.args || []) !== canonicalJson(expected.args)
+    || String(limits.cpu || "") !== "8" || String(limits.memory || "") !== "32Gi"
+    || String(limits["nvidia.com/gpu"] || "") !== "1") fail("PRODUCTION_PREFLIGHT_JOB_CONTAINER_MISMATCH");
+  assertExactEnvironment(shape.container, expected.environment);
+  const mounts = shape.container.volumeMounts || [];
+  const expectedMounts = [
+    ["model-artifacts", "/models"], ["proof-scratch", "/tmp"], ["release-inputs", "/release-inputs"],
+  ];
+  if (mounts.length !== expectedMounts.length || expectedMounts.some(([name, path]) => !mounts.some((mount) => (
+    mount?.name === name && mount?.mountPath === path
+  )))) fail("PRODUCTION_PREFLIGHT_JOB_MOUNTS_MISMATCH");
+  const volumes = shape.task.volumes || [];
+  const modelVolume = volumes.find((volume) => volume?.name === "model-artifacts")?.gcs;
+  const inputVolume = volumes.find((volume) => volume?.name === "release-inputs")?.gcs;
+  const scratchVolume = volumes.find((volume) => volume?.name === "proof-scratch")?.emptyDir;
+  if (volumes.length !== 3 || modelVolume?.bucket !== MODEL_ARTIFACT_BUCKET || modelVolume.readOnly !== true
+    || inputVolume?.bucket !== RELEASE_EVIDENCE_BUCKET || inputVolume.readOnly !== true || !scratchVolume) {
+    fail("PRODUCTION_PREFLIGHT_JOB_VOLUMES_MISMATCH");
+  }
+  let vpc = shape.task.vpcAccess;
+  if (!vpc) {
+    let networkInterfaces;
+    try { networkInterfaces = JSON.parse(shape.templateAnnotations["run.googleapis.com/network-interfaces"] || ""); }
+    catch { fail("PRODUCTION_PREFLIGHT_JOB_NETWORK_MISMATCH"); }
+    vpc = {
+      egress: shape.templateAnnotations["run.googleapis.com/vpc-access-egress"] === "all-traffic"
+        ? "ALL_TRAFFIC" : shape.templateAnnotations["run.googleapis.com/vpc-access-egress"],
+      networkInterfaces,
+    };
+  }
+  const nic = Array.isArray(vpc?.networkInterfaces) && vpc.networkInterfaces.length === 1
+    ? vpc.networkInterfaces[0] : undefined;
+  const expectedNetwork = "azylgo-ai-cloud-run-private";
+  const expectedSubnetwork = "azylgo-ai-run-runtime-eu";
+  const networkExact = nic?.network === expectedNetwork
+    || nic?.network === `projects/${spec.bootstrap.projectId}/global/networks/${expectedNetwork}`;
+  const subnetworkExact = nic?.subnetwork === expectedSubnetwork
+    || nic?.subnetwork === `projects/${spec.bootstrap.projectId}/regions/${spec.region}/subnetworks/${expectedSubnetwork}`;
+  if (vpc?.egress !== "ALL_TRAFFIC" || !networkExact || !subnetworkExact
+    || canonicalJson(nic?.tags) !== canonicalJson(["azylgo-ai-runtime"])) {
+    fail("PRODUCTION_PREFLIGHT_JOB_NETWORK_MISMATCH");
+  }
+  assertReady(value);
+  return Object.freeze({ jobName, verified: true });
+}
+
+function environmentFlag(values) {
+  const entries = Object.entries(values).sort(([left], [right]) => left.localeCompare(right, "en"));
+  if (entries.some(([key, value]) => !/^[A-Z][A-Z0-9_]+$/.test(key)
+    || typeof value !== "string" || /[;\r\n]/.test(value))) fail("PRODUCTION_PREFLIGHT_ENVIRONMENT_INVALID");
+  return `^;^${entries.map(([key, value]) => `${key}=${value}`).join(";")}`;
+}
+
 export class GcsRecords {
   constructor({ runCommand, tempRoot, createOnlyUpload = uploadGcsBytesCreateOnly }) {
     this.runCommand = runCommand;
@@ -463,6 +604,18 @@ export class GcsRecords {
     const bytes = await readFile(path);
     if (rawSha256(bytes) !== ref.sha256) fail(`${code}_DIGEST_MISMATCH`);
     return Object.freeze({ bytes, ref });
+  }
+
+  async downloadQualifiedCanonical(object, code) {
+    parseQualifiedGcsObject(object, `${code}_OBJECT_NOT_GENERATION_QUALIFIED`);
+    const path = join(this.tempRoot, `${String(this.counter += 1).padStart(3, "0")}-${code.toLowerCase()}.json`);
+    this.runCommand("gcloud", ["storage", "cp", object, path]);
+    const bytes = await readFile(path);
+    let value;
+    try { value = JSON.parse(bytes.toString("utf8")); } catch { fail(`${code}_JSON_INVALID`); }
+    if (!canonicalBytes(value).equals(bytes)) fail(`${code}_BYTES_NOT_CANONICAL`);
+    const ref = reference(object, rawSha256(bytes));
+    return Object.freeze({ value, bytes, ref });
   }
 
   describe(object) {
@@ -569,13 +722,22 @@ async function loadAndVerifyStage({
   stageReference,
   sourceSha,
   repositoryRoot,
+  runGitCommand = defaultGitCommand,
   workflowRequired = true,
   requireCheckedInS0 = true,
 }) {
   const downloaded = await records.download(stageReference, "STAGE_CANDIDATE_RECEIPT");
   const stage = downloaded.value;
-  validateStageCandidateReceipt(stage, { sourceSha, receiptReference: stageReference });
-  if (workflowRequired) validateWorkflowBinding(stage.workflow, sourceSha);
+  const producerSha = stage?.workflow?.workflowSha;
+  validateStageCandidateReceipt(stage, { sourceSha, producerSha, receiptReference: stageReference });
+  if (workflowRequired) validateWorkflowBinding(stage.workflow, producerSha);
+  assertSourceProducerChain({
+    sourceSha,
+    producerSha,
+    repositoryRoot,
+    runGitCommand,
+    requireHead: false,
+  });
   const [phaseBRecord, stagedManifestRecord, stagedProfileRecord] = await Promise.all([
     records.download(stage.phaseB, "PHASE_B"),
     records.download(stageObjectReference(stage.candidate.manifest), "STAGED_MANIFEST"),
@@ -615,7 +777,14 @@ async function loadAndVerifyStage({
   });
 }
 
-async function loadAndVerifyJobContract({ records, jobReference, sourceSha, repositoryRoot, requireCheckedInS0 = true }) {
+async function loadAndVerifyJobContract({
+  records,
+  jobReference,
+  sourceSha,
+  repositoryRoot,
+  runGitCommand = defaultGitCommand,
+  requireCheckedInS0 = true,
+}) {
   const downloaded = await records.download(jobReference, "JOB_CONTRACT_RECEIPT");
   const jobContract = downloaded.value;
   if (jobContract.schemaVersion !== JOB_CONTRACT_RECEIPT_SCHEMA) fail("JOB_CONTRACT_SCHEMA_INVALID");
@@ -624,6 +793,7 @@ async function loadAndVerifyJobContract({ records, jobReference, sourceSha, repo
     stageReference: jobContract.stageCandidateReceipt,
     sourceSha,
     repositoryRoot,
+    runGitCommand,
     requireCheckedInS0,
   });
   validateJobContractReceipt(jobContract, {
@@ -641,16 +811,32 @@ async function loadAndVerifyJobContract({ records, jobReference, sourceSha, repo
   return Object.freeze({ jobContract, jobReference, stageChain, launch });
 }
 
-async function loadAndVerifyRun({ records, runReference, sourceSha, repositoryRoot, requireCheckedInS0 = true }) {
+async function loadAndVerifyRun({
+  records,
+  runReference,
+  sourceSha,
+  repositoryRoot,
+  runGitCommand = defaultGitCommand,
+  requireCheckedInS0 = true,
+}) {
   const downloaded = await records.download(runReference, "RUN_EVIDENCE_RECEIPT");
   const runReceipt = downloaded.value;
   if (runReceipt.schemaVersion !== RUN_EVIDENCE_RECEIPT_SCHEMA) fail("RUN_EVIDENCE_SCHEMA_INVALID");
+  const producerSha = runReceipt?.workflow?.workflowSha;
   const jobChain = await loadAndVerifyJobContract({
     records,
     jobReference: runReceipt.jobContractReceipt,
     sourceSha,
     repositoryRoot,
+    runGitCommand,
     requireCheckedInS0,
+  });
+  assertSourceProducerChain({
+    sourceSha,
+    producerSha,
+    repositoryRoot,
+    runGitCommand,
+    requireHead: false,
   });
   assertReference(runReceipt.stageCandidateReceipt, jobChain.stageChain.stageReference, "RUN_STAGE_REFERENCE_MISMATCH");
   assertReference(runReceipt.launchDescriptor,
@@ -660,10 +846,14 @@ async function loadAndVerifyRun({ records, runReference, sourceSha, repositoryRo
   const intent = await records.download(runReceipt.executionIntent, "EXECUTION_INTENT");
   validateExecutionIntent(intent.value, {
     sourceSha,
+    producerSha,
     jobContract: jobChain.jobContract,
     jobContractReference: jobChain.jobReference,
     intentReference: runReceipt.executionIntent,
   });
+  if (canonicalJson(intent.value.workflow) !== canonicalJson(runReceipt.workflow)) {
+    fail("RUN_EVIDENCE_INTENT_WORKFLOW_MISMATCH");
+  }
   validateRuntimeEvidence({
     evidence: evidence.value,
     bytes: evidence.bytes,
@@ -672,7 +862,7 @@ async function loadAndVerifyRun({ records, runReference, sourceSha, repositoryRo
     jobContract: jobChain.jobContract,
     executionNameSha256: runReceipt.execution.executionNameSha256,
   });
-  validateRunEvidenceReceipt(runReceipt, { sourceSha, reference: runReference });
+  validateRunEvidenceReceipt(runReceipt, { sourceSha, producerSha, reference: runReference });
   return Object.freeze({ runReceipt, runReference, jobChain, evidence, intent });
 }
 
@@ -698,20 +888,10 @@ async function prepareS0({ sourceSha, repositoryRoot, outputDirectory, workflow 
   return Object.freeze({ preflight: artifact, result });
 }
 
-async function stageCandidate({ records, inputReference, sourceSha, repositoryRoot, outputDirectory, workflow }) {
-  const [candidate, profile, spec, phaseB] = await Promise.all([
-    readRepositoryJson(repositoryRoot, "private-ai/model-manifest.candidate.json", "S0_CANDIDATE_JSON_INVALID"),
-    readRepositoryJson(repositoryRoot, "private-ai/infra/gcp-cloud-run/profile.release.json", "S0_PROFILE_JSON_INVALID"),
-    readRepositoryJson(repositoryRoot, "private-ai/release/cloud-run-images/image-release-spec.json", "S0_RELEASE_SPEC_JSON_INVALID"),
-    records.download(inputReference, "PHASE_B"),
-  ]);
-  const specValidation = await validateReleaseSpec({ spec, repositoryRoot });
-  if (specValidation.phaseBBlockers.filter((code) => code !== "PHASE_A_EVIDENCE_INPUT_REQUIRED").length !== 0) {
-    fail("S0_RELEASE_SPEC_NOT_PHASE_B_ELIGIBLE");
-  }
+async function loadCanonicalPhaseBChain({ records, phaseBRecord, inputReference, sourceSha, spec, candidate, profile }) {
   const phaseBParsed = parseQualifiedGcsObject(inputReference.object, "PHASE_B_OBJECT_NOT_GENERATION_QUALIFIED");
   if (phaseBParsed.bucket !== RELEASE_EVIDENCE_BUCKET) fail("PHASE_B_BUCKET_INVALID");
-  const phaseBValue = phaseB.value;
+  const phaseBValue = phaseBRecord.value;
   if (!exactKeys(phaseBValue, [
     "schemaVersion", "status", "phase", "activationAllowedByThisRecordAlone", "candidate", "sourceSha",
     "specSha256", "executionId", "phaseA", "gpuProof", "distributedPreflight",
@@ -760,12 +940,12 @@ async function stageCandidate({ records, inputReference, sourceSha, repositoryRo
     records.downloadExternalJson(distributedInputs.network, "PHASE_B_NETWORK"),
     records.downloadExternalJson(distributedInputs.governance, "PHASE_B_GOVERNANCE"),
   ]);
-  validateCanonicalPhaseBChain({
+  const validated = validateCanonicalPhaseBChain({
     spec,
     candidate,
     profile,
     sourceSha,
-    phaseBRecord: phaseB,
+    phaseBRecord,
     phaseARecord,
     buildSetRecord,
     gpuRecord,
@@ -774,6 +954,26 @@ async function stageCandidate({ records, inputReference, sourceSha, repositoryRo
     governanceRecord,
     launcherRecord,
     harmonyTransportRecord,
+  });
+  return Object.freeze({
+    ...validated,
+    records: Object.freeze({ phaseARecord, buildSetRecord, gpuRecord, distributedRecord, networkRecord, governanceRecord }),
+  });
+}
+
+async function stageCandidate({ records, inputReference, sourceSha, repositoryRoot, outputDirectory, workflow }) {
+  const [candidate, profile, spec, phaseB] = await Promise.all([
+    readRepositoryJson(repositoryRoot, "private-ai/model-manifest.candidate.json", "S0_CANDIDATE_JSON_INVALID"),
+    readRepositoryJson(repositoryRoot, "private-ai/infra/gcp-cloud-run/profile.release.json", "S0_PROFILE_JSON_INVALID"),
+    readRepositoryJson(repositoryRoot, "private-ai/release/cloud-run-images/image-release-spec.json", "S0_RELEASE_SPEC_JSON_INVALID"),
+    records.download(inputReference, "PHASE_B"),
+  ]);
+  const specValidation = await validateReleaseSpec({ spec, repositoryRoot });
+  if (specValidation.phaseBBlockers.filter((code) => code !== "PHASE_A_EVIDENCE_INPUT_REQUIRED").length !== 0) {
+    fail("S0_RELEASE_SPEC_NOT_PHASE_B_ELIGIBLE");
+  }
+  await loadCanonicalPhaseBChain({
+    records, phaseBRecord: phaseB, inputReference, sourceSha, spec, candidate, profile,
   });
   const materialized = materializeStageCandidate({
     candidate,
@@ -815,7 +1015,7 @@ async function stageCandidate({ records, inputReference, sourceSha, repositoryRo
     mutations: { createOrVerifyExactExisting: true, objectsCreatedOrVerified: 2, readbackVerified: true },
     contentFree: true,
   };
-  validateStageCandidateReceipt(receipt, { sourceSha });
+  validateStageCandidateReceipt(receipt, { sourceSha, producerSha: workflow.workflowSha });
   return publishReceipt({
     records,
     receipt,
@@ -859,8 +1059,77 @@ function describeExecution(runCommand, job, name) {
   ]), "EXECUTION_DESCRIPTION_JSON_INVALID");
 }
 
-async function runEvidence({ records, runCommand, inputReference, sourceSha, repositoryRoot, outputDirectory, workflow }) {
-  const chain = await loadAndVerifyJobContract({ records, jobReference: inputReference, sourceSha, repositoryRoot });
+function updateProductionPreflightJob(runCommand, { spec, image, environment }) {
+  runCommand("gcloud", [
+    "--quiet", "run", "jobs", "update", spec.bootstrap.productionGpuProofJob,
+    "--project", spec.bootstrap.projectId,
+    "--region", spec.region,
+    "--service-account", spec.bootstrap.productionGpuProofServiceAccount,
+    "--tasks", "1",
+    "--parallelism", "1",
+    "--max-retries", "0",
+    "--container", "gpu-proof",
+    "--image", image,
+    "--args=--eval,eval(atob(process.env.AZYLGO_PREFLIGHT_SCRIPT_B64))",
+    `--set-env-vars=${environmentFlag(environment)}`,
+  ]);
+}
+
+function scrubProductionPreflightJob(runCommand, spec) {
+  const environment = productionPreflightStaticEnvironment(spec);
+  runCommand("gcloud", [
+    "--quiet", "run", "jobs", "update", spec.bootstrap.productionGpuProofJob,
+    "--project", spec.bootstrap.projectId,
+    "--region", spec.region,
+    "--service-account", spec.bootstrap.productionGpuProofServiceAccount,
+    "--tasks", "1",
+    "--parallelism", "1",
+    "--max-retries", "0",
+    "--container", "gpu-proof",
+    "--image", spec.twoPhaseRelease.phaseB.gpuProof.placeholderImage,
+    "--args=--one-shot-proof",
+    `--set-env-vars=${environmentFlag(environment)}`,
+  ]);
+  const scrubbed = describeJob(runCommand, {
+    projectId: spec.bootstrap.projectId,
+    region: spec.region,
+    jobName: spec.bootstrap.productionGpuProofJob,
+  });
+  assertProductionPreflightJob(scrubbed, spec, {
+    image: spec.twoPhaseRelease.phaseB.gpuProof.placeholderImage,
+    args: ["--one-shot-proof"],
+    environment,
+  });
+}
+
+function executeProductionPreflightJobOnce(runCommand, spec) {
+  return parseJsonOutput(runCommand("gcloud", [
+    "run", "jobs", "execute", spec.bootstrap.productionGpuProofJob,
+    "--project", spec.bootstrap.projectId,
+    "--region", spec.region,
+    "--wait",
+    "--format=json",
+    "--quiet",
+  ]), "PRODUCTION_PREFLIGHT_EXECUTION_JSON_INVALID");
+}
+
+async function runEvidence({
+  records,
+  runCommand,
+  runGitCommand,
+  inputReference,
+  sourceSha,
+  repositoryRoot,
+  outputDirectory,
+  workflow,
+}) {
+  const chain = await loadAndVerifyJobContract({
+    records,
+    jobReference: inputReference,
+    sourceSha,
+    repositoryRoot,
+    runGitCommand,
+  });
   const { jobContract } = chain;
   const liveJob = describeJob(runCommand, jobContract.job);
   assertRuntimeEvidenceJob(liveJob, jobContract);
@@ -887,6 +1156,7 @@ async function runEvidence({ records, runCommand, inputReference, sourceSha, rep
   };
   validateExecutionIntent(intent, {
     sourceSha,
+    producerSha: workflow.workflowSha,
     jobContract,
     jobContractReference: inputReference,
   });
@@ -895,6 +1165,7 @@ async function runEvidence({ records, runCommand, inputReference, sourceSha, rep
   const intentReference = reference(intentUpload.object, intentUpload.rawSha256);
   validateExecutionIntent(intent, {
     sourceSha,
+    producerSha: workflow.workflowSha,
     jobContract,
     jobContractReference: inputReference,
     intentReference,
@@ -952,7 +1223,7 @@ async function runEvidence({ records, runCommand, inputReference, sourceSha, rep
     },
     contentFree: true,
   };
-  validateRunEvidenceReceipt(receipt, { sourceSha });
+  validateRunEvidenceReceipt(receipt, { sourceSha, producerSha: workflow.workflowSha });
   return publishReceipt({
     records,
     receipt,
@@ -964,8 +1235,23 @@ async function runEvidence({ records, runCommand, inputReference, sourceSha, rep
   });
 }
 
-async function verifyReceipt({ records, runCommand, inputReference, sourceSha, repositoryRoot, outputDirectory, workflow }) {
-  const chain = await loadAndVerifyRun({ records, runReference: inputReference, sourceSha, repositoryRoot });
+async function verifyReceipt({
+  records,
+  runCommand,
+  runGitCommand,
+  inputReference,
+  sourceSha,
+  repositoryRoot,
+  outputDirectory,
+  workflow,
+}) {
+  const chain = await loadAndVerifyRun({
+    records,
+    runReference: inputReference,
+    sourceSha,
+    repositoryRoot,
+    runGitCommand,
+  });
   assertRuntimeEvidenceJob(describeJob(runCommand, chain.jobChain.jobContract.job), chain.jobChain.jobContract);
   const receipt = {
     schemaVersion: VERIFY_EVIDENCE_RECEIPT_SCHEMA,
@@ -998,7 +1284,7 @@ async function verifyReceipt({ records, runCommand, inputReference, sourceSha, r
     remainingActivationRequirements: [...REMAINING_ACTIVATION_REQUIREMENTS],
     contentFree: true,
   };
-  validateVerificationReceipt(receipt, { sourceSha });
+  validateVerificationReceipt(receipt, { sourceSha, producerSha: workflow.workflowSha });
   return publishReceipt({
     records,
     receipt,
@@ -1030,12 +1316,25 @@ async function loadPromotionInputs({
   validatePromotionRequest(request, { sourceSha, reviewSha });
   const verificationRecord = await records.download(request.verificationReceipt, "VERIFICATION_RECEIPT");
   const verification = verificationRecord.value;
-  validateVerificationReceipt(verification, { sourceSha, reference: request.verificationReceipt });
+  const verificationProducerSha = verification?.workflow?.workflowSha;
+  validateVerificationReceipt(verification, {
+    sourceSha,
+    producerSha: verificationProducerSha,
+    reference: request.verificationReceipt,
+  });
+  assertSourceProducerChain({
+    sourceSha,
+    producerSha: verificationProducerSha,
+    repositoryRoot,
+    runGitCommand,
+    requireHead: false,
+  });
   const runChain = await loadAndVerifyRun({
     records,
     runReference: verification.runEvidenceReceipt,
     sourceSha,
     repositoryRoot,
+    runGitCommand,
     requireCheckedInS0: false,
   });
   assertReference(request.stageCandidateReceipt, runChain.jobChain.stageChain.stageReference, "PROMOTION_STAGE_REFERENCE_MISMATCH");
@@ -1106,8 +1405,174 @@ async function preparePromotionArtifacts({
   return Object.freeze({ result: prepared.materialized.plan });
 }
 
+async function runProductionPreflight({
+  records,
+  runCommand,
+  runGitCommand,
+  sourceSha,
+  reviewSha,
+  promotionSha,
+  repositoryRoot,
+  workflow,
+  prepared,
+  materialized,
+}) {
+  let spec;
+  try {
+    spec = JSON.parse(Buffer.from(gitSuccess(runGitCommand, [
+      "show", `${sourceSha}:private-ai/release/cloud-run-images/image-release-spec.json`,
+    ], repositoryRoot, "S0_RELEASE_SPEC_NOT_AVAILABLE")).toString("utf8"));
+  } catch (error) {
+    if (error?.message === "S0_RELEASE_SPEC_NOT_AVAILABLE") throw error;
+    fail("S0_RELEASE_SPEC_JSON_INVALID");
+  }
+  const scriptBytes = Buffer.from(gitSuccess(runGitCommand, [
+    "show", `${reviewSha}:${STAGE_PRODUCTION_PREFLIGHT_SCRIPT}`,
+  ], repositoryRoot, "PRODUCTION_PREFLIGHT_PRODUCER_NOT_AVAILABLE"));
+  const phaseBRecord = await records.download(prepared.promotionArgs.stageReceipt.phaseB, "PHASE_B");
+  const specValidation = await validateReleaseSpec({ spec, repositoryRoot });
+  if (specValidation.phaseBBlockers.filter((code) => code !== "PHASE_A_EVIDENCE_INPUT_REQUIRED").length !== 0) {
+    fail("S0_RELEASE_SPEC_NOT_PHASE_B_ELIGIBLE");
+  }
+  if (scriptBytes.length < 1000 || scriptBytes.length > 32768
+    || !scriptBytes.toString("utf8").includes(PRODUCTION_PREFLIGHT_EXECUTION_SCHEMA)) {
+    fail("PRODUCTION_PREFLIGHT_SCRIPT_INVALID");
+  }
+  const baseCandidate = structuredClone(prepared.promotionArgs.stagedManifest);
+  delete baseCandidate.isolatedEvidence;
+  const phaseBChain = await loadCanonicalPhaseBChain({
+    records,
+    phaseBRecord,
+    inputReference: prepared.promotionArgs.stageReceipt.phaseB,
+    sourceSha,
+    spec,
+    candidate: baseCandidate,
+    profile: prepared.promotionArgs.candidateProfile,
+  });
+  const preflightInputs = materializeProductionPreflightInputs({
+    manifest: materialized.manifest.value,
+    spec,
+    buildSet: phaseBChain.buildSet,
+    distributed: phaseBChain.distributed,
+    gpu: phaseBChain.gpu,
+    imageSourceSha: sourceSha,
+  });
+  const phaseBParsed = parseQualifiedGcsObject(phaseBRecord.ref.object, "PRODUCTION_PREFLIGHT_PHASE_B_OBJECT_INVALID");
+  const phaseBSuffix = "/phase-b-evidence.json";
+  if (phaseBParsed.bucket !== RELEASE_EVIDENCE_BUCKET || !phaseBParsed.name.endsWith(phaseBSuffix)) {
+    fail("PRODUCTION_PREFLIGHT_PHASE_B_OBJECT_INVALID");
+  }
+  const phaseBPrefix = phaseBParsed.name.slice(0, -phaseBSuffix.length);
+  const executionPrefix = `${phaseBPrefix}/stage-production-preflight/${reviewSha}/${promotionSha}`
+    + `/${workflow.runId}/${workflow.runAttempt}/${materialized.manifest.canonicalSha256}`;
+  const manifestInputName = `${executionPrefix}/model-manifest.production.json`;
+  const outputName = `${executionPrefix}/execution.json`;
+  const manifestInputUpload = await records.uploadDeterministicJson(
+    materialized.manifest.value,
+    `gs://${RELEASE_EVIDENCE_BUCKET}/${manifestInputName}`,
+    "PRODUCTION_PREFLIGHT_MANIFEST_INPUT",
+  );
+  const manifestInputReference = reference(manifestInputUpload.object, manifestInputUpload.rawSha256);
+  const scriptSha256 = rawSha256(scriptBytes);
+  const staticEnvironment = productionPreflightStaticEnvironment(spec);
+  const environment = Object.freeze({
+    ...staticEnvironment,
+    ...preflightInputs.environment,
+    AZYLGO_PREFLIGHT_IMAGE_SOURCE_SHA: sourceSha,
+    AZYLGO_PREFLIGHT_PRODUCER_SHA: reviewSha,
+    AZYLGO_PREFLIGHT_PROMOTION_SHA: promotionSha,
+    AZYLGO_PREFLIGHT_RUN_ID: workflow.runId,
+    AZYLGO_PREFLIGHT_RUN_ATTEMPT: workflow.runAttempt,
+    AZYLGO_PREFLIGHT_MANIFEST_PATH: `/release-inputs/${manifestInputName}`,
+    AZYLGO_PREFLIGHT_MANIFEST_DIGEST: materialized.manifest.canonicalSha256,
+    AZYLGO_PREFLIGHT_OUTPUT_BUCKET: RELEASE_EVIDENCE_BUCKET,
+    AZYLGO_PREFLIGHT_OUTPUT_OBJECT: outputName,
+    AZYLGO_PREFLIGHT_SCRIPT_SHA256: scriptSha256,
+    AZYLGO_PREFLIGHT_SCRIPT_B64: scriptBytes.toString("base64"),
+  });
+  const job = {
+    projectId: spec.bootstrap.projectId,
+    region: spec.region,
+    jobName: spec.bootstrap.productionGpuProofJob,
+  };
+  const initial = describeJob(runCommand, job);
+  assertProductionPreflightJob(initial, spec, {
+    image: spec.twoPhaseRelease.phaseB.gpuProof.placeholderImage,
+    args: ["--one-shot-proof"],
+    environment: staticEnvironment,
+  });
+  let updateAttempted = false;
+  let executionName;
+  try {
+    updateAttempted = true;
+    updateProductionPreflightJob(runCommand, { spec, image: preflightInputs.gatewayRuntimeImage, environment });
+    const configured = describeJob(runCommand, job);
+    assertProductionPreflightJob(configured, spec, {
+      image: preflightInputs.gatewayRuntimeImage,
+      args: ["--eval", "eval(atob(process.env.AZYLGO_PREFLIGHT_SCRIPT_B64))"],
+      environment,
+    });
+    const executed = executeProductionPreflightJobOnce(runCommand, spec);
+    const terminal = assertTerminalExecution(executed, { job });
+    const described = describeExecution(runCommand, job, terminal.shortName);
+    const describedTerminal = assertTerminalExecution(described, { job }, terminal.shortName);
+    if (describedTerminal.executionNameSha256 !== terminal.executionNameSha256) {
+      fail("PRODUCTION_PREFLIGHT_EXECUTION_DIGEST_CHANGED");
+    }
+    executionName = terminal.shortName;
+  } finally {
+    if (updateAttempted) scrubProductionPreflightJob(runCommand, spec);
+  }
+  const outputObject = records.describe(`gs://${RELEASE_EVIDENCE_BUCKET}/${outputName}`);
+  const executionRecord = await records.downloadQualifiedCanonical(outputObject, "PRODUCTION_PREFLIGHT_EXECUTION");
+  const verified = validateProductionPreflightExecution(executionRecord.value, {
+    manifest: materialized.manifest.value,
+    spec,
+    buildSet: phaseBChain.buildSet,
+    distributed: phaseBChain.distributed,
+    gpu: phaseBChain.gpu,
+    imageSourceSha: sourceSha,
+    producerSha: reviewSha,
+    promotionSha,
+    executionName,
+    scriptSha256,
+  });
+  const preflightName = productionPreflightObjectName({
+    imageSourceSha: sourceSha,
+    producerSha: reviewSha,
+    promotionSha,
+    manifestDigest: verified.attestation.manifestDigest,
+    deploymentDigest: verified.deploymentDigest,
+    attestationCanonicalSha256: verified.canonicalSha256,
+  });
+  const preflightUpload = await records.uploadDeterministicBytes(
+    canonicalBytes(verified.attestation),
+    `gs://${MODEL_ARTIFACT_BUCKET}/${preflightName}`,
+    "PRODUCTION_PREFLIGHT_ATTESTATION",
+  );
+  const preflightArtifact = {
+    object: preflightUpload.object,
+    rawSha256: preflightUpload.rawSha256,
+    canonicalSha256: verified.canonicalSha256,
+    deploymentDigest: verified.deploymentDigest,
+  };
+  validateProductionPreflightArtifact(preflightArtifact, {
+    attestation: verified.attestation,
+    imageSourceSha: sourceSha,
+    producerSha: reviewSha,
+    promotionSha,
+  });
+  return Object.freeze({
+    attestation: verified.attestation,
+    artifact: Object.freeze(preflightArtifact),
+    executionReference: executionRecord.ref,
+    manifestInputReference,
+  });
+}
+
 async function stageProduction({
   records,
+  runCommand,
   inputReference,
   sourceSha,
   reviewSha,
@@ -1136,8 +1601,26 @@ async function stageProduction({
   const manifestUpload = await records.uploadDeterministicJson(materialized.manifest.value, `gs://${RUNTIME_MANIFEST_BUCKET}/${manifestPath}`, "PRODUCTION_MANIFEST");
   const profileUpload = await records.uploadDeterministicJson(materialized.profile.value, `gs://${RUNTIME_MANIFEST_BUCKET}/${profilePath}`, "PRODUCTION_PROFILE");
   const boundaryUpload = await records.uploadDeterministicJson(materialized.boundary.value, `gs://${RUNTIME_MANIFEST_BUCKET}/${boundaryPath}`, "PRODUCTION_BOUNDARY");
-  const bundleDigest = canonicalSha256(materialized.bundle);
-  const bundleUpload = await records.uploadDeterministicJson(materialized.bundle,
+  const preflight = await runProductionPreflight({
+    records,
+    runCommand,
+    runGitCommand,
+    sourceSha,
+    reviewSha,
+    promotionSha,
+    repositoryRoot,
+    workflow,
+    prepared,
+    materialized,
+  });
+  const stagedBundle = materializeStageProductionBundle({
+    promotionBundle: materialized.bundle,
+    preflightAttestation: preflight.artifact,
+    preflightExecution: preflight.executionReference,
+    preflightManifestInput: preflight.manifestInputReference,
+  });
+  const bundleDigest = canonicalSha256(stagedBundle);
+  const bundleUpload = await records.uploadDeterministicJson(stagedBundle,
     `gs://${RUNTIME_MANIFEST_BUCKET}/${prefix}/${bundleDigest}/promotion-bundle.json`, "PROMOTION_BUNDLE");
   const promotionBundleReference = reference(bundleUpload.object, bundleUpload.rawSha256);
   const receipt = {
@@ -1155,21 +1638,34 @@ async function stageProduction({
       manifest: { object: manifestUpload.object, rawSha256: manifestUpload.rawSha256, canonicalSha256: materialized.manifest.canonicalSha256 },
       profile: { object: profileUpload.object, rawSha256: profileUpload.rawSha256, canonicalSha256: materialized.profile.canonicalSha256 },
       boundary: { object: boundaryUpload.object, rawSha256: boundaryUpload.rawSha256, canonicalSha256: materialized.boundary.canonicalSha256 },
+      preflightAttestation: preflight.artifact,
+      preflightExecution: preflight.executionReference,
+      preflightManifestInput: preflight.manifestInputReference,
     },
     workflow,
-    mutations: { createOrVerifyExactExisting: true, objectsCreatedOrVerified: 4, readbackVerified: true },
+    mutations: {
+      createOrVerifyExactExisting: true,
+      objectsCreatedOrVerified: 7,
+      readbackVerified: true,
+      oneShotPreflightExecutions: 1,
+      preflightJobScrubbed: true,
+    },
     contentFree: true,
   };
   validateStageProductionReceipt(receipt, {
     sourceSha,
     reviewSha,
     promotionSha,
-    bundle: materialized.bundle,
+    bundle: stagedBundle,
     requestReference: inputReference,
     stageReceiptReference: prepared.promotionArgs.stageReceiptReference,
     verificationReceiptReference: prepared.promotionArgs.verificationReceiptReference,
+    preflight: preflight.attestation,
   });
-  await writeExclusive(join(outputDirectory, "promotion-bundle.json"), canonicalBytes(materialized.bundle));
+  await Promise.all([
+    writeExclusive(join(outputDirectory, "promotion-bundle.json"), canonicalBytes(stagedBundle)),
+    writeExclusive(join(outputDirectory, "production-preflight.json"), canonicalBytes(preflight.attestation)),
+  ]);
   return publishReceipt({
     records,
     receipt,
@@ -1189,10 +1685,13 @@ export async function runController({
   runGitCommand = defaultGitCommand,
   createOnlyUpload = uploadGcsBytesCreateOnly,
 }) {
-  const expectedWorkflowSha = args.operation === "stage-production"
-    ? args.promotion
-    : args.operation === "prepare-promotion-artifacts" ? args.review : args.s0;
-  const workflow = workflowBinding(environment, expectedWorkflowSha);
+  const workflow = workflowBinding(environment, args.producer);
+  assertSourceProducerChain({
+    sourceSha: args.s0,
+    producerSha: args.producer,
+    repositoryRoot,
+    runGitCommand,
+  });
   if (args.operation === "prepare-promotion-artifacts" || args.operation === "stage-production") {
     assertCommitChain({
       sourceSha: args.s0,
@@ -1215,10 +1714,10 @@ export async function runController({
       records, inputReference, sourceSha: args.s0, repositoryRoot, outputDirectory, workflow,
     });
     if (args.operation === "run-evidence") return await runEvidence({
-      records, runCommand, inputReference, sourceSha: args.s0, repositoryRoot, outputDirectory, workflow,
+      records, runCommand, runGitCommand, inputReference, sourceSha: args.s0, repositoryRoot, outputDirectory, workflow,
     });
     if (args.operation === "verify-receipt") return await verifyReceipt({
-      records, runCommand, inputReference, sourceSha: args.s0, repositoryRoot, outputDirectory, workflow,
+      records, runCommand, runGitCommand, inputReference, sourceSha: args.s0, repositoryRoot, outputDirectory, workflow,
     });
     if (args.operation === "prepare-promotion-artifacts") return await preparePromotionArtifacts({
       records,
@@ -1231,6 +1730,7 @@ export async function runController({
     });
     return await stageProduction({
       records,
+      runCommand,
       inputReference,
       sourceSha: args.s0,
       reviewSha: args.review,

@@ -16,19 +16,22 @@ test("private AI production approval binds the DPIA and operations decision", as
 });
 
 test("private AI approval fails closed when a release condition or risk acceptance is weakened", async () => {
-  const { record } = await loadAndVerifyPrivateAiGovernanceApproval();
+  const [{ record }, policyBytes] = await Promise.all([
+    loadAndVerifyPrivateAiGovernanceApproval(),
+    readFile(new URL("../app/content/privacy-policy-pl.ts", import.meta.url)),
+  ]);
   const withoutLiveRecovery = structuredClone(record);
   withoutLiveRecovery.operations.activationConditions = withoutLiveRecovery.operations.activationConditions
     .filter((condition) => condition !== "live-no-egress-and-scale-from-zero-recovery-passed");
   assert.throws(
-    () => verifyPrivateAiGovernanceApproval(withoutLiveRecovery),
-    /Expected values to be strictly deep-equal/,
+    () => verifyPrivateAiGovernanceApproval(withoutLiveRecovery, policyBytes),
+    /v2 contract failed \(PRIVATE_AI_S1_GOVERNANCE_REAPPROVAL_REQUIRED\)/u,
   );
   const unacceptedRisk = structuredClone(record);
   unacceptedRisk.riskAssessment[0].accepted = false;
   assert.throws(
-    () => verifyPrivateAiGovernanceApproval(unacceptedRisk),
-    /each material risk needs controls and an explicit residual-risk decision/,
+    () => verifyPrivateAiGovernanceApproval(unacceptedRisk, policyBytes),
+    /v2 contract failed \(PRIVATE_AI_S1_GOVERNANCE_REAPPROVAL_REQUIRED\)/u,
   );
 });
 

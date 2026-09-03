@@ -321,6 +321,23 @@ resource "google_storage_bucket_iam_member" "runtime_evidence_output_writer" {
   }
 }
 
+# The protected R workflow receives only generation-qualified object references.
+# Its Phase-B identity may read those exact source-bound objects, but cannot list,
+# create, update, or delete anything below the evidence prefix.
+resource "google_storage_bucket_iam_member" "phase_b_runtime_evidence_review_reader" {
+  count = local.runtime_evidence_authority_count
+
+  bucket = google_storage_bucket.release_evidence[0].name
+  role   = google_project_iam_custom_role.runtime_evidence_object_reader[0].name
+  member = "serviceAccount:${google_service_account.phase_b_orchestrator[0].email}"
+
+  condition {
+    title       = "source-bound-runtime-evidence-review"
+    description = "Get only generation-qualified Gate-A inputs below the exact S0 runtime-evidence prefix; no object listing or mutation is allowed."
+    expression  = "resource.name.startsWith(\"projects/_/buckets/${local.release_evidence_bucket_name}/objects/runtime-evidence/${var.runtime_image_source_sha}/\")"
+  }
+}
+
 resource "google_storage_bucket_iam_member" "runtime_evidence_state_cas" {
   count = local.runtime_evidence_authority_count
 

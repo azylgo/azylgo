@@ -429,6 +429,7 @@ export async function verifyProductionLiveAuthFlow({
   readCapture,
   fetchImpl = fetch,
   persistState = async () => {},
+  persistSession = async () => {},
   now = new Date(),
   currentTime = () => new Date(),
   timeoutMs = TIMEOUT_MS,
@@ -445,6 +446,7 @@ export async function verifyProductionLiveAuthFlow({
   invariant(typeof state.password === "string" && state.password.length >= 20 && state.password.length <= 128, "The live auth password state is invalid.");
   invariant(typeof readCapture === "function", "The live auth capture reader is unavailable.");
   invariant(typeof persistState === "function", "The live auth private state writer is unavailable.");
+  invariant(typeof persistSession === "function", "The live auth session handoff is unavailable.");
   invariant(typeof currentTime === "function", "The live auth clock is unavailable.");
   assertIdentityDeliveryWindow(state, currentTime, INITIAL_DELIVERY_WINDOW_MS);
 
@@ -505,6 +507,7 @@ export async function verifyProductionLiveAuthFlow({
   const sessionPayload = await boundedJson(session);
   invariant(session.status === 200, `Live session lookup returned HTTP ${session.status}.`);
   assertSyntheticSession(sessionPayload, state.email);
+  await persistSession(cookie);
 
   const confirmation = await liveFetch(fetchImpl, LIVE_AUTH_CALLBACK, {
     method: "GET",
@@ -1648,6 +1651,10 @@ async function cli() {
         ? { attempts: INITIAL_CAPTURE_ATTEMPTS, returnNullOnDeadline: true }
         : { attempts: RETRIED_CAPTURE_ATTEMPTS }),
       persistState: (state) => persistPrivateState(state, privateState.path),
+      persistSession: async (cookie) => {
+        privateState.state.sessionCookie = cookie;
+        await persistPrivateState(privateState.state, privateState.path);
+      },
     });
     privateState.state.flowPassed = true;
     await persistPrivateState(privateState.state, privateState.path);
