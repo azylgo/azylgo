@@ -9,8 +9,11 @@ Logging. Request logging remains explicitly disabled by the signed command.
 
 from __future__ import annotations
 
+import base64
+import binascii
 import hashlib
 import importlib.util
+import json
 import os
 from pathlib import Path
 import re
@@ -19,7 +22,13 @@ import sys
 from typing import Any
 
 
-EXPECTED_SHA_ENV = "AZYLGO_VLLM_STARTUP_DIAGNOSTICS_SHA256"
+HARMONY_VOCAB_TRANSPORT_SCHEMA = "azylgo.private-ai.harmony-vocab-transport.v1"
+HARMONY_VOCAB_NAME = "o200k_base.tiktoken"
+HARMONY_VOCAB_SOURCE_URL = "https://openaipublic.blob.core.windows.net/encodings/o200k_base.tiktoken"
+HARMONY_VOCAB_SIZE_BYTES = 3_613_922
+HARMONY_VOCAB_SHA256 = "446a9538cb6c348e3516120d7c08b09f57c36495e2acfffe59a5bf8b0cfb1a2d"
+HARMONY_VOCAB_TRANSPORT_SHA256 = "f0aa9360d18c71cedd7d63d2edbb507f6256e1a87701451a8fc93102a90e4f2f"
+TIKTOKEN_ENCODINGS_DIRECTORY = Path("/tmp/azylgo-tiktoken-encodings")
 SUPERVISOR_PATH = Path("/opt/azylgo/gpu-supervisor.py")
 REQUEST_LOGGING_DISABLED_FLAG = "--disable-log-requests"
 VLLM_MODULE = "vllm.entrypoints.openai.api_server"
@@ -32,13 +41,84 @@ def fail(code: str) -> None:
 
 
 def verify_self() -> None:
-    expected = os.environ.get(EXPECTED_SHA_ENV, "")
     path = Path(__file__)
+    expected = path.parent.name
     if not SHA256.fullmatch(expected) or path.is_symlink() or not path.is_file():
         fail("VLLM_STARTUP_DIAGNOSTICS_IDENTITY_INVALID")
     actual = hashlib.sha256(path.read_bytes()).hexdigest()
     if actual != expected:
         fail("VLLM_STARTUP_DIAGNOSTICS_DIGEST_MISMATCH")
+
+
+def harmony_transport_path() -> Path:
+    candidates = []
+    for environment_name, expected_names in (
+        ("AZYLGO_GPU_PROOF_MANIFEST_PATH", {"model-manifest.candidate.json"}),
+        ("AZYLGO_MANIFEST_PATH", {"model-manifest.json", "canary-manifest.json"}),
+    ):
+        value = os.environ.get(environment_name, "")
+        if value:
+            path = Path(value)
+            if not path.is_absolute() or path.name not in expected_names or ".." in path.parts:
+                fail("HARMONY_VOCAB_MANIFEST_PATH_INVALID")
+            candidates.append(path)
+    if len(candidates) != 1:
+        fail("HARMONY_VOCAB_MANIFEST_PATH_AMBIGUOUS")
+    return candidates[0].parent / "runtime-tools" / "harmony" \
+        / HARMONY_VOCAB_SHA256 / f"{HARMONY_VOCAB_NAME}.json"
+
+
+def prepare_harmony_vocab() -> Path:
+    """Materialize the one exact Harmony vocabulary into private tmpfs."""
+
+    transport_path = harmony_transport_path()
+    if (
+        transport_path.is_symlink()
+        or not transport_path.is_file()
+    ):
+        fail("HARMONY_VOCAB_TRANSPORT_IDENTITY_INVALID")
+    transport_bytes = transport_path.read_bytes()
+    if hashlib.sha256(transport_bytes).hexdigest() != HARMONY_VOCAB_TRANSPORT_SHA256:
+        fail("HARMONY_VOCAB_TRANSPORT_DIGEST_MISMATCH")
+    try:
+        record = json.loads(transport_bytes.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        fail("HARMONY_VOCAB_TRANSPORT_JSON_INVALID")
+    expected_keys = {
+        "schemaVersion", "name", "sourceUrl", "sizeBytes", "sha256", "bytesBase64"
+    }
+    if (
+        not isinstance(record, dict)
+        or set(record) != expected_keys
+        or record.get("schemaVersion") != HARMONY_VOCAB_TRANSPORT_SCHEMA
+        or record.get("name") != HARMONY_VOCAB_NAME
+        or record.get("sourceUrl") != HARMONY_VOCAB_SOURCE_URL
+        or record.get("sizeBytes") != HARMONY_VOCAB_SIZE_BYTES
+        or record.get("sha256") != HARMONY_VOCAB_SHA256
+        or not isinstance(record.get("bytesBase64"), str)
+    ):
+        fail("HARMONY_VOCAB_TRANSPORT_SCHEMA_INVALID")
+    try:
+        vocab_bytes = base64.b64decode(record["bytesBase64"], validate=True)
+    except (binascii.Error, ValueError):
+        fail("HARMONY_VOCAB_BASE64_INVALID")
+    if len(vocab_bytes) != HARMONY_VOCAB_SIZE_BYTES:
+        fail("HARMONY_VOCAB_SIZE_MISMATCH")
+    if hashlib.sha256(vocab_bytes).hexdigest() != HARMONY_VOCAB_SHA256:
+        fail("HARMONY_VOCAB_DIGEST_MISMATCH")
+    if TIKTOKEN_ENCODINGS_DIRECTORY.exists() or TIKTOKEN_ENCODINGS_DIRECTORY.is_symlink():
+        fail("HARMONY_VOCAB_DESTINATION_NOT_PRIVATE")
+    TIKTOKEN_ENCODINGS_DIRECTORY.mkdir(mode=0o700, parents=False, exist_ok=False)
+    destination = TIKTOKEN_ENCODINGS_DIRECTORY / HARMONY_VOCAB_NAME
+    with destination.open("xb") as output:
+        output.write(vocab_bytes)
+        output.flush()
+        os.fsync(output.fileno())
+    destination.chmod(0o600)
+    if destination.is_symlink() or not destination.is_file() \
+            or hashlib.sha256(destination.read_bytes()).hexdigest() != HARMONY_VOCAB_SHA256:
+        fail("HARMONY_VOCAB_MATERIALIZATION_INVALID")
+    return TIKTOKEN_ENCODINGS_DIRECTORY
 
 
 class DiagnosedProcess:
@@ -93,6 +173,7 @@ def diagnostic_popen(command: Any, *args: Any, **kwargs: Any) -> Any:
             "XDG_CACHE_HOME": "/tmp/.cache",
             "TORCHINDUCTOR_CACHE_DIR": "/tmp/torchinductor",
             "TRITON_CACHE_DIR": "/tmp/triton",
+            "TIKTOKEN_ENCODINGS_BASE": str(TIKTOKEN_ENCODINGS_DIRECTORY),
             "PYTHONUNBUFFERED": "1",
             "VLLM_LOGGING_LEVEL": "INFO",
         }
@@ -119,6 +200,7 @@ def load_supervisor() -> Any:
 
 def main(arguments: list[str]) -> int:
     verify_self()
+    prepare_harmony_vocab()
     subprocess.Popen = diagnostic_popen
     supervisor = load_supervisor()
     return int(supervisor.main(arguments))

@@ -21,6 +21,13 @@ const SHA256 = /^[a-f0-9]{64}$/u;
 const RUN_ID = /^[1-9][0-9]{0,19}$/u;
 const EXECUTION_ID = /^[1-9][0-9]{0,19}-[1-9][0-9]{0,19}$/u;
 const SERVICE_ACCOUNT = /^[a-z][a-z0-9-]{4,28}[a-z0-9]@[a-z][a-z0-9-]{4,28}[a-z0-9]\.iam\.gserviceaccount\.com$/u;
+const VLLM_STARTUP_DIAGNOSTICS_PATH = "private-ai/release/cloud-run-images/vllm-startup-diagnostics.py";
+const VLLM_STARTUP_DIAGNOSTICS_OBJECT_NAME = "vllm-startup-diagnostics.py.json";
+const HARMONY_VOCAB_NAME = "o200k_base.tiktoken";
+const HARMONY_VOCAB_SOURCE_URL = "https://openaipublic.blob.core.windows.net/encodings/o200k_base.tiktoken";
+const HARMONY_VOCAB_SIZE_BYTES = 3_613_922;
+const HARMONY_VOCAB_SHA256 = "446a9538cb6c348e3516120d7c08b09f57c36495e2acfffe59a5bf8b0cfb1a2d";
+const HARMONY_VOCAB_TRANSPORT_SHA256 = "f0aa9360d18c71cedd7d63d2edbb507f6256e1a87701451a8fc93102a90e4f2f";
 
 function fail(code) {
   const error = new Error(code);
@@ -127,6 +134,33 @@ export function materializePhaseBProducerReceipt({
     || phaseBEvidence.activationAllowedByThisRecordAlone !== false || phaseBEvidence.sourceSha !== plan.sourceSha
     || phaseBEvidence.specSha256 !== plan.specSha256 || phaseBEvidence.executionId !== plan.executionId
     || canonicalJson(phaseBEvidence.phaseA) !== canonicalJson(plan.phaseA)) fail("PHASE_B_PRODUCER_EVIDENCE_INVALID");
+
+  if (!exactKeys(phaseBEvidence.gpuProof, [
+    "evidenceObject", "evidenceSha256", "execution", "job", "image", "terminalStateVerified",
+    "dynamicConfigurationScrubbed", "startupDiagnosticsLauncher", "offlineHarmonyVocab",
+  ]) || !exactKeys(phaseBEvidence.gpuProof.startupDiagnosticsLauncher, ["object", "sha256", "repositoryPath"])
+    || !exactKeys(phaseBEvidence.gpuProof.offlineHarmonyVocab, [
+      "name", "sourceUrl", "sizeBytes", "sha256", "transportObject", "transportSha256",
+    ])) fail("PHASE_B_PRODUCER_GPU_PROVENANCE_INVALID");
+  const launcher = exactReference({
+    object: phaseBEvidence.gpuProof.startupDiagnosticsLauncher.object,
+    sha256: phaseBEvidence.gpuProof.startupDiagnosticsLauncher.sha256,
+  }, "PHASE_B_PRODUCER_GPU_LAUNCHER_INVALID");
+  const harmonyTransport = exactReference({
+    object: phaseBEvidence.gpuProof.offlineHarmonyVocab.transportObject,
+    sha256: phaseBEvidence.gpuProof.offlineHarmonyVocab.transportSha256,
+  }, "PHASE_B_PRODUCER_HARMONY_TRANSPORT_INVALID");
+  const runtimeToolsPrefix = `gs://${spec.bootstrap.releaseEvidenceBucket}/${plan.evidencePrefix}/runtime-tools`;
+  if (phaseBEvidence.gpuProof.startupDiagnosticsLauncher.repositoryPath !== VLLM_STARTUP_DIAGNOSTICS_PATH
+    || !launcher.object.startsWith(`${runtimeToolsPrefix}/${launcher.sha256}/${VLLM_STARTUP_DIAGNOSTICS_OBJECT_NAME}#`)
+    || phaseBEvidence.gpuProof.offlineHarmonyVocab.name !== HARMONY_VOCAB_NAME
+    || phaseBEvidence.gpuProof.offlineHarmonyVocab.sourceUrl !== HARMONY_VOCAB_SOURCE_URL
+    || phaseBEvidence.gpuProof.offlineHarmonyVocab.sizeBytes !== HARMONY_VOCAB_SIZE_BYTES
+    || phaseBEvidence.gpuProof.offlineHarmonyVocab.sha256 !== HARMONY_VOCAB_SHA256
+    || harmonyTransport.sha256 !== HARMONY_VOCAB_TRANSPORT_SHA256
+    || !harmonyTransport.object.startsWith(
+      `${runtimeToolsPrefix}/harmony/${HARMONY_VOCAB_SHA256}/${HARMONY_VOCAB_NAME}.json#`,
+    )) fail("PHASE_B_PRODUCER_GPU_PROVENANCE_BINDING_INVALID");
 
   const exactPrefix = `gs://${spec.bootstrap?.releaseEvidenceBucket}/${spec.twoPhaseRelease?.phaseB?.evidencePrefix}`
     + `/${plan.sourceSha}/${plan.specSha256}/${phaseAVerification.phaseAIndexSha256}/phase-b-evidence.json#`;

@@ -78,7 +78,28 @@ function fixture({ imageSourceSha = "a".repeat(40), producerWorkflowSha = "b".re
     specSha256,
     executionId: plan.executionId,
     phaseA: plan.phaseA,
-    gpuProof: {},
+    gpuProof: {
+      evidenceObject: qualified("private-ai-release/phase-b/gpu", "21"),
+      evidenceSha256: sha("gpu-evidence"),
+      execution: "gpu-execution-1",
+      job: "azylgo-private-ai-production-gpu-proof",
+      image: phaseA.gpuSupervisorImage,
+      terminalStateVerified: true,
+      dynamicConfigurationScrubbed: true,
+      startupDiagnosticsLauncher: {
+        object: `gs://${spec.bootstrap.releaseEvidenceBucket}/${plan.evidencePrefix}/runtime-tools/${sha("launcher")}/vllm-startup-diagnostics.py.json#31`,
+        sha256: sha("launcher"),
+        repositoryPath: "private-ai/release/cloud-run-images/vllm-startup-diagnostics.py",
+      },
+      offlineHarmonyVocab: {
+        name: "o200k_base.tiktoken",
+        sourceUrl: "https://openaipublic.blob.core.windows.net/encodings/o200k_base.tiktoken",
+        sizeBytes: 3_613_922,
+        sha256: "446a9538cb6c348e3516120d7c08b09f57c36495e2acfffe59a5bf8b0cfb1a2d",
+        transportObject: `gs://${spec.bootstrap.releaseEvidenceBucket}/${plan.evidencePrefix}/runtime-tools/harmony/446a9538cb6c348e3516120d7c08b09f57c36495e2acfffe59a5bf8b0cfb1a2d/o200k_base.tiktoken.json#32`,
+        transportSha256: "f0aa9360d18c71cedd7d63d2edbb507f6256e1a87701451a8fc93102a90e4f2f",
+      },
+    },
     distributedPreflight: {},
   };
   const phaseBEvidenceBytes = Buffer.from(canonicalJson(phaseBEvidence) + "\n");
@@ -140,6 +161,13 @@ test("producer receipt also supports the normal same-SHA path and fails on non-i
   const mismatched = fixture();
   mismatched.phaseBEvidenceBytes = Buffer.from(`${canonicalJson(mismatched.phaseBEvidence)} \n`);
   assert.throws(() => materializePhaseBProducerReceipt(mismatched), /PHASE_B_EVIDENCE_BYTES_INVALID/);
+
+  const inventedTransport = fixture();
+  inventedTransport.phaseBEvidence.gpuProof.offlineHarmonyVocab.transportSha256 = sha("invented-transport");
+  inventedTransport.phaseBEvidenceBytes = Buffer.from(canonicalJson(inventedTransport.phaseBEvidence) + "\n");
+  inventedTransport.phaseBUploadReceipt.sha256 = sha256Hex(inventedTransport.phaseBEvidenceBytes);
+  assert.throws(() => materializePhaseBProducerReceipt(inventedTransport),
+    /PHASE_B_PRODUCER_GPU_PROVENANCE_BINDING_INVALID/);
 });
 
 test("workflow binds an optional exact prior execution only to Phase B and publishes the R producer receipt", async () => {

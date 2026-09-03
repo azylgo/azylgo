@@ -287,6 +287,19 @@ test("stage-candidate Phase-B chain rejects unknown fields and wrong checked-in 
       image: `europe-west4-docker.pkg.dev/azylgo-private-ai-20260831/azylgo-private-ai/gpu@sha256:${digest("gpu")}`,
       terminalStateVerified: true,
       dynamicConfigurationScrubbed: true,
+      startupDiagnosticsLauncher: {
+        object: `gs://${releaseBucket}/private-ai-release/phase-b/${sourceSha}/${specSha256}/${phaseARef.sha256}/runtime-tools/${digest("launcher")}/vllm-startup-diagnostics.py.json#17`,
+        sha256: digest("launcher"),
+        repositoryPath: "private-ai/release/cloud-run-images/vllm-startup-diagnostics.py",
+      },
+      offlineHarmonyVocab: {
+        name: "o200k_base.tiktoken",
+        sourceUrl: "https://openaipublic.blob.core.windows.net/encodings/o200k_base.tiktoken",
+        sizeBytes: 3_613_922,
+        sha256: "446a9538cb6c348e3516120d7c08b09f57c36495e2acfffe59a5bf8b0cfb1a2d",
+        transportObject: `gs://${releaseBucket}/private-ai-release/phase-b/${sourceSha}/${specSha256}/${phaseARef.sha256}/runtime-tools/harmony/446a9538cb6c348e3516120d7c08b09f57c36495e2acfffe59a5bf8b0cfb1a2d/o200k_base.tiktoken.json#18`,
+        transportSha256: "f0aa9360d18c71cedd7d63d2edbb507f6256e1a87701451a8fc93102a90e4f2f",
+      },
     },
     distributedPreflight: {
       evidenceObject: distributedRef.object,
@@ -600,6 +613,35 @@ test("deterministic release objects resume only by byte-exact verification while
   );
   assert.match(receiptText, /records\.uploadBytes\(bytes, object, "RECEIPT"\)/u);
   assert.doesNotMatch(receiptText, /uploadDeterministic/u);
+});
+
+test("runtime staging reads launcher bytes and canonical Harmony transport by exact generation and digest", async () => {
+  const tempRoot = await mkdtemp(join(tmpdir(), "azylgo-runtime-tools-"));
+  try {
+    const object = `gs://${releaseBucket}/private-ai-release/phase-b/runtime-tools/launcher.py.json`;
+    const bytes = Buffer.from("#!/usr/bin/env python3\n");
+    const store = new Map([[object, { bytes, generation: "41" }]]);
+    const records = new GcsRecords({
+      runCommand: fakeGcsRunner(store), tempRoot, createOnlyUpload: fakeGcsCreateOnly(store),
+    });
+    const downloaded = await records.downloadBytes({ object: `${object}#41`, sha256: sha256Hex(bytes) }, "LAUNCHER");
+    assert.deepEqual(downloaded.bytes, bytes);
+    await assert.rejects(
+      records.downloadBytes({ object: `${object}#41`, sha256: "0".repeat(64) }, "LAUNCHER"),
+      /LAUNCHER_DIGEST_MISMATCH/u,
+    );
+  } finally {
+    await rm(tempRoot, { recursive: true, force: true });
+  }
+  const [controllerText, contractText] = await Promise.all([
+    readFile(new URL("../private-ai/release/cloud-run-runtime/runtime-release-controller.mjs", import.meta.url), "utf8"),
+    readFile(new URL("../private-ai/release/cloud-run-runtime/runtime-release-contract.mjs", import.meta.url), "utf8"),
+  ]);
+  assert.match(controllerText, /records\.downloadBytes\(launcherReference, "PHASE_B_GPU_LAUNCHER"\)/u);
+  assert.match(controllerText, /records\.download\(harmonyTransportReference, "PHASE_B_HARMONY_TRANSPORT"\)/u);
+  assert.match(contractText, /HARMONY_VOCAB_TRANSPORT_SHA256 = "f0aa9360d18c71cedd7d63d2edbb507f6256e1a87701451a8fc93102a90e4f2f"/u);
+  assert.match(contractText, /harmonyBytes\.toString\("base64"\) !== harmonyTransport\.bytesBase64/u);
+  assert.match(contractText, /sha256Hex\(harmonyBytes\) !== HARMONY_VOCAB_SHA256/u);
 });
 
 test("R accepts the immutable old-S0 v1 verification receipt with its historical four blockers", () => {

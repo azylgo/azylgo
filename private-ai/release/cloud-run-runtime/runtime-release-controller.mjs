@@ -443,13 +443,19 @@ export class GcsRecords {
   }
 
   async download(ref, code) {
+    const record = await this.downloadBytes(ref, code);
+    const value = parseCanonicalEvidence(record.bytes, ref.sha256, code);
+    return Object.freeze({ ...record, value });
+  }
+
+  async downloadBytes(ref, code) {
     if (!exactKeys(ref, ["object", "sha256"]) || !SHA256.test(ref.sha256 || "")) fail(`${code}_REFERENCE_INVALID`);
     parseQualifiedGcsObject(ref.object, `${code}_OBJECT_NOT_GENERATION_QUALIFIED`);
-    const path = join(this.tempRoot, `${String(this.counter += 1).padStart(3, "0")}-${code.toLowerCase()}.json`);
+    const path = join(this.tempRoot, `${String(this.counter += 1).padStart(3, "0")}-${code.toLowerCase()}.record`);
     this.runCommand("gcloud", ["storage", "cp", ref.object, path]);
     const bytes = await readFile(path);
-    const value = parseCanonicalEvidence(bytes, ref.sha256, code);
-    return Object.freeze({ value, bytes, ref });
+    if (rawSha256(bytes) !== ref.sha256) fail(`${code}_DIGEST_MISMATCH`);
+    return Object.freeze({ bytes, ref });
   }
 
   describe(object) {
@@ -706,7 +712,7 @@ async function stageCandidate({ records, inputReference, sourceSha, repositoryRo
     || !exactKeys(phaseBValue.phaseA, ["evidenceIndexObject", "evidenceIndexSha256", "buildSetObject", "buildSetSha256"])
     || !exactKeys(phaseBValue.gpuProof, [
       "evidenceObject", "evidenceSha256", "execution", "job", "image", "terminalStateVerified",
-      "dynamicConfigurationScrubbed",
+      "dynamicConfigurationScrubbed", "startupDiagnosticsLauncher", "offlineHarmonyVocab",
     ]) || !exactKeys(phaseBValue.distributedPreflight, ["evidenceObject", "evidenceSha256", "execution", "image"])) {
     fail("PHASE_B_REFERENCE_ENVELOPE_INVALID");
   }
@@ -717,11 +723,21 @@ async function stageCandidate({ records, inputReference, sourceSha, repositoryRo
     phaseBValue.distributedPreflight.evidenceObject,
     phaseBValue.distributedPreflight.evidenceSha256,
   );
-  const [phaseARecord, buildSetRecord, gpuRecord, distributedRecord] = await Promise.all([
+  const launcherReference = reference(
+    phaseBValue.gpuProof.startupDiagnosticsLauncher.object,
+    phaseBValue.gpuProof.startupDiagnosticsLauncher.sha256,
+  );
+  const harmonyTransportReference = reference(
+    phaseBValue.gpuProof.offlineHarmonyVocab.transportObject,
+    phaseBValue.gpuProof.offlineHarmonyVocab.transportSha256,
+  );
+  const [phaseARecord, buildSetRecord, gpuRecord, distributedRecord, launcherRecord, harmonyTransportRecord] = await Promise.all([
     records.download(phaseAReference, "PHASE_A"),
     records.download(buildSetReference, "PHASE_A_BUILD_SET"),
     records.download(gpuReference, "PHASE_B_GPU"),
     records.download(distributedReference, "PHASE_B_DISTRIBUTED"),
+    records.downloadBytes(launcherReference, "PHASE_B_GPU_LAUNCHER"),
+    records.download(harmonyTransportReference, "PHASE_B_HARMONY_TRANSPORT"),
   ]);
   const distributedInputs = distributedRecord.value?.phaseBInputs;
   if (!exactKeys(distributedInputs, ["governance", "gpu", "network"])
@@ -749,6 +765,8 @@ async function stageCandidate({ records, inputReference, sourceSha, repositoryRo
     distributedRecord,
     networkRecord,
     governanceRecord,
+    launcherRecord,
+    harmonyTransportRecord,
   });
   const materialized = materializeStageCandidate({
     candidate,

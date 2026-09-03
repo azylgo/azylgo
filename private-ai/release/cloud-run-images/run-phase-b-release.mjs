@@ -18,6 +18,32 @@ const VLLM_STARTUP_DIAGNOSTICS = "private-ai/release/cloud-run-images/vllm-start
 // names. Python executes the mounted source by content, so keep its repository
 // name in evidence and use a .py.json object name only for immutable transport.
 const VLLM_STARTUP_DIAGNOSTICS_OBJECT_NAME = "vllm-startup-diagnostics.py.json";
+export const HARMONY_VOCAB = Object.freeze({
+  schemaVersion: "azylgo.private-ai.harmony-vocab-transport.v1",
+  name: "o200k_base.tiktoken",
+  sourceUrl: "https://openaipublic.blob.core.windows.net/encodings/o200k_base.tiktoken",
+  sizeBytes: 3_613_922,
+  sha256: "446a9538cb6c348e3516120d7c08b09f57c36495e2acfffe59a5bf8b0cfb1a2d",
+});
+export const HARMONY_VOCAB_TRANSPORT_SHA256 = "f0aa9360d18c71cedd7d63d2edbb507f6256e1a87701451a8fc93102a90e4f2f";
+const HARMONY_VOCAB_DOWNLOAD_TIMEOUT_MS = 30_000;
+const GPU_PROOF_DYNAMIC_ENVIRONMENT_KEYS = Object.freeze([
+  "AZYLGO_GPU_PROOF_ARTIFACT_ID",
+  "AZYLGO_GPU_PROOF_ARTIFACT_PATH",
+  "AZYLGO_GPU_PROOF_ARTIFACT_ROOT_DIGEST",
+  "AZYLGO_GPU_PROOF_BUILD_SET_SHA256",
+  "AZYLGO_GPU_PROOF_EVIDENCE_BUCKET",
+  "AZYLGO_GPU_PROOF_EVIDENCE_OBJECT",
+  "AZYLGO_GPU_PROOF_IMAGE_REFERENCE",
+  "AZYLGO_GPU_PROOF_MANIFEST_PATH",
+  "AZYLGO_GPU_PROOF_MANIFEST_SHA256",
+  "AZYLGO_GPU_PROOF_PHASE_A_INDEX_OBJECT",
+  "AZYLGO_GPU_PROOF_PHASE_A_INDEX_SHA256",
+  "AZYLGO_GPU_PROOF_SIGNATURE_BUNDLE_SHA256",
+  "AZYLGO_GPU_PROOF_SIGNER_PUBLIC_KEY_SHA256",
+  "AZYLGO_GPU_PROOF_SOURCE_SHA",
+  "AZYLGO_GPU_PROOF_SPEC_SHA256",
+]);
 
 function fail(code) { throw new Error(code); }
 
@@ -158,6 +184,90 @@ async function downloadExact(object, target, expectedSha256, code) {
   if (await fileSha256(target) !== expectedSha256) fail(code + "_DIGEST_MISMATCH");
 }
 
+function validateHarmonyVocabDescriptor(descriptor) {
+  if (descriptor === null || typeof descriptor !== "object" || Array.isArray(descriptor)
+    || canonicalJson(Object.keys(descriptor).sort()) !== canonicalJson([
+      "name", "schemaVersion", "sha256", "sizeBytes", "sourceUrl",
+    ].sort())
+    || descriptor.schemaVersion !== "azylgo.private-ai.harmony-vocab-transport.v1"
+    || !/^[A-Za-z0-9._-]{1,128}\.tiktoken$/u.test(descriptor.name || "")
+    || !descriptor.sourceUrl?.startsWith?.("https://openaipublic.blob.core.windows.net/encodings/")
+    || new URL(descriptor.sourceUrl).pathname !== `/encodings/${descriptor.name}`
+    || !Number.isSafeInteger(descriptor.sizeBytes) || descriptor.sizeBytes < 1 || descriptor.sizeBytes > 8 * 1024 * 1024
+    || !SHA256.test(descriptor.sha256 || "")) {
+    fail("HARMONY_VOCAB_DESCRIPTOR_INVALID");
+  }
+}
+
+export function materializeHarmonyVocabTransport(rawBytes, descriptor = HARMONY_VOCAB) {
+  validateHarmonyVocabDescriptor(descriptor);
+  if (!(rawBytes instanceof Uint8Array)) fail("HARMONY_VOCAB_BYTES_INVALID");
+  const bytes = Buffer.from(rawBytes);
+  if (bytes.byteLength !== descriptor.sizeBytes) fail("HARMONY_VOCAB_SIZE_MISMATCH");
+  if (sha256Hex(bytes) !== descriptor.sha256) fail("HARMONY_VOCAB_DIGEST_MISMATCH");
+  const value = Object.freeze({
+    schemaVersion: descriptor.schemaVersion,
+    name: descriptor.name,
+    sourceUrl: descriptor.sourceUrl,
+    sizeBytes: descriptor.sizeBytes,
+    sha256: descriptor.sha256,
+    bytesBase64: bytes.toString("base64"),
+  });
+  const transportBytes = Buffer.from(canonicalJson(value) + "\n");
+  return Object.freeze({ value, bytes: transportBytes, sha256: sha256Hex(transportBytes) });
+}
+
+export async function downloadHarmonyVocabTransport({
+  fetchImpl = globalThis.fetch,
+  timeoutMs = HARMONY_VOCAB_DOWNLOAD_TIMEOUT_MS,
+  descriptor = HARMONY_VOCAB,
+} = {}) {
+  validateHarmonyVocabDescriptor(descriptor);
+  if (typeof fetchImpl !== "function" || !Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 120_000) {
+    fail("HARMONY_VOCAB_DOWNLOAD_INPUT_INVALID");
+  }
+  const controller = new AbortController();
+  let timeoutId;
+  let timedOut = false;
+  const timeout = new Promise((_, reject) => {
+    timeoutId = setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+      reject(new Error("HARMONY_VOCAB_DOWNLOAD_TIMEOUT"));
+    }, timeoutMs);
+  });
+  try {
+    let response;
+    try {
+      response = await Promise.race([Promise.resolve().then(() => fetchImpl(descriptor.sourceUrl, {
+        method: "GET",
+        redirect: "error",
+        signal: controller.signal,
+      })), timeout]);
+    } catch (error) {
+      if (timedOut || error?.message === "HARMONY_VOCAB_DOWNLOAD_TIMEOUT") fail("HARMONY_VOCAB_DOWNLOAD_TIMEOUT");
+      fail("HARMONY_VOCAB_DOWNLOAD_TRANSPORT_FAILED");
+    }
+    if (response?.status !== 200 || !response.ok || typeof response.arrayBuffer !== "function") {
+      fail(`HARMONY_VOCAB_DOWNLOAD_HTTP_${Number.isSafeInteger(response?.status) ? response.status : 0}`);
+    }
+    const declaredLength = response.headers?.get?.("content-length");
+    if (declaredLength !== null && declaredLength !== undefined && String(declaredLength) !== String(descriptor.sizeBytes)) {
+      fail("HARMONY_VOCAB_SIZE_MISMATCH");
+    }
+    let rawBytes;
+    try {
+      rawBytes = Buffer.from(await Promise.race([Promise.resolve().then(() => response.arrayBuffer()), timeout]));
+    } catch (error) {
+      if (timedOut || error?.message === "HARMONY_VOCAB_DOWNLOAD_TIMEOUT") fail("HARMONY_VOCAB_DOWNLOAD_TIMEOUT");
+      fail("HARMONY_VOCAB_DOWNLOAD_BODY_INVALID");
+    }
+    return materializeHarmonyVocabTransport(rawBytes, descriptor);
+  } finally {
+    clearTimeout(timeoutId);
+  }
+}
+
 function environmentFlag(values) {
   const entries = Object.entries(values).sort(([left], [right]) => left.localeCompare(right, "en"));
   if (entries.some(([key, value]) => !/^[A-Z][A-Z0-9_]+$/.test(key) || typeof value !== "string" || /[,\r\n]/.test(value))) {
@@ -248,10 +358,27 @@ async function main() {
   const gpuLauncherObject = `${bucketRoot}/runtime-tools/${gpuLauncherSha256}/${VLLM_STARTUP_DIAGNOSTICS_OBJECT_NAME}`;
   const gpuLauncherUpload = await uploadGcsBytesCreateOnlyOrVerify({ bytes: gpuLauncherBytes, object: gpuLauncherObject });
   const gpuLauncherRuntimePath = `/release-inputs/${exactPrefix}/runtime-tools/${gpuLauncherSha256}/${VLLM_STARTUP_DIAGNOSTICS_OBJECT_NAME}`;
-  const gpuEnvironment = {
-    ...phaseB.gpuProof.dynamicEnvironment,
-    AZYLGO_VLLM_STARTUP_DIAGNOSTICS_SHA256: gpuLauncherSha256,
-  };
+  // The GPU container is intentionally denied general internet egress. Fetch
+  // the exact OpenAI Harmony vocabulary on the authenticated CI runner, bind
+  // it by size and digest, and mount its immutable JSON transport before any
+  // paid GPU mutation is attempted.
+  const harmonyVocabTransport = await downloadHarmonyVocabTransport();
+  if (harmonyVocabTransport.sha256 !== HARMONY_VOCAB_TRANSPORT_SHA256) {
+    fail("HARMONY_VOCAB_TRANSPORT_DIGEST_MISMATCH");
+  }
+  const harmonyVocabObject = `${bucketRoot}/runtime-tools/harmony/${HARMONY_VOCAB.sha256}/${HARMONY_VOCAB.name}.json`;
+  const harmonyVocabUpload = await uploadGcsBytesCreateOnlyOrVerify({
+    bytes: harmonyVocabTransport.bytes,
+    object: harmonyVocabObject,
+    timeoutMs: 120_000,
+  });
+  // Keep the Job mutation inside the exact immutable policy: the launcher
+  // derives both its own digest and the vocabulary path from content-addressed
+  // mount paths plus the already-authorized proof manifest environment.
+  const gpuEnvironment = phaseB.gpuProof.dynamicEnvironment;
+  if (canonicalJson(Object.keys(gpuEnvironment || {}).sort()) !== canonicalJson(GPU_PROOF_DYNAMIC_ENVIRONMENT_KEYS)) {
+    fail("GPU_PROOF_ENVIRONMENT_POLICY_MISMATCH");
+  }
 
   const gpuJobBefore = run("gcloud", ["run", "jobs", "describe", phaseB.gpuProof.job,
     "--project", spec.bootstrap.projectId, "--region", spec.region, "--format=json"], { code: "GPU_JOB_DESCRIBE_FAILED" });
@@ -359,6 +486,14 @@ async function main() {
       job: phaseB.gpuProof.job, image: phaseB.gpuProof.image, terminalStateVerified: true, dynamicConfigurationScrubbed: true,
       startupDiagnosticsLauncher: {
         object: gpuLauncherUpload.object, sha256: gpuLauncherSha256, repositoryPath: VLLM_STARTUP_DIAGNOSTICS,
+      },
+      offlineHarmonyVocab: {
+        name: HARMONY_VOCAB.name,
+        sourceUrl: HARMONY_VOCAB.sourceUrl,
+        sizeBytes: HARMONY_VOCAB.sizeBytes,
+        sha256: HARMONY_VOCAB.sha256,
+        transportObject: harmonyVocabUpload.object,
+        transportSha256: HARMONY_VOCAB_TRANSPORT_SHA256,
       } },
     distributedPreflight: { evidenceObject: preflightObject, evidenceSha256: sha256Hex(preflightBytes),
       execution: preflightExecutionName, image: phaseB.distributedPreflight.image },
