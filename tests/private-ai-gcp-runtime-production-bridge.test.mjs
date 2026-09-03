@@ -128,7 +128,7 @@ test("Phase B release-evidence reads are get-only on two immutable prefixes", as
   assert.doesNotMatch(binding, /roles\/storage\.objectViewer/);
 });
 
-test("activation wrapper binds a saved plan, exact candidates, twelve authority revocations and post-apply state", async () => {
+test("activation wrapper binds a saved plan, exact candidates, thirteen authority revocations and post-apply state", async () => {
   const wrapper = await source("bootstrap-foundation.ps1");
   assert.match(wrapper, /azylgo-gcp-runtime-activation-plan/);
   assert.match(wrapper, /provision_runtime_candidate=true/);
@@ -137,12 +137,13 @@ test("activation wrapper binds a saved plan, exact candidates, twelve authority 
   assert.match(wrapper, /Get-TerraformPlanSummary[\s\S]*?ValidateSet\("Foundation", "Activation"\)/);
   assert.match(wrapper, /function Test-ExactCandidateAuthorityRevocation/);
   const revocations = wrapper.match(/exactCandidateAuthorityRevocations = \[ordered\]@\{[\s\S]*?addresses = @\(([\s\S]*?)\n\s*\)/)?.[1] ?? "";
-  assert.equal((revocations.match(/"google_[^"]+\[0\]"/g) || []).length, 12);
+  assert.equal((revocations.match(/"google_[^"]+\[0\]"/g) || []).length, 13);
   assert.match(revocations, /phase_b_executes_runtime_evidence/);
   assert.match(revocations, /phase_b_reads_runtime_evidence/);
   assert.match(revocations, /phase_b_runtime_evidence_launch_reader/);
   assert.match(revocations, /phase_b_evidence_viewer/);
-  assert.match(wrapper, /candidateAuthorityRevocation -ne 12/);
+  assert.match(revocations, /phase_b_production_preflight_objects/);
+  assert.match(wrapper, /candidateAuthorityRevocation -ne 13/);
   assert.match(wrapper, /ACTIVATION_EXISTING_CANDIDATES_REQUIRED/);
   assert.match(wrapper, /connectorCandidateExisting -ne 2/);
   assert.match(wrapper, /"apply", "-input=false", "-lock=true", "-lock-timeout=60s"/);
@@ -177,13 +178,15 @@ test("activation is bound to an exact S0-R-P production manifest generation and 
   assert.match(outputs, /stageProductionReceipt = var\.activate_runtime/);
   assert.match(wrapper, /function Assert-ActivationPromotionContract/);
   assert.match(wrapper, /ACTIVATION_PROMOTION_RAW_SHA256_MISMATCH/);
-  assert.match(wrapper, /azylgo\.private-ai\.runtime-stage-production-receipt\.v2/);
+  assert.match(wrapper, /azylgo\.private-ai\.runtime-stage-production-receipt\.v3/);
   assert.match(wrapper, /receipt\.reviewSha -cne \$reviewSha/);
   assert.match(wrapper, /receipt\.production\.manifest\.object -cne \$manifestObject/);
+  assert.match(wrapper, /\$distributedAttestation -cne \$ExpectedProductionPreflightObjectPath/);
+  assert.match(wrapper, /-ExpectedProductionPreflightObjectPath/);
   assert.match(wrapper, /workflow\.workflowSha -cne \$promotionSha/);
   assert.match(wrapper, /Test-ExactJsonProperties \$receipt\.mutations @\([\s\S]*?"createOrVerifyExactExisting", "objectsCreatedOrVerified", "readbackVerified"/);
   assert.match(wrapper, /receipt\.mutations\.createOrVerifyExactExisting -ne \$true/);
-  assert.match(wrapper, /receipt\.mutations\.objectsCreatedOrVerified -ne 4/);
+  assert.match(wrapper, /receipt\.mutations\.objectsCreatedOrVerified -ne 7/);
   assert.doesNotMatch(wrapper, /receipt\.mutations\.(?:createOnlyUploads|objectsCreated)(?:\s|-)/);
 });
 

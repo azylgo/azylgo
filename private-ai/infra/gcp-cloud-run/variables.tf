@@ -303,13 +303,11 @@ variable "artifact_paths" {
   }
 
   validation {
-    condition = !var.activate_runtime || alltrue([
-      for value in [var.artifact_paths.distributed_attestation] :
-      can(regex("^[A-Za-z0-9][A-Za-z0-9._/-]{2,500}$", value)) &&
-      !startswith(value, "/") && !strcontains(value, "\\") &&
-      !contains(split("/", value), "..") && !strcontains(lower(value), "replace") && !strcontains(lower(value), "disabled")
-    ])
-    error_message = "activate_runtime requires the exact distributed preflight attestation path."
+    condition = !var.activate_runtime || can(regex(
+      "^release/activation-preflight/${var.runtime_image_source_sha}/reviews/${var.runtime_review_sha}/promotions/${var.runtime_promotion_sha}/${var.runtime_production_manifest_canonical_sha256}/[a-f0-9]{64}/[a-f0-9]{64}/preflight\\.json$",
+      var.artifact_paths.distributed_attestation,
+    ))
+    error_message = "activate_runtime requires the exact S0/R/P/manifest-bound production preflight attestation path."
   }
 }
 

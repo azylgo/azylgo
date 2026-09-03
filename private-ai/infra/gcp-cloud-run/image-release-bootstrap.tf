@@ -240,6 +240,34 @@ resource "google_storage_bucket_iam_member" "phase_b_runtime_manifest_objects" {
   }
 }
 
+resource "google_project_iam_custom_role" "phase_b_production_preflight_objects" {
+  count = local.enabled_count
+
+  project     = var.project_id
+  role_id     = "azylgoProductionPreflightObjects"
+  title       = "AzylGo production preflight create and get"
+  description = "Create and get only below the exact S0-bound immutable activation-preflight prefix in the model bucket; no list, update, delete or bucket permission."
+  stage       = "GA"
+  permissions = [
+    "storage.objects.create",
+    "storage.objects.get",
+  ]
+}
+
+resource "google_storage_bucket_iam_member" "phase_b_production_preflight_objects" {
+  count = local.runtime_evidence_authority_count
+
+  bucket = var.artifact_bucket_name
+  role   = google_project_iam_custom_role.phase_b_production_preflight_objects[0].name
+  member = "serviceAccount:${google_service_account.phase_b_orchestrator[0].email}"
+
+  condition {
+    title       = "exact-s0-production-preflight-create-get"
+    description = "The release controller may CAS-create or byte-exact-read only immutable activation preflight attestations for the exact runtime-image S0."
+    expression  = "resource.name.startsWith(\"projects/_/buckets/${var.artifact_bucket_name}/objects/release/activation-preflight/${var.runtime_image_source_sha}/\")"
+  }
+}
+
 resource "google_service_account_iam_member" "github_image_release_wif" {
   count = local.enabled_count
 

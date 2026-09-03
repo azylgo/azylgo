@@ -27,7 +27,10 @@ export const PROMOTION_REQUEST_SCHEMA = "azylgo.private-ai.runtime-promotion-req
 export const REVIEWED_EVIDENCE_SCHEMA = "azylgo.private-ai.reviewed-activation-evidence.v2";
 export const PROMOTION_ARTIFACT_PLAN_SCHEMA = "azylgo.private-ai.runtime-promotion-artifact-plan.v2";
 export const PROMOTION_BUNDLE_SCHEMA = "azylgo.private-ai.runtime-promotion-bundle.v2";
-export const STAGE_PRODUCTION_RECEIPT_SCHEMA = "azylgo.private-ai.runtime-stage-production-receipt.v2";
+export const STAGE_PRODUCTION_BUNDLE_SCHEMA = "azylgo.private-ai.runtime-stage-production-bundle.v1";
+export const STAGE_PRODUCTION_RECEIPT_SCHEMA = "azylgo.private-ai.runtime-stage-production-receipt.v3";
+export const PRODUCTION_PREFLIGHT_SCHEMA = "azylgo.private-ai.preflight.v1";
+export const PRODUCTION_PREFLIGHT_EXECUTION_SCHEMA = "azylgo.private-ai.production-preflight-execution.v1";
 export const RUNTIME_EVIDENCE_REVIEW_WORKFLOW = ".github/workflows/private-ai-runtime-evidence-review.yml";
 export const PRIVATE_AI_GOVERNANCE_RECORD_PATH = "private-ai/governance/dpia-and-operational-approval.2026-09-01.json";
 export const PRIVATE_AI_PRIVACY_POLICY_PATH = "app/content/privacy-policy-pl.ts";
@@ -337,6 +340,22 @@ const PHASE_B_REQUIRED_GOVERNANCE_RISK_IDS = Object.freeze([
   "R5-model-or-image-supply-chain-substitution",
   "R6-service-unavailability-or-cost-runaway",
 ]);
+const MODEL_ARTIFACT_BUCKET = "azylgo-private-ai-models-eu-20260831";
+const PRODUCTION_PREFLIGHT_PREFIX = "release/activation-preflight";
+const PRODUCTION_PREFLIGHT_IMAGE_BINDINGS = Object.freeze({
+  AZYLGO_RUNTIME_IMAGE: "gateway_runtime",
+  AZYLGO_OCR_IMAGE: "ocr",
+  AZYLGO_TRANSLATION_IMAGE: "translation",
+  AZYLGO_RETRIEVAL_IMAGE: "retrieval",
+  AZYLGO_GPU_SUPERVISOR_IMAGE: "gpu_supervisor",
+});
+const PRODUCTION_PREFLIGHT_DIRECTORY_BINDINGS = Object.freeze({
+  "ocr-layout": "AZYLGO_OCR_MODEL_DIR",
+  "document-translation": "AZYLGO_TRANSLATION_MODEL_DIR",
+  "multilingual-retrieval": "AZYLGO_RETRIEVAL_MODEL_DIR",
+  "structured-reasoning": "AZYLGO_GPU_MODEL_DIR",
+  "grounded-drafting": "AZYLGO_GPU_MODEL_DIR",
+});
 
 function fail(code) {
   throw new Error(code);
@@ -841,6 +860,255 @@ export function validateCanonicalPhaseBChain({
     || distributed.governanceEvidenceSha256 !== governanceRecord.ref.sha256) fail("PHASE_B_GOVERNANCE_BINDING_INVALID");
   validateContentFree({ phaseB, phaseA, buildSet, gpu, distributed, network, governance }, "PHASE_B_CHAIN_NOT_CONTENT_FREE");
   return Object.freeze({ phaseB, phaseA, buildSet, gpu, distributed, network, governance, phaseAVerification });
+}
+
+function productionArtifactDirectory(objectPath, code) {
+  if (typeof objectPath !== "string" || objectPath.length < 3 || objectPath.length > 500
+    || objectPath.startsWith("/") || objectPath.includes("\\")
+    || objectPath.split("/").some((part) => !part || part === "." || part === "..")) fail(code);
+  return objectPath.split("/").at(-1);
+}
+
+export function materializeProductionPreflightInputs({
+  manifest,
+  spec,
+  buildSet,
+  distributed,
+  gpu,
+  imageSourceSha,
+}) {
+  requireSourceSha(imageSourceSha, "IMAGE_SOURCE_SHA_INVALID");
+  validateActiveManifest(manifest);
+  if (buildSet?.sourceSha !== imageSourceSha || buildSet?.specSha256 !== canonicalSha256(spec)
+    || distributed?.sourceSha !== imageSourceSha || distributed?.imageBuildSetSha256 !== rawSha256(Buffer.from(`${canonicalJson(buildSet)}\n`))
+    || distributed?.execution?.modelBucket !== MODEL_ARTIFACT_BUCKET
+    || distributed.execution.modelBucket !== spec?.artifactStagingEvidence?.bucket
+    || distributed.execution.modelBucketAccess !== "read-only"
+    || gpu?.sourceSha !== imageSourceSha || gpu?.profileId !== manifest.deploymentProfile.profileId
+    || gpu?.gpu?.model !== "NVIDIA L4" || gpu.gpu.count !== 1
+    || !Number.isSafeInteger(gpu.gpu.memoryTotalMiB)
+    || gpu.gpu.memoryTotalMiB < manifest.deploymentProfile.minimumVramMiB) {
+    fail("PRODUCTION_PREFLIGHT_PHASE_B_BINDING_INVALID");
+  }
+
+  const distributedImages = new Map();
+  for (const image of distributed.images || []) {
+    if (!exactKeys(image, [
+      "imageName", "reference", "manifestDigest", "sbomSha256", "signatureBundleSha256",
+      "provenanceSha256", "signerPublicKeySha256", "runtimeVersions",
+    ]) || distributedImages.has(image.imageName) || !IMAGE.test(image.reference || "")) {
+      fail("PRODUCTION_PREFLIGHT_DISTRIBUTED_IMAGE_INVALID");
+    }
+    distributedImages.set(image.imageName, image);
+  }
+  const images = {};
+  for (const [environmentName, buildName] of Object.entries(PRODUCTION_PREFLIGHT_IMAGE_BINDINGS)) {
+    const built = buildSet?.images?.[buildName];
+    const verified = distributedImages.get(buildName);
+    if (!built || !verified || built.reference !== verified.reference
+      || built.manifestDigest !== verified.manifestDigest || !IMAGE.test(built.reference || "")) {
+      fail(`PRODUCTION_PREFLIGHT_IMAGE_NOT_VERIFIED:${buildName}`);
+    }
+    images[environmentName] = built.reference;
+  }
+
+  const specArtifacts = new Map();
+  for (const artifact of spec?.artifacts || []) {
+    if (!exactKeys(artifact, ["artifactId", "roles", "modelId", "revision", "rootDigest", "objectPath"])
+      || specArtifacts.has(artifact.artifactId) || !SHA256.test(artifact.rootDigest || "")) {
+      fail("PRODUCTION_PREFLIGHT_SPEC_ARTIFACT_INVALID");
+    }
+    specArtifacts.set(artifact.artifactId, artifact);
+  }
+  const verifiedArtifacts = new Map();
+  for (const artifact of distributed.artifacts || []) {
+    if (!exactKeys(artifact, ["artifactId", "modelId", "revision", "rootDigest", "objectPath", "fileCount"])
+      || verifiedArtifacts.has(artifact.artifactId) || !Number.isSafeInteger(artifact.fileCount)
+      || artifact.fileCount < 1 || !SHA256.test(artifact.rootDigest || "")) {
+      fail("PRODUCTION_PREFLIGHT_DISTRIBUTED_ARTIFACT_INVALID");
+    }
+    const expected = specArtifacts.get(artifact.artifactId);
+    if (!expected || canonicalJson({
+      artifactId: artifact.artifactId,
+      modelId: artifact.modelId,
+      revision: artifact.revision,
+      rootDigest: artifact.rootDigest,
+      objectPath: artifact.objectPath,
+    }) !== canonicalJson({
+      artifactId: expected.artifactId,
+      modelId: expected.modelId,
+      revision: expected.revision,
+      rootDigest: expected.rootDigest,
+      objectPath: expected.objectPath,
+    })) fail(`PRODUCTION_PREFLIGHT_ARTIFACT_NOT_VERIFIED:${artifact.artifactId}`);
+    verifiedArtifacts.set(artifact.artifactId, artifact);
+  }
+  if (verifiedArtifacts.size !== specArtifacts.size) fail("PRODUCTION_PREFLIGHT_ARTIFACT_SET_INCOMPLETE");
+
+  const environment = {
+    AZYLGO_RUNTIME_MODE: "inference-only",
+    AZYLGO_TRAINING_ALLOWED: "false",
+    AZYLGO_GATEWAY_BIND_IP: "127.0.0.1",
+    AZYLGO_DEPLOYMENT_PROFILE: manifest.deploymentProfile.profileId,
+    AZYLGO_TRANSPORT_PROFILE: "private-tunnel-hmac",
+    AZYLGO_HMAC_SECRET_PATH: "/runtime-secrets/tunnel_hmac_secret",
+    ...images,
+  };
+  const artifacts = [];
+  const seen = new Set();
+  for (const model of manifest.models) {
+    const matches = [...specArtifacts.values()].filter((artifact) => artifact.modelId === model.modelId
+      && artifact.revision === model.artifact.revision && artifact.rootDigest === model.artifact.sha256
+      && artifact.roles.includes(model.role));
+    if (matches.length !== 1) fail(`PRODUCTION_PREFLIGHT_MANIFEST_ARTIFACT_INVALID:${model.role}`);
+    const artifact = matches[0];
+    const environmentName = PRODUCTION_PREFLIGHT_DIRECTORY_BINDINGS[model.role];
+    const directory = `/models/${artifact.objectPath}`;
+    if (!environmentName || (environment[environmentName] !== undefined && environment[environmentName] !== directory)) {
+      fail(`PRODUCTION_PREFLIGHT_ARTIFACT_DIRECTORY_INVALID:${model.role}`);
+    }
+    environment[environmentName] = directory;
+    const identity = canonicalJson({ directory, modelId: model.modelId, revision: model.artifact.revision, sha256: model.artifact.sha256 });
+    if (!seen.has(identity)) {
+      seen.add(identity);
+      artifacts.push({
+        role: model.role,
+        modelId: model.modelId,
+        revision: model.artifact.revision,
+        rootDigest: model.artifact.sha256,
+        directory: productionArtifactDirectory(artifact.objectPath, `PRODUCTION_PREFLIGHT_ARTIFACT_PATH_INVALID:${model.role}`),
+      });
+    }
+  }
+  return Object.freeze({
+    environment: Object.freeze(environment),
+    images: Object.freeze(images),
+    artifacts: Object.freeze(artifacts),
+    gatewayRuntimeImage: images.AZYLGO_RUNTIME_IMAGE,
+    modelBucket: MODEL_ARTIFACT_BUCKET,
+    transportProfile: environment.AZYLGO_TRANSPORT_PROFILE,
+  });
+}
+
+export function validateProductionPreflightExecution(value, {
+  manifest,
+  spec,
+  buildSet,
+  distributed,
+  gpu,
+  imageSourceSha,
+  producerSha,
+  promotionSha,
+  executionName,
+  scriptSha256,
+}) {
+  requireSourceSha(imageSourceSha, "IMAGE_SOURCE_SHA_INVALID");
+  requireSourceSha(producerSha, "PRODUCER_SHA_INVALID");
+  requireSourceSha(promotionSha, "PROMOTION_SHA_INVALID");
+  requireSha(scriptSha256, "PRODUCTION_PREFLIGHT_SCRIPT_SHA256_INVALID");
+  requireExactKeys(value, [
+    "schemaVersion", "status", "imageSourceSha", "producerSha", "promotionSha", "attestation",
+    "gpuInventory", "execution", "contentFree",
+  ], "PRODUCTION_PREFLIGHT_EXECUTION_SCHEMA_INVALID");
+  requireExactKeys(value.execution, [
+    "jobName", "executionName", "taskIndex", "taskCount", "parallelism", "maxRetries", "scriptSha256",
+  ], "PRODUCTION_PREFLIGHT_EXECUTION_IDENTITY_SCHEMA_INVALID");
+  if (value.schemaVersion !== PRODUCTION_PREFLIGHT_EXECUTION_SCHEMA || value.status !== "verified"
+    || value.imageSourceSha !== imageSourceSha || value.producerSha !== producerSha
+    || value.promotionSha !== promotionSha
+    || value.contentFree !== true || value.execution.jobName !== spec?.bootstrap?.productionGpuProofJob
+    || value.execution.executionName !== executionName || value.execution.taskIndex !== 0
+    || value.execution.taskCount !== 1 || value.execution.parallelism !== 1 || value.execution.maxRetries !== 0
+    || value.execution.scriptSha256 !== scriptSha256) fail("PRODUCTION_PREFLIGHT_EXECUTION_INVALID");
+  const inputs = materializeProductionPreflightInputs({
+    manifest, spec, buildSet, distributed, gpu, imageSourceSha,
+  });
+  const expectedGpuInventory = [{
+    index: 0,
+    name: gpu.gpu.model,
+    memoryTotalMiB: gpu.gpu.memoryTotalMiB,
+  }];
+  if (canonicalJson(value.gpuInventory) !== canonicalJson(expectedGpuInventory)) {
+    fail("PRODUCTION_PREFLIGHT_GPU_INVENTORY_MISMATCH");
+  }
+  const expected = {
+    schemaVersion: PRODUCTION_PREFLIGHT_SCHEMA,
+    status: "ok",
+    manifestId: manifest.manifestId,
+    manifestDigest: canonicalSha256(manifest),
+    modelCount: manifest.models.length,
+    inferenceOnly: true,
+    transportProfile: inputs.transportProfile,
+    deploymentProfile: manifest.deploymentProfile.profileId,
+    deploymentDigest: canonicalSha256({
+      images: inputs.images,
+      artifacts: inputs.artifacts,
+      gpuInventory: expectedGpuInventory,
+      deploymentProfile: manifest.deploymentProfile,
+      transportProfile: inputs.transportProfile,
+    }),
+  };
+  requireExactKeys(value.attestation, [
+    "schemaVersion", "status", "manifestId", "manifestDigest", "modelCount", "inferenceOnly",
+    "transportProfile", "deploymentProfile", "deploymentDigest",
+  ], "PRODUCTION_PREFLIGHT_ATTESTATION_SCHEMA_INVALID");
+  if (canonicalJson(value.attestation) !== canonicalJson(expected)) fail("PRODUCTION_PREFLIGHT_ATTESTATION_INVALID");
+  validateContentFree(value, "PRODUCTION_PREFLIGHT_EXECUTION_NOT_CONTENT_FREE");
+  return Object.freeze({
+    attestation: Object.freeze(expected),
+    canonicalSha256: canonicalSha256(expected),
+    rawSha256: rawSha256(Buffer.from(`${canonicalJson(expected)}\n`)),
+    deploymentDigest: expected.deploymentDigest,
+    inputs,
+  });
+}
+
+export function productionPreflightObjectName({
+  imageSourceSha,
+  producerSha,
+  promotionSha,
+  manifestDigest,
+  deploymentDigest,
+  attestationCanonicalSha256,
+}) {
+  for (const [value, code] of [
+    [imageSourceSha, "IMAGE_SOURCE_SHA_INVALID"],
+    [producerSha, "PRODUCER_SHA_INVALID"],
+    [promotionSha, "PROMOTION_SHA_INVALID"],
+  ]) requireSourceSha(value, code);
+  for (const [value, code] of [
+    [manifestDigest, "PRODUCTION_PREFLIGHT_MANIFEST_SHA256_INVALID"],
+    [deploymentDigest, "PRODUCTION_PREFLIGHT_DEPLOYMENT_SHA256_INVALID"],
+    [attestationCanonicalSha256, "PRODUCTION_PREFLIGHT_ATTESTATION_SHA256_INVALID"],
+  ]) requireSha(value, code);
+  return `${PRODUCTION_PREFLIGHT_PREFIX}/${imageSourceSha}/reviews/${producerSha}/promotions/${promotionSha}`
+    + `/${manifestDigest}/${deploymentDigest}/${attestationCanonicalSha256}/preflight.json`;
+}
+
+export function validateProductionPreflightArtifact(value, {
+  attestation,
+  imageSourceSha,
+  producerSha,
+  promotionSha,
+}) {
+  requireExactKeys(value, ["object", "rawSha256", "canonicalSha256", "deploymentDigest"],
+    "PRODUCTION_PREFLIGHT_ARTIFACT_SCHEMA_INVALID");
+  const canonicalDigest = canonicalSha256(attestation);
+  const rawDigest = rawSha256(Buffer.from(`${canonicalJson(attestation)}\n`));
+  const name = productionPreflightObjectName({
+    imageSourceSha,
+    producerSha,
+    promotionSha,
+    manifestDigest: attestation.manifestDigest,
+    deploymentDigest: attestation.deploymentDigest,
+    attestationCanonicalSha256: canonicalDigest,
+  });
+  const parsed = parseQualifiedGcsObject(value.object, "PRODUCTION_PREFLIGHT_ARTIFACT_OBJECT_INVALID");
+  if (parsed.bucket !== MODEL_ARTIFACT_BUCKET || parsed.name !== name || value.rawSha256 !== rawDigest
+    || value.canonicalSha256 !== canonicalDigest || value.deploymentDigest !== attestation.deploymentDigest) {
+    fail("PRODUCTION_PREFLIGHT_ARTIFACT_INVALID");
+  }
+  return value;
 }
 
 export function materializeStageCandidate({ candidate, profile, phaseB, phaseBBytes, phaseBObject, phaseBSha256, sourceSha }) {
@@ -1754,6 +2022,35 @@ export function materializePromotionBundle(args) {
   });
 }
 
+export function materializeStageProductionBundle({
+  promotionBundle,
+  preflightAttestation,
+  preflightExecution,
+  preflightManifestInput,
+}) {
+  requireExactKeys(preflightAttestation, ["object", "rawSha256", "canonicalSha256", "deploymentDigest"],
+    "STAGE_PRODUCTION_PREFLIGHT_REFERENCE_SCHEMA_INVALID");
+  validateObjectReference(preflightExecution, "STAGE_PRODUCTION_PREFLIGHT_EXECUTION_REFERENCE_INVALID");
+  validateObjectReference(preflightManifestInput, "STAGE_PRODUCTION_PREFLIGHT_MANIFEST_REFERENCE_INVALID");
+  if (promotionBundle?.schemaVersion !== PROMOTION_BUNDLE_SCHEMA || promotionBundle.status !== "verified"
+    || promotionBundle.activationAllowedByThisRecordAlone !== false || promotionBundle.contentFree !== true
+    || !SHA256.test(preflightAttestation.rawSha256 || "")
+    || !SHA256.test(preflightAttestation.canonicalSha256 || "")
+    || !SHA256.test(preflightAttestation.deploymentDigest || "")) {
+    fail("STAGE_PRODUCTION_BUNDLE_INPUT_INVALID");
+  }
+  const result = {
+    ...structuredClone(promotionBundle),
+    schemaVersion: STAGE_PRODUCTION_BUNDLE_SCHEMA,
+    basePromotionBundleCanonicalSha256: canonicalSha256(promotionBundle),
+    preflightAttestation: structuredClone(preflightAttestation),
+    preflightExecution: structuredClone(preflightExecution),
+    preflightManifestInput: structuredClone(preflightManifestInput),
+  };
+  validateContentFree(result, "STAGE_PRODUCTION_BUNDLE_NOT_CONTENT_FREE");
+  return Object.freeze(result);
+}
+
 function validateProductionObject(value, canonicalDigest, expectedPath, code) {
   requireExactKeys(value, ["object", "rawSha256", "canonicalSha256"], code);
   const parsed = parseQualifiedGcsObject(value.object, code);
@@ -1770,6 +2067,7 @@ export function validateStageProductionReceipt(value, {
   requestReference,
   stageReceiptReference,
   verificationReceiptReference,
+  preflight,
 } = {}) {
   requireExactKeys(value, [
     "schemaVersion", "status", "sourceSha", "reviewSha", "promotionSha", "activationAllowedByThisRecordAlone",
@@ -1790,8 +2088,19 @@ export function validateStageProductionReceipt(value, {
     || canonicalJson(value.verificationReceipt) !== canonicalJson(verificationReceiptReference)) {
     fail("STAGE_PRODUCTION_CHAIN_INVALID");
   }
-  if (bundle.sourceSha !== sourceSha || bundle.reviewSha !== reviewSha || bundle.promotionSha !== promotionSha) {
+  if (bundle.schemaVersion !== STAGE_PRODUCTION_BUNDLE_SCHEMA
+    || bundle.sourceSha !== sourceSha || bundle.reviewSha !== reviewSha || bundle.promotionSha !== promotionSha
+    || bundle.activationAllowedByThisRecordAlone !== false || bundle.contentFree !== true) {
     fail("STAGE_PRODUCTION_BUNDLE_COMMIT_CHAIN_INVALID");
+  }
+  const baseBundle = structuredClone(bundle);
+  delete baseBundle.basePromotionBundleCanonicalSha256;
+  delete baseBundle.preflightAttestation;
+  delete baseBundle.preflightExecution;
+  delete baseBundle.preflightManifestInput;
+  baseBundle.schemaVersion = PROMOTION_BUNDLE_SCHEMA;
+  if (bundle.basePromotionBundleCanonicalSha256 !== canonicalSha256(baseBundle)) {
+    fail("STAGE_PRODUCTION_BASE_BUNDLE_DIGEST_INVALID");
   }
   const prefix = `runtime-candidates/${sourceSha}/reviews/${reviewSha}/promotions/${promotionSha}`;
   const bundleDigest = canonicalSha256(bundle);
@@ -1802,7 +2111,10 @@ export function validateStageProductionReceipt(value, {
     || parsedBundleObject.name !== `${prefix}/${bundleDigest}/promotion-bundle.json`) {
     fail("STAGE_PRODUCTION_BUNDLE_REFERENCE_INVALID");
   }
-  requireExactKeys(value.production, ["manifest", "profile", "boundary"], "STAGE_PRODUCTION_OBJECTS_SCHEMA_INVALID");
+  requireExactKeys(value.production, [
+    "manifest", "profile", "boundary", "preflightAttestation", "preflightExecution", "preflightManifestInput",
+  ],
+    "STAGE_PRODUCTION_OBJECTS_SCHEMA_INVALID");
   validateProductionObject(value.production.manifest, bundle.artifacts.manifestCanonicalSha256,
     `${prefix}/${bundle.artifacts.manifestCanonicalSha256}/model-manifest.production.json`,
     "STAGE_PRODUCTION_MANIFEST_INVALID");
@@ -1812,11 +2124,30 @@ export function validateStageProductionReceipt(value, {
   validateProductionObject(value.production.boundary, bundle.artifacts.boundaryCanonicalSha256,
     `${prefix}/${bundle.artifacts.boundaryCanonicalSha256}/private-ai-model-manifest.json`,
     "STAGE_PRODUCTION_BOUNDARY_INVALID");
+  validateProductionPreflightArtifact(value.production.preflightAttestation, {
+    attestation: preflight,
+    imageSourceSha: sourceSha,
+    producerSha: reviewSha,
+    promotionSha,
+  });
+  if (canonicalJson(value.production.preflightAttestation) !== canonicalJson(bundle.preflightAttestation)) {
+    fail("STAGE_PRODUCTION_PREFLIGHT_BUNDLE_MISMATCH");
+  }
+  for (const key of ["preflightExecution", "preflightManifestInput"]) {
+    validateObjectReference(value.production[key], "STAGE_PRODUCTION_PREFLIGHT_SOURCE_REFERENCE_INVALID");
+    if (canonicalJson(value.production[key]) !== canonicalJson(bundle[key])) {
+      fail("STAGE_PRODUCTION_PREFLIGHT_SOURCE_BUNDLE_MISMATCH");
+    }
+  }
   validateWorkflowBinding(value.workflow, promotionSha);
-  requireExactKeys(value.mutations, ["createOrVerifyExactExisting", "objectsCreatedOrVerified", "readbackVerified"],
+  requireExactKeys(value.mutations, [
+    "createOrVerifyExactExisting", "objectsCreatedOrVerified", "readbackVerified",
+    "oneShotPreflightExecutions", "preflightJobScrubbed",
+  ],
     "STAGE_PRODUCTION_MUTATION_SCHEMA_INVALID");
-  if (value.mutations.createOrVerifyExactExisting !== true || value.mutations.objectsCreatedOrVerified !== 4
-    || value.mutations.readbackVerified !== true) fail("STAGE_PRODUCTION_MUTATION_INVALID");
+  if (value.mutations.createOrVerifyExactExisting !== true || value.mutations.objectsCreatedOrVerified !== 7
+    || value.mutations.readbackVerified !== true || value.mutations.oneShotPreflightExecutions !== 1
+    || value.mutations.preflightJobScrubbed !== true) fail("STAGE_PRODUCTION_MUTATION_INVALID");
   validateContentFree(value, "STAGE_PRODUCTION_RECEIPT_NOT_CONTENT_FREE");
   return value;
 }
