@@ -369,7 +369,7 @@ resource "google_service_account_iam_member" "phase_b_acts_as_gate_a_evidence" {
 }
 
 resource "google_cloud_run_v2_service_iam_member" "phase_b_updates_gate_a_model_services" {
-  for_each = var.provision_resources && var.provision_runtime_candidate ? local.model_services : {}
+  for_each = local.runtime_evidence_authority_count == 1 ? local.model_services : {}
 
   project  = var.project_id
   location = local.region
@@ -389,7 +389,7 @@ resource "google_cloud_run_v2_service_iam_member" "phase_b_updates_gate_a_gpu_se
 }
 
 resource "google_service_account_iam_member" "phase_b_acts_as_gate_a_model_runtime" {
-  for_each = var.provision_resources && var.provision_runtime_candidate ? local.model_services : {}
+  for_each = local.runtime_evidence_authority_count == 1 ? local.model_services : {}
 
   service_account_id = google_service_account.runtime[each.key].name
   role               = "roles/iam.serviceAccountUser"

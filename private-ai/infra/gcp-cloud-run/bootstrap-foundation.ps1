@@ -1,7 +1,11 @@
 [CmdletBinding()]
 param(
   [Parameter(Mandatory = $true)]
-  [ValidateSet("plan", "preflight", "provision", "activation-plan", "activation-preflight", "activate")]
+  [ValidateSet(
+    "plan", "preflight", "provision",
+    "rotation-plan", "rotation-preflight", "rotate-candidate",
+    "activation-plan", "activation-preflight", "activate"
+  )]
   [string]$Action,
 
   [Parameter(Mandatory = $true)]
@@ -18,7 +22,10 @@ param(
   [Parameter(Mandatory = $true)]
   [string]$EvidenceOut,
 
-  [string]$ConfirmPlanDigest = ""
+  [string]$ConfirmPlanDigest = "",
+
+  [ValidatePattern("^(?:|[a-f0-9]{40})$")]
+  [string]$RotateFromSourceSha = ""
 )
 
 Set-StrictMode -Version Latest
@@ -30,6 +37,7 @@ $ExpectedProjectNumber = "291639796625"
 $BackendPrefix = "azylgo/private-ai/gcp-cloud-run/foundation/v1"
 $ModulePath = [IO.Path]::GetFullPath($PSScriptRoot)
 $IsActivationAction = $Action -in @("activation-plan", "activation-preflight", "activate")
+$IsCandidateRotationAction = $Action -in @("rotation-plan", "rotation-preflight", "rotate-candidate")
 $ExpectedLabels = [ordered]@{
   application = "azylgo-private-ai"
   environment = "production"
@@ -42,6 +50,11 @@ $FailureCode = "FOUNDATION_BOOTSTRAP_INPUT_INVALID"
 function Stop-Safely {
   param([Parameter(Mandatory = $true)][string]$Code)
   throw [InvalidOperationException]::new($Code)
+}
+
+if (($IsCandidateRotationAction -and $RotateFromSourceSha -cnotmatch "^[a-f0-9]{40}$") -or
+    (-not $IsCandidateRotationAction -and -not [string]::IsNullOrEmpty($RotateFromSourceSha))) {
+  Stop-Safely "FOUNDATION_ROTATION_SOURCE_BINDING_INVALID"
 }
 
 function Get-Sha256Text {
@@ -265,6 +278,22 @@ function Get-ExactTfvarString {
   return $matches[0].Groups[1].Value
 }
 
+function Get-OptionalExactTfvarString {
+  param(
+    [Parameter(Mandatory = $true)][string]$Content,
+    [Parameter(Mandatory = $true)][string]$Name,
+    [Parameter(Mandatory = $true)][AllowEmptyString()][string]$Default
+  )
+  $escaped = [Text.RegularExpressions.Regex]::Escape($Name)
+  $matches = [Text.RegularExpressions.Regex]::Matches(
+    $Content,
+    "(?m)^\s*$escaped\s*=\s*`"([^`"\r\n]*)`"\s*(?:#.*)?$"
+  )
+  if ($matches.Count -gt 1) { Stop-Safely "FOUNDATION_TFVARS_CONTRACT_INVALID" }
+  if ($matches.Count -eq 0) { return $Default }
+  return $matches[0].Groups[1].Value
+}
+
 function Assert-ExactTfvarBoolean {
   param(
     [Parameter(Mandatory = $true)][string]$Content,
@@ -323,6 +352,17 @@ function Get-ExactInputs {
   $tfvarsProject = Get-ExactTfvarString -Content $content -Name "project_id"
   $runtimeStateBucket = Get-ExactTfvarString -Content $content -Name "state_bucket_name"
   $runtimeImageSourceSha = Get-ExactTfvarString -Content $content -Name "runtime_image_source_sha" -AllowEmpty
+  $runtimeManifestObjectPath = Get-ExactTfvarString -Content $content -Name "runtime_manifest_object_path" -AllowEmpty
+  $runtimeCandidateStageReceiptObject = Get-ExactTfvarString -Content $content -Name "runtime_candidate_stage_receipt_object" -AllowEmpty
+  $runtimeCandidateStageReceiptSha256 = Get-ExactTfvarString -Content $content -Name "runtime_candidate_stage_receipt_sha256" -AllowEmpty
+  $phaseBEvidenceObject = Get-ExactTfvarString -Content $content -Name "phase_b_evidence_object" -AllowEmpty
+  $phaseBEvidenceSha256 = Get-ExactTfvarString -Content $content -Name "phase_b_evidence_sha256" -AllowEmpty
+  $runtimeEvidenceCandidateManifestSha256 = Get-OptionalExactTfvarString -Content $content `
+    -Name "runtime_evidence_candidate_manifest_sha256" -Default ""
+  $runtimeEvidenceCandidateProfileSha256 = Get-OptionalExactTfvarString -Content $content `
+    -Name "runtime_evidence_candidate_profile_sha256" -Default ""
+  $runtimeEvidenceProfileObjectPath = Get-OptionalExactTfvarString -Content $content `
+    -Name "runtime_evidence_profile_object_path" -Default "disabled"
   $runtimeReviewSha = Get-ExactTfvarString -Content $content -Name "runtime_review_sha" -AllowEmpty
   $runtimePromotionSha = Get-ExactTfvarString -Content $content -Name "runtime_promotion_sha" -AllowEmpty
   $runtimeProductionManifestObject = Get-ExactTfvarString -Content $content -Name "runtime_production_manifest_object" -AllowEmpty
@@ -332,6 +372,12 @@ function Get-ExactInputs {
   $runtimeStageProductionReceiptSha256 = Get-ExactTfvarString -Content $content -Name "runtime_stage_production_receipt_sha256" -AllowEmpty
   if ($tfvarsProject -cne $ProjectId -or $runtimeStateBucket -ceq $TerraformStateBucket) {
     Stop-Safely "FOUNDATION_TFVARS_IDENTITY_MISMATCH"
+  }
+  if ($IsCandidateRotationAction -and
+      (-not $provisionRuntimeCandidate -or -not $provisionConnectorCandidate -or
+        $runtimeImageSourceSha -cnotmatch "^[a-f0-9]{40}$" -or
+        $runtimeImageSourceSha -ceq $RotateFromSourceSha)) {
+    Stop-Safely "FOUNDATION_ROTATION_INPUTS_INVALID"
   }
   if ($TerraformStateBucket -notmatch "(?:terraform-state|tfstate)" -or
       $TerraformStateBucket -match "(?:^|[.-])goog(?:[.-]|$)" -or
@@ -345,6 +391,14 @@ function Get-ExactInputs {
     provisionRuntimeCandidate = $provisionRuntimeCandidate
     provisionConnectorCandidate = $provisionConnectorCandidate
     runtimeImageSourceSha = $runtimeImageSourceSha
+    runtimeManifestObjectPath = $runtimeManifestObjectPath
+    runtimeCandidateStageReceiptObject = $runtimeCandidateStageReceiptObject
+    runtimeCandidateStageReceiptSha256 = $runtimeCandidateStageReceiptSha256
+    phaseBEvidenceObject = $phaseBEvidenceObject
+    phaseBEvidenceSha256 = $phaseBEvidenceSha256
+    runtimeEvidenceCandidateManifestSha256 = $runtimeEvidenceCandidateManifestSha256
+    runtimeEvidenceCandidateProfileSha256 = $runtimeEvidenceCandidateProfileSha256
+    runtimeEvidenceProfileObjectPath = $runtimeEvidenceProfileObjectPath
     runtimeReviewSha = $runtimeReviewSha
     runtimePromotionSha = $runtimePromotionSha
     runtimeProductionManifestObject = $runtimeProductionManifestObject
@@ -373,11 +427,39 @@ function Get-ModuleSourceDigest {
   return Get-Sha256Text (ConvertTo-CompactJson $records)
 }
 
+function Assert-ExactTerraformInputBinding {
+  param(
+    [Parameter(Mandatory = $true)]$Inputs,
+    [Parameter(Mandatory = $true)][string]$ExpectedTfvarsSha256,
+    [Parameter(Mandatory = $true)][string]$ExpectedModuleSourceSha256
+  )
+  if ($ExpectedTfvarsSha256 -cnotmatch "^[a-f0-9]{64}$" -or
+      $ExpectedModuleSourceSha256 -cnotmatch "^[a-f0-9]{64}$") {
+    Stop-Safely "FOUNDATION_TERRAFORM_INPUT_BINDING_INVALID"
+  }
+  $item = Get-Item -LiteralPath ([string]$Inputs.path) -Force -ErrorAction Stop
+  if ($item.PSIsContainer -or $item.Extension -cne ".tfvars" -or $item.Length -lt 1 -or
+      $item.Length -gt 1048576 -or
+      (($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) -or
+      [IO.Path]::GetFullPath($item.FullName) -cne [IO.Path]::GetFullPath([string]$Inputs.path)) {
+    Stop-Safely "FOUNDATION_TERRAFORM_INPUT_BINDING_INVALID"
+  }
+  $tfvarsSha256 = (Get-FileHash -LiteralPath $item.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+  $moduleSourceSha256 = Get-ModuleSourceDigest
+  if ($tfvarsSha256 -cne $ExpectedTfvarsSha256 -or
+      $moduleSourceSha256 -cne $ExpectedModuleSourceSha256) {
+    Stop-Safely "FOUNDATION_TERRAFORM_INPUT_BINDING_CHANGED"
+  }
+}
+
 function New-FoundationPlan {
   param([Parameter(Mandatory = $true)]$Inputs)
   $wrapperSha256 = (Get-FileHash -LiteralPath $PSCommandPath -Algorithm SHA256).Hash.ToLowerInvariant()
   $planKind = if ($IsActivationAction) {
     "azylgo-gcp-runtime-activation-plan"
+  }
+  elseif ($IsCandidateRotationAction) {
+    "azylgo-gcp-runtime-candidate-rotation-plan"
   }
   else {
     "azylgo-gcp-foundation-bootstrap-plan"
@@ -411,18 +493,50 @@ function New-FoundationPlan {
     }
     terraformGates = [ordered]@{
       provisionResources = $true
-      provisionRuntimeCandidate = $IsActivationAction -or $Inputs.provisionRuntimeCandidate
-      provisionConnectorCandidate = $IsActivationAction -or $Inputs.provisionConnectorCandidate
+      provisionRuntimeCandidate = $IsActivationAction -or $IsCandidateRotationAction -or
+        $Inputs.provisionRuntimeCandidate
+      provisionConnectorCandidate = $IsActivationAction -or $IsCandidateRotationAction -or
+        $Inputs.provisionConnectorCandidate
       activateRuntime     = $IsActivationAction
       savedPlanOnly       = $true
       deleteOrReplace     = if ($IsActivationAction) {
         "forbiddenExceptExactCandidateAuthorityRevocations"
+      } elseif ($IsCandidateRotationAction) {
+        "forbiddenExceptExactSourceBoundCandidateIamRotations"
       } else {
         "forbiddenExceptExactAuthorityMigrations"
+      }
+      candidateRotation = [ordered]@{
+        required      = $IsCandidateRotationAction
+        fromSourceSha = if ($IsCandidateRotationAction) { $RotateFromSourceSha } else { $null }
+        toSourceSha   = if ($IsCandidateRotationAction) { $Inputs.runtimeImageSourceSha } else { $null }
+        connector     = if ($IsCandidateRotationAction) { "exact-no-op" } else { $null }
+        runtimeStage  = if ($IsCandidateRotationAction) { "isolated-evidence" } else { $null }
       }
       exactCandidateAuthorityRevocations = [ordered]@{
         required = $IsActivationAction
         addresses = @(
+          "google_project_iam_member.gate_a_evidence_observer[0]",
+          "google_storage_bucket_iam_member.gate_a_evidence_release_io[0]",
+          "google_storage_bucket_iam_member.gate_a_evidence_manifest_reader[0]",
+          "google_storage_bucket_iam_member.gate_a_evidence_artifact_lock_reader[0]",
+          "google_storage_bucket_iam_member.gate_a_evidence_state_cas[0]",
+          "google_secret_manager_secret_iam_member.gate_a_evidence_internal_token[0]",
+          "google_secret_manager_secret_iam_member.gate_a_evidence_hmac[0]",
+          "google_artifact_registry_repository_iam_member.gate_a_evidence_tooling_reader[0]",
+          "google_compute_firewall.gate_a_evidence_models[0]",
+          "google_compute_firewall.gate_a_evidence_origin[0]",
+          "google_cloud_run_v2_job_iam_member.phase_b_updates_gate_a_evidence[0]",
+          "google_cloud_run_v2_job_iam_member.phase_b_executes_gate_a_evidence[0]",
+          "google_service_account_iam_member.phase_b_acts_as_gate_a_evidence[0]",
+          'google_cloud_run_v2_service_iam_member.phase_b_updates_gate_a_model_services["ocr"]',
+          'google_cloud_run_v2_service_iam_member.phase_b_updates_gate_a_model_services["translation"]',
+          'google_cloud_run_v2_service_iam_member.phase_b_updates_gate_a_model_services["retrieval"]',
+          "google_cloud_run_v2_service_iam_member.phase_b_updates_gate_a_gpu_service[0]",
+          'google_service_account_iam_member.phase_b_acts_as_gate_a_model_runtime["ocr"]',
+          'google_service_account_iam_member.phase_b_acts_as_gate_a_model_runtime["translation"]',
+          'google_service_account_iam_member.phase_b_acts_as_gate_a_model_runtime["retrieval"]',
+          "google_service_account_iam_member.phase_b_acts_as_gate_a_gpu_runtime[0]",
           "google_project_iam_member.runtime_evidence_monitoring[0]",
           "google_storage_bucket_iam_member.runtime_evidence_manifest_reader[0]",
           "google_storage_bucket_iam_member.runtime_evidence_phase_b_reader[0]",
@@ -431,6 +545,7 @@ function New-FoundationPlan {
           "google_storage_bucket_iam_member.phase_b_evidence_viewer[0]",
           "google_storage_bucket_iam_member.phase_b_production_preflight_objects[0]",
           "google_storage_bucket_iam_member.runtime_evidence_output_writer[0]",
+          "google_storage_bucket_iam_member.phase_b_runtime_evidence_review_reader[0]",
           "google_storage_bucket_iam_member.runtime_evidence_state_cas[0]",
           "google_secret_manager_secret_iam_member.runtime_evidence_hmac_access[0]",
           "google_compute_firewall.runtime_evidence_private_origin[0]",
@@ -1238,108 +1353,1166 @@ function Test-ExactPhaseBReleaseEvidenceReaderMigration {
   )
 }
 
+function Test-NoTruePlanUnknown {
+  param($Value)
+  if ($null -eq $Value) { return $true }
+  if ($Value -is [bool]) { return -not [bool]$Value }
+  if ($Value -is [string] -or $Value.GetType().IsValueType) { return $false }
+  if ($Value -is [Collections.IDictionary]) {
+    foreach ($entry in $Value.Values) {
+      if (-not (Test-NoTruePlanUnknown $entry)) { return $false }
+    }
+    return $true
+  }
+  if ($Value -is [Collections.IEnumerable]) {
+    foreach ($entry in $Value) {
+      if (-not (Test-NoTruePlanUnknown $entry)) { return $false }
+    }
+    return $true
+  }
+  foreach ($property in $Value.PSObject.Properties) {
+    if (-not (Test-NoTruePlanUnknown $property.Value)) { return $false }
+  }
+  return $true
+}
+
+function Test-ExactIamCondition {
+  param(
+    [Parameter(Mandatory = $true)]$Value,
+    [Parameter(Mandatory = $true)][string]$Title,
+    [Parameter(Mandatory = $true)][string]$Description,
+    [Parameter(Mandatory = $true)][string]$Expression
+  )
+  $conditionProperty = $Value.PSObject.Properties["condition"]
+  if ($null -eq $conditionProperty) { return $false }
+  [object[]]$conditions = @($conditionProperty.Value)
+  if ($conditions.Count -ne 1 -or $null -eq $conditions[0]) { return $false }
+  $condition = $conditions[0]
+  return [string]$condition.title -ceq $Title -and
+    [string]$condition.description -ceq $Description -and
+    [string]$condition.expression -ceq $Expression
+}
+
+function Test-NoIamCondition {
+  param([Parameter(Mandatory = $true)]$Value)
+  $conditionProperty = $Value.PSObject.Properties["condition"]
+  return $null -eq $conditionProperty -or @($conditionProperty.Value).Count -eq 0
+}
+
+function Get-ExactPlanResourceBeforeString {
+  param(
+    [Parameter(Mandatory = $true)]$Plan,
+    [Parameter(Mandatory = $true)][string]$Address,
+    [Parameter(Mandatory = $true)][string]$Name
+  )
+  $matches = @(@($Plan.resource_changes) | Where-Object {
+    [string]$_.address -ceq $Address -and @($_.change.actions).Count -eq 1 -and
+      [string]@($_.change.actions)[0] -ceq "no-op" -and $null -ne $_.change.before
+  })
+  if ($matches.Count -ne 1) { return $null }
+  $property = $matches[0].change.before.PSObject.Properties[$Name]
+  if ($null -eq $property -or -not ($property.Value -is [string]) -or
+      [string]::IsNullOrWhiteSpace([string]$property.Value)) { return $null }
+  return [string]$property.Value
+}
+
+function Test-ExactFirewallRevocation {
+  param(
+    [Parameter(Mandatory = $true)]$Before,
+    [Parameter(Mandatory = $true)]$Plan,
+    [Parameter(Mandatory = $true)][string]$Name,
+    [Parameter(Mandatory = $true)][int]$Priority,
+    [Parameter(Mandatory = $true)][string]$TargetTag,
+    [Parameter(Mandatory = $true)][string]$Port,
+    [Parameter(Mandatory = $true)][string]$AddressResource
+  )
+  $network = Get-ExactPlanResourceBeforeString -Plan $Plan `
+    -Address "google_compute_network.runtime[0]" -Name "self_link"
+  $ip = Get-ExactPlanResourceBeforeString -Plan $Plan -Address $AddressResource -Name "address"
+  if ($null -eq $network -or $null -eq $ip -or
+      $network -cne "https://www.googleapis.com/compute/v1/projects/$ProjectId/global/networks/azylgo-ai-cloud-run-private" -or
+      $ip -cnotmatch "^(?:10\.(?:[0-9]{1,3}\.){2}[0-9]{1,3}|172\.(?:1[6-9]|2[0-9]|3[01])\.(?:[0-9]{1,3}\.)[0-9]{1,3}|192\.168\.(?:[0-9]{1,3}\.)[0-9]{1,3})$") {
+    return $false
+  }
+  $allow = @($Before.allow)
+  return [string]$Before.project -ceq $ProjectId -and [string]$Before.name -ceq $Name -and
+    [string]$Before.network -ceq $network -and [string]$Before.direction -ceq "EGRESS" -and
+    [int64]$Before.priority -eq $Priority -and
+    @($Before.destination_ranges).Count -eq 1 -and
+    [string]@($Before.destination_ranges)[0] -ceq "$ip/32" -and
+    @($Before.source_ranges).Count -eq 0 -and @($Before.source_tags).Count -eq 0 -and
+    @($Before.target_service_accounts).Count -eq 0 -and
+    @($Before.target_tags).Count -eq 1 -and [string]@($Before.target_tags)[0] -ceq $TargetTag -and
+    @($Before.deny).Count -eq 0 -and $allow.Count -eq 1 -and
+    [string]$allow[0].protocol -ceq "tcp" -and @($allow[0].ports).Count -eq 1 -and
+    [string]@($allow[0].ports)[0] -ceq $Port
+}
+
 function Test-ExactCandidateAuthorityRevocation {
   param(
     [Parameter(Mandatory = $true)]$Resource,
     [Parameter(Mandatory = $true)][object[]]$Actions,
     [Parameter(Mandatory = $true)][string]$RuntimeStateBucket,
-    [Parameter(Mandatory = $true)][string]$RuntimeImageSourceSha
+    [Parameter(Mandatory = $true)][string]$RuntimeImageSourceSha,
+    [Parameter(Mandatory = $true)]$Plan
   )
   if ($Actions.Count -ne 1 -or $Actions[0] -cne "delete" -or
-      $null -eq $Resource.change.before -or $null -ne $Resource.change.after) {
+      $null -eq $Resource.change.before -or $null -ne $Resource.change.after -or
+      -not (Test-NoTruePlanUnknown $Resource.change.after_unknown)) {
     return $false
   }
   $address = [string]$Resource.address
   $before = $Resource.change.before
   $runtimeEvidenceMember = "serviceAccount:azylgo-ai-runtime-evidence@$ProjectId.iam.gserviceaccount.com"
   $phaseBMember = "serviceAccount:azylgo-ai-release-proof@$ProjectId.iam.gserviceaccount.com"
+  $gateAMember = "serviceAccount:azylgo-ai-gate-a-evidence@$ProjectId.iam.gserviceaccount.com"
   $releaseEvidenceBucket = "$ProjectId-release-evidence-eu"
   $launchBucket = "$ProjectId-runtime-evidence-launch-eu"
   $jobName = "azylgo-private-ai-runtime-evidence"
   $qualifiedJobName = "projects/$ProjectId/locations/$Region/jobs/$jobName"
+  $gateAJobName = "azylgo-private-ai-gate-a-evidence"
+  $qualifiedGateAJobName = "projects/$ProjectId/locations/$Region/jobs/$gateAJobName"
+  $gateAServiceAccount = "projects/$ProjectId/serviceAccounts/azylgo-ai-gate-a-evidence@$ProjectId.iam.gserviceaccount.com"
+  $runtimeServiceAccounts = @{
+    ocr = "azylgo-ai-run-ocr"; translation = "azylgo-ai-run-translate"
+    retrieval = "azylgo-ai-run-retrieval"; gpu = "azylgo-ai-run-gpu"
+  }
+  $runtimeServiceNames = @{
+    ocr = "azylgo-private-ai-ocr"; translation = "azylgo-private-ai-translation"
+    retrieval = "azylgo-private-ai-retrieval"; gpu = "azylgo-private-ai-gpu"
+  }
+  try {
+    $manifestPath = [string](Get-RequiredPlanVariableValue -Plan $Plan -Name "runtime_manifest_object_path")
+    $profilePath = [string](Get-RequiredPlanVariableValue -Plan $Plan -Name "runtime_evidence_profile_object_path")
+    $phaseBObject = [string](Get-RequiredPlanVariableValue -Plan $Plan -Name "phase_b_evidence_object")
+    $artifactPaths = Get-RequiredPlanVariableValue -Plan $Plan -Name "artifact_paths"
+    $secretVersions = Get-RequiredPlanVariableValue -Plan $Plan -Name "secret_versions"
+    $internalToken = $secretVersions.PSObject.Properties["internal_model_token"].Value
+    $tunnelHmac = $secretVersions.PSObject.Properties["tunnel_hmac"].Value
+    $internalTokenId = Get-RequiredObjectString -Value $internalToken -Name "secret_id"
+    $internalTokenVersion = Get-RequiredObjectString -Value $internalToken -Name "version"
+    $tunnelHmacId = Get-RequiredObjectString -Value $tunnelHmac -Name "secret_id"
+    $tunnelHmacVersion = Get-RequiredObjectString -Value $tunnelHmac -Name "version"
+    if ($manifestPath -cnotmatch "^runtime-candidates/$RuntimeImageSourceSha/[a-f0-9]{64}/model-manifest\.json$" -or
+        $profilePath -cnotmatch "^runtime-candidates/$RuntimeImageSourceSha/[a-f0-9]{64}/profile\.release\.json$" -or
+        $phaseBObject -cnotmatch "^gs://$([Text.RegularExpressions.Regex]::Escape($releaseEvidenceBucket))/[^#]+#[1-9][0-9]*$" -or
+        $internalTokenId -cne "azylgo-private-ai-internal-model-token" -or
+        $tunnelHmacId -cne "azylgo-private-ai-tunnel-hmac" -or
+        $internalTokenVersion -cnotmatch "^[1-9][0-9]*$" -or
+        $tunnelHmacVersion -cnotmatch "^[1-9][0-9]*$") { return $false }
+    $phaseBObjectName = ($phaseBObject.Substring(("gs://$releaseEvidenceBucket/").Length) -split "#", 2)[0]
+    $artifactLockClauses = @()
+    foreach ($key in @("ocr", "translation", "retrieval", "gpu")) {
+      $artifactPath = Get-RequiredObjectString -Value $artifactPaths -Name $key
+      if ($artifactPath -cmatch "(?:^|/)\.\.(?:/|$)" -or $artifactPath -cmatch "[\r\n]") { return $false }
+      $artifactLockClauses += "resource.name == `"projects/_/buckets/azylgo-private-ai-models-eu-20260831/objects/$artifactPath/artifact-lock.json`""
+    }
+    $artifactLockExpression = $artifactLockClauses -join " || "
+  }
+  catch { return $false }
 
   switch -CaseSensitive ($address) {
+    "google_project_iam_member.gate_a_evidence_observer[0]" {
+      return [string]$before.project -ceq $ProjectId -and
+        [string]$before.role -ceq "projects/$ProjectId/roles/azylgoGateAEvidenceObserver" -and
+        [string]$before.member -ceq $gateAMember -and (Test-NoIamCondition $before)
+    }
+    "google_storage_bucket_iam_member.gate_a_evidence_release_io[0]" {
+      return [string]$before.bucket -ceq $releaseEvidenceBucket -and
+        [string]$before.role -ceq "projects/$ProjectId/roles/azylgoGateAEvidenceObjectIo" -and
+        [string]$before.member -ceq $gateAMember -and
+        (Test-ExactIamCondition -Value $before -Title "exact-source-bound-gate-a-evidence" `
+          -Description "Create and get only immutable content-free evidence below the exact S0 Gate-A prefix." `
+          -Expression "resource.name.startsWith(`"projects/_/buckets/$releaseEvidenceBucket/objects/runtime-evidence/$RuntimeImageSourceSha/gate-a/`")")
+    }
+    "google_storage_bucket_iam_member.gate_a_evidence_manifest_reader[0]" {
+      return [string]$before.bucket -ceq "azylgo-private-ai-20260831-runtime-manifest-eu" -and
+        [string]$before.role -ceq "projects/$ProjectId/roles/azylgoRuntimeEvidenceObjectReader" -and
+        [string]$before.member -ceq $gateAMember -and
+        (Test-ExactIamCondition -Value $before -Title "exact-gate-a-manifest-inputs" `
+          -Description "Get only the staged S0 manifest and source-bound R tooling descriptors; no object listing is allowed." `
+          -Expression "resource.name == `"projects/_/buckets/azylgo-private-ai-20260831-runtime-manifest-eu/objects/$manifestPath`" || resource.name.startsWith(`"projects/_/buckets/azylgo-private-ai-20260831-runtime-manifest-eu/objects/runtime-candidates/$RuntimeImageSourceSha/gate-a/`")")
+    }
+    "google_storage_bucket_iam_member.gate_a_evidence_artifact_lock_reader[0]" {
+      return [string]$before.bucket -ceq "azylgo-private-ai-models-eu-20260831" -and
+        [string]$before.role -ceq "projects/$ProjectId/roles/azylgoRuntimeEvidenceObjectReader" -and
+        [string]$before.member -ceq $gateAMember -and
+        (Test-ExactIamCondition -Value $before -Title "exact-gate-a-artifact-locks" `
+          -Description "Get only the four reviewed artifact-lock objects; no model bytes or object listing is allowed." `
+          -Expression $artifactLockExpression)
+    }
+    "google_storage_bucket_iam_member.gate_a_evidence_state_cas[0]" {
+      return [string]$before.bucket -ceq $RuntimeStateBucket -and
+        [string]$before.role -ceq "projects/$ProjectId/roles/azylgoRuntimeEvidenceCas" -and
+        [string]$before.member -ceq $gateAMember -and
+        (Test-ExactIamCondition -Value $before -Title "exact-source-bound-gate-a-synthetic-cas" `
+          -Description "Create, get and generation-delete only synthetic Gate-A recovery state below the exact S0 prefix." `
+          -Expression "resource.name.startsWith(`"projects/_/buckets/$RuntimeStateBucket/objects/gate-a/$RuntimeImageSourceSha/`")")
+    }
+    "google_secret_manager_secret_iam_member.gate_a_evidence_internal_token[0]" {
+      return [string]$before.project -ceq $ProjectId -and
+        @($internalTokenId, "projects/$ProjectId/secrets/$internalTokenId") -ccontains [string]$before.secret_id -and
+        [string]$before.role -ceq "roles/secretmanager.secretAccessor" -and
+        [string]$before.member -ceq $gateAMember -and
+        (Test-ExactIamCondition -Value $before -Title "exact-gate-a-internal-token-version" `
+          -Description "Mount only the already reviewed immutable internal model token version." `
+          -Expression "resource.name == `"projects/$ExpectedProjectNumber/secrets/$internalTokenId/versions/$internalTokenVersion`"")
+    }
+    "google_secret_manager_secret_iam_member.gate_a_evidence_hmac[0]" {
+      return [string]$before.project -ceq $ProjectId -and
+        @($tunnelHmacId, "projects/$ProjectId/secrets/$tunnelHmacId") -ccontains [string]$before.secret_id -and
+        [string]$before.role -ceq "roles/secretmanager.secretAccessor" -and
+        [string]$before.member -ceq $gateAMember -and
+        (Test-ExactIamCondition -Value $before -Title "exact-gate-a-hmac-version" `
+          -Description "Mount only the reviewed immutable private-origin HMAC version." `
+          -Expression "resource.name == `"projects/$ExpectedProjectNumber/secrets/$tunnelHmacId/versions/$tunnelHmacVersion`"")
+    }
+    "google_artifact_registry_repository_iam_member.gate_a_evidence_tooling_reader[0]" {
+      return [string]$before.project -ceq $ProjectId -and [string]$before.location -ceq $Region -and
+        [string]$before.repository -ceq "azylgo-private-ai" -and
+        [string]$before.role -ceq "roles/artifactregistry.reader" -and
+        [string]$before.member -ceq $gateAMember -and (Test-NoIamCondition $before)
+    }
+    "google_compute_firewall.gate_a_evidence_models[0]" {
+      return Test-ExactFirewallRevocation -Before $before -Plan $Plan `
+        -Name "azylgo-ai-gate-a-models" -Priority 706 -TargetTag "azylgo-ai-gate-a-evidence" `
+        -Port "18081-18084" -AddressResource "google_compute_address.models[0]"
+    }
+    "google_compute_firewall.gate_a_evidence_origin[0]" {
+      return Test-ExactFirewallRevocation -Before $before -Plan $Plan `
+        -Name "azylgo-ai-gate-a-origin" -Priority 707 -TargetTag "azylgo-ai-gate-a-evidence" `
+        -Port "8443" -AddressResource "google_compute_address.origin[0]"
+    }
+    "google_cloud_run_v2_job_iam_member.phase_b_updates_gate_a_evidence[0]" {
+      return [string]$before.project -ceq $ProjectId -and [string]$before.location -ceq $Region -and
+        @($gateAJobName, $qualifiedGateAJobName) -ccontains [string]$before.name -and
+        [string]$before.role -ceq "roles/run.developer" -and [string]$before.member -ceq $phaseBMember -and
+        (Test-NoIamCondition $before)
+    }
+    "google_cloud_run_v2_job_iam_member.phase_b_executes_gate_a_evidence[0]" {
+      return [string]$before.project -ceq $ProjectId -and [string]$before.location -ceq $Region -and
+        @($gateAJobName, $qualifiedGateAJobName) -ccontains [string]$before.name -and
+        [string]$before.role -ceq "roles/run.invoker" -and [string]$before.member -ceq $phaseBMember -and
+        (Test-NoIamCondition $before)
+    }
+    "google_service_account_iam_member.phase_b_acts_as_gate_a_evidence[0]" {
+        return [string]$before.service_account_id -ceq $gateAServiceAccount -and
+        [string]$before.role -ceq "roles/iam.serviceAccountUser" -and
+        [string]$before.member -ceq $phaseBMember -and (Test-NoIamCondition $before)
+    }
+    { $_ -cmatch '^google_cloud_run_v2_service_iam_member\.phase_b_updates_gate_a_model_services\["(ocr|translation|retrieval)"\]$' } {
+      $key = [Text.RegularExpressions.Regex]::Match($address, '\["([^"\]]+)"\]$').Groups[1].Value
+      $name = [string]$runtimeServiceNames[$key]
+      $qualifiedName = "projects/$ProjectId/locations/$Region/services/$name"
+      return [string]$before.project -ceq $ProjectId -and [string]$before.location -ceq $Region -and
+        @($name, $qualifiedName) -ccontains [string]$before.name -and
+        [string]$before.role -ceq "roles/run.developer" -and [string]$before.member -ceq $phaseBMember -and
+        (Test-NoIamCondition $before)
+    }
+    "google_cloud_run_v2_service_iam_member.phase_b_updates_gate_a_gpu_service[0]" {
+      $name = [string]$runtimeServiceNames.gpu
+      $qualifiedName = "projects/$ProjectId/locations/$Region/services/$name"
+      return [string]$before.project -ceq $ProjectId -and [string]$before.location -ceq $Region -and
+        @($name, $qualifiedName) -ccontains [string]$before.name -and
+        [string]$before.role -ceq "roles/run.developer" -and [string]$before.member -ceq $phaseBMember -and
+        (Test-NoIamCondition $before)
+    }
+    { $_ -cmatch '^google_service_account_iam_member\.phase_b_acts_as_gate_a_model_runtime\["(ocr|translation|retrieval)"\]$' } {
+      $key = [Text.RegularExpressions.Regex]::Match($address, '\["([^"\]]+)"\]$').Groups[1].Value
+      $account = [string]$runtimeServiceAccounts[$key]
+      $qualifiedAccount = "projects/$ProjectId/serviceAccounts/$account@$ProjectId.iam.gserviceaccount.com"
+      return [string]$before.service_account_id -ceq $qualifiedAccount -and
+        [string]$before.role -ceq "roles/iam.serviceAccountUser" -and
+        [string]$before.member -ceq $phaseBMember -and (Test-NoIamCondition $before)
+    }
+    "google_service_account_iam_member.phase_b_acts_as_gate_a_gpu_runtime[0]" {
+      $account = [string]$runtimeServiceAccounts.gpu
+      $qualifiedAccount = "projects/$ProjectId/serviceAccounts/$account@$ProjectId.iam.gserviceaccount.com"
+      return [string]$before.service_account_id -ceq $qualifiedAccount -and
+        [string]$before.role -ceq "roles/iam.serviceAccountUser" -and
+        [string]$before.member -ceq $phaseBMember -and (Test-NoIamCondition $before)
+    }
     "google_project_iam_member.runtime_evidence_monitoring[0]" {
       return [string]$before.project -ceq $ProjectId -and
         [string]$before.role -ceq "projects/$ProjectId/roles/azylgoRuntimeEvidenceMonitoring" -and
-        [string]$before.member -ceq $runtimeEvidenceMember
+        [string]$before.member -ceq $runtimeEvidenceMember -and (Test-NoIamCondition $before)
     }
     "google_storage_bucket_iam_member.runtime_evidence_manifest_reader[0]" {
       return [string]$before.bucket -ceq "azylgo-private-ai-20260831-runtime-manifest-eu" -and
         [string]$before.role -ceq "projects/$ProjectId/roles/azylgoRuntimeEvidenceObjectReader" -and
-        [string]$before.member -ceq $runtimeEvidenceMember
+        [string]$before.member -ceq $runtimeEvidenceMember -and
+        (Test-ExactIamCondition -Value $before -Title "exact-runtime-evidence-input-objects" `
+          -Description "Read only the generated manifest and immutable candidate profile; no object listing is allowed." `
+          -Expression "resource.name == `"projects/_/buckets/azylgo-private-ai-20260831-runtime-manifest-eu/objects/$manifestPath`" || resource.name == `"projects/_/buckets/azylgo-private-ai-20260831-runtime-manifest-eu/objects/$profilePath`"")
     }
     "google_storage_bucket_iam_member.runtime_evidence_phase_b_reader[0]" {
       return [string]$before.bucket -ceq $releaseEvidenceBucket -and
         [string]$before.role -ceq "projects/$ProjectId/roles/azylgoRuntimeEvidenceObjectReader" -and
-        [string]$before.member -ceq $runtimeEvidenceMember
+        [string]$before.member -ceq $runtimeEvidenceMember -and
+        (Test-ExactIamCondition -Value $before -Title "exact-phase-b-generation-parent" `
+          -Description "Read only the exact Phase-B object name; runtime code additionally requires its exact generation and SHA-256." `
+          -Expression "resource.name == `"projects/_/buckets/$releaseEvidenceBucket/objects/$phaseBObjectName`"")
     }
     "google_storage_bucket_iam_member.runtime_evidence_launch_reader[0]" {
       return [string]$before.bucket -ceq $launchBucket -and
         [string]$before.role -ceq "projects/$ProjectId/roles/azylgoRuntimeEvidenceObjectReader" -and
-        [string]$before.member -ceq $runtimeEvidenceMember
+        [string]$before.member -ceq $runtimeEvidenceMember -and
+        (Test-ExactIamCondition -Value $before -Title "exact-runtime-evidence-launch-object" `
+          -Description "Read only the exact post-apply launch descriptor object; no listing or mutation is allowed." `
+          -Expression "resource.name == `"projects/_/buckets/$launchBucket/objects/runtime-evidence-launch/$RuntimeImageSourceSha/launch.json`"")
     }
     "google_storage_bucket_iam_member.phase_b_runtime_evidence_launch_reader[0]" {
-      $conditions = @($before.condition)
       return [string]$before.bucket -ceq $launchBucket -and
         [string]$before.role -ceq "projects/$ProjectId/roles/azylgoRuntimeEvidenceObjectReader" -and
-        [string]$before.member -ceq $phaseBMember -and $conditions.Count -eq 1 -and
-        [string]$conditions[0].title -ceq "exact-phase-b-runtime-evidence-launch-object" -and
-        [string]$conditions[0].expression -cmatch "^resource\.name == `"projects/_/buckets/$([Text.RegularExpressions.Regex]::Escape($launchBucket))/objects/runtime-evidence-launch/[a-f0-9]{40}/launch\.json`"$"
+        [string]$before.member -ceq $phaseBMember -and
+        (Test-ExactIamCondition -Value $before -Title "exact-phase-b-runtime-evidence-launch-object" `
+          -Description "Allow the Phase-B controller to get only the exact source-bound launch descriptor before Job execution; no listing or mutation is allowed." `
+          -Expression "resource.name == `"projects/_/buckets/$launchBucket/objects/runtime-evidence-launch/$RuntimeImageSourceSha/launch.json`"")
     }
     "google_storage_bucket_iam_member.phase_b_evidence_viewer[0]" {
-      $conditions = @($before.condition)
       $expectedExpression = "resource.name.startsWith(`"projects/_/buckets/$releaseEvidenceBucket/objects/private-ai-release/phase-a/`") || resource.name.startsWith(`"projects/_/buckets/$releaseEvidenceBucket/objects/private-ai-release/phase-b/`")"
       return [string]$before.bucket -ceq $releaseEvidenceBucket -and
         [string]$before.role -ceq "projects/$ProjectId/roles/azylgoPhaseBReleaseEvidenceGet" -and
-        [string]$before.member -ceq $phaseBMember -and $conditions.Count -eq 1 -and
-        [string]$conditions[0].title -ceq "phase-b-exact-release-evidence-prefixes" -and
-        [string]$conditions[0].expression -ceq $expectedExpression
+        [string]$before.member -ceq $phaseBMember -and
+        (Test-ExactIamCondition -Value $before -Title "phase-b-exact-release-evidence-prefixes" `
+          -Description "Phase B receives generation-qualified object references and may get objects only below the immutable Phase-A and Phase-B release prefixes." `
+          -Expression $expectedExpression)
     }
     "google_storage_bucket_iam_member.phase_b_production_preflight_objects[0]" {
-      $conditions = @($before.condition)
       $expectedExpression = "resource.name.startsWith(`"projects/_/buckets/azylgo-private-ai-models-eu-20260831/objects/release/activation-preflight/$RuntimeImageSourceSha/`")"
       return [string]$before.bucket -ceq "azylgo-private-ai-models-eu-20260831" -and
         [string]$before.role -ceq "projects/$ProjectId/roles/azylgoProductionPreflightObjects" -and
-        [string]$before.member -ceq $phaseBMember -and $conditions.Count -eq 1 -and
-        [string]$conditions[0].title -ceq "exact-s0-production-preflight-create-get" -and
-        [string]$conditions[0].expression -ceq $expectedExpression
+        [string]$before.member -ceq $phaseBMember -and
+        (Test-ExactIamCondition -Value $before -Title "exact-s0-production-preflight-create-get" `
+          -Description "The release controller may CAS-create or byte-exact-read only immutable activation preflight attestations for the exact runtime-image S0." `
+          -Expression $expectedExpression)
     }
     "google_storage_bucket_iam_member.runtime_evidence_output_writer[0]" {
       return [string]$before.bucket -ceq $releaseEvidenceBucket -and
         [string]$before.role -ceq "projects/$ProjectId/roles/azylgoRuntimeEvidenceObjectWriter" -and
-        [string]$before.member -ceq $runtimeEvidenceMember
+        [string]$before.member -ceq $runtimeEvidenceMember -and
+        (Test-ExactIamCondition -Value $before -Title "exact-runtime-evidence-output-object" `
+          -Description "Create and read back only the exact source-bound runtime evidence object." `
+          -Expression "resource.name == `"projects/_/buckets/$releaseEvidenceBucket/objects/runtime-evidence/$RuntimeImageSourceSha/evidence.json`"")
+    }
+    "google_storage_bucket_iam_member.phase_b_runtime_evidence_review_reader[0]" {
+      $expectedExpression = "resource.name.startsWith(`"projects/_/buckets/$releaseEvidenceBucket/objects/runtime-evidence/$RuntimeImageSourceSha/`")"
+      return [string]$before.bucket -ceq $releaseEvidenceBucket -and
+        [string]$before.role -ceq "projects/$ProjectId/roles/azylgoRuntimeEvidenceObjectReader" -and
+        [string]$before.member -ceq $phaseBMember -and
+        (Test-ExactIamCondition -Value $before -Title "source-bound-runtime-evidence-review" `
+          -Description "Get only generation-qualified Gate-A inputs below the exact S0 runtime-evidence prefix; no object listing or mutation is allowed." `
+          -Expression $expectedExpression)
     }
     "google_storage_bucket_iam_member.runtime_evidence_state_cas[0]" {
       return [string]$before.bucket -ceq $RuntimeStateBucket -and
         [string]$before.role -ceq "projects/$ProjectId/roles/azylgoRuntimeEvidenceCas" -and
-        [string]$before.member -ceq $runtimeEvidenceMember
+        [string]$before.member -ceq $runtimeEvidenceMember -and
+        (Test-ExactIamCondition -Value $before -Title "runtime-evidence-synthetic-cas-prefix" `
+          -Description "Create, read and delete only synthetic execution-owned CAS evidence." `
+          -Expression "resource.name.startsWith(`"projects/_/buckets/$RuntimeStateBucket/objects/private-ai-evidence/synthetic/v1/$RuntimeImageSourceSha/`")")
     }
     "google_secret_manager_secret_iam_member.runtime_evidence_hmac_access[0]" {
-      $expectedSecretId = "azylgo-private-ai-tunnel-hmac"
-      $qualifiedSecretId = "projects/$ProjectId/secrets/$expectedSecretId"
-      return @($expectedSecretId, $qualifiedSecretId) -ccontains [string]$before.secret_id -and
+      return [string]$before.project -ceq $ProjectId -and
+        @($tunnelHmacId, "projects/$ProjectId/secrets/$tunnelHmacId") -ccontains [string]$before.secret_id -and
         [string]$before.role -ceq "roles/secretmanager.secretAccessor" -and
-        [string]$before.member -ceq $runtimeEvidenceMember
+        [string]$before.member -ceq $runtimeEvidenceMember -and
+        (Test-ExactIamCondition -Value $before -Title "exact-runtime-evidence-hmac-version" `
+          -Description "Access only the reviewed immutable HMAC secret version used by the candidate evidence probe." `
+          -Expression "resource.name == `"projects/$ExpectedProjectNumber/secrets/$tunnelHmacId/versions/$tunnelHmacVersion`"")
     }
     "google_compute_firewall.runtime_evidence_private_origin[0]" {
-      return [string]$before.project -ceq $ProjectId -and
-        [string]$before.name -ceq "azylgo-ai-run-evidence-origin" -and
-        [string]$before.direction -ceq "EGRESS" -and [int64]$before.priority -eq 705
+      return Test-ExactFirewallRevocation -Before $before -Plan $Plan `
+        -Name "azylgo-ai-run-evidence-origin" -Priority 705 -TargetTag "azylgo-ai-runtime-evidence" `
+        -Port "8443" -AddressResource "google_compute_address.origin[0]"
     }
     "google_cloud_run_v2_job_iam_member.phase_b_executes_runtime_evidence[0]" {
       return [string]$before.project -ceq $ProjectId -and [string]$before.location -ceq $Region -and
         @($jobName, $qualifiedJobName) -ccontains [string]$before.name -and
-        [string]$before.role -ceq "roles/run.invoker" -and [string]$before.member -ceq $phaseBMember
+        [string]$before.role -ceq "roles/run.invoker" -and [string]$before.member -ceq $phaseBMember -and
+        (Test-NoIamCondition $before)
     }
     "google_cloud_run_v2_job_iam_member.phase_b_reads_runtime_evidence[0]" {
       return [string]$before.project -ceq $ProjectId -and [string]$before.location -ceq $Region -and
         @($jobName, $qualifiedJobName) -ccontains [string]$before.name -and
         [string]$before.role -ceq "projects/$ProjectId/roles/azylgoRuntimeEvidenceRead" -and
-        [string]$before.member -ceq $phaseBMember
+        [string]$before.member -ceq $phaseBMember -and (Test-NoIamCondition $before)
     }
     default { return $false }
   }
+}
+
+function Get-RequiredPlanVariableValue {
+  param(
+    [Parameter(Mandatory = $true)]$Plan,
+    [Parameter(Mandatory = $true)][string]$Name
+  )
+  $variable = $Plan.variables.PSObject.Properties[$Name]
+  if ($null -eq $variable -or $null -eq $variable.Value -or
+      $null -eq $variable.Value.PSObject.Properties["value"]) {
+    Stop-Safely "FOUNDATION_TERRAFORM_PLAN_SECURITY_VARIABLE_INVALID"
+  }
+  return $variable.Value.value
+}
+
+function Get-RequiredObjectString {
+  param(
+    [Parameter(Mandatory = $true)]$Value,
+    [Parameter(Mandatory = $true)][string]$Name
+  )
+  $property = $Value.PSObject.Properties[$Name]
+  if ($null -eq $property -or -not ($property.Value -is [string]) -or
+      [string]::IsNullOrWhiteSpace([string]$property.Value)) {
+    Stop-Safely "FOUNDATION_TERRAFORM_PLAN_SECURITY_VARIABLE_INVALID"
+  }
+  return [string]$property.Value
+}
+
+function Assert-ExactPlanSecurityVariables {
+  param(
+    [Parameter(Mandatory = $true)]$Plan,
+    [Parameter(Mandatory = $true)]$Inputs,
+    [Parameter(Mandatory = $true)][ValidateSet("Foundation", "CandidateRotation", "Activation")][string]$Mode
+  )
+  $bindings = [ordered]@{
+    runtime_image_source_sha = "runtimeImageSourceSha"
+    runtime_manifest_object_path = "runtimeManifestObjectPath"
+    runtime_candidate_stage_receipt_object = "runtimeCandidateStageReceiptObject"
+    runtime_candidate_stage_receipt_sha256 = "runtimeCandidateStageReceiptSha256"
+    phase_b_evidence_object = "phaseBEvidenceObject"
+    phase_b_evidence_sha256 = "phaseBEvidenceSha256"
+    runtime_evidence_candidate_manifest_sha256 = "runtimeEvidenceCandidateManifestSha256"
+    runtime_evidence_candidate_profile_sha256 = "runtimeEvidenceCandidateProfileSha256"
+    runtime_evidence_profile_object_path = "runtimeEvidenceProfileObjectPath"
+    runtime_review_sha = "runtimeReviewSha"
+    runtime_promotion_sha = "runtimePromotionSha"
+    runtime_production_manifest_object = "runtimeProductionManifestObject"
+    runtime_production_manifest_raw_sha256 = "runtimeProductionManifestRawSha256"
+    runtime_production_manifest_canonical_sha256 = "runtimeProductionManifestCanonicalSha256"
+    runtime_stage_production_receipt_object = "runtimeStageProductionReceiptObject"
+    runtime_stage_production_receipt_sha256 = "runtimeStageProductionReceiptSha256"
+  }
+  foreach ($binding in $bindings.GetEnumerator()) {
+    $hasInput = if ($Inputs -is [Collections.IDictionary]) {
+      $Inputs.Contains([string]$binding.Value)
+    } else {
+      $null -ne $Inputs.PSObject.Properties[[string]$binding.Value]
+    }
+    $inputValue = if ($Inputs -is [Collections.IDictionary]) {
+      $Inputs[[string]$binding.Value]
+    } else {
+      $Inputs.PSObject.Properties[[string]$binding.Value].Value
+    }
+    if (-not $hasInput -or
+        [string](Get-RequiredPlanVariableValue -Plan $Plan -Name ([string]$binding.Key)) -cne
+          [string]$inputValue) {
+      Stop-Safely "FOUNDATION_TERRAFORM_PLAN_INPUT_BINDING_INVALID"
+    }
+  }
+  $images = Get-RequiredPlanVariableValue -Plan $Plan -Name "images"
+  $imageNames = [ordered]@{
+    gateway_runtime = "gateway-runtime"; boundary_proxy = "boundary-proxy"
+    secret_bootstrap = "secret-bootstrap"; model_proxy = "model-proxy"; ocr = "ocr"
+    translation = "translation"; retrieval = "retrieval"; gpu_supervisor = "gpu-supervisor"
+    cloudflared = "cloudflared"
+  }
+  $actualImageKeys = @($images.PSObject.Properties | ForEach-Object { $_.Name } | Sort-Object -CaseSensitive)
+  $expectedImageKeys = @($imageNames.Keys | Sort-Object -CaseSensitive)
+  if ((ConvertTo-CompactJson $actualImageKeys) -cne (ConvertTo-CompactJson $expectedImageKeys)) {
+    Stop-Safely "FOUNDATION_TERRAFORM_PLAN_SECURITY_VARIABLE_INVALID"
+  }
+  foreach ($entry in $imageNames.GetEnumerator()) {
+    $image = Get-RequiredObjectString -Value $images -Name ([string]$entry.Key)
+    $expected = "^europe-west4-docker\.pkg\.dev/$([Regex]::Escape($ProjectId))/azylgo-private-ai/$([Regex]::Escape([string]$entry.Value))@sha256:[a-f0-9]{64}$"
+    if ($image -cnotmatch $expected) {
+      Stop-Safely "FOUNDATION_TERRAFORM_PLAN_SECURITY_VARIABLE_INVALID"
+    }
+  }
+  $secretVersions = Get-RequiredPlanVariableValue -Plan $Plan -Name "secret_versions"
+  $secretIds = [ordered]@{
+    gateway_tls_cert = "azylgo-private-ai-gateway-tls-cert"
+    gateway_tls_ca = "azylgo-private-ai-gateway-tls-ca"
+    gateway_tls_key = "azylgo-private-ai-gateway-tls-key"
+    input_unwrap_key = "azylgo-private-ai-input-unwrap-key"
+    internal_model_token = "azylgo-private-ai-internal-model-token"
+    tunnel_hmac = "azylgo-private-ai-tunnel-hmac"
+    tunnel_token = "azylgo-cloudflare-tunnel-token"
+  }
+  $actualSecretKeys = @($secretVersions.PSObject.Properties | ForEach-Object { $_.Name } | Sort-Object -CaseSensitive)
+  $expectedSecretKeys = @($secretIds.Keys | Sort-Object -CaseSensitive)
+  if ((ConvertTo-CompactJson $actualSecretKeys) -cne (ConvertTo-CompactJson $expectedSecretKeys)) {
+    Stop-Safely "FOUNDATION_TERRAFORM_PLAN_SECURITY_VARIABLE_INVALID"
+  }
+  $seenSecretIds = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+  foreach ($entry in $secretIds.GetEnumerator()) {
+    $secret = $secretVersions.PSObject.Properties[[string]$entry.Key].Value
+    $secretId = Get-RequiredObjectString -Value $secret -Name "secret_id"
+    $version = Get-RequiredObjectString -Value $secret -Name "version"
+    if ($secretId -cne [string]$entry.Value -or $version -cnotmatch "^[1-9][0-9]*$" -or
+        -not $seenSecretIds.Add($secretId)) {
+      Stop-Safely "FOUNDATION_TERRAFORM_PLAN_SECURITY_VARIABLE_INVALID"
+    }
+  }
+  $artifactPaths = Get-RequiredPlanVariableValue -Plan $Plan -Name "artifact_paths"
+  $expectedArtifactKeys = @("active_manifest", "distributed_attestation", "gpu", "ocr", "retrieval", "translation")
+  $actualArtifactKeys = @($artifactPaths.PSObject.Properties | ForEach-Object { $_.Name } | Sort-Object -CaseSensitive)
+  if ((ConvertTo-CompactJson $actualArtifactKeys) -cne
+      (ConvertTo-CompactJson @($expectedArtifactKeys | Sort-Object -CaseSensitive))) {
+    Stop-Safely "FOUNDATION_TERRAFORM_PLAN_SECURITY_VARIABLE_INVALID"
+  }
+  foreach ($property in $artifactPaths.PSObject.Properties) {
+    if (-not ($property.Value -is [string]) -or [string]$property.Value -cmatch "[\r\n\\]" -or
+        [string]$property.Value -cmatch "(?:^|/)\.\.(?:/|$)") {
+      Stop-Safely "FOUNDATION_TERRAFORM_PLAN_SECURITY_VARIABLE_INVALID"
+    }
+  }
+}
+
+function Copy-PlanValue {
+  param([Parameter(Mandatory = $true)]$Value)
+  return ConvertFrom-ExactJson (ConvertTo-CompactJson $Value) `
+    "FOUNDATION_TERRAFORM_PLAN_RESPONSE_INVALID"
+}
+
+function ConvertTo-CanonicalPlanValue {
+  param($Value)
+  if ($null -eq $Value -or $Value -is [string] -or $Value.GetType().IsValueType) {
+    return $Value
+  }
+  if ($Value -is [Collections.IDictionary]) {
+    $result = [ordered]@{}
+    foreach ($key in @($Value.Keys | ForEach-Object { [string]$_ } | Sort-Object -CaseSensitive)) {
+      $result[$key] = ConvertTo-CanonicalPlanValue $Value[$key]
+    }
+    return $result
+  }
+  if ($Value -is [Collections.IEnumerable]) {
+    $items = [Collections.ArrayList]::new()
+    foreach ($item in $Value) { $items.Add((ConvertTo-CanonicalPlanValue $item)) | Out-Null }
+    return ,([object[]]$items.ToArray())
+  }
+  $object = [ordered]@{}
+  foreach ($property in @($Value.PSObject.Properties | Sort-Object -Property Name -CaseSensitive)) {
+    $object[$property.Name] = ConvertTo-CanonicalPlanValue $property.Value
+  }
+  return $object
+}
+
+function Test-SafeCloudRunAfterUnknown {
+  param(
+    $Value,
+    [string]$Path = ""
+  )
+  if ($null -eq $Value) { return $true }
+  if ($Value -is [bool]) {
+    if (-not [bool]$Value) { return $true }
+    return $Path -cmatch "^(?:client|client_version|conditions|create_time|delete_time|effective_annotations|effective_labels|etag|execution_count|generation|latest_created_execution|latest_created_revision|latest_ready_revision|observed_generation|reconciling|terminal_condition|traffic_statuses|uid|update_time|uri|urls)$" -or
+      $Path -cmatch "^template\[0\]\.revision$" -or
+      $Path -cmatch "^template\[0\](?:\.template\[0\])?\.containers\[[0-9]+\]\.(?:base_image_uri|build_info)$"
+  }
+  if ($Value -is [string] -or $Value.GetType().IsValueType) { return $false }
+  if ($Value -is [Collections.IDictionary]) {
+    foreach ($key in $Value.Keys) {
+      $next = if ([string]::IsNullOrEmpty($Path)) { [string]$key } else { "$Path.$key" }
+      if (-not (Test-SafeCloudRunAfterUnknown -Value $Value[$key] -Path $next)) { return $false }
+    }
+    return $true
+  }
+  if ($Value -is [Collections.IEnumerable]) {
+    $index = 0
+    foreach ($item in $Value) {
+      if (-not (Test-SafeCloudRunAfterUnknown -Value $item -Path "$Path[$index]")) { return $false }
+      $index += 1
+    }
+    return $true
+  }
+  foreach ($property in $Value.PSObject.Properties) {
+    $next = if ([string]::IsNullOrEmpty($Path)) { $property.Name } else { "$Path.$($property.Name)" }
+    if (-not (Test-SafeCloudRunAfterUnknown -Value $property.Value -Path $next)) { return $false }
+  }
+  return $true
+}
+
+function Remove-CloudRunComputedProperties {
+  param([Parameter(Mandatory = $true)]$Value)
+  foreach ($name in @(
+      "client", "client_version", "conditions", "create_time", "delete_time",
+      "effective_annotations", "effective_labels", "etag", "execution_count", "generation",
+      "latest_created_execution", "latest_created_revision", "latest_ready_revision",
+      "observed_generation", "reconciling", "terminal_condition", "traffic_statuses", "uid",
+      "update_time", "uri", "urls"
+    )) {
+    $Value.PSObject.Properties.Remove($name)
+  }
+  foreach ($template in @($Value.template)) {
+    if ($null -eq $template) { continue }
+    $template.PSObject.Properties.Remove("revision")
+    $containerParents = @($template)
+    if ($null -ne $template.PSObject.Properties["template"]) {
+      $containerParents = @($template.template)
+    }
+    foreach ($parent in $containerParents) {
+      foreach ($container in @($parent.containers)) {
+        if ($null -eq $container) { continue }
+        $container.PSObject.Properties.Remove("base_image_uri")
+        $container.PSObject.Properties.Remove("build_info")
+      }
+    }
+  }
+}
+
+function Get-CloudRunContainerMap {
+  param(
+    [Parameter(Mandatory = $true)]$Value,
+    [Parameter(Mandatory = $true)][bool]$IsJob
+  )
+  $templates = @($Value.template)
+  if ($templates.Count -ne 1 -or $null -eq $templates[0]) { return $null }
+  $containerParent = $templates[0]
+  if ($IsJob) {
+    $taskTemplates = @($containerParent.template)
+    if ($taskTemplates.Count -ne 1 -or $null -eq $taskTemplates[0]) { return $null }
+    $containerParent = $taskTemplates[0]
+  }
+  $containers = @($containerParent.containers)
+  $map = [Collections.Generic.Dictionary[string,object]]::new([StringComparer]::Ordinal)
+  foreach ($container in $containers) {
+    if ($null -eq $container -or -not ($container.name -is [string]) -or
+        [string]::IsNullOrWhiteSpace([string]$container.name) -or
+        -not $map.TryAdd([string]$container.name, $container)) {
+      return $null
+    }
+  }
+  return $map
+}
+
+function Test-CloudRunScalarEnvValue {
+  param(
+    [Parameter(Mandatory = $true)]$Container,
+    [Parameter(Mandatory = $true)][string]$Name,
+    [Parameter(Mandatory = $true)][string]$Expected,
+    [switch]$Regex
+  )
+  $matches = @(@($Container.env) | Where-Object {
+    $_.PSObject.Properties["name"] -and $_.name -is [string] -and [string]$_.name -ceq $Name
+  })
+  $valueSourceProperty = if ($matches.Count -eq 1) { $matches[0].PSObject.Properties["value_source"] } else { $null }
+  if ($matches.Count -ne 1 -or -not ($matches[0].value -is [string]) -or
+      ($null -ne $valueSourceProperty -and @($valueSourceProperty.Value).Count -ne 0)) {
+    return $false
+  }
+  if ($Regex) { return [string]$matches[0].value -cmatch $Expected }
+  return [string]$matches[0].value -ceq $Expected
+}
+
+function Remove-CloudRunEnvNames {
+  param(
+    [Parameter(Mandatory = $true)]$Container,
+    [Parameter(Mandatory = $true)][string[]]$Names
+  )
+  $seen = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+  foreach ($entry in @($Container.env)) {
+    if ($null -eq $entry -or -not ($entry.name -is [string]) -or
+        -not $seen.Add([string]$entry.name)) {
+      return $false
+    }
+  }
+  $Container.env = @(@($Container.env) | Where-Object { $Names -cnotcontains [string]$_.name })
+  return $true
+}
+
+function Get-ServiceTransitionContract {
+  param([Parameter(Mandatory = $true)][string]$Address)
+  switch -CaseSensitive -Regex ($Address) {
+    '^google_cloud_run_v2_service\.model\["(ocr|translation|retrieval)"\]$' {
+      $key = [Text.RegularExpressions.Regex]::Match($Address, '\["([^"\]]+)"\]$').Groups[1].Value
+      return [ordered]@{
+        kind = "model"; key = $key; target = "specialist-adapter"
+        containers = @("immediate-listening-proxy", "secret-bootstrap", "specialist-adapter")
+        imageKeys = [ordered]@{
+          "immediate-listening-proxy" = "model_proxy"
+          "secret-bootstrap" = "secret_bootstrap"
+          "specialist-adapter" = $key
+        }
+        artifactEnv = "AZYLGO_MODEL_PATH"; artifactKey = $key
+      }
+    }
+    '^google_cloud_run_v2_service\.gpu\[0\]$' {
+      return [ordered]@{
+        kind = "gpu"; key = "gpu"; target = "gpu-supervisor"
+        containers = @("immediate-listening-proxy", "secret-bootstrap", "gpu-supervisor")
+        imageKeys = [ordered]@{
+          "immediate-listening-proxy" = "model_proxy"
+          "secret-bootstrap" = "secret_bootstrap"
+          "gpu-supervisor" = "gpu_supervisor"
+        }
+        artifactEnv = "AZYLGO_GPU_MODEL_PATH"; artifactKey = "gpu"
+      }
+    }
+    '^google_cloud_run_v2_service\.gateway\[0\]$' {
+      return [ordered]@{
+        kind = "gateway"; key = "gateway"; target = "gateway-runtime"
+        containers = @("immediate-boundary-and-model-router", "secret-bootstrap", "gateway-runtime")
+        imageKeys = [ordered]@{
+          "immediate-boundary-and-model-router" = "boundary_proxy"
+          "secret-bootstrap" = "secret_bootstrap"
+          "gateway-runtime" = "gateway_runtime"
+        }
+        artifactEnv = "AZYLGO_PREFLIGHT_ATTESTATION_PATH"; artifactKey = "distributed_attestation"
+      }
+    }
+    default { return $null }
+  }
+}
+
+function Test-ExactRuntimeCandidateRotationUpdate {
+  param(
+    [Parameter(Mandatory = $true)]$Resource,
+    [Parameter(Mandatory = $true)][object[]]$Actions,
+    [Parameter(Mandatory = $true)][string]$FromSourceSha,
+    [Parameter(Mandatory = $true)][string]$ToSourceSha,
+    [Parameter(Mandatory = $true)]$Plan
+  )
+  try {
+    if ($Actions.Count -ne 1 -or [string]$Actions[0] -cne "update" -or
+        $null -eq $Resource.change.before -or $null -eq $Resource.change.after -or
+        @($Resource.change.replace_paths).Count -ne 0 -or
+        -not (Test-SafeCloudRunAfterUnknown $Resource.change.after_unknown)) {
+      return $false
+    }
+    $before = Copy-PlanValue $Resource.change.before
+    $after = Copy-PlanValue $Resource.change.after
+    Remove-CloudRunComputedProperties $before
+    Remove-CloudRunComputedProperties $after
+    $images = Get-RequiredPlanVariableValue -Plan $Plan -Name "images"
+    $artifactPaths = Get-RequiredPlanVariableValue -Plan $Plan -Name "artifact_paths"
+    $manifestPath = [string](Get-RequiredPlanVariableValue -Plan $Plan -Name "runtime_manifest_object_path")
+    $phaseBObject = [string](Get-RequiredPlanVariableValue -Plan $Plan -Name "phase_b_evidence_object")
+    $phaseBSha = [string](Get-RequiredPlanVariableValue -Plan $Plan -Name "phase_b_evidence_sha256")
+    $manifestSha = [string](Get-RequiredPlanVariableValue -Plan $Plan -Name "runtime_evidence_candidate_manifest_sha256")
+    $profileSha = [string](Get-RequiredPlanVariableValue -Plan $Plan -Name "runtime_evidence_candidate_profile_sha256")
+    $profilePath = [string](Get-RequiredPlanVariableValue -Plan $Plan -Name "runtime_evidence_profile_object_path")
+    $manifestBucket = "azylgo-private-ai-20260831-runtime-manifest-eu"
+    $releaseBucket = "$ProjectId-release-evidence-eu"
+    $launchBucket = "$ProjectId-runtime-evidence-launch-eu"
+    $safeImage = "^europe-west4-docker\.pkg\.dev/$([Text.RegularExpressions.Regex]::Escape($ProjectId))/azylgo-private-ai/[a-z][a-z0-9._/-]{1,254}@sha256:[a-f0-9]{64}$"
+    $address = [string]$Resource.address
+    if ($address -ceq "google_cloud_run_v2_job.runtime_evidence[0]") {
+      $beforeContainers = Get-CloudRunContainerMap -Value $before -IsJob $true
+      $afterContainers = Get-CloudRunContainerMap -Value $after -IsJob $true
+      if ($null -eq $beforeContainers -or $null -eq $afterContainers -or
+          $beforeContainers.Count -ne 1 -or $afterContainers.Count -ne 1 -or
+          -not $beforeContainers.ContainsKey("runtime-evidence") -or
+          -not $afterContainers.ContainsKey("runtime-evidence")) { return $false }
+      $beforeContainer = $beforeContainers["runtime-evidence"]
+      $afterContainer = $afterContainers["runtime-evidence"]
+      $expectedImage = Get-RequiredObjectString -Value $images -Name "gateway_runtime"
+      if ([string]$beforeContainer.image -cnotmatch $safeImage -or
+          [string]$afterContainer.image -cne $expectedImage -or $expectedImage -cnotmatch $safeImage) {
+        return $false
+      }
+      $beforeContainer.PSObject.Properties.Remove("image")
+      $afterContainer.PSObject.Properties.Remove("image")
+      $beforePolicy = [string]$before.annotations.'azylgo.pl/private-ai-policy-sha256'
+      $afterPolicy = [string]$after.annotations.'azylgo.pl/private-ai-policy-sha256'
+      if ($beforePolicy -cnotmatch "^[a-f0-9]{64}$" -or $afterPolicy -cnotmatch "^[a-f0-9]{64}$" -or
+          $beforePolicy -ceq $afterPolicy -or
+          -not (Test-CloudRunScalarEnvValue $beforeContainer "AZYLGO_EVIDENCE_JOB_POLICY_SHA256" $beforePolicy) -or
+          -not (Test-CloudRunScalarEnvValue $afterContainer "AZYLGO_EVIDENCE_JOB_POLICY_SHA256" $afterPolicy)) {
+        return $false
+      }
+      $before.annotations.PSObject.Properties.Remove("azylgo.pl/private-ai-policy-sha256")
+      $after.annotations.PSObject.Properties.Remove("azylgo.pl/private-ai-policy-sha256")
+      $expectedAfter = [ordered]@{
+        AZYLGO_EVIDENCE_SOURCE_SHA = $ToSourceSha
+        AZYLGO_EVIDENCE_JOB_POLICY_SHA256 = $afterPolicy
+        AZYLGO_EVIDENCE_LAUNCH_GCS_OBJECT = "gs://$launchBucket/runtime-evidence-launch/$ToSourceSha/launch.json"
+        AZYLGO_EVIDENCE_CANDIDATE_MANIFEST_SHA256 = $manifestSha
+        AZYLGO_EVIDENCE_CANDIDATE_PROFILE_SHA256 = $profileSha
+        AZYLGO_EVIDENCE_PHASE_B_OBJECT = $phaseBObject
+        AZYLGO_EVIDENCE_PHASE_B_SHA256 = $phaseBSha
+        AZYLGO_EVIDENCE_CANDIDATE_MANIFEST_GCS_OBJECT = "gs://$manifestBucket/$manifestPath"
+        AZYLGO_EVIDENCE_CANDIDATE_PROFILE_GCS_OBJECT = "gs://$manifestBucket/$profilePath"
+        AZYLGO_EVIDENCE_OUTPUT_GCS_OBJECT = "gs://$releaseBucket/runtime-evidence/$ToSourceSha/evidence.json"
+      }
+      foreach ($entry in $expectedAfter.GetEnumerator()) {
+        if (-not (Test-CloudRunScalarEnvValue $afterContainer ([string]$entry.Key) ([string]$entry.Value))) {
+          return $false
+        }
+      }
+      $beforePatterns = [ordered]@{
+        AZYLGO_EVIDENCE_SOURCE_SHA = "^$FromSourceSha$"
+        AZYLGO_EVIDENCE_JOB_POLICY_SHA256 = "^[a-f0-9]{64}$"
+        AZYLGO_EVIDENCE_LAUNCH_GCS_OBJECT = "^gs://$([Text.RegularExpressions.Regex]::Escape($launchBucket))/runtime-evidence-launch/$FromSourceSha/launch\.json$"
+        AZYLGO_EVIDENCE_CANDIDATE_MANIFEST_SHA256 = "^[a-f0-9]{64}$"
+        AZYLGO_EVIDENCE_CANDIDATE_PROFILE_SHA256 = "^[a-f0-9]{64}$"
+        AZYLGO_EVIDENCE_PHASE_B_OBJECT = "^gs://$([Text.RegularExpressions.Regex]::Escape($releaseBucket))/private-ai-release/phase-b/$FromSourceSha/[^#]+#[1-9][0-9]*$"
+        AZYLGO_EVIDENCE_PHASE_B_SHA256 = "^[a-f0-9]{64}$"
+        AZYLGO_EVIDENCE_CANDIDATE_MANIFEST_GCS_OBJECT = "^gs://$manifestBucket/runtime-candidates/$FromSourceSha/[a-f0-9]{64}/model-manifest\.json$"
+        AZYLGO_EVIDENCE_CANDIDATE_PROFILE_GCS_OBJECT = "^gs://$manifestBucket/runtime-candidates/$FromSourceSha/[a-f0-9]{64}/profile\.release\.json$"
+        AZYLGO_EVIDENCE_OUTPUT_GCS_OBJECT = "^gs://$([Text.RegularExpressions.Regex]::Escape($releaseBucket))/runtime-evidence/$FromSourceSha/evidence\.json$"
+      }
+      foreach ($entry in $beforePatterns.GetEnumerator()) {
+        if (-not (Test-CloudRunScalarEnvValue $beforeContainer ([string]$entry.Key) ([string]$entry.Value) -Regex)) {
+          return $false
+        }
+      }
+      $allowedEnv = [string[]]@($expectedAfter.Keys)
+      if (-not (Remove-CloudRunEnvNames $beforeContainer $allowedEnv) -or
+          -not (Remove-CloudRunEnvNames $afterContainer $allowedEnv)) { return $false }
+    }
+    else {
+      $contract = Get-ServiceTransitionContract $address
+      if ($null -eq $contract) { return $false }
+      $beforeContainers = Get-CloudRunContainerMap -Value $before -IsJob $false
+      $afterContainers = Get-CloudRunContainerMap -Value $after -IsJob $false
+      if ($null -eq $beforeContainers -or $null -eq $afterContainers -or
+          $beforeContainers.Count -ne $contract.containers.Count -or
+          $afterContainers.Count -ne $contract.containers.Count) { return $false }
+      foreach ($containerName in $contract.containers) {
+        if (-not $beforeContainers.ContainsKey($containerName) -or
+            -not $afterContainers.ContainsKey($containerName)) { return $false }
+        $imageKey = [string]$contract.imageKeys[$containerName]
+        $expectedImage = Get-RequiredObjectString -Value $images -Name $imageKey
+        if ([string]$beforeContainers[$containerName].image -cnotmatch $safeImage -or
+            [string]$afterContainers[$containerName].image -cne $expectedImage -or
+            $expectedImage -cnotmatch $safeImage) { return $false }
+        $beforeContainers[$containerName].PSObject.Properties.Remove("image")
+        $afterContainers[$containerName].PSObject.Properties.Remove("image")
+      }
+      $beforeTarget = $beforeContainers[[string]$contract.target]
+      $afterTarget = $afterContainers[[string]$contract.target]
+      foreach ($pair in @(
+          @("AZYLGO_RUNTIME_STAGE", "isolated-evidence"),
+          @("AZYLGO_RUNTIME_ENTRYPOINT", "isolated-evidence-probe")
+        )) {
+        if (-not (Test-CloudRunScalarEnvValue $beforeTarget $pair[0] $pair[1]) -or
+            -not (Test-CloudRunScalarEnvValue $afterTarget $pair[0] $pair[1])) { return $false }
+      }
+      $expectedArtifactPath = "/artifacts/$(Get-RequiredObjectString -Value $artifactPaths -Name ([string]$contract.artifactKey))"
+      $expectedAfter = [ordered]@{
+        AZYLGO_ISOLATED_EVIDENCE_IMAGE_SOURCE_SHA = $ToSourceSha
+        AZYLGO_ISOLATED_EVIDENCE_PHASE_B_OBJECT = $phaseBObject
+        AZYLGO_ISOLATED_EVIDENCE_PHASE_B_SHA256 = $phaseBSha
+        AZYLGO_MANIFEST_PATH = "/runtime-manifest/$manifestPath"
+        ([string]$contract.artifactEnv) = $expectedArtifactPath
+      }
+      foreach ($entry in $expectedAfter.GetEnumerator()) {
+        if (-not (Test-CloudRunScalarEnvValue $afterTarget ([string]$entry.Key) ([string]$entry.Value))) {
+          return $false
+        }
+      }
+      $beforePatterns = [ordered]@{
+        AZYLGO_ISOLATED_EVIDENCE_IMAGE_SOURCE_SHA = "^$FromSourceSha$"
+        AZYLGO_ISOLATED_EVIDENCE_PHASE_B_OBJECT = "^gs://$([Text.RegularExpressions.Regex]::Escape($releaseBucket))/private-ai-release/phase-b/$FromSourceSha/[^#]+#[1-9][0-9]*$"
+        AZYLGO_ISOLATED_EVIDENCE_PHASE_B_SHA256 = "^[a-f0-9]{64}$"
+        AZYLGO_MANIFEST_PATH = "^/runtime-manifest/runtime-candidates/$FromSourceSha/[a-f0-9]{64}/model-manifest\.json$"
+        ([string]$contract.artifactEnv) = "^/artifacts/(?!.*(?:\.\.|\\))[^\r\n]{1,900}$"
+      }
+      foreach ($entry in $beforePatterns.GetEnumerator()) {
+        if (-not (Test-CloudRunScalarEnvValue $beforeTarget ([string]$entry.Key) ([string]$entry.Value) -Regex)) {
+          return $false
+        }
+      }
+      $allowedEnv = [string[]]@($expectedAfter.Keys)
+      if (-not (Remove-CloudRunEnvNames $beforeTarget $allowedEnv) -or
+          -not (Remove-CloudRunEnvNames $afterTarget $allowedEnv)) { return $false }
+    }
+    return (ConvertTo-CompactJson (ConvertTo-CanonicalPlanValue $before)) -ceq
+      (ConvertTo-CompactJson (ConvertTo-CanonicalPlanValue $after))
+  }
+  catch { return $false }
+}
+
+function Test-ExactRuntimeActivationUpdate {
+  param(
+    [Parameter(Mandatory = $true)]$Resource,
+    [Parameter(Mandatory = $true)][object[]]$Actions,
+    [Parameter(Mandatory = $true)][string]$RuntimeImageSourceSha,
+    [Parameter(Mandatory = $true)]$Plan
+  )
+  try {
+    if ($Actions.Count -ne 1 -or [string]$Actions[0] -cne "update" -or
+        $null -eq $Resource.change.before -or $null -eq $Resource.change.after -or
+        @($Resource.change.replace_paths).Count -ne 0 -or
+        -not (Test-SafeCloudRunAfterUnknown $Resource.change.after_unknown)) {
+      return $false
+    }
+    $before = Copy-PlanValue $Resource.change.before
+    $after = Copy-PlanValue $Resource.change.after
+    Remove-CloudRunComputedProperties $before
+    Remove-CloudRunComputedProperties $after
+    $images = Get-RequiredPlanVariableValue -Plan $Plan -Name "images"
+    $artifactPaths = Get-RequiredPlanVariableValue -Plan $Plan -Name "artifact_paths"
+    $manifestPath = [string](Get-RequiredPlanVariableValue -Plan $Plan -Name "runtime_manifest_object_path")
+    $phaseBObject = [string](Get-RequiredPlanVariableValue -Plan $Plan -Name "phase_b_evidence_object")
+    $phaseBSha = [string](Get-RequiredPlanVariableValue -Plan $Plan -Name "phase_b_evidence_sha256")
+    $reviewSha = [string](Get-RequiredPlanVariableValue -Plan $Plan -Name "runtime_review_sha")
+    $promotionSha = [string](Get-RequiredPlanVariableValue -Plan $Plan -Name "runtime_promotion_sha")
+    $productionObject = [string](Get-RequiredPlanVariableValue -Plan $Plan -Name "runtime_production_manifest_object")
+    $manifestRawSha = [string](Get-RequiredPlanVariableValue -Plan $Plan -Name "runtime_production_manifest_raw_sha256")
+    $receiptObject = [string](Get-RequiredPlanVariableValue -Plan $Plan -Name "runtime_stage_production_receipt_object")
+    $receiptSha = [string](Get-RequiredPlanVariableValue -Plan $Plan -Name "runtime_stage_production_receipt_sha256")
+    $manifestBucket = "azylgo-private-ai-20260831-runtime-manifest-eu"
+    $productionObjectName = ($productionObject -split "#", 2)[0]
+    $productionPrefix = "gs://$manifestBucket/"
+    if (-not $productionObjectName.StartsWith($productionPrefix, [StringComparison]::Ordinal)) { return $false }
+    $productionPath = $productionObjectName.Substring($productionPrefix.Length)
+    $address = [string]$Resource.address
+    if ($address -ceq "google_cloud_run_v2_job.runtime_evidence[0]") {
+      $beforeContainers = Get-CloudRunContainerMap -Value $before -IsJob $true
+      $afterContainers = Get-CloudRunContainerMap -Value $after -IsJob $true
+      if ($null -eq $beforeContainers -or $null -eq $afterContainers -or
+          $beforeContainers.Count -ne 1 -or $afterContainers.Count -ne 1 -or
+          -not $beforeContainers.ContainsKey("runtime-evidence") -or
+          -not $afterContainers.ContainsKey("runtime-evidence")) { return $false }
+      $beforeContainer = $beforeContainers["runtime-evidence"]
+      $afterContainer = $afterContainers["runtime-evidence"]
+      $expectedImage = Get-RequiredObjectString -Value $images -Name "gateway_runtime"
+      if ([string]$beforeContainer.image -cne $expectedImage -or
+          [string]$afterContainer.image -cne $expectedImage -or
+          -not (Test-CloudRunScalarEnvValue $beforeContainer "AZYLGO_EVIDENCE_SOURCE_SHA" $RuntimeImageSourceSha) -or
+          -not (Test-CloudRunScalarEnvValue $afterContainer "AZYLGO_EVIDENCE_SOURCE_SHA" $RuntimeImageSourceSha)) {
+        return $false
+      }
+      $beforePolicy = [string]$before.annotations.'azylgo.pl/private-ai-policy-sha256'
+      $afterPolicy = [string]$after.annotations.'azylgo.pl/private-ai-policy-sha256'
+      if ($beforePolicy -cnotmatch "^[a-f0-9]{64}$" -or $afterPolicy -cnotmatch "^[a-f0-9]{64}$" -or
+          $beforePolicy -ceq $afterPolicy -or
+          -not (Test-CloudRunScalarEnvValue $beforeContainer "AZYLGO_EVIDENCE_JOB_POLICY_SHA256" $beforePolicy) -or
+          -not (Test-CloudRunScalarEnvValue $afterContainer "AZYLGO_EVIDENCE_JOB_POLICY_SHA256" $afterPolicy)) {
+        return $false
+      }
+      $before.annotations.PSObject.Properties.Remove("azylgo.pl/private-ai-policy-sha256")
+      $after.annotations.PSObject.Properties.Remove("azylgo.pl/private-ai-policy-sha256")
+      if (-not (Remove-CloudRunEnvNames $beforeContainer @("AZYLGO_EVIDENCE_JOB_POLICY_SHA256")) -or
+          -not (Remove-CloudRunEnvNames $afterContainer @("AZYLGO_EVIDENCE_JOB_POLICY_SHA256"))) { return $false }
+    }
+    else {
+      $contract = Get-ServiceTransitionContract $address
+      if ($null -eq $contract) { return $false }
+      $beforeContainers = Get-CloudRunContainerMap -Value $before -IsJob $false
+      $afterContainers = Get-CloudRunContainerMap -Value $after -IsJob $false
+      if ($null -eq $beforeContainers -or $null -eq $afterContainers -or
+          $beforeContainers.Count -ne $contract.containers.Count -or
+          $afterContainers.Count -ne $contract.containers.Count) { return $false }
+      foreach ($containerName in $contract.containers) {
+        if (-not $beforeContainers.ContainsKey($containerName) -or
+            -not $afterContainers.ContainsKey($containerName)) { return $false }
+        $expectedImage = Get-RequiredObjectString -Value $images -Name ([string]$contract.imageKeys[$containerName])
+        if ([string]$beforeContainers[$containerName].image -cne $expectedImage -or
+            [string]$afterContainers[$containerName].image -cne $expectedImage) { return $false }
+      }
+      $beforeTarget = $beforeContainers[[string]$contract.target]
+      $afterTarget = $afterContainers[[string]$contract.target]
+      $expectedBefore = [ordered]@{
+        AZYLGO_RUNTIME_STAGE = "isolated-evidence"
+        AZYLGO_RUNTIME_ENTRYPOINT = "isolated-evidence-probe"
+        AZYLGO_ISOLATED_EVIDENCE_IMAGE_SOURCE_SHA = $RuntimeImageSourceSha
+        AZYLGO_ISOLATED_EVIDENCE_PHASE_B_OBJECT = $phaseBObject
+        AZYLGO_ISOLATED_EVIDENCE_PHASE_B_SHA256 = $phaseBSha
+        AZYLGO_MANIFEST_PATH = "/runtime-manifest/$manifestPath"
+      }
+      $expectedAfter = [ordered]@{
+        AZYLGO_RUNTIME_STAGE = "production"
+        AZYLGO_RUNTIME_ENTRYPOINT = "application-serving"
+        AZYLGO_RUNTIME_SOURCE_SHA = $RuntimeImageSourceSha
+        AZYLGO_RUNTIME_REVIEW_SHA = $reviewSha
+        AZYLGO_RUNTIME_PROMOTION_SHA = $promotionSha
+        AZYLGO_RUNTIME_MANIFEST_RAW_SHA256 = $manifestRawSha
+        AZYLGO_RUNTIME_STAGE_PRODUCTION_RECEIPT_OBJECT = $receiptObject
+        AZYLGO_RUNTIME_STAGE_PRODUCTION_RECEIPT_SHA256 = $receiptSha
+        AZYLGO_MANIFEST_PATH = "/runtime-manifest/$productionPath"
+      }
+      foreach ($entry in $expectedBefore.GetEnumerator()) {
+        if (-not (Test-CloudRunScalarEnvValue $beforeTarget ([string]$entry.Key) ([string]$entry.Value))) { return $false }
+      }
+      foreach ($entry in $expectedAfter.GetEnumerator()) {
+        if (-not (Test-CloudRunScalarEnvValue $afterTarget ([string]$entry.Key) ([string]$entry.Value))) { return $false }
+      }
+      $allowedEnv = [string[]]@($expectedBefore.Keys + $expectedAfter.Keys | Select-Object -Unique)
+      if ([string]$contract.kind -ceq "gateway") {
+        $preflightName = "AZYLGO_PREFLIGHT_ATTESTATION_PATH"
+        $expectedPreflight = "/artifacts/$(Get-RequiredObjectString -Value $artifactPaths -Name "distributed_attestation")"
+        if (-not (Test-CloudRunScalarEnvValue $beforeTarget $preflightName "^/artifacts/(?!.*(?:\.\.|\\))[^\r\n]{1,900}$" -Regex) -or
+            -not (Test-CloudRunScalarEnvValue $afterTarget $preflightName $expectedPreflight)) { return $false }
+        $allowedEnv += $preflightName
+      }
+      if (-not (Remove-CloudRunEnvNames $beforeTarget $allowedEnv) -or
+          -not (Remove-CloudRunEnvNames $afterTarget $allowedEnv)) { return $false }
+    }
+    return (ConvertTo-CompactJson (ConvertTo-CanonicalPlanValue $before)) -ceq
+      (ConvertTo-CompactJson (ConvertTo-CanonicalPlanValue $after))
+  }
+  catch { return $false }
+}
+
+function Test-ExactSourceBoundCandidateIamRotation {
+  param(
+    [Parameter(Mandatory = $true)]$Resource,
+    [Parameter(Mandatory = $true)][object[]]$Actions,
+    [Parameter(Mandatory = $true)][string]$FromSourceSha,
+    [Parameter(Mandatory = $true)][string]$ToSourceSha,
+    [Parameter(Mandatory = $true)][string]$RuntimeStateBucket,
+    [Parameter(Mandatory = $true)]$Plan
+  )
+  $afterUnknownProperty = $Resource.change.PSObject.Properties["after_unknown"]
+  if ($Actions.Count -ne 2 -or [string]$Actions[0] -cne "delete" -or
+      [string]$Actions[1] -cne "create" -or $null -eq $Resource.change.before -or
+      $null -eq $Resource.change.after -or $null -eq $afterUnknownProperty -or
+      -not (Test-NoTruePlanUnknown $afterUnknownProperty.Value)) {
+    return $false
+  }
+  $replacePaths = @($Resource.change.replace_paths)
+  if ($replacePaths.Count -ne 1) { return $false }
+  $segments = @($replacePaths[0])
+  if ($segments.Count -ne 3 -or [string]$segments[0] -cne "condition" -or
+      [int64]$segments[1] -ne 0 -or [string]$segments[2] -cne "expression") { return $false }
+  $runtimeManifestBucket = "azylgo-private-ai-20260831-runtime-manifest-eu"
+  $artifactBucket = "azylgo-private-ai-models-eu-20260831"
+  $releaseEvidenceBucket = "$ProjectId-release-evidence-eu"
+  $launchBucket = "$ProjectId-runtime-evidence-launch-eu"
+  $phaseBMember = "serviceAccount:azylgo-ai-release-proof@$ProjectId.iam.gserviceaccount.com"
+  $gateAMember = "serviceAccount:azylgo-ai-gate-a-evidence@$ProjectId.iam.gserviceaccount.com"
+  $runtimeMember = "serviceAccount:azylgo-ai-runtime-evidence@$ProjectId.iam.gserviceaccount.com"
+  $readerRole = "projects/$ProjectId/roles/azylgoRuntimeEvidenceObjectReader"
+  $casRole = "projects/$ProjectId/roles/azylgoRuntimeEvidenceCas"
+  try {
+    $manifestPath = [string](Get-RequiredPlanVariableValue -Plan $Plan -Name "runtime_manifest_object_path")
+    $profilePath = [string](Get-RequiredPlanVariableValue -Plan $Plan -Name "runtime_evidence_profile_object_path")
+    $phaseBObject = [string](Get-RequiredPlanVariableValue -Plan $Plan -Name "phase_b_evidence_object")
+    $artifactPaths = Get-RequiredPlanVariableValue -Plan $Plan -Name "artifact_paths"
+    if ($manifestPath -cnotmatch "^runtime-candidates/$ToSourceSha/[a-f0-9]{64}/model-manifest\.json$" -or
+        $profilePath -cnotmatch "^runtime-candidates/$ToSourceSha/[a-f0-9]{64}/profile\.release\.json$" -or
+        $phaseBObject -cnotmatch "^gs://$([Text.RegularExpressions.Regex]::Escape($releaseEvidenceBucket))/[^#]+#[1-9][0-9]*$") {
+      return $false
+    }
+    $phaseBObjectName = ($phaseBObject.Substring(("gs://$releaseEvidenceBucket/").Length) -split "#", 2)[0]
+    $artifactLockClauses = @()
+    foreach ($key in @("ocr", "translation", "retrieval", "gpu")) {
+      $artifactPath = Get-RequiredObjectString -Value $artifactPaths -Name $key
+      if ($artifactPath -cmatch "(?:^|/)\.\.(?:/|$)" -or $artifactPath -cmatch "[\r\n]") { return $false }
+      $artifactLockClauses += "resource.name == `"projects/_/buckets/$artifactBucket/objects/$artifactPath/artifact-lock.json`""
+    }
+    $artifactLockExpression = $artifactLockClauses -join " || "
+  }
+  catch { return $false }
+  $expected = @{
+    "google_storage_bucket_iam_member.phase_b_production_preflight_objects[0]" = @{
+      title = "exact-s0-production-preflight-create-get"; bucket = $artifactBucket
+      role = "projects/$ProjectId/roles/azylgoProductionPreflightObjects"; member = $phaseBMember
+      description = "The release controller may CAS-create or byte-exact-read only immutable activation preflight attestations for the exact runtime-image S0."
+      afterExpression = "resource.name.startsWith(`"projects/_/buckets/$artifactBucket/objects/release/activation-preflight/$ToSourceSha/`")"
+      beforePattern = "^resource\.name\.startsWith\(`"projects/_/buckets/$([Regex]::Escape($artifactBucket))/objects/release/activation-preflight/$FromSourceSha/`"\)$"
+    }
+    "google_storage_bucket_iam_member.gate_a_evidence_release_io[0]" = @{
+      title = "exact-source-bound-gate-a-evidence"; bucket = $releaseEvidenceBucket
+      role = "projects/$ProjectId/roles/azylgoGateAEvidenceObjectIo"; member = $gateAMember
+      description = "Create and get only immutable content-free evidence below the exact S0 Gate-A prefix."
+      afterExpression = "resource.name.startsWith(`"projects/_/buckets/$releaseEvidenceBucket/objects/runtime-evidence/$ToSourceSha/gate-a/`")"
+      beforePattern = "^resource\.name\.startsWith\(`"projects/_/buckets/$([Regex]::Escape($releaseEvidenceBucket))/objects/runtime-evidence/$FromSourceSha/gate-a/`"\)$"
+    }
+    "google_storage_bucket_iam_member.gate_a_evidence_manifest_reader[0]" = @{
+      title = "exact-gate-a-manifest-inputs"; bucket = $runtimeManifestBucket
+      role = $readerRole; member = $gateAMember
+      description = "Get only the staged S0 manifest and source-bound R tooling descriptors; no object listing is allowed."
+      afterExpression = "resource.name == `"projects/_/buckets/$runtimeManifestBucket/objects/$manifestPath`" || resource.name.startsWith(`"projects/_/buckets/$runtimeManifestBucket/objects/runtime-candidates/$ToSourceSha/gate-a/`")"
+      beforePattern = "^resource\.name == `"projects/_/buckets/$runtimeManifestBucket/objects/runtime-candidates/$FromSourceSha/[a-f0-9]{64}/model-manifest\.json`" \|\| resource\.name\.startsWith\(`"projects/_/buckets/$runtimeManifestBucket/objects/runtime-candidates/$FromSourceSha/gate-a/`"\)$"
+    }
+    "google_storage_bucket_iam_member.gate_a_evidence_artifact_lock_reader[0]" = @{
+      title = "exact-gate-a-artifact-locks"; bucket = $artifactBucket
+      role = $readerRole; member = $gateAMember
+      description = "Get only the four reviewed artifact-lock objects; no model bytes or object listing is allowed."
+      afterExpression = $artifactLockExpression
+      beforePattern = "^resource\.name == `"projects/_/buckets/$artifactBucket/objects/(?![^`"]*(?:\.\.|\\))[^`"]{1,900}/artifact-lock\.json`"(?: \|\| resource\.name == `"projects/_/buckets/$artifactBucket/objects/(?![^`"]*(?:\.\.|\\))[^`"]{1,900}/artifact-lock\.json`"){3}$"
+    }
+    "google_storage_bucket_iam_member.gate_a_evidence_state_cas[0]" = @{
+      title = "exact-source-bound-gate-a-synthetic-cas"; bucket = $RuntimeStateBucket
+      role = $casRole; member = $gateAMember
+      description = "Create, get and generation-delete only synthetic Gate-A recovery state below the exact S0 prefix."
+      afterExpression = "resource.name.startsWith(`"projects/_/buckets/$RuntimeStateBucket/objects/gate-a/$ToSourceSha/`")"
+      beforePattern = "^resource\.name\.startsWith\(`"projects/_/buckets/$([Regex]::Escape($RuntimeStateBucket))/objects/gate-a/$FromSourceSha/`"\)$"
+    }
+    "google_storage_bucket_iam_member.runtime_evidence_manifest_reader[0]" = @{
+      title = "exact-runtime-evidence-input-objects"; bucket = $runtimeManifestBucket
+      role = $readerRole; member = $runtimeMember
+      description = "Read only the generated manifest and immutable candidate profile; no object listing is allowed."
+      afterExpression = "resource.name == `"projects/_/buckets/$runtimeManifestBucket/objects/$manifestPath`" || resource.name == `"projects/_/buckets/$runtimeManifestBucket/objects/$profilePath`""
+      beforePattern = "^resource\.name == `"projects/_/buckets/$runtimeManifestBucket/objects/runtime-candidates/$FromSourceSha/[a-f0-9]{64}/model-manifest\.json`" \|\| resource\.name == `"projects/_/buckets/$runtimeManifestBucket/objects/runtime-candidates/$FromSourceSha/[a-f0-9]{64}/profile\.release\.json`"$"
+    }
+    "google_storage_bucket_iam_member.runtime_evidence_phase_b_reader[0]" = @{
+      title = "exact-phase-b-generation-parent"; bucket = $releaseEvidenceBucket
+      role = $readerRole; member = $runtimeMember
+      description = "Read only the exact Phase-B object name; runtime code additionally requires its exact generation and SHA-256."
+      afterExpression = "resource.name == `"projects/_/buckets/$releaseEvidenceBucket/objects/$phaseBObjectName`""
+      beforePattern = "^resource\.name == `"projects/_/buckets/$([Regex]::Escape($releaseEvidenceBucket))/objects/private-ai-release/phase-b/$FromSourceSha/[^`"\r\n]{1,900}`"$"
+    }
+    "google_storage_bucket_iam_member.runtime_evidence_launch_reader[0]" = @{
+      title = "exact-runtime-evidence-launch-object"; bucket = $launchBucket
+      role = $readerRole; member = $runtimeMember
+      description = "Read only the exact post-apply launch descriptor object; no listing or mutation is allowed."
+      afterExpression = "resource.name == `"projects/_/buckets/$launchBucket/objects/runtime-evidence-launch/$ToSourceSha/launch.json`""
+      beforePattern = "^resource\.name == `"projects/_/buckets/$([Regex]::Escape($launchBucket))/objects/runtime-evidence-launch/$FromSourceSha/launch\.json`"$"
+    }
+    "google_storage_bucket_iam_member.phase_b_runtime_evidence_launch_reader[0]" = @{
+      title = "exact-phase-b-runtime-evidence-launch-object"; bucket = $launchBucket
+      role = $readerRole; member = $phaseBMember
+      description = "Allow the Phase-B controller to get only the exact source-bound launch descriptor before Job execution; no listing or mutation is allowed."
+      afterExpression = "resource.name == `"projects/_/buckets/$launchBucket/objects/runtime-evidence-launch/$ToSourceSha/launch.json`""
+      beforePattern = "^resource\.name == `"projects/_/buckets/$([Regex]::Escape($launchBucket))/objects/runtime-evidence-launch/$FromSourceSha/launch\.json`"$"
+    }
+    "google_storage_bucket_iam_member.runtime_evidence_output_writer[0]" = @{
+      title = "exact-runtime-evidence-output-object"; bucket = $releaseEvidenceBucket
+      role = "projects/$ProjectId/roles/azylgoRuntimeEvidenceObjectWriter"; member = $runtimeMember
+      description = "Create and read back only the exact source-bound runtime evidence object."
+      afterExpression = "resource.name == `"projects/_/buckets/$releaseEvidenceBucket/objects/runtime-evidence/$ToSourceSha/evidence.json`""
+      beforePattern = "^resource\.name == `"projects/_/buckets/$([Regex]::Escape($releaseEvidenceBucket))/objects/runtime-evidence/$FromSourceSha/evidence\.json`"$"
+    }
+    "google_storage_bucket_iam_member.phase_b_runtime_evidence_review_reader[0]" = @{
+      title = "source-bound-runtime-evidence-review"; bucket = $releaseEvidenceBucket
+      role = $readerRole; member = $phaseBMember
+      description = "Get only generation-qualified Gate-A inputs below the exact S0 runtime-evidence prefix; no object listing or mutation is allowed."
+      afterExpression = "resource.name.startsWith(`"projects/_/buckets/$releaseEvidenceBucket/objects/runtime-evidence/$ToSourceSha/`")"
+      beforePattern = "^resource\.name\.startsWith\(`"projects/_/buckets/$([Regex]::Escape($releaseEvidenceBucket))/objects/runtime-evidence/$FromSourceSha/`"\)$"
+    }
+    "google_storage_bucket_iam_member.runtime_evidence_state_cas[0]" = @{
+      title = "runtime-evidence-synthetic-cas-prefix"; bucket = $RuntimeStateBucket
+      role = $casRole; member = $runtimeMember
+      description = "Create, read and delete only synthetic execution-owned CAS evidence."
+      afterExpression = "resource.name.startsWith(`"projects/_/buckets/$RuntimeStateBucket/objects/private-ai-evidence/synthetic/v1/$ToSourceSha/`")"
+      beforePattern = "^resource\.name\.startsWith\(`"projects/_/buckets/$([Regex]::Escape($RuntimeStateBucket))/objects/private-ai-evidence/synthetic/v1/$FromSourceSha/`"\)$"
+    }
+  }
+  $address = [string]$Resource.address
+  if (-not $expected.ContainsKey($address)) { return $false }
+  $identity = $expected[$address]
+  $before = $Resource.change.before
+  $after = $Resource.change.after
+  $beforeConditions = @($before.condition)
+  $afterConditions = @($after.condition)
+  if ($beforeConditions.Count -ne 1 -or $afterConditions.Count -ne 1 -or
+      [string]$before.bucket -cne [string]$identity.bucket -or
+      [string]$after.bucket -cne [string]$identity.bucket -or
+      [string]$before.role -cne [string]$identity.role -or
+      [string]$after.role -cne [string]$identity.role -or
+      [string]$before.member -cne [string]$identity.member -or
+      [string]$after.member -cne [string]$identity.member -or
+      [string]$beforeConditions[0].title -cne [string]$identity.title -or
+      [string]$afterConditions[0].title -cne [string]$identity.title -or
+      [string]$beforeConditions[0].description -cne [string]$identity.description -or
+      [string]$afterConditions[0].description -cne [string]$identity.description) {
+    return $false
+  }
+  $beforeExpression = [string]$beforeConditions[0].expression
+  $afterExpression = [string]$afterConditions[0].expression
+  if ([string]::IsNullOrWhiteSpace($beforeExpression) -or
+      [string]::IsNullOrWhiteSpace($afterExpression) -or
+      $beforeExpression -ceq $afterExpression -or
+      $beforeExpression -cnotmatch [string]$identity.beforePattern -or
+      $afterExpression -cne [string]$identity.afterExpression) {
+    return $false
+  }
+  return $true
 }
 
 function Get-TerraformPlanSummary {
@@ -1348,7 +2521,8 @@ function Get-TerraformPlanSummary {
     [Parameter(Mandatory = $true)][string]$PlanFile,
     [Parameter(Mandatory = $true)][string]$RuntimeStateBucket,
     [Parameter(Mandatory = $true)][string]$ProjectNumber,
-    [Parameter(Mandatory = $true)][ValidateSet("Foundation", "Activation")][string]$Mode,
+    [Parameter(Mandatory = $true)][ValidateSet("Foundation", "CandidateRotation", "Activation")][string]$Mode,
+    [Parameter(Mandatory = $true)]$Inputs,
     [string]$ExpectedProductionPreflightObjectPath = ""
   )
   $show = Invoke-RequiredNative -Executable $Tooling.terraform -Arguments @(
@@ -1357,6 +2531,7 @@ function Get-TerraformPlanSummary {
   $plan = ConvertFrom-ExactJson $show.stdout "FOUNDATION_TERRAFORM_PLAN_RESPONSE_INVALID"
   Assert-NoTerraformPlanSecretPayloadFields $plan
   $expectedActivation = $Mode -ceq "Activation"
+  $isCandidateRotation = $Mode -ceq "CandidateRotation"
   if ($plan.variables.provision_resources.value -ne $true -or
       $plan.variables.activate_runtime.value -ne $expectedActivation -or
       [string]$plan.variables.project_id.value -cne $ProjectId -or
@@ -1379,8 +2554,15 @@ function Get-TerraformPlanSummary {
   $provisionRuntimeCandidate = [bool]$candidateVariable.Value.value
   $provisionConnectorCandidate = [bool]$connectorVariable.Value.value
   $runtimeImageSourceSha = [string]$sourceVariable.Value.value
+  Assert-ExactPlanSecurityVariables -Plan $plan -Inputs $Inputs -Mode $Mode
   if ($expectedActivation -and (-not $provisionRuntimeCandidate -or -not $provisionConnectorCandidate)) {
     Stop-Safely "ACTIVATION_TERRAFORM_PLAN_GATES_INVALID"
+  }
+  if ($isCandidateRotation -and
+      (-not $provisionRuntimeCandidate -or -not $provisionConnectorCandidate -or
+        $RotateFromSourceSha -cnotmatch "^[a-f0-9]{40}$" -or
+        $runtimeImageSourceSha -ceq $RotateFromSourceSha)) {
+    Stop-Safely "FOUNDATION_ROTATION_PLAN_GATES_INVALID"
   }
   if ($expectedActivation) {
     $reviewSha = [string]$plan.variables.runtime_review_sha.value
@@ -1424,9 +2606,15 @@ function Get-TerraformPlanSummary {
   $counts = [ordered]@{
     create = 0; update = 0; read = 0; noOp = 0
     authorityHandoff = 0; wifSubjectRestriction = 0; phaseBReleaseReaderMigration = 0
-    candidateAuthorityRevocation = 0
-    connectorCandidateExisting = 0; runtimeCandidateExisting = 0; runtimeCandidateUnchanged = 0
+    candidateAuthorityRevocation = 0; candidateActivationUpdate = 0
+    connectorCandidateExisting = 0; connectorCandidateUnchanged = 0
+    runtimeCandidateExisting = 0; runtimeCandidateUnchanged = 0; runtimeCandidateRotated = 0
+    sourceBoundIamRotation = 0
   }
+  $runtimeRotationAddresses = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+  $sourceBoundIamRotationAddresses = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+  $candidateAuthorityRevocationAddresses = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+  $candidateActivationUpdateAddresses = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
   foreach ($resource in @($plan.resource_changes)) {
     $actions = @($resource.change.actions)
     if ([string]$resource.address -ceq "google_cloud_run_v2_job.runtime_evidence[0]" -and
@@ -1443,12 +2631,69 @@ function Get-TerraformPlanSummary {
       ) -and -not ($actions -contains "create") -and -not ($actions -contains "delete") -and
         $null -ne $resource.change.after) {
       $counts.connectorCandidateExisting += 1
+      if ($actions.Count -eq 1 -and [string]$actions[0] -ceq "no-op") {
+        $counts.connectorCandidateUnchanged += 1
+      }
     }
-    if ($expectedActivation -and (Test-ExactCandidateAuthorityRevocation -Resource $resource `
-        -Actions $actions -RuntimeStateBucket $RuntimeStateBucket `
-        -RuntimeImageSourceSha $runtimeImageSourceSha)) {
-      $counts.candidateAuthorityRevocation += 1
-      continue
+    if ($expectedActivation) {
+      if (Test-ExactCandidateAuthorityRevocation -Resource $resource `
+          -Actions $actions -RuntimeStateBucket $RuntimeStateBucket `
+          -RuntimeImageSourceSha $runtimeImageSourceSha -Plan $plan) {
+        if (-not $candidateAuthorityRevocationAddresses.Add([string]$resource.address)) {
+          Stop-Safely "ACTIVATION_DUPLICATE_RESOURCE_CHANGE"
+        }
+        $counts.candidateAuthorityRevocation += 1
+        continue
+      }
+      if (Test-ExactRuntimeActivationUpdate -Resource $resource -Actions $actions `
+          -RuntimeImageSourceSha $runtimeImageSourceSha -Plan $plan) {
+        if (-not $candidateActivationUpdateAddresses.Add([string]$resource.address)) {
+          Stop-Safely "ACTIVATION_DUPLICATE_RESOURCE_CHANGE"
+        }
+        $counts.candidateActivationUpdate += 1
+        $counts.update += 1
+        continue
+      }
+      if ($actions.Count -eq 1 -and [string]$actions[0] -ceq "no-op") {
+        $counts.noOp += 1
+        continue
+      }
+      if ([string]$resource.mode -ceq "data" -and $actions.Count -eq 1 -and
+          [string]$actions[0] -ceq "read") {
+        $counts.read += 1
+        continue
+      }
+      Stop-Safely "ACTIVATION_TERRAFORM_PLAN_UNEXPECTED_CHANGE"
+    }
+    if ($isCandidateRotation) {
+      if ($actions.Count -eq 1 -and [string]$actions[0] -ceq "no-op") {
+        $counts.noOp += 1
+        continue
+      }
+      if (Test-ExactRuntimeCandidateRotationUpdate -Resource $resource -Actions $actions `
+          -FromSourceSha $RotateFromSourceSha -ToSourceSha $runtimeImageSourceSha -Plan $plan) {
+        if (-not $runtimeRotationAddresses.Add([string]$resource.address)) {
+          Stop-Safely "FOUNDATION_ROTATION_DUPLICATE_RESOURCE_CHANGE"
+        }
+        $counts.runtimeCandidateRotated += 1
+        $counts.update += 1
+        continue
+      }
+      if (Test-ExactSourceBoundCandidateIamRotation -Resource $resource -Actions $actions `
+          -FromSourceSha $RotateFromSourceSha -ToSourceSha $runtimeImageSourceSha `
+          -RuntimeStateBucket $RuntimeStateBucket -Plan $plan) {
+        if (-not $sourceBoundIamRotationAddresses.Add([string]$resource.address)) {
+          Stop-Safely "FOUNDATION_ROTATION_DUPLICATE_RESOURCE_CHANGE"
+        }
+        $counts.sourceBoundIamRotation += 1
+        continue
+      }
+      if ([string]$resource.mode -ceq "data" -and $actions.Count -eq 1 -and
+          [string]$actions[0] -ceq "read") {
+        $counts.read += 1
+        continue
+      }
+      Stop-Safely "FOUNDATION_ROTATION_TERRAFORM_PLAN_UNEXPECTED_CHANGE"
     }
     if (-not $expectedActivation -and (Test-ExactPhaseBAuthorityHandoff `
         -Resource $resource -Actions $actions)) {
@@ -1474,18 +2719,69 @@ function Get-TerraformPlanSummary {
       else { $counts[$action] += 1 }
     }
   }
-  if ($expectedActivation -and $counts.candidateAuthorityRevocation -ne 13) {
+  if ($expectedActivation -and
+      ($counts.candidateAuthorityRevocation -ne 35 -or
+        $candidateAuthorityRevocationAddresses.Count -ne 35)) {
     Stop-Safely "ACTIVATION_CANDIDATE_AUTHORITY_REVOCATION_INCOMPLETE"
   }
+  if ($expectedActivation -and
+      ($counts.candidateActivationUpdate -ne 6 -or
+        $candidateActivationUpdateAddresses.Count -ne 6)) {
+    Stop-Safely "ACTIVATION_RUNTIME_TRANSITION_INCOMPLETE"
+  }
   if ($expectedActivation -and ($counts.runtimeCandidateExisting -ne 1 -or
-      $counts.connectorCandidateExisting -ne 2)) {
+      $counts.connectorCandidateExisting -ne 2 -or $counts.connectorCandidateUnchanged -ne 2)) {
     Stop-Safely "ACTIVATION_EXISTING_CANDIDATES_REQUIRED"
   }
-  if (-not $expectedActivation -and $provisionConnectorCandidate -and
+  if ($isCandidateRotation) {
+    $requiredRuntimeRotationAddresses = @(
+      'google_cloud_run_v2_service.model["ocr"]',
+      'google_cloud_run_v2_service.model["translation"]',
+      'google_cloud_run_v2_service.model["retrieval"]',
+      "google_cloud_run_v2_service.gpu[0]",
+      "google_cloud_run_v2_service.gateway[0]",
+      "google_cloud_run_v2_job.runtime_evidence[0]"
+    )
+    $requiredSourceBoundIamRotationAddresses = @(
+      "google_storage_bucket_iam_member.phase_b_production_preflight_objects[0]",
+      "google_storage_bucket_iam_member.gate_a_evidence_release_io[0]",
+      "google_storage_bucket_iam_member.gate_a_evidence_manifest_reader[0]",
+      "google_storage_bucket_iam_member.gate_a_evidence_state_cas[0]",
+      "google_storage_bucket_iam_member.runtime_evidence_manifest_reader[0]",
+      "google_storage_bucket_iam_member.runtime_evidence_phase_b_reader[0]",
+      "google_storage_bucket_iam_member.runtime_evidence_launch_reader[0]",
+      "google_storage_bucket_iam_member.phase_b_runtime_evidence_launch_reader[0]",
+      "google_storage_bucket_iam_member.runtime_evidence_output_writer[0]",
+      "google_storage_bucket_iam_member.phase_b_runtime_evidence_review_reader[0]",
+      "google_storage_bucket_iam_member.runtime_evidence_state_cas[0]"
+    )
+    if ($counts.runtimeCandidateExisting -ne 1 -or $counts.runtimeCandidateUnchanged -ne 0 -or
+        $counts.runtimeCandidateRotated -ne $requiredRuntimeRotationAddresses.Count -or
+        $counts.connectorCandidateExisting -ne 2 -or $counts.connectorCandidateUnchanged -ne 2 -or
+        @($requiredRuntimeRotationAddresses | Where-Object {
+          -not $runtimeRotationAddresses.Contains($_)
+        }).Count -ne 0) {
+      Stop-Safely "FOUNDATION_ROTATION_RUNTIME_TRANSITION_INCOMPLETE"
+    }
+    $optionalArtifactLockAddress =
+      "google_storage_bucket_iam_member.gate_a_evidence_artifact_lock_reader[0]"
+    if ($counts.sourceBoundIamRotation -notin @(11, 12) -or
+        $sourceBoundIamRotationAddresses.Count -ne $counts.sourceBoundIamRotation -or
+        @($requiredSourceBoundIamRotationAddresses | Where-Object {
+          -not $sourceBoundIamRotationAddresses.Contains($_)
+        }).Count -ne 0 -or
+        ($counts.sourceBoundIamRotation -eq 12 -and
+          -not $sourceBoundIamRotationAddresses.Contains($optionalArtifactLockAddress))) {
+      Stop-Safely "FOUNDATION_ROTATION_IAM_TRANSITION_INCOMPLETE"
+    }
+  }
+  if (-not $expectedActivation -and -not $isCandidateRotation -and
+      $provisionConnectorCandidate -and
       $counts.runtimeCandidateExisting -ne 1) {
     Stop-Safely "FOUNDATION_CONNECTOR_REQUIRES_EXISTING_RUNTIME_CANDIDATE"
   }
-  if (-not $expectedActivation -and $provisionConnectorCandidate -and
+  if (-not $expectedActivation -and -not $isCandidateRotation -and
+      $provisionConnectorCandidate -and
       $counts.runtimeCandidateUnchanged -ne 1) {
     Stop-Safely "FOUNDATION_CONNECTOR_REQUIRES_UNCHANGED_RUNTIME_CANDIDATE"
   }
@@ -1500,6 +2796,8 @@ function Get-TerraformPlanSummary {
     provisionRuntimeCandidate = $provisionRuntimeCandidate
     provisionConnectorCandidate = $provisionConnectorCandidate
     activateRuntime           = $expectedActivation
+    mode                      = $Mode
+    rotateFromSourceSha       = if ($isCandidateRotation) { $RotateFromSourceSha } else { $null }
     runtimeImageSourceSha     = $runtimeImageSourceSha
     runtimeStateBucket        = $RuntimeStateBucket
     changes                   = $counts
@@ -1632,7 +2930,16 @@ function Publish-RuntimeEvidenceLaunchDescriptor {
     [Parameter(Mandatory = $true)][string]$JobContractFile,
     [Parameter(Mandatory = $true)][string]$JobContractReadbackFile
   )
-  if ($Summary.provisionConnectorCandidate -eq $true) {
+  $rotationPublishAllowed = $Summary.provisionConnectorCandidate -eq $true -and
+    [string]$Summary.mode -ceq "CandidateRotation" -and
+    $Summary.activateRuntime -eq $false -and
+    [string]$Summary.rotateFromSourceSha -cmatch "^[a-f0-9]{40}$" -and
+    [string]$Summary.rotateFromSourceSha -cne [string]$Summary.runtimeImageSourceSha -and
+    $null -ne $Summary.changes -and
+    [int64]$Summary.changes.runtimeCandidateRotated -eq 6 -and
+    [int64]$Summary.changes.connectorCandidateUnchanged -eq 2 -and
+    [int64]$Summary.changes.sourceBoundIamRotation -in @(11, 12)
+  if ($Summary.provisionConnectorCandidate -eq $true -and -not $rotationPublishAllowed) {
     Stop-Safely "FOUNDATION_LAUNCH_DESCRIPTOR_REPUBLISH_REFUSED"
   }
   $validated = Get-ValidatedRuntimeEvidenceJobContract -Tooling $Tooling -Summary $Summary
@@ -2091,10 +3398,13 @@ function Invoke-TerraformFoundationProvision {
     [Parameter(Mandatory = $true)]$Tooling,
     [Parameter(Mandatory = $true)]$Inputs,
     [Parameter(Mandatory = $true)][string]$ProjectNumber,
-    [Parameter(Mandatory = $true)][ValidateSet("Foundation", "Activation")][string]$Mode,
+    [Parameter(Mandatory = $true)][ValidateSet("Foundation", "CandidateRotation", "Activation")][string]$Mode,
+    [Parameter(Mandatory = $true)][string]$ExpectedTfvarsSha256,
+    [Parameter(Mandatory = $true)][string]$ExpectedModuleSourceSha256,
     $ActivationPromotion = $null
   )
   $isActivation = $Mode -ceq "Activation"
+  $isCandidateRotation = $Mode -ceq "CandidateRotation"
   $expectedProductionPreflightObjectPath = if ($isActivation) {
     if ($null -eq $ActivationPromotion -or
         [string]::IsNullOrWhiteSpace([string]$ActivationPromotion.preflightObjectPath)) {
@@ -2148,9 +3458,18 @@ function Invoke-TerraformFoundationProvision {
             "-var=provision_connector_candidate=true", "-var=activate_runtime=true"
           )
         }
+        elseif ($isCandidateRotation) {
+          @(
+            "-var=provision_resources=true", "-var=provision_runtime_candidate=true",
+            "-var=provision_connector_candidate=true", "-var=activate_runtime=false"
+          )
+        }
         else {
           @("-var=provision_resources=true", "-var=activate_runtime=false")
         }
+        Assert-ExactTerraformInputBinding -Inputs $Inputs `
+          -ExpectedTfvarsSha256 $ExpectedTfvarsSha256 `
+          -ExpectedModuleSourceSha256 $ExpectedModuleSourceSha256
         Invoke-RequiredNative -Executable $Tooling.terraform -Arguments (@(
           "-chdir=$ModulePath", "plan", "-input=false", "-lock=true", "-lock-timeout=60s",
           "-no-color", "-out=$planFile", "-var-file=$($Inputs.path)",
@@ -2158,12 +3477,20 @@ function Invoke-TerraformFoundationProvision {
         ) + $gateArguments) -Failure "FOUNDATION_TERRAFORM_PLAN_FAILED" | Out-Null
         $summary = Get-TerraformPlanSummary -Tooling $Tooling -PlanFile $planFile `
           -RuntimeStateBucket $Inputs.runtimeStateBucket -ProjectNumber $ProjectNumber -Mode $Mode `
-          -ExpectedProductionPreflightObjectPath $expectedProductionPreflightObjectPath
+          -Inputs $Inputs -ExpectedProductionPreflightObjectPath $expectedProductionPreflightObjectPath
         $reusedLaunchDescriptor = $null
-        if (-not $isActivation -and $summary.provisionConnectorCandidate -eq $true) {
+        if (-not $isActivation -and -not $isCandidateRotation -and
+            $summary.provisionConnectorCandidate -eq $true) {
           $reusedLaunchDescriptor = Reuse-RuntimeEvidenceLaunchDescriptor -Tooling $Tooling `
             -Summary $summary -FinalReadbackFile $launchFinalReadbackFile `
             -JobContractReadbackFile $jobContractReadbackFile
+        }
+        Assert-ExactTerraformInputBinding -Inputs $Inputs `
+          -ExpectedTfvarsSha256 $ExpectedTfvarsSha256 `
+          -ExpectedModuleSourceSha256 $ExpectedModuleSourceSha256
+        $preApplyPlanSha256 = (Get-FileHash -LiteralPath $planFile -Algorithm SHA256).Hash.ToLowerInvariant()
+        if ($preApplyPlanSha256 -cne [string]$summary.sha256) {
+          Stop-Safely "FOUNDATION_SAVED_PLAN_CHANGED_BEFORE_APPLY"
         }
         Invoke-RequiredNative -Executable $Tooling.terraform -Arguments @(
           "-chdir=$ModulePath", "apply", "-input=false", "-lock=true", "-lock-timeout=60s",
@@ -2242,7 +3569,7 @@ try {
   $Plan = New-FoundationPlan -Inputs $Inputs
   $PlanDigest = $Plan.digest
 
-  if ($Action -in @("plan", "activation-plan")) {
+  if ($Action -in @("plan", "rotation-plan", "activation-plan")) {
     $evidence = [ordered]@{
       schemaVersion = 1
       kind          = $Plan.contract.kind
@@ -2277,12 +3604,17 @@ try {
     Assert-ActivationRequiredApis -Tooling $Tooling
     $ActivationPromotion = Assert-ActivationPromotionContract -Tooling $Tooling -Inputs $Inputs
   }
+  elseif ($IsCandidateRotationAction -and $State.bucketStatus -cne "exact-existing") {
+    Stop-Safely "FOUNDATION_ROTATION_TERRAFORM_STATE_BUCKET_MISSING"
+  }
 
-  if ($Action -in @("preflight", "activation-preflight")) {
+  if ($Action -in @("preflight", "rotation-preflight", "activation-preflight")) {
     $evidence = [ordered]@{
       schemaVersion = 1
       kind          = if ($IsActivationAction) {
         "azylgo-gcp-runtime-activation-preflight"
+      } elseif ($IsCandidateRotationAction) {
+        "azylgo-gcp-runtime-candidate-rotation-preflight"
       } else {
         "azylgo-gcp-foundation-bootstrap-preflight"
       }
@@ -2326,10 +3658,23 @@ try {
     return
   }
 
-  $Mode = if ($IsActivationAction) { "Activation" } else { "Foundation" }
-  $FailureCode = if ($IsActivationAction) { "ACTIVATION_APPLY_FAILED" } else { "FOUNDATION_PROVISION_FAILED" }
+  $Mode = if ($IsActivationAction) {
+    "Activation"
+  } elseif ($IsCandidateRotationAction) {
+    "CandidateRotation"
+  } else {
+    "Foundation"
+  }
+  $FailureCode = if ($IsActivationAction) {
+    "ACTIVATION_APPLY_FAILED"
+  } elseif ($IsCandidateRotationAction) {
+    "FOUNDATION_ROTATION_APPLY_FAILED"
+  } else {
+    "FOUNDATION_PROVISION_FAILED"
+  }
   $bucketCreated = $false
-  if (-not $IsActivationAction -and $State.bucketStatus -eq "absent") {
+  if (-not $IsActivationAction -and -not $IsCandidateRotationAction -and
+      $State.bucketStatus -eq "absent") {
     New-ExactTerraformStateBucket -Tooling $Tooling
     $bucketCreated = $true
     $State = Get-GcpFoundationState -Tooling $Tooling
@@ -2338,7 +3683,9 @@ try {
     }
   }
   $TerraformPlan = Invoke-TerraformFoundationProvision -Tooling $Tooling -Inputs $Inputs `
-    -ProjectNumber $State.projectNumber -Mode $Mode -ActivationPromotion $ActivationPromotion
+    -ProjectNumber $State.projectNumber -Mode $Mode -ActivationPromotion $ActivationPromotion `
+    -ExpectedTfvarsSha256 ([string]$Plan.contract.module.tfvarsSha256) `
+    -ExpectedModuleSourceSha256 ([string]$Plan.contract.module.sourceSha256)
   if ($IsActivationAction) {
     $evidence = [ordered]@{
       schemaVersion = 1
@@ -2362,7 +3709,9 @@ try {
         activateRuntime             = $true
         savedPlanApplied            = $true
         exactCandidateAuthorityRevocationsApplied =
-          ($TerraformPlan.changes.candidateAuthorityRevocation -eq 13)
+          ($TerraformPlan.changes.candidateAuthorityRevocation -eq 35)
+        exactRuntimeActivationUpdatesApplied =
+          ($TerraformPlan.changes.candidateActivationUpdate -eq 6)
         destructiveDeleteOrReplaceApplied = $false
       }
       postApply = $TerraformPlan.postApply
@@ -2382,7 +3731,11 @@ try {
   else {
     $evidence = [ordered]@{
     schemaVersion = 1
-    kind          = "azylgo-gcp-foundation-bootstrap-provision"
+    kind          = if ($IsCandidateRotationAction) {
+      "azylgo-gcp-runtime-candidate-rotation"
+    } else {
+      "azylgo-gcp-foundation-bootstrap-provision"
+    }
     result        = "pass"
     planDigest    = $PlanDigest
     terraformState = [ordered]@{
@@ -2403,13 +3756,31 @@ try {
       provisionConnectorCandidate = [bool]$TerraformPlan.provisionConnectorCandidate
       activateRuntime     = $false
       savedPlanApplied    = $true
-      deleteOrReplaceApplied = (($TerraformPlan.changes.authorityHandoff +
-        $TerraformPlan.changes.wifSubjectRestriction +
-        $TerraformPlan.changes.phaseBReleaseReaderMigration) -gt 0)
+      deleteOrReplaceApplied = if ($IsCandidateRotationAction) {
+        $TerraformPlan.changes.sourceBoundIamRotation -gt 0
+      } else {
+        (($TerraformPlan.changes.authorityHandoff +
+          $TerraformPlan.changes.wifSubjectRestriction +
+          $TerraformPlan.changes.phaseBReleaseReaderMigration) -gt 0)
+      }
       exactIamAuthorityHandoffApplied = ($TerraformPlan.changes.authorityHandoff -eq 3)
       exactGithubWifSubjectRestrictionApplied =
         ($TerraformPlan.changes.wifSubjectRestriction -eq 3)
+      exactSourceBoundCandidateIamRotationsApplied =
+        ($IsCandidateRotationAction -and
+          $TerraformPlan.changes.sourceBoundIamRotation -in @(11, 12))
       destructiveDeleteOrReplaceApplied = $false
+    }
+    candidateRotation = if ($IsCandidateRotationAction) {
+      [ordered]@{
+        fromSourceSha             = $RotateFromSourceSha
+        toSourceSha               = $TerraformPlan.runtimeImageSourceSha
+        runtimeUpdatesApplied     = ($TerraformPlan.changes.runtimeCandidateRotated -eq 6)
+        connectorUnchanged        = ($TerraformPlan.changes.connectorCandidateUnchanged -eq 2)
+        sourceBoundIamRotations   = $TerraformPlan.changes.sourceBoundIamRotation
+      }
+    } else {
+      $null
     }
     launchDescriptor = [ordered]@{
       verifiedStagingObject   = $TerraformPlan.launchDescriptor.verifiedStagingObject
@@ -2462,6 +3833,8 @@ catch {
         schemaVersion = 1
         kind          = if ($IsActivationAction) {
           "azylgo-gcp-runtime-activation-failure"
+        } elseif ($IsCandidateRotationAction) {
+          "azylgo-gcp-runtime-candidate-rotation-failure"
         } else {
           "azylgo-gcp-foundation-bootstrap-failure"
         }
@@ -2469,7 +3842,7 @@ catch {
         action        = $Action
         planDigest    = $PlanDigest
         code          = $code
-        mutationsMayHaveOccurred = $Action -in @("provision", "activate")
+        mutationsMayHaveOccurred = $Action -in @("provision", "rotate-candidate", "activate")
         secretPayloadsRecorded   = $false
         rawProviderPayloadRecorded = $false
         contentRecorded          = $false

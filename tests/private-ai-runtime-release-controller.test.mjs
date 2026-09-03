@@ -1787,7 +1787,7 @@ test("stage-production preflight is recomputed from exact images, verified locks
   assert.match(iam, /objects\/release\/activation-preflight\/\$\{var\.runtime_image_source_sha\}\//u);
   assert.match(variables, /release\/activation-preflight\/\$\{var\.runtime_image_source_sha\}\/reviews/u);
   assert.match(bootstrap, /runtime-stage-production-receipt\.v4/u);
-  assert.match(bootstrap, /candidateAuthorityRevocation -ne 13/u);
+  assert.match(bootstrap, /candidateAuthorityRevocation -ne 35/u);
 });
 
 test("R governance binding rejects the historical v1 record and stale privacy-policy bytes", async () => {

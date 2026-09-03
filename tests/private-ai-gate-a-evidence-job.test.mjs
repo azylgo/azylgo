@@ -121,6 +121,9 @@ test("Phase B can update only the tooling Job and the four closed-canary model s
   assert.doesNotMatch(`${modelUpdater}\n${gpuUpdater}`, /gateway|connector/);
   assert.doesNotMatch(`${modelActAs}\n${gpuActAs}`, /\["gateway"\]|\["connector"\]/);
   for (const block of [updater, invoker, actAs]) assert.match(block, /count = local\.runtime_evidence_authority_count/);
+  for (const block of [modelUpdater, modelActAs]) {
+    assert.match(block, /for_each = local\.runtime_evidence_authority_count == 1 \? local\.model_services : \{\}/);
+  }
 });
 
 test("Gate-A snapshots the full closed-canary service configuration and fixed revision traffic", () => {

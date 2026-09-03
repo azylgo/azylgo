@@ -84,7 +84,7 @@ test("private-AI image publication uses one exact managed regional Cloud Build p
   assert.match(workflow, /source\/private-ai\/\$\{GITHUB_SHA\}\/\$\{CONFIRMED_SPEC_SHA256\}\/\$\{GITHUB_RUN_ID\}\/\$\{GITHUB_RUN_ATTEMPT\}/);
   assert.doesNotMatch(workflow, /gcloud storage buckets list/);
   assert.match(emitter, /project_number: wifProviderMatch\[1\]/);
-  assert.match(workflow, /options: \[plan, phase-a, phase-b\]/);
+  assert.match(workflow, /options: \[plan, phase-a, recover-phase-a, phase-b\]/);
   assert.match(workflow, /Authenticate keylessly as the Phase-B orchestrator only/);
   assert.doesNotMatch(workflow, /self-hosted|AZYLGO_RUNNER_IMAGE_SHA256|builder_service_account/);
   assert.match(emitter, /cloudBuildSubmitterServiceAccount/);

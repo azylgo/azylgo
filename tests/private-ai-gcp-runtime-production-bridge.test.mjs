@@ -128,24 +128,31 @@ test("Phase B release-evidence reads are get-only on two immutable prefixes", as
   assert.doesNotMatch(binding, /roles\/storage\.objectViewer/);
 });
 
-test("activation wrapper binds a saved plan, exact candidates, thirteen authority revocations and post-apply state", async () => {
+test("activation wrapper binds a saved plan, exact candidates, all authority revocations and post-apply state", async () => {
   const wrapper = await source("bootstrap-foundation.ps1");
   assert.match(wrapper, /azylgo-gcp-runtime-activation-plan/);
   assert.match(wrapper, /provision_runtime_candidate=true/);
   assert.match(wrapper, /provision_connector_candidate=true/);
   assert.match(wrapper, /activate_runtime=true/);
-  assert.match(wrapper, /Get-TerraformPlanSummary[\s\S]*?ValidateSet\("Foundation", "Activation"\)/);
+  assert.match(wrapper, /Get-TerraformPlanSummary[\s\S]*?ValidateSet\("Foundation", "CandidateRotation", "Activation"\)/);
   assert.match(wrapper, /function Test-ExactCandidateAuthorityRevocation/);
   const revocations = wrapper.match(/exactCandidateAuthorityRevocations = \[ordered\]@\{[\s\S]*?addresses = @\(([\s\S]*?)\n\s*\)/)?.[1] ?? "";
-  assert.equal((revocations.match(/"google_[^"]+\[0\]"/g) || []).length, 13);
+  assert.equal((revocations.match(/^\s*["']google_.+["'],?$/gm) || []).length, 35);
   assert.match(revocations, /phase_b_executes_runtime_evidence/);
   assert.match(revocations, /phase_b_reads_runtime_evidence/);
   assert.match(revocations, /phase_b_runtime_evidence_launch_reader/);
   assert.match(revocations, /phase_b_evidence_viewer/);
   assert.match(revocations, /phase_b_production_preflight_objects/);
-  assert.match(wrapper, /candidateAuthorityRevocation -ne 13/);
+  assert.match(revocations, /gate_a_evidence_observer/);
+  assert.match(revocations, /phase_b_runtime_evidence_review_reader/);
+  assert.match(revocations, /phase_b_updates_gate_a_model_services/);
+  assert.match(revocations, /phase_b_acts_as_gate_a_model_runtime/);
+  assert.match(wrapper, /candidateAuthorityRevocation -ne 35/);
+  assert.match(wrapper, /candidateActivationUpdate -ne 6/);
+  assert.match(wrapper, /ACTIVATION_TERRAFORM_PLAN_UNEXPECTED_CHANGE/);
   assert.match(wrapper, /ACTIVATION_EXISTING_CANDIDATES_REQUIRED/);
   assert.match(wrapper, /connectorCandidateExisting -ne 2/);
+  assert.match(wrapper, /connectorCandidateUnchanged -ne 2/);
   assert.match(wrapper, /"apply", "-input=false", "-lock=true", "-lock-timeout=60s"/);
   assert.match(wrapper, /"-no-color", \$planFile/);
   assert.match(wrapper, /\$postApplyPlanSha256 -cne \[string\]\$summary\.sha256/);
@@ -156,6 +163,46 @@ test("activation wrapper binds a saved plan, exact candidates, thirteen authorit
   assert.match(wrapper, /function Assert-ActivationRequiredApis/);
   assert.match(wrapper, /vpcaccess\.googleapis\.com/);
   assert.doesNotMatch(wrapper, /services", "enable"/);
+});
+
+test("activation revocation contract exactly mirrors every candidate-only Terraform authority", async () => {
+  const [gateA, runtimeEvidence, imageRelease, wrapper] = await Promise.all([
+    source("gate-a-evidence-job.tf"), source("runtime-evidence-job.tf"),
+    source("image-release-bootstrap.tf"), source("bootstrap-foundation.ps1"),
+  ]);
+  const terraformAddresses = [];
+  for (const hcl of [gateA, runtimeEvidence, imageRelease]) {
+    for (const match of hcl.matchAll(/resource "(google_[^"]+)" "([^"]+)" \{/g)) {
+      const [, type, name] = match;
+      const resource = block(hcl, `resource "${type}" "${name}"`);
+      if (/count\s*=\s*local\.(?:runtime_evidence_authority_count|phase_b_release_authority_count)/.test(resource)) {
+        terraformAddresses.push(`${type}.${name}[0]`);
+      }
+      if (/for_each\s*=\s*local\.runtime_evidence_authority_count == 1 \? local\.model_services : \{\}/.test(resource)) {
+        for (const key of ["ocr", "translation", "retrieval"])
+          terraformAddresses.push(`${type}.${name}["${key}"]`);
+      }
+    }
+  }
+  const revocations = wrapper.match(/exactCandidateAuthorityRevocations = \[ordered\]@\{[\s\S]*?addresses = @\(([\s\S]*?)\n\s*\)/)?.[1] ?? "";
+  const contractAddresses = revocations.split(/\r?\n/).flatMap((line) => {
+    const match = line.trim().match(/^(["'])(google_.+)\1,?$/);
+    return match ? [match[2]] : [];
+  });
+  assert.equal(new Set(terraformAddresses).size, 35);
+  assert.deepEqual(contractAddresses.toSorted(), terraformAddresses.toSorted());
+  const validator = wrapper.slice(
+    wrapper.indexOf("function Test-ExactCandidateAuthorityRevocation"),
+    wrapper.indexOf("function Test-ExactNestedNamedStringValue"),
+  );
+  for (const address of contractAddresses) {
+    const resourceStem = address.replace(/\[(?:0|"[^"]+")\]$/, "");
+    const escapedResourceStem = resourceStem.replaceAll(".", "\\.");
+    assert.ok(
+      validator.includes(resourceStem) || validator.includes(escapedResourceStem),
+      `activation validator missing ${address}`,
+    );
+  }
 });
 
 test("activation is bound to an exact S0-R-P production manifest generation and stage-production receipt", async () => {

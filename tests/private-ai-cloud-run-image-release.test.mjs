@@ -339,7 +339,7 @@ test("offline plan binds ready Phase A and leaves Phase B blocked only on exact 
 test("workflow is main-only, keyless and separates one managed Phase-A build from no-build Phase B", async () => {
   const workflow = await readFile(join(repository, ".github", "workflows", "private-ai-cloud-run-images.yml"), "utf8");
   assert.match(workflow, /default: plan/);
-  assert.match(workflow, /options: \[plan, phase-a, phase-b\]/);
+  assert.match(workflow, /options: \[plan, phase-a, recover-phase-a, phase-b\]/);
   assert.match(workflow, /refs\/heads\/main/);
   assert.match(workflow, /azylgo\/azylgo/);
   assert.match(workflow, /confirm-source-sha/);

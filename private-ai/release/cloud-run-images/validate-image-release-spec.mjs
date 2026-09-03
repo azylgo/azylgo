@@ -14,7 +14,9 @@ import {
 
 const SHA256 = /^[a-f0-9]{64}$/;
 const GIT_SHA = /^[a-f0-9]{40}$/;
+const CLOUD_BUILD_ID = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
 const PHASE_B_EXECUTION_ID = /^[1-9][0-9]{0,19}-[1-9][0-9]{0,19}$/;
+export const PHASE_A_RECOVERY_CONFIRMATION_PHRASE = "RECOVER_PRIVATE_AI_PHASE_A_EVIDENCE";
 const DIGEST_REFERENCE = /^[a-z0-9._/-]+:[A-Za-z0-9._-]+@sha256:[a-f0-9]{64}$/;
 const EXPECTED_IMAGES = [
   "boundary_proxy", "cloudflared", "gateway_runtime", "gpu_supervisor", "model_proxy",
@@ -290,7 +292,7 @@ export async function validateReleaseSpec({ spec, repositoryRoot }) {
 
 function parseArguments(values) {
   const command = values.shift();
-  if (!["plan", "confirm-phase-a", "confirm-phase-b"].includes(command)) fail("USAGE");
+  if (!["plan", "confirm-phase-a", "confirm-phase-a-recovery", "confirm-phase-b"].includes(command)) fail("USAGE");
   const result = { command };
   for (let index = 0; index < values.length; index += 2) {
     const key = values[index];
@@ -324,7 +326,18 @@ async function main() {
     phaseABlockers: validation.phaseABlockers,
     phaseBBlockers: validation.phaseBBlockers,
   };
-  if (args.command !== "plan") {
+  if (args.command === "confirm-phase-a-recovery") {
+    if (sourceSha !== String(args["confirm-source-sha"] || "").toLowerCase()) fail("SOURCE_SHA_CONFIRMATION_MISMATCH");
+    if (specSha256 !== String(args["confirm-spec-sha256"] || "").toLowerCase()) fail("SPEC_SHA_CONFIRMATION_MISMATCH");
+    if (args["confirm-phrase"] !== PHASE_A_RECOVERY_CONFIRMATION_PHRASE) fail("CONFIRMATION_PHRASE_MISMATCH");
+    if (!CLOUD_BUILD_ID.test(args["phase-a-build-id"] || "")) fail("PHASE_A_BUILD_ID_INVALID");
+    if (args["execution-id"] !== undefined) fail("PHASE_B_EXECUTION_ID_NOT_ALLOWED");
+    if (validation.phaseABlockers.length) fail("PHASE_A_RECOVERY_BLOCKED:" + validation.phaseABlockers.join(","));
+    output.status = "phase-a-recovery-confirmed";
+    output.phase = "A-recovery";
+    output.mutationAllowed = false;
+    output.buildId = args["phase-a-build-id"];
+  } else if (args.command !== "plan") {
     if (sourceSha !== String(args["confirm-source-sha"] || "").toLowerCase()) fail("SOURCE_SHA_CONFIRMATION_MISMATCH");
     if (specSha256 !== String(args["confirm-spec-sha256"] || "").toLowerCase()) fail("SPEC_SHA_CONFIRMATION_MISMATCH");
     const phase = args.command === "confirm-phase-a" ? "A" : "B";
