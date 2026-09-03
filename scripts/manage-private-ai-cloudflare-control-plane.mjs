@@ -368,7 +368,16 @@ function verifyTunnelConfiguration(configuration, tunnelId, plan) {
     "Private AI Tunnel configuration identity changed.");
   invariant(configuration.source == null || configuration.source === "cloudflare",
     "Private AI Tunnel configuration source changed.");
-  assert.deepEqual(configuration?.config, { ingress: plan.tunnel.publicIngress },
+  const config = configuration.config;
+  invariant(config && typeof config === "object" && !Array.isArray(config),
+    "Private AI Tunnel configuration payload is invalid.");
+  invariant(Object.keys(config).every((key) => ["ingress", "warp-routing"].includes(key)),
+    "Private AI Tunnel configuration contains an unexpected capability.");
+  if (Object.hasOwn(config, "warp-routing")) {
+    assert.deepEqual(config["warp-routing"], { enabled: false },
+      "Private AI Tunnel must not enable WARP routing.");
+  }
+  assert.deepEqual(config.ingress, plan.tunnel.publicIngress,
     "Private AI Tunnel must contain only a terminal 404 rule and no public hostname.");
   return configuration;
 }

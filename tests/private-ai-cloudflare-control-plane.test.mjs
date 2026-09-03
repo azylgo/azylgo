@@ -128,7 +128,12 @@ function exactFetch(state, calls = []) {
         config: { ingress: [{ service: "http_status:404" }] },
       });
       return json({
-        config: body.config,
+        config: {
+          ...body.config,
+          ...(state.returnedTunnelIngress ? { ingress: state.returnedTunnelIngress } : {}),
+          "warp-routing": { enabled: state.enableWarpRouting === true },
+          ...(state.tunnelConfigurationExtra ?? {}),
+        },
       });
     }
     if (method === "POST" && url.pathname.endsWith(`/secrets_store/stores/${STORE_ID}/secrets`)) {
@@ -182,7 +187,11 @@ function exactFetch(state, calls = []) {
         account_id: ACCOUNT_ID,
         tunnel_id: TUNNEL_ID,
         source: "cloudflare",
-        config: { ingress: [{ service: "http_status:404" }] },
+        config: {
+          ingress: state.returnedTunnelIngress ?? [{ service: "http_status:404" }],
+          "warp-routing": { enabled: state.enableWarpRouting === true },
+          ...(state.tunnelConfigurationExtra ?? {}),
+        },
       });
     }
     if (url.pathname.endsWith(`/cfd_tunnel/${TUNNEL_ID}/token`)) return json("t".repeat(80));
@@ -437,6 +446,36 @@ test("first provision creates the exact Tunnel and HTTPS-only VPC Service and ex
     );
   } finally {
     await rm(privateDirectory, { recursive: true, force: true });
+  }
+});
+
+test("provision rejects enabled WARP routing, unknown capabilities and public hostnames, then rolls back", async () => {
+  for (const [statePatch, expected] of [
+    [{ enableWarpRouting: true }, /must not enable WARP routing/],
+    [{ tunnelConfigurationExtra: { unexpected: true } }, /unexpected capability/],
+    [{ returnedTunnelIngress: [
+      { hostname: "public.azylgo.pl", service: "http://10.94.2.2:8443" },
+      { service: "http_status:404" },
+    ] }, /no public hostname/],
+  ]) {
+    const state = await fixture();
+    state.tunnel = null;
+    state.service = null;
+    Object.assign(state, statePatch);
+    const calls = [];
+    await assert.rejects(provisionPrivateAiControlPlane({
+      plan: state.plan,
+      token: TOKEN,
+      confirmationDigest: state.plan.planDigest,
+      tokenOutputPath: `.offline-private-ai-token-${process.pid}`,
+      environment: HMAC_ENVIRONMENT,
+      fetchImpl: exactFetch(state, calls),
+      tokenWriter: async () => {},
+    }), expected);
+    assert.equal(state.tunnel, null);
+    assert.deepEqual(calls.filter(({ method }) => method === "DELETE").map(({ path: requestPath }) => requestPath), [
+      `/client/v4/accounts/${ACCOUNT_ID}/cfd_tunnel/${TUNNEL_ID}`,
+    ]);
   }
 });
 
