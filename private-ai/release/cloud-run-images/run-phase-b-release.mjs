@@ -355,7 +355,7 @@ async function main() {
     candidate: { ...phaseB.candidate, status: "candidate-disabled", activationAllowed: false },
     sourceSha: phaseB.sourceSha, specSha256: phaseB.specSha256, executionId: phaseB.executionId,
     phaseA: phaseB.phaseA,
-    gpuProof: { evidenceObject: gpuObject, evidenceSha256: sha256Hex(gpuBytes), execution: gpuExecutionName,
+    gpuProof: { evidenceObject: stagedGpuObject, evidenceSha256: sha256Hex(gpuBytes), execution: gpuExecutionName,
       job: phaseB.gpuProof.job, image: phaseB.gpuProof.image, terminalStateVerified: true, dynamicConfigurationScrubbed: true,
       startupDiagnosticsLauncher: {
         object: gpuLauncherUpload.object, sha256: gpuLauncherSha256, repositoryPath: VLLM_STARTUP_DIAGNOSTICS,

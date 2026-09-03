@@ -524,6 +524,8 @@ test("Phase B mounts self-verifying vLLM startup diagnostics, consumes GPU evide
   assert.match(diagnosticsLauncher, /actual = hashlib\.sha256\(path\.read_bytes\(\)\)\.hexdigest\(\)/);
   assert.doesNotMatch(diagnosticsLauncher, /shell\s*=\s*True/);
   assert.match(runner, /stagedGpuObject = gpuObject/);
+  assert.match(runner, /gpuProof: \{ evidenceObject: stagedGpuObject/);
+  assert.doesNotMatch(runner, /gpuProof: \{ evidenceObject: gpuObject/);
   assert.doesNotMatch(runner, /uploadCreateOnly\(gpuPath/);
   assert.match(runner, /expectedExecutionName: gpuExecutionName/);
   assert.doesNotMatch(runner, /cleanupVerified/);
