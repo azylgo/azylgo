@@ -462,7 +462,7 @@ variable "network_cidrs" {
   })
   default = {
     runtime   = "10.94.0.0/24"
-    connector = "10.94.1.0/28"
+    connector = "10.94.1.0/26"
     frontend  = "10.94.2.0/28"
     proxy     = "10.94.4.0/23"
   }
@@ -473,6 +473,11 @@ variable "network_cidrs" {
       can(cidrhost(cidr, 0)) && cidrhost(cidr, 0) == split("/", cidr)[0] && can(regex("^(10\\.|172\\.(1[6-9]|2[0-9]|3[01])\\.|192\\.168\\.)", cidr))
     ])
     error_message = "Every network_cidrs value must be an aligned RFC1918 IPv4 CIDR."
+  }
+
+  validation {
+    condition     = can(tonumber(split("/", var.network_cidrs.connector)[1])) && tonumber(split("/", var.network_cidrs.connector)[1]) <= 26
+    error_message = "The Direct VPC connector subnet must be /26 or larger so a Worker Pool instance can reserve its required addresses."
   }
 }
 

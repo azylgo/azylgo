@@ -214,6 +214,9 @@ test("Worker Pool connector is GA, outbound-only Direct VPC, forced QUIC and nar
   assert.match(network, /connector-cloudflare-quic/);
   assert.match(network, /protocol = "udp"[\s\S]*?ports\s+=\s+\["7844"\]/);
   assert.match(network, /connector-deny-egress/);
+  const variables = await text("variables.tf");
+  assert.match(variables, /connector\s+=\s+"10\.94\.1\.0\/26"/);
+  assert.match(variables, /network_cidrs\.connector[\s\S]*?<= 26/);
   const cidrs = locals.match(/198\.41\.(?:192|200)\.\d+\/32/g) || [];
   assert.equal(new Set(cidrs).size, 20);
   assert.doesNotMatch(network, /connector[\s\S]{0,300}ports\s+=\s+\["443"\][\s\S]{0,300}198\.41\./);
