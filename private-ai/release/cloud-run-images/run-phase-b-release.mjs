@@ -6,18 +6,42 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { canonicalJson, sha256Hex, validatePhaseABuildSet, validateProductionGpuEvidence } from "./phase-evidence-contract.mjs";
-import { uploadGcsBytesCreateOnlyOrVerify } from "../gcs-create-only.mjs";
+import { gcloudAccessToken, uploadGcsBytesCreateOnlyOrVerify } from "../gcs-create-only.mjs";
 
 const SHA256 = /^[a-f0-9]{64}$/;
 const GIT_SHA = /^[a-f0-9]{40}$/;
+const EXECUTION_ID = /^[1-9][0-9]{0,19}-[1-9][0-9]{0,19}$/;
+const JOB_EXECUTION = /^[a-z][a-z0-9-]{1,61}[a-z0-9]$/;
+const UNQUALIFIED_OBJECT = /^gs:\/\/([a-z0-9][a-z0-9._-]{1,61}[a-z0-9])\/([A-Za-z0-9._\/-]+\.json)$/;
 const QUALIFIED_OBJECT = /^gs:\/\/[a-z0-9][a-z0-9._-]{1,61}[a-z0-9]\/[A-Za-z0-9._/-]+\.json#[1-9]\d*$/;
+const OBJECT_METADATA_TIMEOUT_MS = 30_000;
+const ACCESS_TOKEN_MIN_LENGTH = 20;
+const ACCESS_TOKEN_MAX_LENGTH = 8192;
 const IMPLEMENTATION_DIRECTORY = dirname(fileURLToPath(import.meta.url));
 const PRODUCER_REPOSITORY_ROOT = resolve(IMPLEMENTATION_DIRECTORY, "..", "..", "..");
 const VLLM_STARTUP_DIAGNOSTICS = "private-ai/release/cloud-run-images/vllm-startup-diagnostics.py";
+const DISTRIBUTED_PREFLIGHT = "private-ai/release/cloud-run-images/generate-distributed-preflight.mjs";
 // The create-only evidence uploader intentionally accepts JSON-suffixed object
 // names. Python executes the mounted source by content, so keep its repository
 // name in evidence and use a .py.json object name only for immutable transport.
 const VLLM_STARTUP_DIAGNOSTICS_OBJECT_NAME = "vllm-startup-diagnostics.py.json";
+const DISTRIBUTED_PREFLIGHT_OBJECT_NAME = "generate-distributed-preflight.mjs.json";
+const DISTRIBUTED_PREFLIGHT_RUNTIME_PATH = "/tmp/generate-distributed-preflight.mjs";
+const DISTRIBUTED_PREFLIGHT_DIGEST_EVAL = 'const b=require("node:fs").readFileSync(process.argv[1]);process.stdout.write(require("node:crypto").createHash("sha256").update(b).digest("hex"))';
+const DISTRIBUTED_PREFLIGHT_WRAPPER = [
+  "set -eu",
+  'mounted="$1"',
+  'expected="$2"',
+  'runtime="$3"',
+  `actual="$(node -e '${DISTRIBUTED_PREFLIGHT_DIGEST_EVAL}' "$mounted")"`,
+  'test "$actual" = "$expected"',
+  'test ! -e "$runtime"',
+  'cp "$mounted" "$runtime"',
+  `actual="$(node -e '${DISTRIBUTED_PREFLIGHT_DIGEST_EVAL}' "$runtime")"`,
+  'test "$actual" = "$expected"',
+  "shift 3",
+  'exec node "$runtime" "$@"',
+].join("; ");
 export const HARMONY_VOCAB = Object.freeze({
   schemaVersion: "azylgo.private-ai.harmony-vocab-transport.v1",
   name: "o200k_base.tiktoken",
@@ -91,12 +115,118 @@ async function uploadCreateOnly(path, object) {
   return uploadGcsBytesCreateOnlyOrVerify({ bytes: await readFile(path), object });
 }
 
-function describeObject(object) {
-  const description = JSON.parse(run("gcloud", ["storage", "objects", "describe", object, "--format=json"], {
-    code: "OBJECT_DESCRIBE_FAILED",
-  }));
-  if (!/^[1-9]\d*$/.test(String(description.generation || ""))) fail("OBJECT_GENERATION_INVALID");
-  return `${object}#${description.generation}`;
+export async function describeOptionalObject(object, {
+  accessTokenProvider = gcloudAccessToken,
+  fetchImpl = globalThis.fetch,
+  timeoutMs = OBJECT_METADATA_TIMEOUT_MS,
+} = {}) {
+  const target = UNQUALIFIED_OBJECT.exec(object || "");
+  if (!target || target[2].split("/").some((segment) => segment === "" || segment === "." || segment === "..")
+    || typeof accessTokenProvider !== "function" || typeof fetchImpl !== "function"
+    || !Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 120_000) {
+    fail("OBJECT_REFERENCE_INVALID");
+  }
+
+  let accessToken;
+  try { accessToken = await accessTokenProvider(); } catch { fail("OBJECT_ACCESS_TOKEN_UNAVAILABLE"); }
+  if (typeof accessToken !== "string"
+    || accessToken.length < ACCESS_TOKEN_MIN_LENGTH || accessToken.length > ACCESS_TOKEN_MAX_LENGTH
+    || /[\u0000-\u0020\u007f-\u009f]/u.test(accessToken)) {
+    fail("OBJECT_ACCESS_TOKEN_INVALID");
+  }
+
+  const metadataUrl = new URL(`https://storage.googleapis.com/storage/v1/b/${encodeURIComponent(target[1])}/o/${encodeURIComponent(target[2])}`);
+  metadataUrl.searchParams.set("fields", "bucket,name,generation");
+  const controller = new AbortController();
+  const headers = { Accept: "application/json", Authorization: `Bearer ${accessToken}` };
+  let timeoutId;
+  let timedOut = false;
+  const timeout = new Promise((_, reject) => {
+    timeoutId = setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+      reject(new Error("OBJECT_DESCRIBE_TIMEOUT"));
+    }, timeoutMs);
+  });
+
+  let response;
+  try {
+    try {
+      response = await Promise.race([Promise.resolve().then(() => fetchImpl(metadataUrl, {
+        method: "GET",
+        headers,
+        redirect: "error",
+        signal: controller.signal,
+      })), timeout]);
+    } catch (error) {
+      if (timedOut || error?.message === "OBJECT_DESCRIBE_TIMEOUT") fail("OBJECT_DESCRIBE_TIMEOUT");
+      fail("OBJECT_DESCRIBE_FAILED");
+    }
+    if (response?.url !== metadataUrl.href) fail("OBJECT_DESCRIBE_ENDPOINT_MISMATCH");
+    if (response?.status === 404) return null;
+    if (response?.status !== 200 || !response.ok || typeof response.json !== "function") {
+      fail(`OBJECT_DESCRIBE_HTTP_${Number.isSafeInteger(response?.status) ? response.status : 0}`);
+    }
+
+    let description;
+    try { description = await Promise.race([Promise.resolve().then(() => response.json()), timeout]); } catch (error) {
+      if (timedOut || error?.message === "OBJECT_DESCRIBE_TIMEOUT") fail("OBJECT_DESCRIBE_TIMEOUT");
+      fail("OBJECT_DESCRIPTION_INVALID");
+    }
+    if (description?.bucket !== target[1] || description?.name !== target[2]
+      || typeof description?.generation !== "string" || !/^[1-9]\d*$/.test(description.generation)) {
+      fail("OBJECT_DESCRIPTION_INVALID");
+    }
+    return `${object}#${description.generation}`;
+  } finally {
+    clearTimeout(timeoutId);
+    headers.Authorization = "";
+    accessToken = undefined;
+  }
+}
+
+async function describeObject(object) {
+  const qualified = await describeOptionalObject(object);
+  if (!qualified) fail("OBJECT_NOT_FOUND");
+  return qualified;
+}
+
+export function phaseBRunMode(phaseB, environment = process.env) {
+  const runId = String(environment.GITHUB_RUN_ID || "");
+  const runAttempt = String(environment.GITHUB_RUN_ATTEMPT || "");
+  const currentExecutionId = `${runId}-${runAttempt}`;
+  if (!EXECUTION_ID.test(currentExecutionId) || !EXECUTION_ID.test(phaseB?.executionId || "")) {
+    fail("PHASE_B_EXECUTION_ID_INVALID");
+  }
+  return Object.freeze({ currentExecutionId, resumed: phaseB.executionId !== currentExecutionId });
+}
+
+function phaseBIntent(phaseB) {
+  return {
+    schemaVersion: "azylgo.private-ai.cloud-run-phase-b-intent.v1",
+    status: "confirmed",
+    phase: "B",
+    activationAllowedByThisRecordAlone: false,
+    executionId: phaseB.executionId,
+    sourceSha: phaseB.sourceSha,
+    specSha256: phaseB.specSha256,
+    phaseA: phaseB.phaseA,
+    gpuJob: phaseB.gpuProof.job,
+    distributedPreflightJob: phaseB.distributedPreflight.job,
+  };
+}
+
+async function readExistingIntent({ object, target, phaseB }) {
+  const qualified = await describeOptionalObject(object);
+  if (!qualified) return null;
+  run("gcloud", ["storage", "cp", qualified, target], { code: "PHASE_B_EXISTING_INTENT_DOWNLOAD_FAILED" });
+  let value;
+  try { value = JSON.parse(await readFile(target, "utf8")); } catch { fail("PHASE_B_EXISTING_INTENT_INVALID"); }
+  if (!EXECUTION_ID.test(value?.executionId || "")) fail("PHASE_B_EXISTING_INTENT_INVALID");
+  const expected = phaseBIntent(phaseB);
+  expected.executionId = value.executionId;
+  if (canonicalJson(value) !== canonicalJson(expected)) fail("PHASE_B_EXISTING_INTENT_INVALID");
+  return Object.freeze({ bytes: await readFile(target), executionId: value.executionId, object: qualified });
 }
 
 function objectAt(value, path) {
@@ -301,6 +431,15 @@ function assertExactGpuContainer(job, { image, command, args, environment }) {
   }
 }
 
+export function assertExactDistributedPreflightContainer(job, { image, command, args }) {
+  const container = jobShape(job, "distributed-preflight").container;
+  if (!container || container.image !== image
+    || canonicalJson(container.command || []) !== canonicalJson(command)
+    || canonicalJson(container.args || []) !== canonicalJson(args)) {
+    fail("PREFLIGHT_JOB_CONTAINER_IMAGE_OR_ARGS_NOT_EXACT");
+  }
+}
+
 async function main() {
   const args = argumentsFrom(process.argv.slice(2));
   const repositoryRoot = resolve(args["repository-root"]);
@@ -321,9 +460,31 @@ async function main() {
   validatePhaseABuildSet({ spec, index: phaseAIndex, buildSet });
   const exactPrefix = `${spec.twoPhaseRelease.phaseB.evidencePrefix}/${phaseB.sourceSha}/${phaseB.specSha256}/${phaseA.phaseAIndexSha256}`;
   if (phaseB.evidencePrefix !== exactPrefix) fail("PHASE_B_EVIDENCE_PREFIX_INVALID");
+  const runMode = phaseBRunMode(phaseB);
+  const bucketRoot = `gs://${spec.bootstrap.releaseEvidenceBucket}/${exactPrefix}`;
+  const intentBytes = Buffer.from(canonicalJson(phaseBIntent(phaseB)) + "\n");
 
   const inputsDirectory = resolve(outputDirectory, "inputs");
   await mkdir(inputsDirectory, { recursive: true, mode: 0o700 });
+  const existingGpuObject = await describeOptionalObject(phaseB.gpuProof.evidenceObject);
+  if (existingGpuObject) {
+    const existingIntent = await readExistingIntent({
+      object: `${bucketRoot}/intent.json`,
+      target: resolve(inputsDirectory, "existing-phase-b-intent.json"),
+      phaseB,
+    });
+    if (!existingIntent) {
+      fail(runMode.resumed
+        ? "PHASE_B_RESUME_INTENT_MISSING"
+        : "GPU_EVIDENCE_ALREADY_EXISTS:resume_execution_id_required");
+    }
+    if (!runMode.resumed) fail(`GPU_EVIDENCE_ALREADY_EXISTS:resume_execution_id=${existingIntent.executionId}`);
+    if (existingIntent.executionId !== phaseB.executionId || !existingIntent.bytes.equals(intentBytes)) {
+      fail("PHASE_B_RESUME_INTENT_MISMATCH");
+    }
+  } else if (runMode.resumed) {
+    fail("PHASE_B_RESUME_GPU_EVIDENCE_MISSING");
+  }
   const networkPath = resolve(inputsDirectory, "distributed-network-evidence.json");
   const governancePath = resolve(inputsDirectory, "governance-evidence.json");
   await Promise.all([
@@ -341,13 +502,7 @@ async function main() {
   ];
 
   const intentPath = resolve(outputDirectory, "phase-b-intent.json");
-  await writeExclusive(intentPath, canonicalJson({
-    schemaVersion: "azylgo.private-ai.cloud-run-phase-b-intent.v1", status: "confirmed", phase: "B",
-    activationAllowedByThisRecordAlone: false, executionId: phaseB.executionId, sourceSha: phaseB.sourceSha,
-    specSha256: phaseB.specSha256, phaseA: phaseB.phaseA, gpuJob: phaseB.gpuProof.job,
-    distributedPreflightJob: phaseB.distributedPreflight.job,
-  }) + "\n");
-  const bucketRoot = `gs://${spec.bootstrap.releaseEvidenceBucket}/${exactPrefix}`;
+  await writeExclusive(intentPath, intentBytes);
   await uploadCreateOnly(intentPath, `${bucketRoot}/intent.json`);
   for (const [name, path] of localInputs) await uploadCreateOnly(path, `${bucketRoot}/${name}`);
   const gpuLauncherPath = resolve(IMPLEMENTATION_DIRECTORY, "vllm-startup-diagnostics.py");
@@ -358,6 +513,11 @@ async function main() {
   const gpuLauncherObject = `${bucketRoot}/runtime-tools/${gpuLauncherSha256}/${VLLM_STARTUP_DIAGNOSTICS_OBJECT_NAME}`;
   const gpuLauncherUpload = await uploadGcsBytesCreateOnlyOrVerify({ bytes: gpuLauncherBytes, object: gpuLauncherObject });
   const gpuLauncherRuntimePath = `/release-inputs/${exactPrefix}/runtime-tools/${gpuLauncherSha256}/${VLLM_STARTUP_DIAGNOSTICS_OBJECT_NAME}`;
+  const distributedPreflightBytes = committedBytes(process.env.GITHUB_SHA, DISTRIBUTED_PREFLIGHT);
+  const distributedPreflightSha256 = sha256Hex(distributedPreflightBytes);
+  const distributedPreflightObject = `${bucketRoot}/runtime-tools/${process.env.GITHUB_SHA}/${DISTRIBUTED_PREFLIGHT_OBJECT_NAME}`;
+  await uploadGcsBytesCreateOnlyOrVerify({ bytes: distributedPreflightBytes, object: distributedPreflightObject });
+  const distributedPreflightStagedPath = `/evidence/${exactPrefix}/runtime-tools/${process.env.GITHUB_SHA}/${DISTRIBUTED_PREFLIGHT_OBJECT_NAME}`;
   // The GPU container is intentionally denied general internet egress. Fetch
   // the exact OpenAI Harmony vocabulary on the authenticated CI runner, bind
   // it by size and digest, and mount its immutable JSON transport before any
@@ -380,64 +540,84 @@ async function main() {
     fail("GPU_PROOF_ENVIRONMENT_POLICY_MISMATCH");
   }
 
-  const gpuJobBefore = run("gcloud", ["run", "jobs", "describe", phaseB.gpuProof.job,
-    "--project", spec.bootstrap.projectId, "--region", spec.region, "--format=json"], { code: "GPU_JOB_DESCRIBE_FAILED" });
-  assertJobPolicy({ bytes: gpuJobBefore, expectedJob: phaseB.gpuProof.job,
-    expectedServiceAccount: phaseB.gpuProof.serviceAccount, expectedPolicySha256: phaseB.gpuProof.jobPolicySha256, gpu: true });
-  const dynamicEnvironmentKeys = Object.keys(gpuEnvironment).sort();
   let gpuExecutionName;
   let stagedGpuObject;
   let gpuBytes;
-  let gpuJobMutationAttempted = false;
-  try {
-    gpuJobMutationAttempted = true;
-    run("gcloud", ["run", "jobs", "update", phaseB.gpuProof.job,
-      "--project", spec.bootstrap.projectId, "--region", spec.region,
-      "--service-account", phaseB.gpuProof.serviceAccount, "--tasks", "1", "--parallelism", "1", "--max-retries", "0", "--quiet",
-      "--container", "gpu-proof", "--image", phaseB.gpuProof.image,
-      "--command=python3", `--args=${gpuLauncherRuntimePath},--one-shot-proof`,
-      `--remove-env-vars=${dynamicEnvironmentKeys.join(",")}`,
-      `--update-env-vars=${environmentFlag(gpuEnvironment)}`],
-    { code: "GPU_JOB_UPDATE_FAILED" });
-    const gpuJobAfter = run("gcloud", ["run", "jobs", "describe", phaseB.gpuProof.job,
-      "--project", spec.bootstrap.projectId, "--region", spec.region, "--format=json"], { code: "GPU_JOB_POST_UPDATE_DESCRIBE_FAILED" });
-    assertJobPolicy({ bytes: gpuJobAfter, expectedJob: phaseB.gpuProof.job,
-      expectedServiceAccount: phaseB.gpuProof.serviceAccount, expectedPolicySha256: phaseB.gpuProof.jobPolicySha256, gpu: true });
-    const gpuAfterSerialized = canonicalJson(JSON.parse(gpuJobAfter));
-    if (!gpuAfterSerialized.includes(phaseB.gpuProof.image) || !gpuAfterSerialized.includes("--one-shot-proof")) {
-      fail("GPU_JOB_EXACT_IMAGE_NOT_APPLIED");
-    }
-    assertExactGpuContainer(JSON.parse(gpuJobAfter), {
-      image: phaseB.gpuProof.image,
-      command: ["python3"],
-      args: [gpuLauncherRuntimePath, "--one-shot-proof"],
-      environment: { ...phaseB.gpuProof.staticEnvironment, ...gpuEnvironment },
-    });
-    const gpuExecution = JSON.parse(run("gcloud", ["run", "jobs", "execute", phaseB.gpuProof.job,
-      "--project", spec.bootstrap.projectId, "--region", spec.region, "--wait", "--format=json"], { code: "GPU_JOB_EXECUTION_FAILED" }));
-    gpuExecutionName = assertExecutionSucceeded(gpuExecution, phaseB.gpuProof.job);
-    const gpuObject = describeObject(phaseB.gpuProof.evidenceObject);
-    const gpuPath = resolve(inputsDirectory, "production-gpu-evidence.json");
-    run("gcloud", ["storage", "cp", gpuObject, gpuPath], { code: "GPU_EVIDENCE_DOWNLOAD_FAILED" });
+  const gpuPath = resolve(inputsDirectory, "production-gpu-evidence.json");
+  if (runMode.resumed) {
+    run("gcloud", ["storage", "cp", existingGpuObject, gpuPath], { code: "GPU_EVIDENCE_DOWNLOAD_FAILED" });
     gpuBytes = await readFile(gpuPath);
-    const gpuEvidence = JSON.parse(gpuBytes.toString("utf8"));
+    let gpuEvidence;
+    try { gpuEvidence = JSON.parse(gpuBytes.toString("utf8")); } catch { fail("PHASE_B_GPU_EVIDENCE_INVALID"); }
+    gpuExecutionName = gpuEvidence?.execution?.executionName;
+    if (!JOB_EXECUTION.test(gpuExecutionName || "") || !gpuExecutionName.startsWith(`${phaseB.gpuProof.job}-`)) {
+      fail("PHASE_B_GPU_EXECUTION_IDENTITY_INVALID");
+    }
     validateProductionGpuEvidence({ spec, phaseA, buildSet, evidence: gpuEvidence,
       expectedJobName: phaseB.gpuProof.job, expectedExecutionName: gpuExecutionName });
-    stagedGpuObject = gpuObject;
-  } finally {
-    if (gpuJobMutationAttempted) {
+    const gpuExecution = JSON.parse(run("gcloud", ["run", "jobs", "executions", "describe", gpuExecutionName,
+      "--project", spec.bootstrap.projectId, "--region", spec.region, "--format=json"],
+    { code: "GPU_JOB_EXECUTION_DESCRIBE_FAILED" }));
+    if (assertExecutionSucceeded(gpuExecution, phaseB.gpuProof.job) !== gpuExecutionName) {
+      fail("PHASE_B_GPU_EXECUTION_IDENTITY_MISMATCH");
+    }
+    stagedGpuObject = existingGpuObject;
+  } else {
+    const gpuJobBefore = run("gcloud", ["run", "jobs", "describe", phaseB.gpuProof.job,
+      "--project", spec.bootstrap.projectId, "--region", spec.region, "--format=json"], { code: "GPU_JOB_DESCRIBE_FAILED" });
+    assertJobPolicy({ bytes: gpuJobBefore, expectedJob: phaseB.gpuProof.job,
+      expectedServiceAccount: phaseB.gpuProof.serviceAccount, expectedPolicySha256: phaseB.gpuProof.jobPolicySha256, gpu: true });
+    const dynamicEnvironmentKeys = Object.keys(gpuEnvironment).sort();
+    let gpuJobMutationAttempted = false;
+    try {
+      gpuJobMutationAttempted = true;
       run("gcloud", ["run", "jobs", "update", phaseB.gpuProof.job,
         "--project", spec.bootstrap.projectId, "--region", spec.region,
         "--service-account", phaseB.gpuProof.serviceAccount, "--tasks", "1", "--parallelism", "1", "--max-retries", "0", "--quiet",
-        "--container", "gpu-proof", "--image", phaseB.gpuProof.placeholderImage,
-        "--command=", "--args=--one-shot-proof", `--remove-env-vars=${dynamicEnvironmentKeys.join(",")}`],
-      { code: "GPU_JOB_SCRUB_FAILED" });
-      const gpuJobScrubbed = JSON.parse(run("gcloud", ["run", "jobs", "describe", phaseB.gpuProof.job,
-        "--project", spec.bootstrap.projectId, "--region", spec.region, "--format=json"], { code: "GPU_JOB_SCRUB_DESCRIBE_FAILED" }));
-      assertJobPolicy({ bytes: canonicalJson(gpuJobScrubbed), expectedJob: phaseB.gpuProof.job,
+        "--container", "gpu-proof", "--image", phaseB.gpuProof.image,
+        "--command=python3", `--args=${gpuLauncherRuntimePath},--one-shot-proof`,
+        `--remove-env-vars=${dynamicEnvironmentKeys.join(",")}`,
+        `--update-env-vars=${environmentFlag(gpuEnvironment)}`],
+      { code: "GPU_JOB_UPDATE_FAILED" });
+      const gpuJobAfter = run("gcloud", ["run", "jobs", "describe", phaseB.gpuProof.job,
+        "--project", spec.bootstrap.projectId, "--region", spec.region, "--format=json"], { code: "GPU_JOB_POST_UPDATE_DESCRIBE_FAILED" });
+      assertJobPolicy({ bytes: gpuJobAfter, expectedJob: phaseB.gpuProof.job,
         expectedServiceAccount: phaseB.gpuProof.serviceAccount, expectedPolicySha256: phaseB.gpuProof.jobPolicySha256, gpu: true });
-      assertExactGpuContainer(gpuJobScrubbed, { image: phaseB.gpuProof.placeholderImage,
-        command: [], args: ["--one-shot-proof"], environment: phaseB.gpuProof.staticEnvironment });
+      const gpuAfterSerialized = canonicalJson(JSON.parse(gpuJobAfter));
+      if (!gpuAfterSerialized.includes(phaseB.gpuProof.image) || !gpuAfterSerialized.includes("--one-shot-proof")) {
+        fail("GPU_JOB_EXACT_IMAGE_NOT_APPLIED");
+      }
+      assertExactGpuContainer(JSON.parse(gpuJobAfter), {
+        image: phaseB.gpuProof.image,
+        command: ["python3"],
+        args: [gpuLauncherRuntimePath, "--one-shot-proof"],
+        environment: { ...phaseB.gpuProof.staticEnvironment, ...gpuEnvironment },
+      });
+      const gpuExecution = JSON.parse(run("gcloud", ["run", "jobs", "execute", phaseB.gpuProof.job,
+        "--project", spec.bootstrap.projectId, "--region", spec.region, "--wait", "--format=json"], { code: "GPU_JOB_EXECUTION_FAILED" }));
+      gpuExecutionName = assertExecutionSucceeded(gpuExecution, phaseB.gpuProof.job);
+      const gpuObject = await describeObject(phaseB.gpuProof.evidenceObject);
+      run("gcloud", ["storage", "cp", gpuObject, gpuPath], { code: "GPU_EVIDENCE_DOWNLOAD_FAILED" });
+      gpuBytes = await readFile(gpuPath);
+      const gpuEvidence = JSON.parse(gpuBytes.toString("utf8"));
+      validateProductionGpuEvidence({ spec, phaseA, buildSet, evidence: gpuEvidence,
+        expectedJobName: phaseB.gpuProof.job, expectedExecutionName: gpuExecutionName });
+      stagedGpuObject = gpuObject;
+    } finally {
+      if (gpuJobMutationAttempted) {
+        run("gcloud", ["run", "jobs", "update", phaseB.gpuProof.job,
+          "--project", spec.bootstrap.projectId, "--region", spec.region,
+          "--service-account", phaseB.gpuProof.serviceAccount, "--tasks", "1", "--parallelism", "1", "--max-retries", "0", "--quiet",
+          "--container", "gpu-proof", "--image", phaseB.gpuProof.placeholderImage,
+          "--command=", "--args=--one-shot-proof", `--remove-env-vars=${dynamicEnvironmentKeys.join(",")}`],
+        { code: "GPU_JOB_SCRUB_FAILED" });
+        const gpuJobScrubbed = JSON.parse(run("gcloud", ["run", "jobs", "describe", phaseB.gpuProof.job,
+          "--project", spec.bootstrap.projectId, "--region", spec.region, "--format=json"], { code: "GPU_JOB_SCRUB_DESCRIBE_FAILED" }));
+        assertJobPolicy({ bytes: canonicalJson(gpuJobScrubbed), expectedJob: phaseB.gpuProof.job,
+          expectedServiceAccount: phaseB.gpuProof.serviceAccount, expectedPolicySha256: phaseB.gpuProof.jobPolicySha256, gpu: true });
+        assertExactGpuContainer(gpuJobScrubbed, { image: phaseB.gpuProof.placeholderImage,
+          command: [], args: ["--one-shot-proof"], environment: phaseB.gpuProof.staticEnvironment });
+      }
     }
   }
 
@@ -448,6 +628,21 @@ async function main() {
     "--gpu-evidence-object", stagedGpuObject, "--gpu-evidence-sha256", sha256Hex(gpuBytes), "--output", requestPath],
   { code: "DISTRIBUTED_PREFLIGHT_REQUEST_FAILED" });
   await uploadCreateOnly(requestPath, `${bucketRoot}/request.json`);
+  const preflightCommand = ["/bin/sh"];
+  const preflightArgs = [
+    "-ceu",
+    DISTRIBUTED_PREFLIGHT_WRAPPER,
+    "azylgo-distributed-preflight",
+    distributedPreflightStagedPath,
+    distributedPreflightSha256,
+    DISTRIBUTED_PREFLIGHT_RUNTIME_PATH,
+    "--request",
+    `/evidence/${exactPrefix}/request.json`,
+    "--output",
+    "/tmp/distributed-preflight.json",
+    "--output-gcs",
+    phaseB.distributedPreflight.evidenceObject,
+  ];
 
   const preflightJobBefore = run("gcloud", ["run", "jobs", "describe", phaseB.distributedPreflight.job,
     "--project", spec.bootstrap.projectId, "--region", spec.region, "--format=json"], { code: "PREFLIGHT_JOB_DESCRIBE_FAILED" });
@@ -458,12 +653,23 @@ async function main() {
     "--project", spec.bootstrap.projectId, "--region", spec.region,
     "--image", phaseB.distributedPreflight.image, "--service-account", phaseB.distributedPreflight.serviceAccount,
     "--tasks", "1", "--parallelism", "1", "--max-retries", "0",
-    `--args=--request,/evidence/${exactPrefix}/request.json,--output,/tmp/distributed-preflight.json,--output-gcs,${phaseB.distributedPreflight.evidenceObject}`,
+    "--container", "distributed-preflight", `--command=${preflightCommand[0]}`, `--args=${preflightArgs.join(",")}`,
     "--quiet"], { code: "PREFLIGHT_JOB_UPDATE_FAILED" });
+  const preflightJobAfter = run("gcloud", ["run", "jobs", "describe", phaseB.distributedPreflight.job,
+    "--project", spec.bootstrap.projectId, "--region", spec.region, "--format=json"],
+  { code: "PREFLIGHT_JOB_POST_UPDATE_DESCRIBE_FAILED" });
+  assertJobPolicy({ bytes: preflightJobAfter, expectedJob: phaseB.distributedPreflight.job,
+    expectedServiceAccount: phaseB.distributedPreflight.serviceAccount,
+    expectedPolicySha256: phaseB.distributedPreflight.networkPolicySha256, gpu: false });
+  assertExactDistributedPreflightContainer(JSON.parse(preflightJobAfter), {
+    image: phaseB.distributedPreflight.image,
+    command: preflightCommand,
+    args: preflightArgs,
+  });
   const preflightExecution = JSON.parse(run("gcloud", ["run", "jobs", "execute", phaseB.distributedPreflight.job,
     "--project", spec.bootstrap.projectId, "--region", spec.region, "--wait", "--format=json"], { code: "PREFLIGHT_JOB_EXECUTION_FAILED" }));
   const preflightExecutionName = assertExecutionSucceeded(preflightExecution, phaseB.distributedPreflight.job);
-  const preflightObject = describeObject(phaseB.distributedPreflight.evidenceObject);
+  const preflightObject = await describeObject(phaseB.distributedPreflight.evidenceObject);
   const preflightPath = resolve(outputDirectory, "distributed-preflight.json");
   run("gcloud", ["storage", "cp", preflightObject, preflightPath], { code: "PREFLIGHT_EVIDENCE_DOWNLOAD_FAILED" });
   const preflightBytes = await readFile(preflightPath);

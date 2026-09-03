@@ -25,10 +25,13 @@ import {
 import {
   HARMONY_VOCAB,
   HARMONY_VOCAB_TRANSPORT_SHA256,
+  assertExactDistributedPreflightContainer,
   assertJobPolicy,
+  describeOptionalObject,
   downloadHarmonyVocabTransport,
   jobShape,
   materializeHarmonyVocabTransport,
+  phaseBRunMode,
 } from "../private-ai/release/cloud-run-images/run-phase-b-release.mjs";
 
 const repository = resolve(import.meta.dirname, "..");
@@ -36,6 +39,194 @@ const releaseDirectory = join(repository, "private-ai", "release", "cloud-run-im
 const specPath = join(releaseDirectory, "image-release-spec.json");
 const digest = (value) => createHash("sha256").update(value).digest("hex");
 const hex = (character) => character.repeat(64);
+
+// Phase B consumed this immutable v1 approval. Keep the test-owned snapshot
+// separate from the mutable repository governance record, which advances at S1.
+const phaseBGovernanceApprovalV1 = () => ({
+  schemaVersion: "azylgo.private-ai.dpia-operations-approval.v1",
+  recordId: "private-ai-production-approval-2026-09-01",
+  decision: "approved-with-mandatory-controls",
+  approvedAt: "2026-09-01T14:26:50Z",
+  approval: {
+    controller: "AzylGo",
+    signerRole: "data-controller-and-production-owner",
+    authoritySource: "explicit-production-release-authorization-in-owner-controlled-codex-session-2026-09-01",
+    signatureType: "repository-record-bound-to-file-sha256-and-release-commit",
+    legalCounselOpinionClaimed: false,
+    scope: "inference-only-private-ai-production-v1",
+  },
+  processing: {
+    purposes: [
+      "document-ocr-and-layout-reconstruction",
+      "user-requested-document-translation",
+      "cross-language-dossier-retrieval",
+      "grounded-fact-and-conflict-extraction",
+      "human-reviewed-grounded-draft-assistance",
+    ],
+    dataSubjects: [
+      "applicants-and-family-members",
+      "authorized-professionals-and-staff",
+      "persons-mentioned-in-user-provided-case-material",
+    ],
+    dataCategories: [
+      "identity-and-contact-data",
+      "immigration-and-asylum-case-data",
+      "official-documents-and-correspondence",
+      "special-category-data-that-may-appear-in-legal-claims",
+      "pseudonymous-security-and-audit-metadata",
+    ],
+    legalBasisRecordedInProductNotice: [
+      "GDPR-Article-6-1-b-requested-service",
+      "GDPR-Article-6-1-f-security-and-integrity",
+      "GDPR-Article-9-2-f-legal-claims-where-applicable",
+    ],
+    automatedLegalDecisionMaking: false,
+    modelTrainingFromDossierContent: false,
+    externalHostedAiReceivesDossierContent: false,
+    realDossierEvaluationAllowed: false,
+    humanConfirmationRequiredForConsequentialOutput: true,
+    transparencyReferences: [
+      "app/content/privacy-policy-fixed.ts",
+      "docs/architecture/private-ai.md",
+    ],
+  },
+  necessityAndProportionality: {
+    necessity: "The five fixed model roles automate bounded preparation work that users otherwise perform manually while preserving originals and source anchors.",
+    proportionality: "Only an explicitly requested dossier operation reaches the private plane; inputs are sealed in transit, plaintext is memory-backed, outputs remain suggestions, and no public or hosted-model fallback exists.",
+    lessIntrusiveAlternatives: [
+      "manual-document-grouping-remains-available",
+      "manual-correction-and-review-remain-available",
+      "private-ai-unavailability-fails-closed",
+      "user-can-request-deletion-subject-to-legal-hold",
+    ],
+  },
+  mandatoryControls: {
+    dataBoundary: [
+      "eu-only-storage-and-compute",
+      "no-public-runtime-inbound",
+      "workers-vpc-verify-full-tls",
+      "deny-default-general-egress",
+      "no-hosted-ai-provider-binding-on-content-workers",
+    ],
+    contentHandling: [
+      "sealed-ciphertext-at-cloudflare-boundary",
+      "bounded-memory-backed-plaintext-scratch",
+      "plaintext-removed-on-acknowledgement-ttl-or-restart",
+      "persistent-runtime-metadata-contains-no-dossier-body",
+      "logs-and-metrics-contain-no-document-text-prompt-or-result-body",
+    ],
+    integrity: [
+      "exact-upstream-revisions-and-full-artifact-lock-digests",
+      "immutable-digest-pinned-signed-images",
+      "hmac-timestamp-attempt-and-replay-validation",
+      "gcs-generation-precondition-cas",
+      "source-anchored-output-and-human-review",
+    ],
+    access: [
+      "least-privilege-service-identities",
+      "exact-email-cloudflare-access-for-staff",
+      "purpose-bound-jit-dossier-access",
+      "four-eyes-for-destructive-administration",
+      "audit-on-sensitive-read-and-mutation",
+    ],
+    retentionAndPurge: [
+      "runtime-current-metadata-maximum-30-days",
+      "runtime-noncurrent-generations-maximum-1-day",
+      "runtime-soft-delete-7-days",
+      "dossier-deletion-executor-with-identity-verification-and-legal-hold",
+      "audit-archive-accepts-only-pseudonymous-metadata-never-dossier-content",
+    ],
+  },
+  riskAssessment: [
+    {
+      id: "R1-data-exfiltration",
+      inherentRisk: "critical",
+      controls: ["private-network-only", "deny-default-egress", "sealed-transport", "no-hosted-ai-fallback"],
+      residualRisk: "low",
+      accepted: true,
+    },
+    {
+      id: "R2-inaccurate-or-invented-output",
+      inherentRisk: "high",
+      controls: ["grounded-citations", "unsupported-claim-gate", "human-confirmation", "original-preservation"],
+      residualRisk: "medium",
+      accepted: true,
+    },
+    {
+      id: "R3-cross-dossier-access",
+      inherentRisk: "critical",
+      controls: ["opaque-job-identifiers", "authority-checks", "purpose-bound-jit", "cas-idempotency", "audit"],
+      residualRisk: "low",
+      accepted: true,
+    },
+    {
+      id: "R4-sensitive-data-retained-too-long",
+      inherentRisk: "high",
+      controls: ["tmpfs-scratch", "bounded-runtime-metadata", "deletion-workflow", "legal-hold-state", "no-content-audit-archive"],
+      residualRisk: "medium",
+      accepted: true,
+    },
+    {
+      id: "R5-model-or-image-supply-chain-substitution",
+      inherentRisk: "high",
+      controls: ["full-file-lock", "pinned-revision", "pinned-image-digest", "sbom", "keyless-signature-verification"],
+      residualRisk: "low",
+      accepted: true,
+    },
+    {
+      id: "R6-service-unavailability-or-cost-runaway",
+      inherentRisk: "medium",
+      controls: ["bounded-retry", "scale-to-zero-model-services", "maximum-one-l4", "single-always-on-connector", "fail-closed-manual-fallback"],
+      residualRisk: "low",
+      accepted: true,
+    },
+  ],
+  operations: {
+    onCallOwner: "AzylGo production owner",
+    privacyIncidentOwner: "AzylGo data controller",
+    costOwner: "AzylGo production owner",
+    costDecision: "approved-for-one-l4-max-one-and-one-always-on-private-connector",
+    incidentResponse: [
+      "disable-private-ai-worker-capability",
+      "set-manifest-candidate-disabled-and-stop-new-jobs",
+      "preserve-content-free-evidence-and-rotate-affected-credentials",
+      "assess-notification-obligations-and-record-the-decision",
+      "restore-only-after-root-cause-and-recovery-gates-pass",
+    ],
+    keyRotation: [
+      "tunnel-hmac-secret-version",
+      "internal-model-token-version",
+      "input-wrap-key-version",
+      "loopback-tls-key-and-certificate-version",
+      "kms-key-version-per-provider-policy-or-incident",
+    ],
+    rollback: [
+      "disable-routing-before-runtime-rollback",
+      "roll-workers-and-cloud-run-to-recorded-immutable-versions",
+      "never-delete-protected-state-certificates-secrets-or-kms-keys-during-service-rollback",
+      "re-run-capability-no-egress-replay-cas-and-recovery-evidence-before-reenable",
+    ],
+    activationConditions: [
+      "all-container-signatures-and-sboms-verified",
+      "synthetic-multilingual-evaluation-passed",
+      "live-no-egress-and-scale-from-zero-recovery-passed",
+      "certificate-and-private-routing-evidence-passed",
+      "one-independent-release-review-passed",
+    ],
+  },
+  residualRiskDecision: {
+    accepted: true,
+    reason: "The private inference-only design materially reduces exposure compared with hosted AI, retains human control, and remains fail-closed until every named activation condition has evidence.",
+    reassessmentTriggers: [
+      "training-or-fine-tuning-enablement",
+      "new-model-or-new-processing-purpose",
+      "non-eu-processing-or-new-subprocessor",
+      "material-security-or-privacy-incident",
+      "removal-of-human-confirmation",
+      "change-to-retention-or-audit-content",
+    ],
+  },
+});
 
 async function json(path) { return JSON.parse(await readFile(path, "utf8")); }
 
@@ -307,10 +498,9 @@ async function fixture() {
     publicInbound: false, privateGoogleApiEgress: true, readOnlyModelBucket: true,
     generalInternetEgressDenied: true, networkPolicyDigest: hex("6"),
   };
-  const governance = {
-    schemaVersion: "azylgo.private-ai.risk-operations-approval.v1", status: "approved",
-    dpiaRecordDigest: hex("7"), operationsRecordDigest: hex("8"), approvedAt: "2026-09-01T00:00:00Z",
-  };
+  const governance = phaseBGovernanceApprovalV1();
+  assert.equal(governance.schemaVersion, "azylgo.private-ai.dpia-operations-approval.v1");
+  assert.equal(governance.recordId, "private-ai-production-approval-2026-09-01");
   const paths = {};
   for (const [name, value] of Object.entries({ spec, manifest, profile, buildSet, gpu, network, governance })) {
     paths[name] = join(inputs, `${name}.json`);
@@ -498,6 +688,16 @@ test("Phase B mounts self-verifying vLLM startup diagnostics, consumes GPU evide
   assert.match(runner, /--remove-env-vars=\$\{dynamicEnvironmentKeys\.join\(","\)\}/);
   assert.match(runner, /--update-env-vars=\$\{environmentFlag\(gpuEnvironment\)\}/);
   assert.doesNotMatch(runner, /--set-env-vars/);
+  assert.match(runner, /const runMode = phaseBRunMode\(phaseB\)/);
+  assert.ok(runner.indexOf("describeOptionalObject(phaseB.gpuProof.evidenceObject)")
+    < runner.indexOf("gpuJobMutationAttempted = true"));
+  assert.match(runner, /GPU_EVIDENCE_ALREADY_EXISTS:resume_execution_id=\$\{existingIntent\.executionId\}/);
+  const resumeBranchStart = runner.indexOf("if (runMode.resumed) {", runner.indexOf("let gpuBytes"));
+  const freshBranchStart = runner.indexOf("\n  } else {", resumeBranchStart);
+  assert.ok(resumeBranchStart > 0 && freshBranchStart > resumeBranchStart);
+  const resumeBranch = runner.slice(resumeBranchStart, freshBranchStart);
+  assert.match(resumeBranch, /"executions", "describe"/);
+  assert.doesNotMatch(resumeBranch, /"jobs", "update"|"jobs", "execute"|GPU_JOB_SCRUB_FAILED/);
   assert.match(runner, /runtime-tools\/\$\{gpuLauncherSha256\}\/\$\{VLLM_STARTUP_DIAGNOSTICS_OBJECT_NAME\}/);
   assert.match(runner, /const gpuLauncherPath = resolve\(IMPLEMENTATION_DIRECTORY, "vllm-startup-diagnostics\.py"\)/);
   assert.doesNotMatch(runner, /resolve\(repositoryRoot, VLLM_STARTUP_DIAGNOSTICS\)/);
@@ -556,6 +756,14 @@ test("Phase B mounts self-verifying vLLM startup diagnostics, consumes GPU evide
   assert.doesNotMatch(runner, /cleanupVerified/);
   assert.match(runner, /GPU_JOB_SCRUB_FAILED/);
   assert.match(runner, /dynamicConfigurationScrubbed: true/);
+  assert.match(runner, /committedBytes\(process\.env\.GITHUB_SHA, DISTRIBUTED_PREFLIGHT\)/);
+  assert.match(runner, /runtime-tools\/\$\{process\.env\.GITHUB_SHA\}\/\$\{DISTRIBUTED_PREFLIGHT_OBJECT_NAME\}/);
+  assert.match(runner, /const preflightCommand = \["\/bin\/sh"\]/);
+  assert.match(runner, /`--command=\$\{preflightCommand\[0\]\}`/);
+  assert.match(runner, /assertExactDistributedPreflightContainer\(JSON\.parse\(preflightJobAfter\)/);
+  assert.match(runner, /DISTRIBUTED_PREFLIGHT_DIGEST_EVAL/);
+  assert.match(runner, /node -e .*DISTRIBUTED_PREFLIGHT_DIGEST_EVAL/);
+  assert.doesNotMatch(runner, /--command=node/);
   assert.match(materializer, /\/release-inputs\/\$\{evidencePrefix\}\/model-manifest\.candidate\.json/);
   assert.match(materializer, /dynamicEnvironment/);
   assert.match(materializer, /staticEnvironment/);
@@ -664,6 +872,98 @@ test("Phase B parses the exact nested gcloud v1 Job JSON and rejects ambiguous o
   assert.throws(() => jobShape(ambiguous, "gpu-proof"), /CLOUD_RUN_JOB_SHAPE_UNSUPPORTED/u);
 });
 
+test("Phase B resume mode is explicit and object discovery distinguishes absence from infrastructure failure", async () => {
+  assert.deepEqual(phaseBRunMode(
+    { executionId: "33703235263-1" },
+    { GITHUB_RUN_ID: "33703235263", GITHUB_RUN_ATTEMPT: "1" },
+  ), { currentExecutionId: "33703235263-1", resumed: false });
+  assert.deepEqual(phaseBRunMode(
+    { executionId: "33691020391-1" },
+    { GITHUB_RUN_ID: "33703235263", GITHUB_RUN_ATTEMPT: "1" },
+  ), { currentExecutionId: "33703235263-1", resumed: true });
+  assert.throws(() => phaseBRunMode(
+    { executionId: "33691020391-1" },
+    { GITHUB_RUN_ID: "", GITHUB_RUN_ATTEMPT: "" },
+  ), /PHASE_B_EXECUTION_ID_INVALID/u);
+
+  const object = "gs://release-evidence/path/object.json";
+  const metadataUrl = "https://storage.googleapis.com/storage/v1/b/release-evidence/o/path%2Fobject.json?fields=bucket%2Cname%2Cgeneration";
+  const accessToken = "unit-test-access-token-with-valid-length";
+  const accessTokenProvider = async () => accessToken;
+  const calls = [];
+  assert.equal(await describeOptionalObject(object, {
+    accessTokenProvider,
+    fetchImpl: async (url, request) => {
+      calls.push({ url: url.href, request: { ...request, headers: { ...request.headers } } });
+      return {
+        status: 200,
+        ok: true,
+        url: url.href,
+        json: async () => ({ bucket: "release-evidence", name: "path/object.json", generation: "42" }),
+      };
+    },
+  }), `${object}#42`);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].url, metadataUrl);
+  assert.equal(calls[0].request.method, "GET");
+  assert.equal(calls[0].request.redirect, "error");
+  assert.equal(calls[0].request.headers.Accept, "application/json");
+  assert.equal(calls[0].request.headers.Authorization, `Bearer ${accessToken}`);
+  assert.ok(calls[0].request.signal instanceof AbortSignal);
+
+  assert.equal(await describeOptionalObject(object, {
+    accessTokenProvider,
+    fetchImpl: async (url) => ({ status: 404, ok: false, url: url.href }),
+  }), null);
+  await assert.rejects(() => describeOptionalObject(object, {
+    accessTokenProvider,
+    fetchImpl: async (url) => ({ status: 403, ok: false, url: url.href }),
+  }), /OBJECT_DESCRIBE_HTTP_403/u);
+  await assert.rejects(() => describeOptionalObject(object, {
+    accessTokenProvider,
+    fetchImpl: async (url) => ({
+      status: 200,
+      ok: true,
+      url: url.href,
+      json: async () => ({ bucket: "release-evidence", name: "other.json", generation: "42" }),
+    }),
+  }), /OBJECT_DESCRIPTION_INVALID/u);
+  await assert.rejects(() => describeOptionalObject(object, {
+    accessTokenProvider,
+    fetchImpl: async (url) => ({
+      status: 200,
+      ok: true,
+      url: url.href,
+      json: async () => ({ bucket: "release-evidence", name: "path/object.json", generation: 42 }),
+    }),
+  }), /OBJECT_DESCRIPTION_INVALID/u);
+  await assert.rejects(() => describeOptionalObject(object, {
+    accessTokenProvider,
+    fetchImpl: async () => ({ status: 404, ok: false, url: `${metadataUrl}-unrelated` }),
+  }), /OBJECT_DESCRIBE_ENDPOINT_MISMATCH/u);
+});
+
+test("Phase B verifies the exact staged distributed-preflight launcher command", async () => {
+  const fixturePath = new URL("./fixtures/private-ai-cloud-run/gcloud-v1-gpu-job.json", import.meta.url);
+  const value = JSON.parse(await readFile(fixturePath, "utf8"));
+  value.metadata.name = "azylgo-private-ai-distributed-preflight";
+  const container = value.spec.template.spec.template.spec.containers[0];
+  container.name = "distributed-preflight";
+  container.image = `europe-west4-docker.pkg.dev/project/repository/distributed-preflight@sha256:${hex("a")}`;
+  container.command = ["/bin/sh"];
+  container.args = ["-c", "verified wrapper", "--", "mounted.json"];
+  assert.doesNotThrow(() => assertExactDistributedPreflightContainer(value, {
+    image: container.image,
+    command: ["/bin/sh"],
+    args: ["-c", "verified wrapper", "--", "mounted.json"],
+  }));
+  assert.throws(() => assertExactDistributedPreflightContainer(value, {
+    image: container.image,
+    command: ["/bin/sh"],
+    args: ["-c", "different wrapper", "--", "mounted.json"],
+  }), /PREFLIGHT_JOB_CONTAINER_IMAGE_OR_ARGS_NOT_EXACT/u);
+});
+
 test("distributed preflight uses workload identity and a create-only GCS generation precondition", async () => {
   const calls = [];
   const result = await uploadEvidenceCreateOnly({
@@ -729,6 +1029,15 @@ test("one-shot preflight binds content-free artifacts, images, runtime versions,
       /CANDIDATE_PROFILE_CONTRACT_MISMATCH/,
     );
     await writeFile(context.paths.profile, canonicalJson(originalProfile));
+    const governance = await json(context.paths.governance);
+    governance.decision = "rejected";
+    await writeFile(context.paths.governance, canonicalJson(governance));
+    await assert.rejects(
+      generateDistributedPreflight({ requestPath: context.paths.request, outputPath: join(context.directory, "rejected-governance.json") }),
+      /RISK_OPERATIONS_APPROVAL_INVALID/,
+    );
+    governance.decision = "approved-with-mandatory-controls";
+    await writeFile(context.paths.governance, canonicalJson(governance));
     const request = await json(context.paths.request);
     request.releaseBinding.sourceSha = "9".repeat(40);
     const wrongBindingPath = join(context.directory, "wrong-binding-request.json");

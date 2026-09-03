@@ -26,6 +26,7 @@ import {
   materializeS0Preflight,
   materializeStageCandidate,
   parseCanonicalEvidence,
+  parseRawBoundJsonEvidence,
   rawSha256,
   validateCanonicalPhaseBChain,
   validateJobContractReceipt,
@@ -448,6 +449,12 @@ export class GcsRecords {
     return Object.freeze({ ...record, value });
   }
 
+  async downloadExternalJson(ref, code) {
+    const record = await this.downloadBytes(ref, code);
+    const value = parseRawBoundJsonEvidence(record.bytes, ref.sha256, code);
+    return Object.freeze({ ...record, value });
+  }
+
   async downloadBytes(ref, code) {
     if (!exactKeys(ref, ["object", "sha256"]) || !SHA256.test(ref.sha256 || "")) fail(`${code}_REFERENCE_INVALID`);
     parseQualifiedGcsObject(ref.object, `${code}_OBJECT_NOT_GENERATION_QUALIFIED`);
@@ -750,8 +757,8 @@ async function stageCandidate({ records, inputReference, sourceSha, repositoryRo
       sha256: spec.bootstrap.governanceEvidenceSha256,
     })) fail("PHASE_B_EXTERNAL_REFERENCE_ENVELOPE_INVALID");
   const [networkRecord, governanceRecord] = await Promise.all([
-    records.download(distributedInputs.network, "PHASE_B_NETWORK"),
-    records.download(distributedInputs.governance, "PHASE_B_GOVERNANCE"),
+    records.downloadExternalJson(distributedInputs.network, "PHASE_B_NETWORK"),
+    records.downloadExternalJson(distributedInputs.governance, "PHASE_B_GOVERNANCE"),
   ]);
   validateCanonicalPhaseBChain({
     spec,

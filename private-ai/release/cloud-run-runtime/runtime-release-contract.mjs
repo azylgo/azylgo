@@ -314,6 +314,29 @@ const HARMONY_VOCAB_SOURCE_URL = "https://openaipublic.blob.core.windows.net/enc
 const HARMONY_VOCAB_SIZE_BYTES = 3_613_922;
 const HARMONY_VOCAB_SHA256 = "446a9538cb6c348e3516120d7c08b09f57c36495e2acfffe59a5bf8b0cfb1a2d";
 const HARMONY_VOCAB_TRANSPORT_SHA256 = "f0aa9360d18c71cedd7d63d2edbb507f6256e1a87701451a8fc93102a90e4f2f";
+const PHASE_B_EXACT_GOVERNANCE_APPROVAL = Object.freeze({
+  controller: "AzylGo",
+  signerRole: "data-controller-and-production-owner",
+  authoritySource: "explicit-production-release-authorization-in-owner-controlled-codex-session-2026-09-01",
+  signatureType: "repository-record-bound-to-file-sha256-and-release-commit",
+  legalCounselOpinionClaimed: false,
+  scope: "inference-only-private-ai-production-v1",
+});
+const PHASE_B_EXACT_GOVERNANCE_ACTIVATION_CONDITIONS = Object.freeze([
+  "all-container-signatures-and-sboms-verified",
+  "synthetic-multilingual-evaluation-passed",
+  "live-no-egress-and-scale-from-zero-recovery-passed",
+  "certificate-and-private-routing-evidence-passed",
+  "one-independent-release-review-passed",
+]);
+const PHASE_B_REQUIRED_GOVERNANCE_RISK_IDS = Object.freeze([
+  "R1-data-exfiltration",
+  "R2-inaccurate-or-invented-output",
+  "R3-cross-dossier-access",
+  "R4-sensitive-data-retained-too-long",
+  "R5-model-or-image-supply-chain-substitution",
+  "R6-service-unavailability-or-cost-runaway",
+]);
 
 function fail(code) {
   throw new Error(code);
@@ -330,6 +353,44 @@ export function exactKeys(value, keys) {
 
 function requireExactKeys(value, keys, code) {
   if (!exactKeys(value, keys)) fail(code);
+}
+
+export function validatePhaseBGovernanceApproval(governance) {
+  const processing = governance?.processing;
+  const risks = Array.isArray(governance?.riskAssessment) ? governance.riskAssessment : [];
+  const riskIds = new Set(risks.map((risk) => risk?.id));
+  const operations = governance?.operations;
+  if (governance?.schemaVersion !== "azylgo.private-ai.dpia-operations-approval.v1"
+    || governance.recordId !== "private-ai-production-approval-2026-09-01"
+    || governance.decision !== "approved-with-mandatory-controls"
+    || governance.approvedAt !== "2026-09-01T14:26:50Z"
+    || !exactKeys(governance.approval, Object.keys(PHASE_B_EXACT_GOVERNANCE_APPROVAL))
+    || Object.entries(PHASE_B_EXACT_GOVERNANCE_APPROVAL)
+      .some(([key, value]) => governance.approval[key] !== value)
+    || processing?.automatedLegalDecisionMaking !== false
+    || processing?.modelTrainingFromDossierContent !== false
+    || processing?.externalHostedAiReceivesDossierContent !== false
+    || processing?.realDossierEvaluationAllowed !== false
+    || processing?.humanConfirmationRequiredForConsequentialOutput !== true
+    || !governance.mandatoryControls?.retentionAndPurge?.includes(
+      "audit-archive-accepts-only-pseudonymous-metadata-never-dossier-content",
+    )
+    || riskIds.size !== PHASE_B_REQUIRED_GOVERNANCE_RISK_IDS.length
+    || PHASE_B_REQUIRED_GOVERNANCE_RISK_IDS.some((riskId) => !riskIds.has(riskId))
+    || !risks.every((risk) => Array.isArray(risk?.controls) && risk.controls.length >= 3
+      && ["low", "medium"].includes(risk.residualRisk) && risk.accepted === true)
+    || !Array.isArray(operations?.activationConditions)
+    || canonicalJson(operations?.activationConditions)
+      !== canonicalJson(PHASE_B_EXACT_GOVERNANCE_ACTIVATION_CONDITIONS)
+    || !operations?.onCallOwner || !operations?.privacyIncidentOwner || !operations?.costOwner
+    || !(operations?.incidentResponse?.length >= 5)
+    || !(operations?.keyRotation?.length >= 5)
+    || !(operations?.rollback?.length >= 4)
+    || governance.residualRiskDecision?.accepted !== true
+    || !(governance.residualRiskDecision?.reassessmentTriggers?.length >= 6)) {
+    fail("PHASE_B_GOVERNANCE_BINDING_INVALID");
+  }
+  return governance;
 }
 
 function requireSha(value, code) {
@@ -488,6 +549,12 @@ function requireCanonicalRecord(record, code) {
   return record.value;
 }
 
+function requireExternalBootstrapRecord(record, code) {
+  const value = parseRawBoundJsonEvidence(record?.bytes, record?.ref?.sha256, code);
+  if (canonicalJson(value) !== canonicalJson(record?.value)) fail(`${code}_VALUE_MISMATCH`);
+  return value;
+}
+
 function requirePhaseReference(actual, expected, code) {
   validateObjectReference(actual, code);
   if (canonicalJson(actual) !== canonicalJson(expected)) fail(code);
@@ -594,8 +661,8 @@ export function validateCanonicalPhaseBChain({
   const buildSet = requireCanonicalRecord(buildSetRecord, "PHASE_A_BUILD_SET");
   const gpu = requireCanonicalRecord(gpuRecord, "PHASE_B_GPU");
   const distributed = requireCanonicalRecord(distributedRecord, "PHASE_B_DISTRIBUTED");
-  const network = requireCanonicalRecord(networkRecord, "PHASE_B_NETWORK");
-  const governance = requireCanonicalRecord(governanceRecord, "PHASE_B_GOVERNANCE");
+  const network = requireExternalBootstrapRecord(networkRecord, "PHASE_B_NETWORK");
+  const governance = requireExternalBootstrapRecord(governanceRecord, "PHASE_B_GOVERNANCE");
   const specSha256 = canonicalSha256(spec);
   const candidateSha256 = canonicalSha256(candidate);
   const profileSha256 = canonicalSha256(profile);
@@ -768,13 +835,8 @@ export function validateCanonicalPhaseBChain({
     || networkRecord.ref.object !== spec.bootstrap.distributedNetworkEvidenceObject
     || networkRecord.ref.sha256 !== spec.bootstrap.distributedNetworkEvidenceSha256
     || distributed.networkEvidenceSha256 !== networkRecord.ref.sha256) fail("PHASE_B_NETWORK_BINDING_INVALID");
-  requireExactKeys(governance, [
-    "schemaVersion", "status", "dpiaRecordDigest", "operationsRecordDigest", "approvedAt",
-  ], "PHASE_B_GOVERNANCE_SCHEMA_INVALID");
-  if (governance.schemaVersion !== "azylgo.private-ai.risk-operations-approval.v1" || governance.status !== "approved"
-    || !SHA256.test(governance.dpiaRecordDigest || "") || !SHA256.test(governance.operationsRecordDigest || "")
-    || !Number.isFinite(Date.parse(governance.approvedAt || ""))
-    || governanceRecord.ref.object !== spec.bootstrap.governanceEvidenceObject
+  validatePhaseBGovernanceApproval(governance);
+  if (governanceRecord.ref.object !== spec.bootstrap.governanceEvidenceObject
     || governanceRecord.ref.sha256 !== spec.bootstrap.governanceEvidenceSha256
     || distributed.governanceEvidenceSha256 !== governanceRecord.ref.sha256) fail("PHASE_B_GOVERNANCE_BINDING_INVALID");
   validateContentFree({ phaseB, phaseA, buildSet, gpu, distributed, network, governance }, "PHASE_B_CHAIN_NOT_CONTENT_FREE");
@@ -1759,10 +1821,14 @@ export function validateStageProductionReceipt(value, {
   return value;
 }
 
-export function parseCanonicalEvidence(bytes, expectedRawSha256, code) {
+export function parseRawBoundJsonEvidence(bytes, expectedRawSha256, code) {
   requireSha(expectedRawSha256, `${code}_SHA256_INVALID`);
   if (rawSha256(bytes) !== expectedRawSha256) fail(`${code}_RAW_SHA256_MISMATCH`);
-  const value = parseJsonBytes(bytes, `${code}_JSON_INVALID`);
+  return parseJsonBytes(bytes, `${code}_JSON_INVALID`);
+}
+
+export function parseCanonicalEvidence(bytes, expectedRawSha256, code) {
+  const value = parseRawBoundJsonEvidence(bytes, expectedRawSha256, code);
   requireCanonicalBytes(value, bytes, `${code}_BYTES_NOT_CANONICAL`);
   return value;
 }
