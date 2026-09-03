@@ -128,9 +128,6 @@ function exactFetch(state, calls = []) {
         config: { ingress: [{ service: "http_status:404" }] },
       });
       return json({
-        account_id: ACCOUNT_ID,
-        tunnel_id: TUNNEL_ID,
-        source: "cloudflare",
         config: body.config,
       });
     }

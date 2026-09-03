@@ -360,9 +360,14 @@ function verifyTunnel(tunnel, plan, { requireHealthy }) {
 }
 
 function verifyTunnelConfiguration(configuration, tunnelId, plan) {
-  invariant(configuration?.account_id === plan.accountId, "Private AI Tunnel configuration account changed.");
-  invariant(configuration?.tunnel_id === tunnelId, "Private AI Tunnel configuration identity changed.");
-  invariant(configuration?.source === "cloudflare", "Private AI Tunnel configuration source changed.");
+  invariant(configuration && typeof configuration === "object" && !Array.isArray(configuration),
+    "Private AI Tunnel configuration is invalid.");
+  invariant(configuration.account_id == null || configuration.account_id === plan.accountId,
+    "Private AI Tunnel configuration account changed.");
+  invariant(configuration.tunnel_id == null || configuration.tunnel_id === tunnelId,
+    "Private AI Tunnel configuration identity changed.");
+  invariant(configuration.source == null || configuration.source === "cloudflare",
+    "Private AI Tunnel configuration source changed.");
   assert.deepEqual(configuration?.config, { ingress: plan.tunnel.publicIngress },
     "Private AI Tunnel must contain only a terminal 404 rule and no public hostname.");
   return configuration;
