@@ -23,8 +23,12 @@ import {
   verifyPhaseAEvidence,
 } from "../private-ai/release/cloud-run-images/phase-evidence-contract.mjs";
 import {
+  HARMONY_VOCAB,
+  HARMONY_VOCAB_TRANSPORT_SHA256,
   assertJobPolicy,
+  downloadHarmonyVocabTransport,
   jobShape,
+  materializeHarmonyVocabTransport,
 } from "../private-ai/release/cloud-run-images/run-phase-b-release.mjs";
 
 const repository = resolve(import.meta.dirname, "..");
@@ -482,11 +486,12 @@ test("Phase-A index recursively binds exact registry targets, runtime versions a
 });
 
 test("Phase B mounts self-verifying vLLM startup diagnostics, consumes GPU evidence once, and never rebuilds", async () => {
-  const [runner, materializer, phaseAEntrypoint, diagnosticsLauncher] = await Promise.all([
+  const [runner, materializer, phaseAEntrypoint, diagnosticsLauncher, gpuPolicy] = await Promise.all([
     readFile(join(releaseDirectory, "run-phase-b-release.mjs"), "utf8"),
     readFile(join(releaseDirectory, "materialize-phase-b-release.mjs"), "utf8"),
     readFile(join(releaseDirectory, "run-managed-cloud-build-release.mjs"), "utf8"),
     readFile(join(releaseDirectory, "vllm-startup-diagnostics.py"), "utf8"),
+    readFile(join(repository, "private-ai", "infra", "gcp-cloud-run", "gpu-proof-job.tf"), "utf8"),
   ]);
   assert.match(runner, /"--service-account"[\s\S]*?"--max-retries", "0", "--quiet",\s*\n\s*"--container", "gpu-proof"/);
   assert.doesNotMatch(runner, /"--container", "gpu-proof"[^\]]*"--quiet"/);
@@ -500,13 +505,25 @@ test("Phase B mounts self-verifying vLLM startup diagnostics, consumes GPU evide
   assert.match(runner, /if \(!gpuLauncherBytes\.equals\(committedGpuLauncherBytes\)\) fail\("PRODUCER_IMPLEMENTATION_WORKTREE_MISMATCH"\)/);
   assert.match(runner, /uploadGcsBytesCreateOnlyOrVerify\(\{ bytes: gpuLauncherBytes, object: gpuLauncherObject \}\)/);
   assert.match(runner, /vllm-startup-diagnostics\.py\.json/);
-  assert.match(runner, /AZYLGO_VLLM_STARTUP_DIAGNOSTICS_SHA256: gpuLauncherSha256/);
+  assert.match(runner, /const harmonyVocabTransport = await downloadHarmonyVocabTransport\(\)/);
+  assert.ok(runner.indexOf("await downloadHarmonyVocabTransport()") < runner.indexOf("gpuJobMutationAttempted = true"));
+  assert.match(runner, /runtime-tools\/harmony\/\$\{HARMONY_VOCAB\.sha256\}\/\$\{HARMONY_VOCAB\.name\}\.json/);
+  assert.doesNotMatch(runner, /AZYLGO_HARMONY_VOCAB_|AZYLGO_VLLM_STARTUP_DIAGNOSTICS_SHA256/);
+  assert.match(runner, /const gpuEnvironment = phaseB\.gpuProof\.dynamicEnvironment/);
+  assert.match(runner, /GPU_PROOF_ENVIRONMENT_POLICY_MISMATCH/);
+  const dynamicKeys = (source, start, end) => [...source.slice(source.indexOf(start), source.indexOf(end))
+    .matchAll(/"(AZYLGO_GPU_PROOF_[A-Z_]+)"/gu)].map((match) => match[1]);
+  assert.deepEqual(
+    dynamicKeys(runner, "const GPU_PROOF_DYNAMIC_ENVIRONMENT_KEYS", "function fail"),
+    dynamicKeys(gpuPolicy, "production_gpu_proof_dynamic_env_keys", "production_gpu_proof_job_policy"),
+  );
+  assert.match(runner, /offlineHarmonyVocab:[\s\S]*?transportObject: harmonyVocabUpload\.object,[\s\S]*?transportSha256: HARMONY_VOCAB_TRANSPORT_SHA256/);
   assert.match(runner, /"--command=python3", `--args=\$\{gpuLauncherRuntimePath\},--one-shot-proof`/);
   assert.match(runner, /command: \["python3"\],[\s\S]*?args: \[gpuLauncherRuntimePath, "--one-shot-proof"\]/);
   assert.match(runner, /"--command=", "--args=--one-shot-proof"/);
   assert.match(runner, /let gpuJobMutationAttempted = false;\s*try \{[\s\S]*?gpuJobMutationAttempted = true;[\s\S]*?"execute"[\s\S]*?\} finally \{\s*if \(gpuJobMutationAttempted\) \{[\s\S]*?GPU_JOB_SCRUB_FAILED/);
   assert.match(runner, /startupDiagnosticsLauncher:[\s\S]*?object: gpuLauncherUpload\.object,[\s\S]*?sha256: gpuLauncherSha256/);
-  assert.match(diagnosticsLauncher, /EXPECTED_SHA_ENV = "AZYLGO_VLLM_STARTUP_DIAGNOSTICS_SHA256"/);
+  assert.match(diagnosticsLauncher, /expected = path\.parent\.name/);
   assert.match(diagnosticsLauncher, /REQUEST_LOGGING_DISABLED_FLAG = "--disable-log-requests"/);
   assert.match(diagnosticsLauncher, /values\.count\(REQUEST_LOGGING_DISABLED_FLAG\) != 1/);
   assert.match(diagnosticsLauncher, /\(subprocess\.DEVNULL, subprocess\.DEVNULL\),\s*\(None, None\)/);
@@ -518,6 +535,14 @@ test("Phase B mounts self-verifying vLLM startup diagnostics, consumes GPU evide
   assert.match(diagnosticsLauncher, /"HOME": "\/tmp"/);
   assert.match(diagnosticsLauncher, /"TORCHINDUCTOR_CACHE_DIR": "\/tmp\/torchinductor"/);
   assert.match(diagnosticsLauncher, /"TRITON_CACHE_DIR": "\/tmp\/triton"/);
+  assert.match(diagnosticsLauncher, /"TIKTOKEN_ENCODINGS_BASE": str\(TIKTOKEN_ENCODINGS_DIRECTORY\)/);
+  assert.match(diagnosticsLauncher, /def prepare_harmony_vocab\(\) -> Path:/);
+  assert.match(diagnosticsLauncher, /AZYLGO_GPU_PROOF_MANIFEST_PATH/);
+  assert.match(diagnosticsLauncher, /AZYLGO_MANIFEST_PATH/);
+  assert.match(diagnosticsLauncher, /hashlib\.sha256\(transport_bytes\)\.hexdigest\(\) != HARMONY_VOCAB_TRANSPORT_SHA256/);
+  assert.match(diagnosticsLauncher, /base64\.b64decode\(record\["bytesBase64"\], validate=True\)/);
+  assert.match(diagnosticsLauncher, /hashlib\.sha256\(vocab_bytes\)\.hexdigest\(\) != HARMONY_VOCAB_SHA256/);
+  assert.match(diagnosticsLauncher, /prepare_harmony_vocab\(\)\s*\n\s*subprocess\.Popen = diagnostic_popen/);
   assert.match(diagnosticsLauncher, /"VLLM_LOGGING_LEVEL": "INFO"/);
   assert.match(diagnosticsLauncher, /AZYLGO_VLLM_CHILD_EXIT returnCode=\{return_code\}/);
   assert.match(diagnosticsLauncher, /return DiagnosedProcess\(_ORIGINAL_POPEN\(command, \*args, \*\*kwargs\)\)/);
@@ -542,6 +567,66 @@ test("Phase B mounts self-verifying vLLM startup diagnostics, consumes GPU evide
   assert.match(runner, /const finalUpload = await uploadCreateOnly\(finalPath/u);
   assert.doesNotMatch(phaseAEntrypoint, /productionGpuEvidence|distributedNetworkEvidence|governanceEvidence|activeManifestObject/);
   assert.doesNotMatch(phaseAEntrypoint, /\["run", "jobs"/);
+});
+
+test("Phase B materializes the exact OpenAI Harmony vocabulary before GPU mutation", async () => {
+  assert.deepEqual(HARMONY_VOCAB, {
+    schemaVersion: "azylgo.private-ai.harmony-vocab-transport.v1",
+    name: "o200k_base.tiktoken",
+    sourceUrl: "https://openaipublic.blob.core.windows.net/encodings/o200k_base.tiktoken",
+    sizeBytes: 3_613_922,
+    sha256: "446a9538cb6c348e3516120d7c08b09f57c36495e2acfffe59a5bf8b0cfb1a2d",
+  });
+  assert.equal(HARMONY_VOCAB_TRANSPORT_SHA256,
+    "f0aa9360d18c71cedd7d63d2edbb507f6256e1a87701451a8fc93102a90e4f2f");
+  const raw = Buffer.from("harmony-vocab-fixture\n");
+  const descriptor = {
+    schemaVersion: HARMONY_VOCAB.schemaVersion,
+    name: "fixture.tiktoken",
+    sourceUrl: "https://openaipublic.blob.core.windows.net/encodings/fixture.tiktoken",
+    sizeBytes: raw.byteLength,
+    sha256: digest(raw),
+  };
+  const materialized = materializeHarmonyVocabTransport(raw, descriptor);
+  assert.deepEqual(JSON.parse(materialized.bytes), {
+    ...descriptor,
+    bytesBase64: raw.toString("base64"),
+  });
+  assert.equal(materialized.sha256, digest(materialized.bytes));
+
+  let request;
+  const downloaded = await downloadHarmonyVocabTransport({
+    descriptor,
+    fetchImpl: async (url, options) => {
+      request = { url, options };
+      return {
+        status: 200,
+        ok: true,
+        headers: { get: (name) => name === "content-length" ? String(raw.byteLength) : null },
+        arrayBuffer: async () => raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.byteLength),
+      };
+    },
+  });
+  assert.equal(request.url, descriptor.sourceUrl);
+  assert.equal(request.options.method, "GET");
+  assert.equal(request.options.redirect, "error");
+  assert.deepEqual(downloaded.bytes, materialized.bytes);
+  assert.throws(() => materializeHarmonyVocabTransport(Buffer.from("wrong"), descriptor), /HARMONY_VOCAB_SIZE_MISMATCH/);
+  await assert.rejects(downloadHarmonyVocabTransport({
+    descriptor,
+    fetchImpl: async () => ({ status: 302, ok: false }),
+  }), /HARMONY_VOCAB_DOWNLOAD_HTTP_302/);
+});
+
+test("vLLM launcher verifies, materializes, and injects the offline Harmony vocabulary", () => {
+  const python = process.env.PYTHON || (process.platform === "win32" ? "python" : "python3");
+  const result = spawnSync(python, [
+    join(repository, "tests", "fixtures", "verify-vllm-harmony-offline.py"),
+    join(releaseDirectory, "vllm-startup-diagnostics.py"),
+  ], { encoding: "utf8", timeout: 30_000, windowsHide: true });
+  assert.equal(result.error, undefined, result.error?.message);
+  assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
+  assert.match(result.stdout, /AZYLGO_VLLM_STARTUP_DIAGNOSTICS enabled/);
 });
 
 test("Phase B parses the exact nested gcloud v1 Job JSON and rejects ambiguous or shallower shapes", async () => {

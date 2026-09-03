@@ -307,6 +307,13 @@ const IMAGE = /^europe-west4-docker\.pkg\.dev\/[a-z][a-z0-9-]{4,28}[a-z0-9]\/[a-
 const GENERATION = /^[1-9][0-9]*$/;
 const RUN_ID = /^[1-9][0-9]{0,19}$/;
 const RUNTIME_MANIFEST_BUCKET = "azylgo-private-ai-20260831-runtime-manifest-eu";
+const VLLM_STARTUP_DIAGNOSTICS_PATH = "private-ai/release/cloud-run-images/vllm-startup-diagnostics.py";
+const VLLM_STARTUP_DIAGNOSTICS_OBJECT_NAME = "vllm-startup-diagnostics.py.json";
+const HARMONY_VOCAB_NAME = "o200k_base.tiktoken";
+const HARMONY_VOCAB_SOURCE_URL = "https://openaipublic.blob.core.windows.net/encodings/o200k_base.tiktoken";
+const HARMONY_VOCAB_SIZE_BYTES = 3_613_922;
+const HARMONY_VOCAB_SHA256 = "446a9538cb6c348e3516120d7c08b09f57c36495e2acfffe59a5bf8b0cfb1a2d";
+const HARMONY_VOCAB_TRANSPORT_SHA256 = "f0aa9360d18c71cedd7d63d2edbb507f6256e1a87701451a8fc93102a90e4f2f";
 
 function fail(code) {
   throw new Error(code);
@@ -578,6 +585,8 @@ export function validateCanonicalPhaseBChain({
   distributedRecord,
   networkRecord,
   governanceRecord,
+  launcherRecord,
+  harmonyTransportRecord,
 }) {
   requireSourceSha(sourceSha);
   const phaseB = requireCanonicalRecord(phaseBRecord, "PHASE_B");
@@ -602,8 +611,13 @@ export function validateCanonicalPhaseBChain({
   ], "PHASE_B_PHASE_A_SCHEMA_INVALID");
   requireExactKeys(phaseB.gpuProof, [
     "evidenceObject", "evidenceSha256", "execution", "job", "image", "terminalStateVerified",
-    "dynamicConfigurationScrubbed",
+    "dynamicConfigurationScrubbed", "startupDiagnosticsLauncher", "offlineHarmonyVocab",
   ], "PHASE_B_GPU_PROOF_SCHEMA_INVALID");
+  requireExactKeys(phaseB.gpuProof.startupDiagnosticsLauncher, ["object", "sha256", "repositoryPath"],
+    "PHASE_B_GPU_LAUNCHER_SCHEMA_INVALID");
+  requireExactKeys(phaseB.gpuProof.offlineHarmonyVocab, [
+    "name", "sourceUrl", "sizeBytes", "sha256", "transportObject", "transportSha256",
+  ], "PHASE_B_HARMONY_VOCAB_SCHEMA_INVALID");
   requireExactKeys(phaseB.distributedPreflight, ["evidenceObject", "evidenceSha256", "execution", "image"],
     "PHASE_B_DISTRIBUTED_PREFLIGHT_SCHEMA_INVALID");
   const prefix = `private-ai-release/phase-b/${sourceSha}/${specSha256}/${phaseB.phaseA.evidenceIndexSha256}`;
@@ -645,8 +659,27 @@ export function validateCanonicalPhaseBChain({
     distributedRecord.ref, "PHASE_B_DISTRIBUTED_REFERENCE_INVALID");
   const gpuParsed = parseQualifiedGcsObject(gpuRecord.ref.object, "PHASE_B_GPU_OBJECT_INVALID");
   const distributedParsed = parseQualifiedGcsObject(distributedRecord.ref.object, "PHASE_B_DISTRIBUTED_OBJECT_INVALID");
+  const launcherParsed = parseQualifiedGcsObject(
+    phaseB.gpuProof.startupDiagnosticsLauncher.object,
+    "PHASE_B_GPU_LAUNCHER_OBJECT_INVALID",
+  );
+  const harmonyTransportParsed = parseQualifiedGcsObject(
+    phaseB.gpuProof.offlineHarmonyVocab.transportObject,
+    "PHASE_B_HARMONY_VOCAB_OBJECT_INVALID",
+  );
   if (gpuParsed.bucket !== phaseBParsed.bucket || gpuParsed.name !== `${prefix}/production-gpu-evidence.json`
     || distributedParsed.bucket !== phaseBParsed.bucket || distributedParsed.name !== `${prefix}/distributed-preflight.json`
+    || !SHA256.test(phaseB.gpuProof.startupDiagnosticsLauncher.sha256 || "")
+    || phaseB.gpuProof.startupDiagnosticsLauncher.repositoryPath !== VLLM_STARTUP_DIAGNOSTICS_PATH
+    || launcherParsed.bucket !== phaseBParsed.bucket
+    || launcherParsed.name !== `${prefix}/runtime-tools/${phaseB.gpuProof.startupDiagnosticsLauncher.sha256}/${VLLM_STARTUP_DIAGNOSTICS_OBJECT_NAME}`
+    || phaseB.gpuProof.offlineHarmonyVocab.name !== HARMONY_VOCAB_NAME
+    || phaseB.gpuProof.offlineHarmonyVocab.sourceUrl !== HARMONY_VOCAB_SOURCE_URL
+    || phaseB.gpuProof.offlineHarmonyVocab.sizeBytes !== HARMONY_VOCAB_SIZE_BYTES
+    || phaseB.gpuProof.offlineHarmonyVocab.sha256 !== HARMONY_VOCAB_SHA256
+    || phaseB.gpuProof.offlineHarmonyVocab.transportSha256 !== HARMONY_VOCAB_TRANSPORT_SHA256
+    || harmonyTransportParsed.bucket !== phaseBParsed.bucket
+    || harmonyTransportParsed.name !== `${prefix}/runtime-tools/harmony/${HARMONY_VOCAB_SHA256}/${HARMONY_VOCAB_NAME}.json`
     || phaseB.gpuProof.job !== spec.bootstrap.productionGpuProofJob
     || phaseB.gpuProof.image !== buildSet.images.gpu_supervisor.reference
     || phaseB.gpuProof.image !== phaseAVerification.gpuSupervisorImage
@@ -658,6 +691,39 @@ export function validateCanonicalPhaseBChain({
     || typeof phaseB.distributedPreflight.execution !== "string"
     || !phaseB.distributedPreflight.execution.startsWith(`${spec.bootstrap.distributedPreflightJob}-`)) {
     fail("PHASE_B_EXECUTION_OR_IMAGE_BINDING_INVALID");
+  }
+  if (!(launcherRecord?.bytes instanceof Uint8Array)) fail("PHASE_B_GPU_LAUNCHER_RECORD_INVALID");
+  const harmonyTransport = requireCanonicalRecord(harmonyTransportRecord, "PHASE_B_HARMONY_TRANSPORT");
+  requirePhaseReference({
+    object: phaseB.gpuProof.startupDiagnosticsLauncher.object,
+    sha256: phaseB.gpuProof.startupDiagnosticsLauncher.sha256,
+  }, launcherRecord.ref, "PHASE_B_GPU_LAUNCHER_REFERENCE_INVALID");
+  if (sha256Hex(launcherRecord.bytes) !== launcherRecord.ref.sha256) {
+    fail("PHASE_B_GPU_LAUNCHER_DIGEST_INVALID");
+  }
+  requirePhaseReference({
+    object: phaseB.gpuProof.offlineHarmonyVocab.transportObject,
+    sha256: phaseB.gpuProof.offlineHarmonyVocab.transportSha256,
+  }, harmonyTransportRecord.ref, "PHASE_B_HARMONY_TRANSPORT_REFERENCE_INVALID");
+  requireExactKeys(harmonyTransport, [
+    "schemaVersion", "name", "sourceUrl", "sizeBytes", "sha256", "bytesBase64",
+  ], "PHASE_B_HARMONY_TRANSPORT_SCHEMA_INVALID");
+  let harmonyBytes;
+  try {
+    harmonyBytes = Buffer.from(harmonyTransport.bytesBase64, "base64");
+  } catch {
+    fail("PHASE_B_HARMONY_TRANSPORT_BASE64_INVALID");
+  }
+  if (harmonyTransport.schemaVersion !== "azylgo.private-ai.harmony-vocab-transport.v1"
+    || harmonyTransport.name !== HARMONY_VOCAB_NAME
+    || harmonyTransport.sourceUrl !== HARMONY_VOCAB_SOURCE_URL
+    || harmonyTransport.sizeBytes !== HARMONY_VOCAB_SIZE_BYTES
+    || harmonyTransport.sha256 !== HARMONY_VOCAB_SHA256
+    || typeof harmonyTransport.bytesBase64 !== "string"
+    || harmonyBytes.toString("base64") !== harmonyTransport.bytesBase64
+    || harmonyBytes.byteLength !== HARMONY_VOCAB_SIZE_BYTES
+    || sha256Hex(harmonyBytes) !== HARMONY_VOCAB_SHA256) {
+    fail("PHASE_B_HARMONY_TRANSPORT_BINDING_INVALID");
   }
   validateGpuEvidenceExact(gpu);
   validateProductionGpuEvidence({
