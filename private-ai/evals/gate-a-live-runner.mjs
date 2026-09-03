@@ -3,7 +3,7 @@
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { connect } from "node:net";
-import { readFile, unlink, writeFile } from "node:fs/promises";
+import { readFile, rm, unlink, writeFile } from "node:fs/promises";
 import { performance } from "node:perf_hooks";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -16,6 +16,7 @@ import {
   validateLanguageRegistry,
 } from "./src/harness.mjs";
 import { canonicalJson, sha256Digest, sha256Hex } from "../runtime/src/canonical.mjs";
+import { recoveryScratchDirectory } from "./gate-a-recovery-worker.mjs";
 
 const SHA256 = /^[a-f0-9]{64}$/;
 const DIGEST = /^sha256:[a-f0-9]{64}$/;
@@ -316,6 +317,7 @@ export async function runRecovery({
     executionId: input.executionId,
     modelInvocation,
   };
+  const scratchDirectory = recoveryScratchDirectory(workerInput, workDirectory);
   const inputPath = resolve(workDirectory, `recovery-${sha256Hex(canonicalJson(workerInput))}.json`);
   await writeFile(inputPath, canonicalJson(workerInput) + "\n", { flag: "wx", mode: 0o600 });
   try {
@@ -368,8 +370,12 @@ export async function runRecovery({
       }),
     });
   } finally {
+    let cleanupError;
     try { await unlink(inputPath); }
-    catch (error) { if (error?.code !== "ENOENT") throw error; }
+    catch (error) { if (error?.code !== "ENOENT") cleanupError = error; }
+    try { await rm(scratchDirectory, { recursive: true, force: true }); }
+    catch (error) { cleanupError ||= error; }
+    if (cleanupError) throw cleanupError;
   }
 }
 

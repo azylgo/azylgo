@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { spawn } from "node:child_process";
+import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 
 import {
   prepareInterruptedState,
@@ -16,6 +18,7 @@ import {
 } from "../private-ai/release/cloud-run-runtime/run-gate-a-evidence.mjs";
 import * as sealed from "../private-ai/runtime/src/sealed-input.mjs";
 import { canonicalJson, sha256Digest, sha256Hex } from "../private-ai/runtime/src/canonical.mjs";
+import { IdempotencyStore } from "../private-ai/runtime/src/idempotency-store.mjs";
 
 class SharedGenerationCasBackend {
   static objects = new Map();
@@ -23,44 +26,58 @@ class SharedGenerationCasBackend {
 
   constructor({ bucket, objectPrefix }) {
     assert.equal(bucket, "gate-a-recovery-test-bucket");
-    assert.equal(objectPrefix, "gate-a/test/execution");
+    assert.match(objectPrefix, /^gate-a\/test\/execution\/gate-a-recovery-(?:store|evidence)$/u);
+    this.objectPrefix = objectPrefix;
+    this.distributed = true;
+  }
+
+  initialize() {}
+
+  storageKey(key) {
+    assert.match(key, /^(?:records|job-pointers)\/[a-f0-9]{64}\.json$/u);
+    return `${this.objectPrefix}/${key}`;
   }
 
   async read(key) {
-    assert.match(key, /^records\/[a-f0-9]{64}\.json$/u);
-    const value = SharedGenerationCasBackend.objects.get(key);
+    const value = SharedGenerationCasBackend.objects.get(this.storageKey(key));
     return value ? structuredClone(value) : null;
   }
 
   async create(key, value) {
-    assert.match(key, /^records\/[a-f0-9]{64}\.json$/u);
-    if (SharedGenerationCasBackend.objects.has(key)) {
+    const storageKey = this.storageKey(key);
+    if (SharedGenerationCasBackend.objects.has(storageKey)) {
       const error = new Error("METADATA_CAS_CONFLICT");
       error.code = "METADATA_CAS_CONFLICT";
       throw error;
     }
     const result = { value: structuredClone(value), generation: String(SharedGenerationCasBackend.nextGeneration++) };
-    SharedGenerationCasBackend.objects.set(key, result);
+    SharedGenerationCasBackend.objects.set(storageKey, result);
     return structuredClone(result);
   }
 
   async replace(key, generation, value) {
-    const current = SharedGenerationCasBackend.objects.get(key);
+    const storageKey = this.storageKey(key);
+    const current = SharedGenerationCasBackend.objects.get(storageKey);
     if (!current || current.generation !== generation) {
       const error = new Error("METADATA_CAS_CONFLICT");
       error.code = "METADATA_CAS_CONFLICT";
       throw error;
     }
     const result = { value: structuredClone(value), generation: String(SharedGenerationCasBackend.nextGeneration++) };
-    SharedGenerationCasBackend.objects.set(key, result);
+    SharedGenerationCasBackend.objects.set(storageKey, result);
     return structuredClone(result);
   }
 
   async delete(key, generation) {
-    const current = SharedGenerationCasBackend.objects.get(key);
+    const storageKey = this.storageKey(key);
+    const current = SharedGenerationCasBackend.objects.get(storageKey);
     if (!current || current.generation !== generation) return false;
-    SharedGenerationCasBackend.objects.delete(key);
+    SharedGenerationCasBackend.objects.delete(storageKey);
     return true;
+  }
+
+  async list() {
+    throw new Error("GATE_A_RECOVERY_DELEGATE_LIST_FORBIDDEN");
   }
 }
 
@@ -76,36 +93,130 @@ const workerInput = Object.freeze({
   }),
 });
 
+function runRecoveryFixture(mode, inputPath, root) {
+  const fixture = new URL("./fixtures/gate-a-recovery-process.mjs", import.meta.url);
+  return new Promise((resolvePromise, rejectPromise) => {
+    const child = spawn(process.execPath, [fileURLToPath(fixture), mode, inputPath, root], {
+      stdio: ["ignore", "pipe", "pipe"],
+      windowsHide: true,
+    });
+    const pid = child.pid;
+    const stdout = [];
+    const stderr = [];
+    child.stdout.on("data", (chunk) => stdout.push(Buffer.from(chunk)));
+    child.stderr.on("data", (chunk) => stderr.push(Buffer.from(chunk)));
+    child.once("error", rejectPromise);
+    child.once("close", (code, signal) => resolvePromise({
+      code,
+      signal,
+      pid,
+      stdout: Buffer.concat(stdout),
+      stderr: Buffer.concat(stderr),
+    }));
+  });
+}
+
+async function filesBelow(root) {
+  const files = [];
+  const pending = [root];
+  while (pending.length) {
+    const directory = pending.pop();
+    let entries;
+    try { entries = await readdir(directory, { withFileTypes: true }); }
+    catch (error) {
+      if (error?.code === "ENOENT") continue;
+      throw error;
+    }
+    for (const entry of entries) {
+      const path = join(directory, entry.name);
+      if (entry.isDirectory()) pending.push(path);
+      else files.push(path);
+    }
+  }
+  return files.sort();
+}
+
 test("Gate-A recovery crosses a forced process boundary and uses only valid exact CAS record keys", async () => {
   SharedGenerationCasBackend.objects.clear();
   SharedGenerationCasBackend.nextGeneration = 1;
   const metadata = { GcsGenerationCasMetadataBackend: SharedGenerationCasBackend };
+  const root = await mkdtemp(join(tmpdir(), "azylgo-gate-a-recovery-unit-"));
   const interrupted = new Error("TEST_SIGKILL_BOUNDARY");
-  await assert.rejects(prepareInterruptedState(workerInput, {
-    metadata,
-    sealed,
-    processId: 1001,
-    terminate: () => { throw interrupted; },
-  }), interrupted);
-  assert.equal(SharedGenerationCasBackend.objects.size, 5);
-  const result = await recoverInterruptedState(workerInput, { metadata, sealed, processId: 1002 });
+  try {
+    await assert.rejects(prepareInterruptedState(workerInput, {
+      metadata,
+      idempotency: { IdempotencyStore },
+      sealed,
+      scratchDirectory: join(root, "scratch"),
+      now: () => new Date("2026-09-03T01:02:03.000Z"),
+      processId: 1001,
+      terminate: () => { throw interrupted; },
+    }), interrupted);
+    assert.equal(SharedGenerationCasBackend.objects.size, 12);
+    const result = await recoverInterruptedState(workerInput, {
+      metadata,
+      idempotency: { IdempotencyStore },
+      sealed,
+      scratchDirectory: join(root, "scratch"),
+      now: () => new Date("2026-09-03T01:03:03.000Z"),
+      sleepImpl: async () => {},
+      processId: 1002,
+    });
+    assert.equal(result.status, "verified");
+    assert.equal(result.cleanupVerified, true);
+    assert.deepEqual(result.exercises.map((item) => item.exerciseType), [
+      "queue-redelivery-same-attempt",
+      "runtime-restart-fresh-attempt",
+      "published-result-reack",
+      "key-loss-fail-closed",
+      "partial-processing-discard",
+    ]);
+    assert.equal(result.exercises[0].outcome.resultDigest, workerInput.modelInvocation.resultDigest);
+    assert.equal(result.exercises[0].outcome.modelExecutions, 1);
+    assert.equal(result.exercises[1].outcome.priorAttemptTerminalCode, "RUNTIME_RESTARTED");
+    assert.equal(result.exercises[2].outcome.secondAcknowledgementIdempotent, true);
+    assert.equal(result.exercises[2].outcome.modelExecutions, 1);
+    assert.equal(result.exercises[3].outcome.observedTerminalCode, "INPUT_KEY_ID_MISMATCH");
+    assert.equal(result.exercises[4].outcome.partialPlaintextPersisted, false);
+    assert.notEqual(result.processBoundary.interruptedProcessIdentityHash,
+      result.processBoundary.recoveryProcessIdentityHash);
+    assert.equal(new Set(result.exercises.map((item) => item.transcriptSha256)).size, 5);
+    assert.equal(SharedGenerationCasBackend.objects.size, 0);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("Gate-A recovery process fixture survives a real SIGKILL and cleans shared scratch and exact metadata", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "azylgo-gate-a-recovery-process-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const inputPath = join(root, "input.json");
+  await writeFile(inputPath, canonicalJson(workerInput) + "\n", { flag: "wx", mode: 0o600 });
+
+  const interrupted = await runRecoveryFixture("prepare", inputPath, root);
+  assert.equal(interrupted.stdout.length, 0);
+  assert.equal(interrupted.stderr.length, 0);
+  if (process.platform === "win32") assert.notEqual(interrupted.code, 0);
+  else {
+    assert.equal(interrupted.code, null);
+    assert.equal(interrupted.signal, "SIGKILL");
+  }
+
+  const recovered = await runRecoveryFixture("recover", inputPath, root);
+  assert.equal(recovered.code, 0, recovered.stderr.toString("utf8"));
+  assert.equal(recovered.signal, null);
+  assert.equal(recovered.stderr.length, 0);
+  const result = JSON.parse(recovered.stdout.toString("utf8"));
   assert.equal(result.status, "verified");
-  assert.equal(result.cleanupVerified, true);
-  assert.deepEqual(result.exercises.map((item) => item.exerciseType), [
-    "queue-redelivery-same-attempt",
-    "runtime-restart-fresh-attempt",
-    "published-result-reack",
-    "key-loss-fail-closed",
-    "partial-processing-discard",
-  ]);
-  assert.equal(result.exercises[0].outcome.resultDigest, workerInput.modelInvocation.resultDigest);
-  assert.equal(result.exercises[1].outcome.priorAttemptTerminalCode, "RUNTIME_RESTARTED");
+  assert.equal(result.processBoundary.interruptedProcessIdentityHash,
+    sha256Hex(`${workerInput.executionId}\0${interrupted.pid}`));
+  assert.equal(result.processBoundary.recoveryProcessIdentityHash,
+    sha256Hex(`${workerInput.executionId}\0${recovered.pid}`));
+  assert.equal(result.exercises[1].outcome.inputRestaged, true);
+  assert.equal(result.exercises[1].outcome.freshAttempt, true);
   assert.equal(result.exercises[2].outcome.secondAcknowledgementIdempotent, true);
-  assert.equal(result.exercises[3].outcome.observedTerminalCode, "INPUT_KEY_ID_MISMATCH");
-  assert.equal(result.exercises[4].outcome.partialPlaintextPersisted, false);
-  assert.notEqual(result.processBoundary.interruptedProcessIdentityHash,
-    result.processBoundary.recoveryProcessIdentityHash);
-  assert.equal(SharedGenerationCasBackend.objects.size, 0);
+  assert.deepEqual(await filesBelow(join(root, "scratch")), []);
+  assert.deepEqual(await filesBelow(join(root, "metadata")), []);
 });
 
 test("Gate-A recovery observation requires an observed SIGKILL and a fresh successful process", async () => {
@@ -183,8 +294,10 @@ test("Gate-A bootstrap and review bind the recovery worker to exact R bytes", as
   ]);
   for (const text of [producer, reviewer]) assert.match(text, /private-ai\/evals\/gate-a-recovery-worker\.mjs/u);
   assert.match(bootstrap, /descriptor\.files\.length !== 6/u);
-  assert.match(worker, /records\/\$\{sha256Hex\(/u);
-  assert.doesNotMatch(worker, /`(?:queue|restart|reack|partial)\//u);
+  assert.match(worker, /new dependencies\.idempotency\.IdempotencyStore/u);
+  assert.match(worker, /class ExactKnownKeyMetadataBackend/u);
+  assert.doesNotMatch(worker, /delegate\.list\(/u);
+  assert.match(worker, /gate-a-recovery-generation-transcript\.v1/u);
   assert.match(worker, /terminate = \(\) => process\.kill\(process\.pid, "SIGKILL"\)/u);
   assert.match(reviewer, /sourceReference\.sha256 !== rawSha256\(sourceBytes\[sourcePath\]\)/u);
 });
