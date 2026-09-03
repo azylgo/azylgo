@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
+import { createServer } from "node:http";
+import { performance } from "node:perf_hooks";
 import test from "node:test";
 
 import { canonicalJson, sha256Hex } from "../private-ai/runtime/src/canonical.mjs";
@@ -11,6 +13,7 @@ import {
   parseGenerationQualifiedGcsObject,
   parseUnqualifiedGcsObject,
   readExactGcsObject,
+  requestBytes,
   runEgressReachabilityObservation,
   runGcsCasProbe,
   runRuntimeEvidenceProbe,
@@ -18,6 +21,7 @@ import {
   validateEvidenceEnvironment,
   validateGatewayProbeResult,
   validateLaunchDescriptor,
+  validateMetadataAccessToken,
   validateMetadataIdentityToken,
   validateMonitoringTimeSeries,
   validatePrivateDnsAddresses,
@@ -942,6 +946,49 @@ test("metadata identity validation binds Google issuer, exact audience, and rema
     "METADATA_IDENTITY_TOKEN_INVALID");
 });
 
+test("metadata access-token validation accepts a cached token without requiring the global job lifetime", () => {
+  const access = {
+    access_token: `ya29.${"a".repeat(80)}`,
+    expires_in: 300,
+    token_type: "Bearer",
+  };
+  assert.deepEqual(validateMetadataAccessToken(access), {
+    accessToken: access.access_token,
+    expiresInSeconds: 300,
+  });
+  assert.equal(validateMetadataAccessToken({ ...access, access_token: `${"a".repeat(20)}==` }).accessToken,
+    `${"a".repeat(20)}==`);
+  assert.equal(validateMetadataAccessToken({ ...access, expires_in: 240 }).expiresInSeconds, 240);
+  assertCode(() => validateMetadataAccessToken({ ...access, expires_in: 239 }), "METADATA_ACCESS_TOKEN_INVALID");
+  assertCode(() => validateMetadataAccessToken({ ...access, expires_in: 86_401 }), "METADATA_ACCESS_TOKEN_INVALID");
+  assertCode(() => validateMetadataAccessToken({ ...access, expires_in: "300" }), "METADATA_ACCESS_TOKEN_INVALID");
+  assertCode(() => validateMetadataAccessToken({ ...access, expires_in: 300.5 }), "METADATA_ACCESS_TOKEN_INVALID");
+  assertCode(() => validateMetadataAccessToken({ ...access, token_type: "bearer" }), "METADATA_ACCESS_TOKEN_INVALID");
+  assertCode(() => validateMetadataAccessToken({ ...access, access_token: "x".repeat(19) }),
+    "METADATA_ACCESS_TOKEN_INVALID");
+});
+
+test("runtime HTTP transport applies an absolute deadline to a continuously streaming response", async (context) => {
+  const server = createServer((_request, response) => {
+    response.writeHead(200, { "content-type": "application/octet-stream" });
+    const interval = setInterval(() => response.write("x"), 5);
+    response.once("close", () => clearInterval(interval));
+  });
+  await new Promise((resolvePromise, rejectPromise) => {
+    server.once("error", rejectPromise);
+    server.listen(0, "127.0.0.1", resolvePromise);
+  });
+  context.after(() => new Promise((resolvePromise) => server.close(resolvePromise)));
+  const address = server.address();
+  assert.ok(address && typeof address === "object");
+  const startedAt = performance.now();
+  await assert.rejects(requestBytes(`http://127.0.0.1:${address.port}/slow`, {
+    timeoutMs: 40,
+    maximumBytes: 4096,
+  }), (error) => error?.code === "HTTP_REQUEST_TIMEOUT");
+  assert.ok(performance.now() - startedAt < 500);
+});
+
 test("Monitoring observations require aligned active and idle series, fresh zero baseline, and active recovery", () => {
   const baselineObservedAtMs = nowMs;
   const triggerStartedAtMs = nowMs + 1_000;
@@ -1193,14 +1240,20 @@ async function runOrchestrationScenario({ forceDeadlineOverrun = false } = {}) {
         calls.push("metadata");
         return {
           identityToken: "synthetic.identity.token",
-          accessToken: "synthetic-access-token",
+          accessToken: "initial-access-token",
           identity: {
             audience: "https://private-ai-origin.azylgo.pl:8443",
             expiresAt: new Date(nowMs + 3_600_000).toISOString(),
           },
         };
       },
-      readExactGcsObject: async ({ reference }) => {
+      obtainMetadataAccessToken: async () => {
+        calls.push("accessRefresh");
+        const refresh = calls.filter((item) => item === "accessRefresh").length;
+        return { accessToken: `refreshed-access-token-${refresh}`, expiresInSeconds: 900 };
+      },
+      readExactGcsObject: async ({ reference, accessToken }) => {
+        assert.equal(accessToken, "initial-access-token");
         const generation = "900719925474099312348";
         if (reference.object === launchObject) {
           calls.push("launch");
@@ -1216,10 +1269,15 @@ async function runOrchestrationScenario({ forceDeadlineOverrun = false } = {}) {
         }
         throw new Error("UNEXPECTED_GCS_OBJECT");
       },
-      readExactGcsGeneration: async () => { calls.push("phaseB"); return fixture.phaseBBytes; },
-      observeInstanceCount: async () => {
+      readExactGcsGeneration: async (_reference, accessToken) => {
+        calls.push("phaseB");
+        assert.equal(accessToken, "initial-access-token");
+        return fixture.phaseBBytes;
+      },
+      observeInstanceCount: async ({ accessToken }) => {
         calls.push("monitoring");
         observations += 1;
+        assert.equal(accessToken, observations === 1 ? "refreshed-access-token-1" : "refreshed-access-token-3");
         return observations === 1 ? baseline : recovery;
       },
       resolveDns: async () => { calls.push("dns"); return [{ address: "10.12.0.8", family: 4 }]; },
@@ -1268,8 +1326,9 @@ async function runOrchestrationScenario({ forceDeadlineOverrun = false } = {}) {
           },
         };
       },
-      runGcsCasProbe: async () => {
+      runGcsCasProbe: async ({ accessToken }) => {
         calls.push("cas");
+        assert.equal(accessToken, "refreshed-access-token-2");
         return {
           schemaVersion: "azylgo.private-ai.gcs-cas-evidence.v1",
           status: "verified",
@@ -1304,8 +1363,9 @@ async function runOrchestrationScenario({ forceDeadlineOverrun = false } = {}) {
         assert.equal(milliseconds, MONITORING_VISIBILITY_WAIT_MS);
         currentTime += milliseconds;
       },
-      uploadCanonicalEvidence: async ({ evidence }) => {
+      uploadCanonicalEvidence: async ({ evidence, accessToken }) => {
         calls.push("upload");
+        assert.equal(accessToken, "refreshed-access-token-4");
         uploadedEvidence = structuredClone(evidence);
         const serialized = canonicalJson(evidence);
         assert.doesNotMatch(serialized, /identityToken|accessToken|nonce|requestBody|responseBody|synthetic readiness only/i);
@@ -1348,6 +1408,9 @@ async function runOrchestrationScenario({ forceDeadlineOverrun = false } = {}) {
   ]) {
     assert.equal(calls.filter((item) => item === stage).length, 1, stage);
   }
+  assert.equal(calls.filter((item) => item === "accessRefresh").length, 4);
+  assert.ok(calls.indexOf("accessRefresh") < calls.indexOf("sleep"));
+  assert.ok(calls.lastIndexOf("accessRefresh") > calls.indexOf("sleep"));
   assert.ok(uploadedEvidence);
   assert.equal(stageSecret, secretBytes);
   assert.ok(secretBytes.every((byte) => byte === 0));

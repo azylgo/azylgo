@@ -22,6 +22,9 @@ export const MONITORING_VISIBILITY_WAIT_MS = 190_000;
 export const MONITORING_FRESHNESS_MS = 240_000;
 export const ISOLATED_PROBE_PATH = "/v1/evidence-probe";
 
+const MINIMUM_ACCESS_TOKEN_LIFETIME_SECONDS = 240;
+const MAXIMUM_ACCESS_TOKEN_LIFETIME_SECONDS = 86_400;
+
 const SHA256 = /^[a-f0-9]{64}$/;
 const GIT_SHA = /^[a-f0-9]{40}$/;
 const GCS_BUCKET = /^[a-z0-9][a-z0-9._-]{1,220}[a-z0-9]$/;
@@ -511,12 +514,20 @@ export function validateMetadataIdentityToken(token, audience, nowMs, minimumLif
   return Object.freeze({ audience, expiresAt: new Date(payload.exp * 1000).toISOString() });
 }
 
-function requestBytes(url, { method = "GET", headers = {}, body = undefined, signal, timeoutMs = 30_000,
+export function requestBytes(url, { method = "GET", headers = {}, body = undefined, signal, timeoutMs = 30_000,
   maximumBytes = 2_097_152, lookup = undefined } = {}) {
   return new Promise((resolvePromise, rejectPromise) => {
     const parsed = url instanceof URL ? url : new URL(url);
     const implementation = parsed.protocol === "https:" ? httpsRequest : httpRequest;
     let tlsObservation;
+    let settled = false;
+    let absoluteTimer;
+    const settle = (callback, value) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(absoluteTimer);
+      callback(value);
+    };
     const request = implementation(parsed, {
       method,
       headers,
@@ -537,12 +548,14 @@ function requestBytes(url, { method = "GET", headers = {}, body = undefined, sig
         if (length > maximumBytes) request.destroy(new RuntimeEvidenceError("HTTP_RESPONSE_TOO_LARGE"));
         else chunks.push(Buffer.from(chunk));
       });
-      response.once("end", () => resolvePromise({
+      response.once("end", () => settle(resolvePromise, {
         status: response.statusCode || 0,
         headers: response.headers,
         body: Buffer.concat(chunks),
         tls: tlsObservation,
       }));
+      response.once("error", (error) => settle(rejectPromise, error));
+      response.once("aborted", () => settle(rejectPromise, new RuntimeEvidenceError("HTTP_RESPONSE_ABORTED")));
     });
     request.once("socket", (socket) => {
       if (parsed.protocol !== "https:") return;
@@ -562,7 +575,12 @@ function requestBytes(url, { method = "GET", headers = {}, body = undefined, sig
       });
     });
     request.once("timeout", () => request.destroy(new RuntimeEvidenceError("HTTP_REQUEST_TIMEOUT")));
-    request.once("error", rejectPromise);
+    request.once("error", (error) => settle(rejectPromise, error));
+    absoluteTimer = setTimeout(
+      () => request.destroy(new RuntimeEvidenceError("HTTP_REQUEST_TIMEOUT")),
+      timeoutMs,
+    );
+    absoluteTimer.unref?.();
     if (body !== undefined) request.end(body);
     else request.end();
   });
@@ -585,22 +603,39 @@ async function metadataGet(path, { signal, maximumBytes = 1_048_576 } = {}) {
   return response.body;
 }
 
+export function validateMetadataAccessToken(access) {
+  if (access?.token_type !== "Bearer" || typeof access.access_token !== "string"
+    || access.access_token.length < 20 || access.access_token.length > 4096
+    || !/^[A-Za-z0-9._~+/-]+=*$/u.test(access.access_token)
+    || !Number.isSafeInteger(access.expires_in)
+    || access.expires_in < MINIMUM_ACCESS_TOKEN_LIFETIME_SECONDS
+    || access.expires_in > MAXIMUM_ACCESS_TOKEN_LIFETIME_SECONDS) {
+    fail("METADATA_ACCESS_TOKEN_INVALID");
+  }
+  return Object.freeze({
+    accessToken: access.access_token,
+    expiresInSeconds: access.expires_in,
+  });
+}
+
+async function obtainMetadataAccessToken({ signal }) {
+  const accessBytes = await metadataGet(
+    "/computeMetadata/v1/instance/service-accounts/default/token",
+    { signal, maximumBytes: 32_768 },
+  );
+  return validateMetadataAccessToken(parseJsonBytes(accessBytes, "METADATA_ACCESS_TOKEN_INVALID"));
+}
+
 async function obtainMetadataCredentials({ audience, signal, nowMs }) {
-  const [identityBytes, accessBytes] = await Promise.all([
+  const [identityBytes, access] = await Promise.all([
     metadataGet(`/computeMetadata/v1/instance/service-accounts/default/identity?audience=${encodeURIComponent(audience)}&format=full`, {
       signal, maximumBytes: 32_768,
     }),
-    metadataGet("/computeMetadata/v1/instance/service-accounts/default/token", { signal, maximumBytes: 32_768 }),
+    obtainMetadataAccessToken({ signal }),
   ]);
   const identityToken = identityBytes.toString("utf8").trim();
   const identity = validateMetadataIdentityToken(identityToken, audience, nowMs, GLOBAL_DEADLINE_MS);
-  const access = parseJsonBytes(accessBytes, "METADATA_ACCESS_TOKEN_INVALID");
-  if (access?.token_type !== "Bearer" || typeof access.access_token !== "string" || access.access_token.length < 40
-    || !Number.isSafeInteger(access.expires_in)
-    || access.expires_in * 1000 < GLOBAL_DEADLINE_MS + 60_000) {
-    fail("METADATA_ACCESS_TOKEN_INVALID");
-  }
-  return Object.freeze({ identityToken, identity, accessToken: access.access_token });
+  return Object.freeze({ identityToken, identity, accessToken: access.accessToken });
 }
 
 function bearerHeaders(token, extra = {}) {
@@ -1069,6 +1104,7 @@ function defaultDependencies() {
     decodeHmacSecret,
     resolveDns,
     obtainMetadataCredentials,
+    obtainMetadataAccessToken,
     readExactGcsObject,
     readExactGcsGeneration,
     observeInstanceCount,
@@ -1130,10 +1166,11 @@ export async function runRuntimeEvidenceProbe({ environment = process.env, depen
     const profile = parseJsonBytes(profileRead.bytes, "CANDIDATE_PROFILE_JSON_INVALID");
     const phaseB = parseJsonBytes(phaseBBytes, "PHASE_B_JSON_INVALID");
     const bindings = validateReleaseBindings({ config, manifest, profile, phaseB, phaseBBytes });
+    const baselineAccess = await deps.obtainMetadataAccessToken({ signal });
     const baselineObservedAtMs = deps.now();
     const baseline = await deps.observeInstanceCount({
       config,
-      accessToken: credentials.accessToken,
+      accessToken: baselineAccess.accessToken,
       startMs: baselineObservedAtMs - 900_000,
       endMs: baselineObservedAtMs,
       signal,
@@ -1141,6 +1178,7 @@ export async function runRuntimeEvidenceProbe({ environment = process.env, depen
     assertBeforeDeadline(signal);
     const dnsRecords = await deps.resolveDns(config.privateOrigin.hostname);
     const addresses = validatePrivateDnsAddresses(dnsRecords);
+    const casAccess = await deps.obtainMetadataAccessToken({ signal });
     const [gateway, cas, egressReachabilityObservation] = await Promise.all([
       deps.runGatewayChecks({
         config,
@@ -1152,16 +1190,17 @@ export async function runRuntimeEvidenceProbe({ environment = process.env, depen
         signal,
         now: deps.now,
       }),
-      deps.runGcsCasProbe({ config, accessToken: credentials.accessToken, signal }),
+      deps.runGcsCasProbe({ config, accessToken: casAccess.accessToken, signal }),
       deps.runEgressReachabilityObservation({ signal }),
     ]);
     const recoveryNotBeforeMs = gateway.runtimeTriggerStartedAtMs + MONITORING_VISIBILITY_WAIT_MS;
     const waitMs = Math.max(0, recoveryNotBeforeMs - deps.now());
     await deps.sleep(waitMs, signal);
+    const recoveryAccess = await deps.obtainMetadataAccessToken({ signal });
     const recoveryObservedAtMs = deps.now();
     const recovery = await deps.observeInstanceCount({
       config,
-      accessToken: credentials.accessToken,
+      accessToken: recoveryAccess.accessToken,
       startMs: gateway.runtimeTriggerStartedAtMs - 60_000,
       endMs: recoveryObservedAtMs,
       signal,
@@ -1241,10 +1280,11 @@ export async function runRuntimeEvidenceProbe({ environment = process.env, depen
       egressReachabilityObservation,
       scaleRecovery,
     };
+    const uploadAccess = await deps.obtainMetadataAccessToken({ signal });
     const uploaded = await deps.uploadCanonicalEvidence({
       config,
       evidence,
-      accessToken: credentials.accessToken,
+      accessToken: uploadAccess.accessToken,
       signal,
     });
     assertBeforeDeadline(signal);
