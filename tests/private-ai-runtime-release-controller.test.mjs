@@ -968,7 +968,8 @@ test("owner break-glass release authorization is identity, digest, evidence and 
   };
   const authorizationRecordRawSha256 = sha256Hex(authorizationBytes);
   const evidenceBindingSha256 = digest("owner-evidence-binding");
-  const authorizedAt = "2026-09-03T14:40:00.000Z";
+  const authorizedAt = new Date(Date.parse(ownerAuthorization.authorizedAt) + 60_000).toISOString();
+  const recordedAt = new Date(Date.parse(ownerAuthorization.authorizedAt) + 600_000).toISOString();
   const ownerConfirmation = ownerBreakGlassConfirmation({
     sourceSha: ownerSourceSha,
     reviewSha: ownerReviewSha,
@@ -995,7 +996,7 @@ test("owner break-glass release authorization is identity, digest, evidence and 
     independentReviewCompleted: false,
     ownerBreakGlassAuthorizationRecorded: true,
     authorizedAt,
-    recordedAt: "2026-09-06T00:00:00.000Z",
+    recordedAt,
   };
   const validationArgs = {
     sourceSha: ownerSourceSha,
@@ -1042,7 +1043,7 @@ test("owner break-glass release authorization is identity, digest, evidence and 
     /OWNER_BREAK_GLASS_RELEASE_AUTHORIZATION_INVALID/u,
   );
 
-  const expiredAuthorizedAt = "2026-09-05T14:32:27.001Z";
+  const expiredAuthorizedAt = new Date(Date.parse(ownerAuthorization.expiresAt) + 1).toISOString();
   const expiredAuthorization = {
     ...authorization,
     authorizedAt: expiredAuthorizedAt,

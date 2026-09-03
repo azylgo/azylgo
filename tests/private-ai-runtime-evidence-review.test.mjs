@@ -119,12 +119,14 @@ test("owner break-glass is explicit, S0/R/run/evidence bound and never claims in
   const ownerAuthorization = JSON.parse(authorizationBytes);
   const ownerSourceSha = ownerAuthorization.sourceSha;
   const ownerAuthorizationRecordSha256 = sha(authorizationBytes);
+  const exercisedAt = new Date(Date.parse(ownerAuthorization.authorizedAt) + 60_000).toISOString();
+  const recordedAt = new Date(Date.parse(ownerAuthorization.authorizedAt) + 600_000).toISOString();
   const run = {
     id: 987654321,
     run_attempt: 1,
     event: "workflow_dispatch",
     head_sha: reviewSha,
-    created_at: "2026-09-03T14:40:00Z",
+    created_at: exercisedAt,
     actor: { id: 311873853, login: "azylgo", node_id: "U_kgDOEpbRPQ" },
     triggering_actor: { id: 311873853, login: "azylgo", node_id: "U_kgDOEpbRPQ" },
   };
@@ -138,15 +140,15 @@ test("owner break-glass is explicit, S0/R/run/evidence bound and never claims in
     ownerAuthorization,
     ownerAuthorizationRawSha256: ownerAuthorizationRecordSha256,
     evidenceBindingSha256,
-    now: new Date("2026-09-03T14:50:00Z"),
+    now: new Date(recordedAt),
   };
   const authorization = selectReleaseAuthorizer(args);
   assert.equal(authorization.kind, "repository-owner-break-glass-authorization");
   assert.equal(authorization.decision, "owner-authorized");
   assert.equal(authorization.independentReviewCompleted, false);
   assert.equal(authorization.ownerBreakGlassAuthorizationRecorded, true);
-  assert.equal(authorization.authorizedAt, "2026-09-03T14:40:00.000Z");
-  assert.equal(authorization.recordedAt, "2026-09-03T14:50:00.000Z");
+  assert.equal(authorization.authorizedAt, exercisedAt);
+  assert.equal(authorization.recordedAt, recordedAt);
   assert.equal(authorization.authorizationSha256, ownerBreakGlassAuthorizationSha256({
     authorizationRecordRawSha256: ownerAuthorizationRecordSha256,
     sourceSha: ownerSourceSha,
@@ -161,7 +163,7 @@ test("owner break-glass is explicit, S0/R/run/evidence bound and never claims in
     const atBoundary = selectReleaseAuthorizer({
       ...args,
       run: { ...run, created_at: boundary },
-      now: new Date("2026-09-06T00:00:00Z"),
+      now: new Date(Date.parse(boundary) + 60_000),
     });
     assert.equal(atBoundary.authorizedAt, new Date(boundary).toISOString());
   }
@@ -178,12 +180,12 @@ test("owner break-glass is explicit, S0/R/run/evidence bound and never claims in
   }), /OWNER_BREAK_GLASS_ACTOR_NOT_REPOSITORY_OWNER/u);
   assert.throws(() => selectReleaseAuthorizer({
     ...args,
-    run: { ...run, created_at: "2026-09-03T14:32:26.999Z" },
+    run: { ...run, created_at: new Date(Date.parse(ownerAuthorization.authorizedAt) - 1).toISOString() },
   }), /OWNER_BREAK_GLASS_AUTHORIZATION_RECORD_INVALID/u);
   assert.throws(() => selectReleaseAuthorizer({
     ...args,
-    run: { ...run, created_at: "2026-09-05T14:32:27.001Z" },
-    now: new Date("2026-09-05T14:33:00Z"),
+    run: { ...run, created_at: new Date(Date.parse(ownerAuthorization.expiresAt) + 1).toISOString() },
+    now: new Date(Date.parse(ownerAuthorization.expiresAt) + 60_000),
   }), /OWNER_BREAK_GLASS_AUTHORIZATION_RECORD_INVALID/u);
   for (const alteredRecord of [
     { ...ownerAuthorization, expiresAt: "invalid" },
