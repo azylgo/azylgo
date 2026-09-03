@@ -53,7 +53,7 @@ function Get-Sha256Text {
 
 function ConvertTo-CompactJson {
   param([Parameter(Mandatory = $true)]$Value)
-  return $Value | ConvertTo-Json -Depth 30 -Compress
+  return ConvertTo-Json -InputObject $Value -Depth 30 -Compress
 }
 
 function Write-NewContentFreeEvidence {
@@ -946,6 +946,130 @@ function Assert-NoSecretPayloadFields {
   }
 }
 
+function Get-ExactJsonProperty {
+  param(
+    $Value,
+    [Parameter(Mandatory = $true)][string]$Name
+  )
+  if ($Value -isnot [Management.Automation.PSCustomObject]) {
+    return $null
+  }
+  foreach ($property in $Value.PSObject.Properties) {
+    if ($property.Name -ceq $Name) {
+      return $property
+    }
+  }
+  return $null
+}
+
+function Assert-NoTerraformSecretValuePair {
+  param($Actual, $Sensitive)
+  $forbidden = @("secret_data", "secret_payload", "private_key_data", "credentials_json", "access_token")
+  $actualIsArray = $Actual -is [Collections.IEnumerable] -and $Actual -isnot [string] -and
+    $Actual -isnot [Management.Automation.PSCustomObject]
+  if ($actualIsArray) {
+    $actualItems = @($Actual)
+    $sensitiveIsArray = $Sensitive -is [Collections.IEnumerable] -and $Sensitive -isnot [string] -and
+      $Sensitive -isnot [Management.Automation.PSCustomObject]
+    $sensitiveItems = @()
+    if ($sensitiveIsArray) {
+      $sensitiveItems = @($Sensitive)
+    }
+    for ($index = 0; $index -lt $actualItems.Count; $index++) {
+      $marker = if ($index -lt $sensitiveItems.Count) { $sensitiveItems[$index] } else { $null }
+      Assert-NoTerraformSecretValuePair -Actual $actualItems[$index] -Sensitive $marker
+    }
+    for ($index = $actualItems.Count; $index -lt $sensitiveItems.Count; $index++) {
+      Assert-NoSecretPayloadFields $sensitiveItems[$index]
+    }
+    if (-not $sensitiveIsArray) {
+      Assert-NoSecretPayloadFields $Sensitive
+    }
+    return
+  }
+  if ($Actual -is [Management.Automation.PSCustomObject]) {
+    $sensitiveObject = if ($Sensitive -is [Management.Automation.PSCustomObject]) { $Sensitive } else { $null }
+    foreach ($property in $Actual.PSObject.Properties) {
+      $marker = Get-ExactJsonProperty -Value $sensitiveObject -Name $property.Name
+      if ($forbidden -contains $property.Name.ToLowerInvariant()) {
+        if ($property.Name -cne "secret_data" -or $null -ne $property.Value -or
+            $null -eq $marker -or $marker.Value -isnot [bool] -or $marker.Value -ne $true) {
+          Stop-Safely "FOUNDATION_TERRAFORM_PLAN_SECRET_PAYLOAD_FIELD"
+        }
+        continue
+      }
+      $markerValue = $null
+      if ($null -ne $marker) {
+        $markerValue = $marker.Value
+      }
+      Assert-NoTerraformSecretValuePair -Actual $property.Value -Sensitive $markerValue
+    }
+    if ($null -eq $sensitiveObject) {
+      Assert-NoSecretPayloadFields $Sensitive
+    }
+    else {
+      foreach ($marker in $sensitiveObject.PSObject.Properties) {
+        $property = Get-ExactJsonProperty -Value $Actual -Name $marker.Name
+        if ($forbidden -contains $marker.Name.ToLowerInvariant()) {
+          if ($marker.Name -cne "secret_data" -or $null -eq $property -or
+              $null -ne $property.Value -or $marker.Value -isnot [bool] -or
+              $marker.Value -ne $true) {
+            Stop-Safely "FOUNDATION_TERRAFORM_PLAN_SECRET_PAYLOAD_FIELD"
+          }
+          continue
+        }
+        if ($null -eq $property) {
+          Assert-NoSecretPayloadFields $marker.Value
+        }
+      }
+    }
+    return
+  }
+  Assert-NoSecretPayloadFields $Actual
+  Assert-NoSecretPayloadFields $Sensitive
+}
+
+function Assert-NoTerraformPlanSecretPayloadFields {
+  param($Value)
+  $forbidden = @("secret_data", "secret_payload", "private_key_data", "credentials_json", "access_token")
+  if ($null -eq $Value) {
+    return
+  }
+  if ($Value -is [Collections.IEnumerable] -and $Value -isnot [string] -and
+      $Value -isnot [Management.Automation.PSCustomObject]) {
+    foreach ($item in $Value) {
+      Assert-NoTerraformPlanSecretPayloadFields $item
+    }
+    return
+  }
+  if ($Value -isnot [Management.Automation.PSCustomObject]) {
+    return
+  }
+  $handled = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+  foreach ($pair in @(
+      [pscustomobject]@{ actual = "values"; sensitive = "sensitive_values" },
+      [pscustomobject]@{ actual = "before"; sensitive = "before_sensitive" },
+      [pscustomobject]@{ actual = "after"; sensitive = "after_sensitive" }
+    )) {
+    $actual = Get-ExactJsonProperty -Value $Value -Name $pair.actual
+    $sensitive = Get-ExactJsonProperty -Value $Value -Name $pair.sensitive
+    if ($null -ne $actual -and $null -ne $sensitive) {
+      Assert-NoTerraformSecretValuePair -Actual $actual.Value -Sensitive $sensitive.Value
+      [void]$handled.Add($pair.actual)
+      [void]$handled.Add($pair.sensitive)
+    }
+  }
+  foreach ($property in $Value.PSObject.Properties) {
+    if ($handled.Contains($property.Name)) {
+      continue
+    }
+    if ($forbidden -contains $property.Name.ToLowerInvariant()) {
+      Stop-Safely "FOUNDATION_TERRAFORM_PLAN_SECRET_PAYLOAD_FIELD"
+    }
+    Assert-NoTerraformPlanSecretPayloadFields $property.Value
+  }
+}
+
 function Test-ExactPhaseBAuthorityHandoff {
   param(
     [Parameter(Mandatory = $true)]$Resource,
@@ -1231,7 +1355,7 @@ function Get-TerraformPlanSummary {
     "-chdir=$ModulePath", "show", "-json", $PlanFile
   ) -Failure "FOUNDATION_TERRAFORM_PLAN_READ_FAILED"
   $plan = ConvertFrom-ExactJson $show.stdout "FOUNDATION_TERRAFORM_PLAN_RESPONSE_INVALID"
-  Assert-NoSecretPayloadFields $plan
+  Assert-NoTerraformPlanSecretPayloadFields $plan
   $expectedActivation = $Mode -ceq "Activation"
   if ($plan.variables.provision_resources.value -ne $true -or
       $plan.variables.activate_runtime.value -ne $expectedActivation -or

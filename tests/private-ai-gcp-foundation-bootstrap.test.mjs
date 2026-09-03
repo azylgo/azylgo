@@ -45,6 +45,28 @@ test("foundation wrapper exposes offline plans, GET-only preflights and digest-c
   for (const suffix of tempSuffixes) assert.match(suffix, /^\.[a-z0-9]+(?:[.-][a-z0-9]+)*$/);
 });
 
+test("compact JSON preserves singleton arrays without wrapping scalars", async () => {
+  const wrapper = await source("bootstrap-foundation.ps1");
+  const command = `
+Set-StrictMode -Version Latest
+$ErrorActionPreference = "Stop"
+${powerShellFunction(wrapper, "ConvertTo-CompactJson")}
+$single = [object[]]@("node")
+if ((ConvertTo-CompactJson -Value $single) -cne '["node"]') { throw "singleton-array-collapsed" }
+if ((ConvertTo-CompactJson -Value ([object[]]@("a", "b"))) -cne '["a","b"]') { throw "multi-array-changed" }
+if ((ConvertTo-CompactJson -Value "node") -cne '"node"') { throw "scalar-wrapped" }
+Write-Output "COMPACT_JSON_ARRAY_HARNESS_OK"
+`;
+  const result = spawnSync("pwsh", ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", command], {
+    encoding: "utf8",
+    timeout: 30_000,
+    windowsHide: true,
+    maxBuffer: 2_000_000,
+  });
+  assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
+  assert.match(result.stdout, /COMPACT_JSON_ARRAY_HARNESS_OK/);
+});
+
 test("offline foundation plan accepts the reviewed disabled production inputs", async () => {
   const directory = await mkdtemp(join(tmpdir(), "azylgo-foundation-plan-"));
   const evidencePath = join(directory, "plan.json");
@@ -524,6 +546,101 @@ Write-Output "LOCK_HARNESS_OK"
     });
     assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
     assert.match(result.stdout, /LOCK_HARNESS_OK/);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("Terraform plan secret scanner permits only paired null secret_data with exact true sensitivity markers", async () => {
+  const wrapper = await source("bootstrap-foundation.ps1");
+  const directory = await mkdtemp(join(tmpdir(), "azylgo-secret-plan-scanner-"));
+  const harnessPath = join(directory, "secret-plan-scanner-harness.ps1");
+  const harness = `
+Set-StrictMode -Version Latest
+$ErrorActionPreference = "Stop"
+
+${powerShellFunction(wrapper, "Stop-Safely")}
+${powerShellFunction(wrapper, "Assert-NoSecretPayloadFields")}
+${powerShellFunction(wrapper, "Get-ExactJsonProperty")}
+${powerShellFunction(wrapper, "Assert-NoTerraformSecretValuePair")}
+${powerShellFunction(wrapper, "Assert-NoTerraformPlanSecretPayloadFields")}
+
+function Assert-PlanAccepted {
+  param(
+    [Parameter(Mandatory = $true)][string]$Json,
+    [Parameter(Mandatory = $true)][string]$Name
+  )
+  try {
+    Assert-NoTerraformPlanSecretPayloadFields ($Json | ConvertFrom-Json -Depth 100)
+  }
+  catch {
+    throw "expected-safe-plan-rejected:$($Name):$($_.Exception.Message)"
+  }
+}
+
+function Assert-PlanRejected {
+  param([Parameter(Mandatory = $true)][string]$Json)
+  $rejected = $false
+  try {
+    Assert-NoTerraformPlanSecretPayloadFields ($Json | ConvertFrom-Json -Depth 100)
+  }
+  catch {
+    $rejected = $_.Exception.Message -ceq "FOUNDATION_TERRAFORM_PLAN_SECRET_PAYLOAD_FIELD"
+  }
+  if (-not $rejected) { throw "unsafe-plan-not-rejected:$Json" }
+}
+
+function Assert-StrictRejected {
+  param([Parameter(Mandatory = $true)][string]$Json)
+  $rejected = $false
+  try {
+    Assert-NoSecretPayloadFields ($Json | ConvertFrom-Json -Depth 100)
+  }
+  catch {
+    $rejected = $_.Exception.Message -ceq "FOUNDATION_TERRAFORM_PLAN_SECRET_PAYLOAD_FIELD"
+  }
+  if (-not $rejected) { throw "strict-scanner-bypass:$Json" }
+}
+
+Assert-PlanAccepted '{"planned_values":{"root_module":{"resources":[{"values":{"secret_data":null},"sensitive_values":{"secret_data":true}}]}}}' "root-resource"
+Assert-PlanAccepted '{"planned_values":{"root_module":{"child_modules":[{"resources":[{"values":{"secret_data":null},"sensitive_values":{"secret_data":true}}]}]}}}' "child-module"
+Assert-PlanAccepted '{"resource_changes":[{"change":{"before":{"secret_data":null},"before_sensitive":{"secret_data":true},"after":{"nested":{"secret_data":null}},"after_sensitive":{"nested":{"secret_data":true}}}}]}' "change-pairs"
+Assert-PlanAccepted '{"prior_state":{"values":{"root_module":{"resources":[{"values":{"blocks":[{"secret_data":null}]} ,"sensitive_values":{"blocks":[{"secret_data":true}]}}]}}}}' "nested-array"
+
+foreach ($actual in @('"payload"', '""', 'false', '0', '{}', '[]')) {
+  Assert-PlanRejected ('{"values":{"secret_data":__ACTUAL__},"sensitive_values":{"secret_data":true}}' -replace '__ACTUAL__', $actual)
+}
+Assert-PlanRejected '{"values":{"secret_data":null}}'
+Assert-PlanRejected '{"sensitive_values":{"secret_data":true}}'
+Assert-PlanRejected '{"values":{"secret_data":null},"sensitive_values":{"secret_data":false}}'
+Assert-PlanRejected '{"values":{"secret_data":null},"sensitive_values":{"secret_data":null}}'
+Assert-PlanRejected '{"values":{"secret_data":null},"sensitive_values":{"secret_data":"true"}}'
+Assert-PlanRejected '{"values":{"secret_data":null},"sensitive_values":{"secret_data":1}}'
+Assert-PlanRejected '{"values":{"secret_data":null},"sensitive_values":{"secret_data":{}}}'
+Assert-PlanRejected '{"values":{"Secret_Data":null},"sensitive_values":{"Secret_Data":true}}'
+Assert-PlanRejected '{"values":{"SECRET_DATA":null},"sensitive_values":{"SECRET_DATA":true}}'
+Assert-PlanRejected '{"values":{"secret_payload":null},"sensitive_values":{"secret_payload":true}}'
+Assert-PlanRejected '{"values":{"private_key_data":null},"sensitive_values":{"private_key_data":true}}'
+Assert-PlanRejected '{"values":{"credentials_json":null},"sensitive_values":{"credentials_json":true}}'
+Assert-PlanRejected '{"values":{"access_token":null},"sensitive_values":{"access_token":true}}'
+Assert-PlanRejected '{"arbitrary":{"secret_data":null}}'
+Assert-PlanRejected '{"values":{"blocks":[{"secret_data":null},{}]},"sensitive_values":{"blocks":[{}, {"secret_data":true}]}}'
+Assert-PlanRejected '{"after_unknown":{"secret_data":true}}'
+Assert-StrictRejected '{"secret_data":null}'
+Assert-StrictRejected '{"sensitive_values":{"secret_data":true}}'
+Write-Output "SECRET_PLAN_SCANNER_HARNESS_OK"
+`;
+
+  try {
+    await writeFile(harnessPath, harness, "utf8");
+    const result = spawnSync("pwsh", ["-NoLogo", "-NoProfile", "-NonInteractive", "-File", harnessPath], {
+      encoding: "utf8",
+      timeout: 30_000,
+      windowsHide: true,
+      maxBuffer: 2_000_000,
+    });
+    assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
+    assert.match(result.stdout, /SECRET_PLAN_SCANNER_HARNESS_OK/);
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
