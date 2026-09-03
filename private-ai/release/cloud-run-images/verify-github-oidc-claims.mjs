@@ -17,6 +17,7 @@ const EXPECTED = Object.freeze({
 const ALLOWED_ENVIRONMENTS = new Set([
   "private-ai-image-release-phase-a",
   "private-ai-image-release-phase-b",
+  "private-ai-runtime-evidence-producer",
   "production",
 ]);
 

@@ -220,6 +220,10 @@ resource "google_compute_firewall" "runtime_deny_other_egress" {
   deny {
     protocol = "all"
   }
+
+  log_config {
+    metadata = "EXCLUDE_ALL_METADATA"
+  }
 }
 
 resource "google_compute_firewall" "connector_origin" {

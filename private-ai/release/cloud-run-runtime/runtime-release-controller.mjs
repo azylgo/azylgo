@@ -990,7 +990,7 @@ function describeExecution(runCommand, job, name) {
 
 function updateProductionPreflightJob(runCommand, { spec, image, environment }) {
   runCommand("gcloud", [
-    "run", "jobs", "update", spec.bootstrap.productionGpuProofJob,
+    "--quiet", "run", "jobs", "update", spec.bootstrap.productionGpuProofJob,
     "--project", spec.bootstrap.projectId,
     "--region", spec.region,
     "--service-account", spec.bootstrap.productionGpuProofServiceAccount,
@@ -1001,14 +1001,13 @@ function updateProductionPreflightJob(runCommand, { spec, image, environment }) 
     "--image", image,
     "--args=--eval,eval(atob(process.env.AZYLGO_PREFLIGHT_SCRIPT_B64))",
     `--set-env-vars=${environmentFlag(environment)}`,
-    "--quiet",
   ]);
 }
 
 function scrubProductionPreflightJob(runCommand, spec) {
   const environment = productionPreflightStaticEnvironment(spec);
   runCommand("gcloud", [
-    "run", "jobs", "update", spec.bootstrap.productionGpuProofJob,
+    "--quiet", "run", "jobs", "update", spec.bootstrap.productionGpuProofJob,
     "--project", spec.bootstrap.projectId,
     "--region", spec.region,
     "--service-account", spec.bootstrap.productionGpuProofServiceAccount,
@@ -1019,7 +1018,6 @@ function scrubProductionPreflightJob(runCommand, spec) {
     "--image", spec.twoPhaseRelease.phaseB.gpuProof.placeholderImage,
     "--args=--one-shot-proof",
     `--set-env-vars=${environmentFlag(environment)}`,
-    "--quiet",
   ]);
   const scrubbed = describeJob(runCommand, {
     projectId: spec.bootstrap.projectId,

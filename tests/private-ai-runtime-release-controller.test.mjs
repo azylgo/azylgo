@@ -875,6 +875,19 @@ test("promotion deterministically maps 12 verified Terraform records into 8 Work
         implementationSha256: digest(`implementation:${key}`),
         recordedAt: "2026-09-02T10:00:00.000Z",
       },
+      sourceEvidence: {
+        stageCandidateReceipt: stageReference,
+        jobContractReceipt: verificationReceipt.jobContractReceipt,
+        phaseB: stageReceipt.phaseB,
+        phaseBProducer: ref(`private-ai-release/phase-b/${sourceSha}/producer.json`, "phase-b-producer"),
+        gateAProducer: ref(`runtime-candidates/${sourceSha}/gate-a/${reviewSha}/producer.json`, "gate-a-producer"),
+        runtimeEvidence: runtimeEvidenceReference,
+        verificationReceipt: verificationReference,
+        syntheticEval: ref(`runtime-evidence/${sourceSha}/gate-a/synthetic-eval.json`, "synthetic-eval"),
+        runtimeObservation: ref(`runtime-evidence/${sourceSha}/gate-a/runtime-observation.json`, "runtime-observation"),
+        noEgressObservation: ref(`runtime-evidence/${sourceSha}/gate-a/no-egress-observation.json`, "no-egress"),
+        recoveryObservation: ref(`runtime-evidence/${sourceSha}/gate-a/recovery-observation.json`, "recovery"),
+      },
       ...(key === "dpia_approval" ? {
         repositoryGovernance: {
           path: PRIVATE_AI_GOVERNANCE_RECORD_PATH,
@@ -1368,6 +1381,13 @@ test("R governance binding rejects the historical v1 record and stale privacy-po
     readFile(new URL("../app/content/privacy-policy-pl.ts", import.meta.url)),
   ]);
   const historical = JSON.parse(approvalSource);
+  historical.schemaVersion = "azylgo.private-ai.dpia-operations-approval.v1";
+  historical.approval.signatureType = "repository-record-bound-to-file-sha256-and-release-commit";
+  delete historical.approval.independentReviewClaimed;
+  historical.processing.realDossierEvaluationAllowed = false;
+  delete historical.processing.privateAiApplicationProfile;
+  historical.processing.transparencyReferences = ["app/content/privacy-policy-fixed.ts", "docs/architecture/private-ai.md"];
+  delete historical.processing.transparencySha256;
   assert.throws(
     () => validateS1GovernanceRecord(historical, policyBytes),
     /PRIVATE_AI_S1_GOVERNANCE_REAPPROVAL_REQUIRED/u,

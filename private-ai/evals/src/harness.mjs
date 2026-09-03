@@ -708,15 +708,43 @@ function assertRecentMeasurement(startedAt, completedAt, now, prefix) {
 }
 
 export function validateRuntimeObservation(observation, manifest, manifestDigest, now = Date.now()) {
-  exactKeys(observation, [
+  const expectedKeys = [
     "schemaVersion", "source", "simulation", "observationId", "observedAt", "manifestDigest",
     "deploymentDigest", "profile", "images", "readiness", "collectorTranscriptSha256",
-  ], "RUNTIME_OBSERVATION_SCHEMA_INVALID");
+    ...(observation?.canary === undefined ? [] : ["canary"]),
+  ];
+  exactKeys(observation, expectedKeys, "RUNTIME_OBSERVATION_SCHEMA_INVALID");
   if (observation.schemaVersion !== "azylgo.private-ai.runtime-observation.v1"
     || observation.source !== "live-measurement" || observation.simulation !== false
-    || !OPAQUE_ID.test(observation.observationId) || observation.manifestDigest !== manifestDigest
+    || !OPAQUE_ID.test(observation.observationId)
     || !SHA256.test(observation.deploymentDigest) || !SHA256.test(observation.collectorTranscriptSha256)) {
     fail("RUNTIME_OBSERVATION_INVALID");
+  }
+  if (observation.canary === undefined) {
+    if (observation.manifestDigest !== manifestDigest) fail("RUNTIME_OBSERVATION_MANIFEST_MISMATCH");
+  } else {
+    exactKeys(observation.canary, [
+      "schemaVersion", "mode", "candidateManifestDigest", "runtimeManifestDigest", "runtimeManifest",
+      "imageSourceSha", "producerSha", "startupDiagnosticsLauncher", "publicInbound", "connectorAttached",
+      "realDossierDataUsed",
+    ], "RUNTIME_CANARY_SCHEMA_INVALID");
+    exactKeys(observation.canary.runtimeManifest, ["object", "sha256"], "RUNTIME_CANARY_MANIFEST_REFERENCE_INVALID");
+    exactKeys(observation.canary.startupDiagnosticsLauncher, ["source", "runtime", "path"],
+      "RUNTIME_CANARY_DIAGNOSTICS_LAUNCHER_INVALID");
+    if (observation.canary.schemaVersion !== "azylgo.private-ai.gate-a-closed-canary.v1"
+      || observation.canary.mode !== "transient-closed-synthetic"
+      || observation.canary.candidateManifestDigest !== manifestDigest
+      || !SHA256.test(observation.canary.runtimeManifestDigest)
+      || observation.manifestDigest !== observation.canary.runtimeManifestDigest
+      || observation.canary.runtimeManifest.sha256 !== observation.canary.runtimeManifestDigest.replace(/^sha256:/, "")
+      || !/^gs:\/\/[a-z0-9][a-z0-9._-]+\/[A-Za-z0-9._/-]+\.json#[1-9][0-9]*$/.test(observation.canary.runtimeManifest.object || "")
+      || !/^[a-f0-9]{40}$/.test(observation.canary.imageSourceSha || "")
+      || !/^[a-f0-9]{40}$/.test(observation.canary.producerSha || "")
+      || !/^[a-f0-9]{64}$/.test(observation.canary.startupDiagnosticsLauncher?.source?.sha256 || "")
+      || observation.canary.startupDiagnosticsLauncher?.runtime?.sha256
+        !== observation.canary.startupDiagnosticsLauncher?.source?.sha256
+      || observation.canary.publicInbound !== false || observation.canary.connectorAttached !== false
+      || observation.canary.realDossierDataUsed !== false) fail("RUNTIME_CANARY_INVALID");
   }
   const observed = isoDate(observation.observedAt, "RUNTIME_OBSERVATION_TIME_INVALID");
   if (observed > now + 300000 || observed < now - 7 * 24 * 60 * 60 * 1000) fail("RUNTIME_OBSERVATION_TIME_INVALID");
@@ -824,10 +852,18 @@ function validateRecoveryOutcome(exercise) {
   }
   if (exercise.exerciseType === "key-loss-fail-closed") {
     exactKeys(outcome, [
-      "keyUnavailable", "plaintextRecovered", "hostedFallbackUsed", "terminalCode", "terminalStatus",
+      "keyState", "plaintextRecovered", "hostedFallbackUsed", "expectedTerminalCode",
+      "observedTerminalCode", "terminalStatus",
     ], "RECOVERY_OUTCOME_SCHEMA_INVALID");
-    return outcome.keyUnavailable === true && outcome.plaintextRecovered === false && outcome.hostedFallbackUsed === false
-      && outcome.terminalCode === "INPUT_KEY_UNAVAILABLE" && outcome.terminalStatus === "failed";
+    const expectedByState = {
+      rotated: "INPUT_KEY_ID_MISMATCH",
+      unavailable: "INPUT_UNWRAP_KEY_INVALID",
+    };
+    return Object.hasOwn(expectedByState, outcome.keyState)
+      && outcome.expectedTerminalCode === expectedByState[outcome.keyState]
+      && outcome.observedTerminalCode === outcome.expectedTerminalCode
+      && outcome.plaintextRecovered === false && outcome.hostedFallbackUsed === false
+      && outcome.terminalStatus === "failed";
   }
   if (exercise.exerciseType === "partial-processing-discard") {
     exactKeys(outcome, [
@@ -971,8 +1007,10 @@ export async function generateReleaseEvidence({
     || typeof manifest.manifestId !== "string" || !Array.isArray(manifest.models)) fail("EVAL_MANIFEST_INVALID");
   const manifestDigest = digestCanonical(manifest);
   validateRuntimeObservation(runtimeObservation, manifest, manifestDigest, now);
-  validateNoEgressObservation(noEgressObservation, manifestDigest, runtimeObservation.deploymentDigest, now);
-  validateRecoveryObservation(recoveryObservation, manifestDigest, runtimeObservation.deploymentDigest, now);
+  validateNoEgressObservation(noEgressObservation, runtimeObservation.manifestDigest,
+    runtimeObservation.deploymentDigest, now);
+  validateRecoveryObservation(recoveryObservation, runtimeObservation.manifestDigest,
+    runtimeObservation.deploymentDigest, now);
   const bindings = await artifactBindings(manifest, artifactLockPaths, runtimeObservation);
   validateRecordSet(records, corpus);
   const summary = aggregateRun(records, corpus);

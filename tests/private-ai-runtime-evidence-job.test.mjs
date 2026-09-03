@@ -287,6 +287,21 @@ test("runtime evidence identity has exact monitoring, object, CAS and caller aut
   assert.doesNotMatch(job, /google_cloud_run_v2_service_iam|google_cloud_run_service_iam|roles\/run\.developer/);
 });
 
+test("the protected R reviewer can get only the exact S0 runtime-evidence prefix", async () => {
+  const job = await source("runtime-evidence-job.tf");
+  const reader = hclBlock(job,
+    'resource "google_storage_bucket_iam_member" "phase_b_runtime_evidence_review_reader"');
+  assert.match(reader, /count\s+= local\.runtime_evidence_authority_count/);
+  assert.match(reader, /bucket = google_storage_bucket\.release_evidence\[0\]\.name/);
+  assert.match(reader, /role\s+= google_project_iam_custom_role\.runtime_evidence_object_reader\[0\]\.name/);
+  assert.match(reader, /member = "serviceAccount:\$\{google_service_account\.phase_b_orchestrator\[0\]\.email\}"/);
+  assert.match(reader,
+    /objects\/runtime-evidence\/\$\{var\.runtime_image_source_sha\}\//);
+  assert.match(reader, /resource\.name\.startsWith/);
+  assert.doesNotMatch(reader,
+    /storage\.objects\.(?:list|create|update|delete)|roles\/storage\.(?:objectViewer|objectAdmin)/);
+});
+
 test("runtime evidence output contract delegates content-free proof to the runtime probe assertions", async () => {
   const [job, outputs, probe, probeTest] = await Promise.all([
     source("runtime-evidence-job.tf"), source("outputs.tf"), readFile(PROBE_SOURCE, "utf8"), readFile(PROBE_TEST, "utf8"),

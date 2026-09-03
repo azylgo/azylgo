@@ -744,6 +744,8 @@ export function validateCanonicalPhaseBChain({
   requirePhaseReference({ object: phaseB.distributedPreflight.evidenceObject, sha256: phaseB.distributedPreflight.evidenceSha256 },
     distributedRecord.ref, "PHASE_B_DISTRIBUTED_REFERENCE_INVALID");
   const gpuParsed = parseQualifiedGcsObject(gpuRecord.ref.object, "PHASE_B_GPU_OBJECT_INVALID");
+  const diagnosticsParsed = parseQualifiedGcsObject(phaseB.gpuProof.startupDiagnosticsLauncher.object,
+    "PHASE_B_GPU_DIAGNOSTICS_OBJECT_INVALID");
   const distributedParsed = parseQualifiedGcsObject(distributedRecord.ref.object, "PHASE_B_DISTRIBUTED_OBJECT_INVALID");
   const launcherParsed = parseQualifiedGcsObject(
     phaseB.gpuProof.startupDiagnosticsLauncher.object,
@@ -771,6 +773,12 @@ export function validateCanonicalPhaseBChain({
     || phaseB.gpuProof.image !== phaseAVerification.gpuSupervisorImage
     || !IMAGE.test(phaseB.gpuProof.image || "") || phaseB.gpuProof.terminalStateVerified !== true
     || phaseB.gpuProof.dynamicConfigurationScrubbed !== true
+    || phaseB.gpuProof.startupDiagnosticsLauncher.repositoryPath
+      !== "private-ai/release/cloud-run-images/vllm-startup-diagnostics.py"
+    || !SHA256.test(phaseB.gpuProof.startupDiagnosticsLauncher.sha256 || "")
+    || diagnosticsParsed.bucket !== phaseBParsed.bucket
+    || diagnosticsParsed.name !== `${prefix}/runtime-tools/${phaseB.gpuProof.startupDiagnosticsLauncher.sha256}`
+      + "/vllm-startup-diagnostics.py.json"
     || phaseB.distributedPreflight.image !== buildSet.dependencies.distributed_preflight.reference
     || phaseB.distributedPreflight.image !== phaseAVerification.distributedPreflightImage
     || !IMAGE.test(phaseB.distributedPreflight.image || "")
@@ -1657,7 +1665,7 @@ export function validateActivationMeasurement(value, {
   if (!contract) fail(`ACTIVATION_MEASUREMENT_KEY_INVALID:${key}`);
   const measurementKeys = [
     "schemaVersion", "evidenceKey", "status", "sourceSha", "reviewSha",
-    "activationAllowedByThisRecordAlone", "workflow", "producer", "observations", "contentFree",
+    "activationAllowedByThisRecordAlone", "workflow", "producer", "sourceEvidence", "observations", "contentFree",
   ];
   if (key === "dpia_approval") measurementKeys.push("repositoryGovernance");
   requireExactKeys(value, measurementKeys, `ACTIVATION_MEASUREMENT_SCHEMA_INVALID:${key}`);
@@ -1679,6 +1687,14 @@ export function validateActivationMeasurement(value, {
     || !SHA256.test(value.producer.implementationSha256 || "")
     || !Number.isFinite(Date.parse(value.producer.recordedAt || ""))) {
     fail(`ACTIVATION_MEASUREMENT_PRODUCER_INVALID:${key}`);
+  }
+  requireExactKeys(value.sourceEvidence, [
+    "stageCandidateReceipt", "jobContractReceipt", "phaseB", "phaseBProducer", "gateAProducer", "runtimeEvidence", "verificationReceipt",
+    "syntheticEval", "runtimeObservation", "noEgressObservation", "recoveryObservation",
+  ], `ACTIVATION_MEASUREMENT_SOURCE_EVIDENCE_SCHEMA_INVALID:${key}`);
+  for (const [sourceKey, sourceReference] of Object.entries(value.sourceEvidence)) {
+    validateObjectReference(sourceReference,
+      `ACTIVATION_MEASUREMENT_SOURCE_EVIDENCE_INVALID:${key}:${sourceKey}`);
   }
   if (key === "dpia_approval") {
     validateRepositoryGovernanceBinding(value.repositoryGovernance, "ACTIVATION_MEASUREMENT_DPIA_GOVERNANCE");
@@ -1702,6 +1718,10 @@ export function validateReviewedEvidenceRecord(value, {
   phaseB,
   runtimeEvidence,
   verificationReceipt,
+  stageCandidateReceipt,
+  jobContractReceipt,
+  phaseBProducerReceipt = undefined,
+  gateAProducerReceipt = undefined,
   measurement,
   measurementReference,
 }) {
@@ -1749,6 +1769,17 @@ export function validateReviewedEvidenceRecord(value, {
     reviewSha,
     measurementReference,
   });
+  if (canonicalJson(measurement.sourceEvidence.phaseB) !== canonicalJson(phaseB)
+    || canonicalJson(measurement.sourceEvidence.runtimeEvidence) !== canonicalJson(runtimeEvidence)
+    || canonicalJson(measurement.sourceEvidence.verificationReceipt) !== canonicalJson(verificationReceipt)
+    || canonicalJson(measurement.sourceEvidence.stageCandidateReceipt) !== canonicalJson(stageCandidateReceipt)
+    || canonicalJson(measurement.sourceEvidence.jobContractReceipt) !== canonicalJson(jobContractReceipt)
+    || (phaseBProducerReceipt !== undefined
+      && canonicalJson(measurement.sourceEvidence.phaseBProducer) !== canonicalJson(phaseBProducerReceipt))
+    || (gateAProducerReceipt !== undefined
+      && canonicalJson(measurement.sourceEvidence.gateAProducer) !== canonicalJson(gateAProducerReceipt))) {
+    fail(`REVIEWED_EVIDENCE_SOURCE_BINDINGS_INVALID:${key}`);
+  }
   if (Date.parse(value.reviewer.reviewedAt) < Date.parse(measurement.producer.recordedAt)) {
     fail(`REVIEWED_EVIDENCE_REVIEW_PRECEDES_MEASUREMENT:${key}`);
   }
@@ -1901,6 +1932,8 @@ export function materializePromotionArtifacts({
     || canonicalJson(verificationReceipt.runtimeEvidence) !== canonicalJson(runtimeEvidenceReference)) {
     fail("PROMOTION_RECEIPT_CHAIN_INVALID");
   }
+  let commonPhaseBProducerReference;
+  let commonGateAProducerReference;
   for (const key of TERRAFORM_EVIDENCE_KEYS) {
     if (!reviewedEvidence[key]) fail(`PROMOTION_EVIDENCE_MISSING:${key}`);
     validateReviewScopedReference(request.evidence[key], {
@@ -1923,9 +1956,23 @@ export function materializePromotionArtifacts({
       phaseB: stageReceipt.phaseB,
       runtimeEvidence: runtimeEvidenceReference,
       verificationReceipt: verificationReceiptReference,
+      stageCandidateReceipt: stageReceiptReference,
+      jobContractReceipt: verificationReceipt.jobContractReceipt,
+      phaseBProducerReceipt: reviewedEvidenceMeasurements?.[key]?.value?.sourceEvidence?.phaseBProducer,
+      gateAProducerReceipt: reviewedEvidenceMeasurements?.[key]?.value?.sourceEvidence?.gateAProducer,
       measurement: reviewedEvidenceMeasurements?.[key]?.value,
       measurementReference: reviewedEvidenceMeasurements?.[key]?.reference,
     });
+    const phaseBProducerReference = reviewedEvidenceMeasurements?.[key]?.value?.sourceEvidence?.phaseBProducer;
+    if (commonPhaseBProducerReference === undefined) commonPhaseBProducerReference = phaseBProducerReference;
+    else if (canonicalJson(commonPhaseBProducerReference) !== canonicalJson(phaseBProducerReference)) {
+      fail("PROMOTION_PHASE_B_PRODUCER_REFERENCE_MISMATCH");
+    }
+    const gateAProducerReference = reviewedEvidenceMeasurements?.[key]?.value?.sourceEvidence?.gateAProducer;
+    if (commonGateAProducerReference === undefined) commonGateAProducerReference = gateAProducerReference;
+    else if (canonicalJson(commonGateAProducerReference) !== canonicalJson(gateAProducerReference)) {
+      fail("PROMOTION_GATE_A_PRODUCER_REFERENCE_MISMATCH");
+    }
     if (request.evidence[key].sha256 !== rawSha256(Buffer.from(canonicalJson(reviewedEvidence[key]) + "\n"))) {
       fail(`PROMOTION_EVIDENCE_RAW_SHA256_MISMATCH:${key}`);
     }

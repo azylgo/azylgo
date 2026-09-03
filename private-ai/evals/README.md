@@ -120,7 +120,11 @@ and deployment digest:
   flow-log digest with zero allowed public flows;
 - `recovery-observation.schema.json`: measured queue redelivery, runtime restart,
   post-publication acknowledgement replay, key-loss and partial-processing
-  exercises. Only hashed job/attempt identities may be recorded;
+  exercises. The key-loss exercise must record the expected and actually
+  observed existing runtime failure code for either a rotated key
+  (`INPUT_KEY_ID_MISMATCH`) or unavailable startup key
+  (`INPUT_UNWRAP_KEY_INVALID`); it may not invent a synthetic error code. Only
+  hashed job/attempt identities may be recorded;
 - each local artifact lock itself. The runner hashes the parsed lock, binds its
   exact model and revision, and requires the runtime readiness digest to match.
 

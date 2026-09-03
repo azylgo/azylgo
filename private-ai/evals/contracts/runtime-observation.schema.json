@@ -14,6 +14,58 @@
     "manifestDigest": {"$ref": "#/$defs/digest"},
     "deploymentDigest": {"$ref": "#/$defs/digest"},
     "collectorTranscriptSha256": {"$ref": "#/$defs/digest"},
+    "canary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schemaVersion", "mode", "candidateManifestDigest", "runtimeManifestDigest", "runtimeManifest", "imageSourceSha", "producerSha", "startupDiagnosticsLauncher", "publicInbound", "connectorAttached", "realDossierDataUsed"],
+      "properties": {
+        "schemaVersion": {"const": "azylgo.private-ai.gate-a-closed-canary.v1"},
+        "mode": {"const": "transient-closed-synthetic"},
+        "candidateManifestDigest": {"$ref": "#/$defs/digest"},
+        "runtimeManifestDigest": {"$ref": "#/$defs/digest"},
+        "runtimeManifest": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["object", "sha256"],
+          "properties": {
+            "object": {"type": "string", "pattern": "^gs://[a-z0-9][a-z0-9._-]+/[A-Za-z0-9._/-]+\\.json#[1-9][0-9]*$"},
+            "sha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"}
+          }
+        },
+        "imageSourceSha": {"type": "string", "pattern": "^[a-f0-9]{40}$"},
+        "producerSha": {"type": "string", "pattern": "^[a-f0-9]{40}$"},
+        "startupDiagnosticsLauncher": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["source", "runtime", "path"],
+          "properties": {
+            "source": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["object", "sha256", "repositoryPath"],
+              "properties": {
+                "object": {"type": "string", "pattern": "^gs://[a-z0-9][a-z0-9._-]+/[A-Za-z0-9._/-]+\\.json#[1-9][0-9]*$"},
+                "sha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+                "repositoryPath": {"const": "private-ai/release/cloud-run-images/vllm-startup-diagnostics.py"}
+              }
+            },
+            "runtime": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["object", "sha256"],
+              "properties": {
+                "object": {"type": "string", "pattern": "^gs://[a-z0-9][a-z0-9._-]+/[A-Za-z0-9._/-]+\\.json#[1-9][0-9]*$"},
+                "sha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"}
+              }
+            },
+            "path": {"type": "string", "pattern": "^/runtime-manifest/runtime-candidates/[a-f0-9]{40}/gate-a/[a-f0-9]{40}/[A-Za-z0-9_-]{20,120}/runtime-tools/[a-f0-9]{64}/vllm-startup-diagnostics\\.py\\.json$"}
+          }
+        },
+        "publicInbound": {"const": false},
+        "connectorAttached": {"const": false},
+        "realDossierDataUsed": {"const": false}
+      }
+    },
     "profile": {
       "type": "object",
       "additionalProperties": false,

@@ -1,5 +1,5 @@
 {
-  "schemaVersion": "azylgo.private-ai.dpia-operations-approval.v1",
+  "schemaVersion": "azylgo.private-ai.dpia-operations-approval.v2",
   "recordId": "private-ai-production-approval-2026-09-01",
   "decision": "approved-with-mandatory-controls",
   "approvedAt": "2026-09-01T14:26:50Z",
@@ -7,8 +7,9 @@
     "controller": "AzylGo",
     "signerRole": "data-controller-and-production-owner",
     "authoritySource": "explicit-production-release-authorization-in-owner-controlled-codex-session-2026-09-01",
-    "signatureType": "repository-record-bound-to-file-sha256-and-release-commit",
+    "signatureType": "repository-record-bound-by-review-evidence-at-review-commit",
     "legalCounselOpinionClaimed": false,
+    "independentReviewClaimed": false,
     "scope": "inference-only-private-ai-production-v1"
   },
   "processing": {
@@ -39,12 +40,14 @@
     "automatedLegalDecisionMaking": false,
     "modelTrainingFromDossierContent": false,
     "externalHostedAiReceivesDossierContent": false,
-    "realDossierEvaluationAllowed": false,
+    "realDossierEvaluationAllowed": true,
+    "privateAiApplicationProfile": "S1-sealed-document-analysis",
     "humanConfirmationRequiredForConsequentialOutput": true,
     "transparencyReferences": [
-      "app/content/privacy-policy-fixed.ts",
+      "app/content/privacy-policy-pl.ts",
       "docs/architecture/private-ai.md"
-    ]
+    ],
+    "transparencySha256": "02d65ee019650c4b2ae524816f63ceb199457d27222a07f7b2735023e6583015"
   },
   "necessityAndProportionality": {
     "necessity": "The five fixed model roles automate bounded preparation work that users otherwise perform manually while preserving originals and source anchors.",

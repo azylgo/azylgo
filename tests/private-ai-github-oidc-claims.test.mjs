@@ -57,6 +57,21 @@ test("immutable GitHub OIDC verifier accepts only exact repository IDs and prote
   assert.deepEqual(wrongOwnerId.mismatches, ["repositoryOwnerId"]);
 });
 
+test("immutable GitHub OIDC verifier accepts the dedicated Gate-A producer environment", () => {
+  const producerEnvironment = "private-ai-runtime-evidence-producer";
+  const producerClaims = {
+    ...claims,
+    environment: producerEnvironment,
+    sub: `repo:azylgo@311873853/azylgo@1319572211:environment:${producerEnvironment}`,
+  };
+  const evidence = sanitizeAndVerifyClaims(producerClaims, {
+    workloadIdentityProvider,
+    environment: producerEnvironment,
+  });
+  assert.equal(evidence.result, "pass");
+  assert.equal(evidence.environment, producerEnvironment);
+});
+
 test("claim capture sends the bearer token only as a request header and writes sanitized evidence", async () => {
   const directory = await mkdtemp(join(tmpdir(), "azylgo-oidc-claims-"));
   const output = join(directory, "claims.json");

@@ -284,6 +284,14 @@ resource "google_service_account_iam_member" "github_phase_b_wif" {
   member             = "principal://iam.googleapis.com/${google_iam_workload_identity_pool.github[0].name}/subject/${local.github_environment_subjects.image_release_phase_b}"
 }
 
+resource "google_service_account_iam_member" "github_gate_a_producer_wif" {
+  count = local.enabled_count
+
+  service_account_id = google_service_account.phase_b_orchestrator[0].name
+  role               = "roles/iam.workloadIdentityUser"
+  member             = "principal://iam.googleapis.com/${google_iam_workload_identity_pool.github[0].name}/subject/${local.github_environment_subjects.runtime_evidence_producer}"
+}
+
 resource "google_project_iam_member" "image_release_submitter_builds" {
   count = local.enabled_count
 

@@ -285,8 +285,9 @@ async function measuredContext(manifest) {
       resultDigest: digest("reack-result"), terminalStatus: "delivered",
     },
     "key-loss-fail-closed": {
-      keyUnavailable: true, plaintextRecovered: false, hostedFallbackUsed: false,
-      terminalCode: "INPUT_KEY_UNAVAILABLE", terminalStatus: "failed",
+      keyState: "rotated", plaintextRecovered: false, hostedFallbackUsed: false,
+      expectedTerminalCode: "INPUT_KEY_ID_MISMATCH", observedTerminalCode: "INPUT_KEY_ID_MISMATCH",
+      terminalStatus: "failed",
     },
     "partial-processing-discard": {
       interruptionObserved: true, partialPlaintextPersisted: false, partialResultPublished: false,
@@ -352,6 +353,11 @@ test("measured-live contracts reject simulations, placeholders and incomplete re
   assert.throws(() => validateRecoveryObservation(
     recoveryResumed, context.runtimeObservation.manifestDigest, context.runtimeObservation.deploymentDigest, fixedNow,
   ), { code: "RECOVERY_EXERCISE_FAILED:runtime-restart-fresh-attempt" });
+  const keyOutcomeMismatch = structuredClone(context.recoveryObservation);
+  keyOutcomeMismatch.exercises[3].outcome.observedTerminalCode = "INPUT_UNWRAP_KEY_INVALID";
+  assert.throws(() => validateRecoveryObservation(
+    keyOutcomeMismatch, context.runtimeObservation.manifestDigest, context.runtimeObservation.deploymentDigest, fixedNow,
+  ), { code: "RECOVERY_EXERCISE_FAILED:key-loss-fail-closed" });
 });
 
 test("evidence binds manifest, artifact locks, image/runtime identity, every result digest and latency without content", async () => {
