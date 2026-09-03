@@ -761,6 +761,34 @@ test("Phase B mounts self-verifying vLLM startup diagnostics, consumes GPU evide
   assert.match(runner, /const preflightCommand = \["\/bin\/sh"\]/);
   assert.match(runner, /`--command=\$\{preflightCommand\[0\]\}`/);
   assert.match(runner, /assertExactDistributedPreflightContainer\(JSON\.parse\(preflightJobAfter\)/);
+  const preflightUpdateStart = runner.indexOf(
+    'run("gcloud", ["run", "jobs", "update", phaseB.distributedPreflight.job',
+  );
+  const preflightUpdateEnd = runner.indexOf(
+    '{ code: "PREFLIGHT_JOB_UPDATE_FAILED" }',
+    preflightUpdateStart,
+  );
+  assert.ok(preflightUpdateStart >= 0 && preflightUpdateEnd > preflightUpdateStart);
+  const preflightUpdate = runner.slice(preflightUpdateStart, preflightUpdateEnd);
+  const orderedPreflightUpdateFlags = [
+    '"--project"',
+    '"--region"',
+    '"--service-account"',
+    '"--tasks"',
+    '"--parallelism"',
+    '"--max-retries"',
+    '"--quiet"',
+    '"--container"',
+    '"--image"',
+    '`--command=',
+    '`--args=',
+  ];
+  let previousPreflightFlagIndex = -1;
+  for (const flag of orderedPreflightUpdateFlags) {
+    const flagIndex = preflightUpdate.indexOf(flag);
+    assert.ok(flagIndex > previousPreflightFlagIndex, `${flag} must follow the preceding Cloud Run update flag`);
+    previousPreflightFlagIndex = flagIndex;
+  }
   assert.match(runner, /DISTRIBUTED_PREFLIGHT_DIGEST_EVAL/);
   assert.match(runner, /node -e .*DISTRIBUTED_PREFLIGHT_DIGEST_EVAL/);
   assert.doesNotMatch(runner, /--command=node/);

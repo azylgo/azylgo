@@ -651,10 +651,11 @@ async function main() {
     expectedPolicySha256: phaseB.distributedPreflight.networkPolicySha256, gpu: false });
   run("gcloud", ["run", "jobs", "update", phaseB.distributedPreflight.job,
     "--project", spec.bootstrap.projectId, "--region", spec.region,
-    "--image", phaseB.distributedPreflight.image, "--service-account", phaseB.distributedPreflight.serviceAccount,
-    "--tasks", "1", "--parallelism", "1", "--max-retries", "0",
-    "--container", "distributed-preflight", `--command=${preflightCommand[0]}`, `--args=${preflightArgs.join(",")}`,
-    "--quiet"], { code: "PREFLIGHT_JOB_UPDATE_FAILED" });
+    "--service-account", phaseB.distributedPreflight.serviceAccount,
+    "--tasks", "1", "--parallelism", "1", "--max-retries", "0", "--quiet",
+    "--container", "distributed-preflight", "--image", phaseB.distributedPreflight.image,
+    `--command=${preflightCommand[0]}`, `--args=${preflightArgs.join(",")}`],
+  { code: "PREFLIGHT_JOB_UPDATE_FAILED" });
   const preflightJobAfter = run("gcloud", ["run", "jobs", "describe", phaseB.distributedPreflight.job,
     "--project", spec.bootstrap.projectId, "--region", spec.region, "--format=json"],
   { code: "PREFLIGHT_JOB_POST_UPDATE_DESCRIBE_FAILED" });
