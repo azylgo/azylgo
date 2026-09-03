@@ -63,6 +63,13 @@ const CONFIRMATION = "PUBLISH_PRIVATE_AI_RUNTIME_REVIEW_EVIDENCE";
 const GITHUB_API_VERSION = "2022-11-28";
 const HTTP_TIMEOUT_MS = 20_000;
 const COMMAND_TIMEOUT_MS = 90_000;
+const GATE_A_SOURCE_PATHS = Object.freeze([
+  "private-ai/evals/gate-a-live-runner.mjs",
+  "private-ai/evals/gate-a-recovery-worker.mjs",
+  "private-ai/evals/src/harness.mjs",
+  "private-ai/runtime/src/canonical.mjs",
+  "private-ai/runtime/src/errors.mjs",
+]);
 
 function fail(code) {
   const error = new Error(code);
@@ -613,7 +620,7 @@ export function validateGateAProducerReceipt(value, {
   inputs,
   workflow,
   workflowBytes,
-  runnerBytes,
+  sourceBytes,
   bootstrapBytes,
   phaseB,
   buildSet,
@@ -637,9 +644,13 @@ export function validateGateAProducerReceipt(value, {
     || value.workflow.runAttempt !== workflow.runAttempt
     || value.workflow.environment !== "private-ai-runtime-evidence-producer"
     || value.producerImplementationSha256 !== rawSha256(workflowBytes)) fail("GATE_A_PRODUCER_IDENTITY_INVALID");
+  if (!exactKeys(sourceBytes, GATE_A_SOURCE_PATHS)
+    || Object.values(sourceBytes).some((bytes) => !(bytes instanceof Uint8Array))) {
+    fail("GATE_A_REVIEW_SOURCE_BYTES_INVALID");
+  }
   if (!exactKeys(value.runner, ["image", "command", "implementation", "execution"])
     || value.runner.image !== buildSet.images.gateway_runtime.reference || value.runner.command !== "node"
-    || value.runner.implementation.sha256 !== rawSha256(runnerBytes)
+    || value.runner.implementation.sha256 !== rawSha256(sourceBytes[GATE_A_SOURCE_PATHS[0]])
     || typeof value.runner.execution !== "string" || value.runner.execution.length < 3) {
     fail("GATE_A_RUNNER_IDENTITY_INVALID");
   }
@@ -653,10 +664,7 @@ export function validateGateAProducerReceipt(value, {
     "input", "sources", "bootstrap", "canaryManifest", "startupDiagnosticsLauncher",
   ]) || value.tooling.bootstrap.sha256 !== rawSha256(bootstrapBytes)
     || !sameReference(value.tooling.startupDiagnosticsLauncher, value.canary?.startupDiagnosticsLauncher)
-    || !exactKeys(value.tooling.sources, [
-      "private-ai/evals/gate-a-live-runner.mjs", "private-ai/evals/src/harness.mjs",
-      "private-ai/runtime/src/canonical.mjs", "private-ai/runtime/src/errors.mjs",
-    ])) fail("GATE_A_TOOLING_BINDING_INVALID");
+    || !exactKeys(value.tooling.sources, GATE_A_SOURCE_PATHS)) fail("GATE_A_TOOLING_BINDING_INVALID");
   if (!exactKeys(value.canary, [
     "publicInbound", "connectorAttached", "realDossierDataUsed", "modelServicesRestored", "jobRestoredInert",
     "startupDiagnosticsLauncher",
@@ -672,8 +680,20 @@ export function validateGateAProducerReceipt(value, {
   if (canonicalJson(value.evidence) !== canonicalJson(expectedEvidence)) fail("GATE_A_EVIDENCE_BINDING_INVALID");
   const parsed = parseQualifiedGcsObject(receiptReference.object, "GATE_A_PRODUCER_OBJECT_INVALID");
   const expectedPrefix = `runtime-candidates/${inputs.sourceSha}/gate-a/${workflow.workflowSha}/${value.executionId}`;
+  for (const sourcePath of GATE_A_SOURCE_PATHS) {
+    const sourceReference = value.tooling.sources[sourcePath];
+    if (!exactKeys(sourceReference, ["object", "sha256"])
+      || sourceReference.sha256 !== rawSha256(sourceBytes[sourcePath])) fail("GATE_A_SOURCE_DIGEST_INVALID");
+    const sourceObject = parseQualifiedGcsObject(sourceReference.object, "GATE_A_SOURCE_OBJECT_INVALID");
+    if (sourceObject.bucket !== MANIFEST_BUCKET || sourceObject.name !== `${expectedPrefix}/${sourcePath}`) {
+      fail("GATE_A_SOURCE_OBJECT_PATH_INVALID");
+    }
+  }
+  const bootstrapObject = parseQualifiedGcsObject(value.tooling.bootstrap.object, "GATE_A_BOOTSTRAP_OBJECT_INVALID");
   if (parsed.bucket !== MANIFEST_BUCKET
     || parsed.name !== `${expectedPrefix}/${receiptReference.sha256}/gate-a-producer-receipt.json`
+    || bootstrapObject.bucket !== MANIFEST_BUCKET
+    || bootstrapObject.name !== `${expectedPrefix}/private-ai/evals/gate-a-bootstrap.mjs`
     || receiptReference.sha256 !== rawSha256(canonicalBytes(value))) fail("GATE_A_PRODUCER_REFERENCE_INVALID");
   return value;
 }
@@ -804,14 +824,17 @@ export async function runReview({
       fail("REVIEW_GATE_A_PRODUCER_BYTES_NOT_CANONICAL");
     }
     const workflowBytes = gitShowBytes(repositoryRoot, reviewSha, RUNTIME_EVIDENCE_REVIEW_WORKFLOW);
-    const gateARunnerBytes = gitShowBytes(repositoryRoot, reviewSha, "private-ai/evals/gate-a-live-runner.mjs");
+    const gateASourceBytes = Object.fromEntries(GATE_A_SOURCE_PATHS.map((path) => [
+      path,
+      gitShowBytes(repositoryRoot, reviewSha, path),
+    ]));
     const gateABootstrapBytes = gitShowBytes(repositoryRoot, reviewSha, "private-ai/evals/gate-a-bootstrap.mjs");
     const gateAProducer = validateGateAProducerReceipt(gateAProducerRecord.value, {
       reference: inputs.gateAProducer,
       inputs,
       workflow,
       workflowBytes,
-      runnerBytes: gateARunnerBytes,
+      sourceBytes: gateASourceBytes,
       bootstrapBytes: gateABootstrapBytes,
       phaseB: stageReceipt.phaseB,
       buildSet: buildSetRecord.value,

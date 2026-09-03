@@ -148,6 +148,7 @@ jobs:
           tests/private-ai-runtime-evidence-review.test.mjs
           tests/private-ai-runtime-evidence-job.test.mjs
           tests/private-ai-gate-a-evidence-job.test.mjs
+          tests/private-ai-gate-a-recovery.test.mjs
           tests/private-ai-governance-approval.test.mjs
           tests/private-ai-gcs-create-only.test.mjs
           tests/private-ai-runtime-release-controller.test.mjs

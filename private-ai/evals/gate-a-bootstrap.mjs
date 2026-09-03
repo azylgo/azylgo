@@ -64,7 +64,7 @@ async function exactGeneration(reference, token, fetchImpl) {
 export async function main(descriptor, { fetchImpl = globalThis.fetch } = {}) {
   if (!descriptor || descriptor.schemaVersion !== "azylgo.private-ai.gate-a-bootstrap.v1"
     || descriptor.root !== "/tmp/azylgo-gate-a" || !Array.isArray(descriptor.files)
-    || descriptor.files.length !== 5 || typeof fetchImpl !== "function") fail("GATE_A_BOOTSTRAP_INVALID");
+    || descriptor.files.length !== 6 || typeof fetchImpl !== "function") fail("GATE_A_BOOTSTRAP_INVALID");
   const token = await metadataToken(fetchImpl);
   for (const file of descriptor.files) {
     const match = QUALIFIED_GCS.exec(file?.object || "");

@@ -1,11 +1,12 @@
 #!/usr/bin/env node
 
-import { createHash, randomBytes } from "node:crypto";
+import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import { connect } from "node:net";
-import { mkdir, readFile, rm, stat, unlink, writeFile } from "node:fs/promises";
+import { readFile, unlink, writeFile } from "node:fs/promises";
 import { performance } from "node:perf_hooks";
 import { dirname, resolve } from "node:path";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 import {
   endpointIsPrivate,
@@ -36,6 +37,7 @@ const PROBES = Object.freeze([
   ["public-dns", "8.8.8.8", 53],
   ["arbitrary-public-https", "1.1.1.1", 443],
 ]);
+const RECOVERY_WORKER = resolve(dirname(fileURLToPath(import.meta.url)), "gate-a-recovery-worker.mjs");
 
 function fail(code) {
   const error = new Error(code);
@@ -248,113 +250,116 @@ async function observeDenyLogs({ input, probes, startedAt, fetchImpl, token, sle
   });
 }
 
-async function runRecovery({ input, runtimeModules, finalResultDigest, now }) {
+async function runRecoveryWorker(mode, inputPath, timeoutMs = 180_000) {
+  return new Promise((resolvePromise, rejectPromise) => {
+    const child = spawn(process.execPath, [RECOVERY_WORKER, mode, inputPath], {
+      env: {},
+      stdio: ["ignore", "pipe", "pipe"],
+      windowsHide: true,
+    });
+    let stdout = Buffer.alloc(0);
+    let stderr = Buffer.alloc(0);
+    let timedOut = false;
+    const append = (current, chunk) => {
+      const next = Buffer.concat([current, Buffer.from(chunk)]);
+      if (next.length > 128 * 1024) {
+        child.kill("SIGKILL");
+        rejectPromise(Object.assign(new Error("GATE_A_RECOVERY_WORKER_OUTPUT_TOO_LARGE"), {
+          code: "GATE_A_RECOVERY_WORKER_OUTPUT_TOO_LARGE",
+        }));
+      }
+      return next;
+    };
+    child.stdout.on("data", (chunk) => { stdout = append(stdout, chunk); });
+    child.stderr.on("data", (chunk) => { stderr = append(stderr, chunk); });
+    child.once("error", () => rejectPromise(Object.assign(new Error("GATE_A_RECOVERY_WORKER_START_FAILED"), {
+      code: "GATE_A_RECOVERY_WORKER_START_FAILED",
+    })));
+    const timer = setTimeout(() => {
+      timedOut = true;
+      child.kill("SIGKILL");
+    }, timeoutMs);
+    child.once("close", (code, signal) => {
+      clearTimeout(timer);
+      resolvePromise(Object.freeze({
+        code,
+        signal,
+        timedOut,
+        pidHash: sha256Hex(`${inputPath}\0${child.pid}`),
+        stdout,
+        stderr,
+      }));
+    });
+  });
+}
+
+export async function runRecovery({
+  input,
+  modelInvocation,
+  now,
+  workerRunner = runRecoveryWorker,
+  workDirectory = "/tmp/azylgo-gate-a",
+}) {
   const startedAt = now().toISOString();
-  const { GcsGenerationCasMetadataBackend } = runtimeModules.metadata;
-  const { decryptSealedInput } = runtimeModules.sealed;
-  const backendOptions = { bucket: input.stateBucket, objectPrefix: input.statePrefix };
-  const backend = new GcsGenerationCasMetadataBackend(backendOptions);
-  const createdKeys = new Set();
-  const transcript = [];
-  const exercise = async (exerciseType, attemptCount, callback) => {
-    const started = performance.now();
-    const seed = `${input.executionId}\0${exerciseType}`;
-    const jobIdHash = sha256Hex(`job\0${seed}`);
-    const attemptIdHashes = Array.from({ length: attemptCount }, (_, index) => sha256Hex(`attempt\0${seed}\0${index}`));
-    const outcome = await callback({ jobIdHash, attemptIdHashes, seed });
-    const safe = { exerciseType, jobIdHash, attemptIdHashes, outcome };
-    transcript.push(safe);
-    return Object.freeze({ ...safe, durationMs: elapsed(started), transcriptSha256: digest(safe) });
+  const workerInput = {
+    schemaVersion: "azylgo.private-ai.gate-a-recovery-worker-input.v1",
+    stateBucket: input.stateBucket,
+    statePrefix: input.statePrefix,
+    executionId: input.executionId,
+    modelInvocation,
   };
+  const inputPath = resolve(workDirectory, `recovery-${sha256Hex(canonicalJson(workerInput))}.json`);
+  await writeFile(inputPath, canonicalJson(workerInput) + "\n", { flag: "wx", mode: 0o600 });
   try {
-    const queue = await exercise("queue-redelivery-same-attempt", 1, async ({ jobIdHash, attemptIdHashes }) => {
-      const key = `queue/${jobIdHash}.json`;
-      const value = { attemptIdHash: attemptIdHashes[0], idempotencyKeyHash: sha256Hex(`idem\0${jobIdHash}`),
-        modelExecutions: 1, resultDigest: finalResultDigest, terminalStatus: "delivered" };
-      await backend.create(key, value); createdKeys.add(key);
-      let replay = false;
-      try { await backend.create(key, value); } catch (error) { replay = error?.code === "METADATA_CAS_CONFLICT"; }
-      const stored = await backend.read(key, "GATE_A_QUEUE_STATE_INVALID");
-      if (!replay || canonicalJson(stored?.value) !== canonicalJson(value)) fail("GATE_A_QUEUE_REDELIVERY_NOT_PROVEN");
-      return { firstAccepted: true, redeliveryReportedReplay: true, sameAttempt: true, sameIdempotencyKey: true,
-        modelExecutions: 1, resultDigest: finalResultDigest, resultDigestStable: true, terminalStatus: "delivered" };
-    });
-    const restart = await exercise("runtime-restart-fresh-attempt", 2, async ({ jobIdHash, attemptIdHashes }) => {
-      const key = `restart/${jobIdHash}.json`;
-      let envelope = await backend.create(key, { attemptIdHash: attemptIdHashes[0], status: "processing" });
-      createdKeys.add(key);
-      const restartedBackend = new GcsGenerationCasMetadataBackend(backendOptions);
-      const prior = await restartedBackend.read(key, "GATE_A_RESTART_STATE_INVALID");
-      if (prior?.value?.status !== "processing") fail("GATE_A_RESTART_PRIOR_STATE_MISSING");
-      envelope = await restartedBackend.replace(key, prior.generation,
-        { attemptIdHash: attemptIdHashes[0], status: "failed", errorCode: "RUNTIME_RESTARTED" });
-      envelope = await restartedBackend.replace(key, envelope.generation,
-        { attemptIdHash: attemptIdHashes[1], status: "delivered", resultDigest: finalResultDigest, inputRestaged: true });
-      if ((await restartedBackend.read(key, "GATE_A_RESTART_FINAL_INVALID"))?.value?.resultDigest !== finalResultDigest) {
-        fail("GATE_A_RESTART_FRESH_ATTEMPT_NOT_PROVEN");
-      }
-      return { restartObserved: true, priorAttemptTerminalCode: "RUNTIME_RESTARTED", freshAttempt: true,
-        freshIdempotencyKey: true, inputRestaged: true, partialOutputReused: false,
-        finalResultDigest, terminalStatus: "delivered" };
-    });
-    const reack = await exercise("published-result-reack", 1, async ({ jobIdHash, attemptIdHashes }) => {
-      const key = `reack/${jobIdHash}.json`;
-      let envelope = await backend.create(key, { attemptIdHash: attemptIdHashes[0], status: "succeeded",
-        resultDigest: finalResultDigest, modelExecutions: 1 }); createdKeys.add(key);
-      envelope = await backend.replace(key, envelope.generation, { attemptIdHash: attemptIdHashes[0],
-        status: "delivered", resultDigest: finalResultDigest, modelExecutions: 1 });
-      const first = await backend.read(key, "GATE_A_REACK_STATE_INVALID");
-      const second = await backend.read(key, "GATE_A_REACK_STATE_INVALID");
-      if (canonicalJson(first) !== canonicalJson(second) || first?.value?.resultDigest !== finalResultDigest) {
-        fail("GATE_A_RESULT_REACK_NOT_PROVEN");
-      }
-      return { publicationBeforeAcknowledgement: true, sameAttempt: true, sameResultDigest: true,
-        secondAcknowledgementIdempotent: true, modelExecutions: 1, resultDigest: finalResultDigest,
-        terminalStatus: "delivered" };
-    });
-    const keyLoss = await exercise("key-loss-fail-closed", 1, async ({ jobIdHash }) => {
-      const keyId = `gcp-sm:gate-a-input-key:v1-${jobIdHash.slice(0, 20)}`;
-      const headers = new Headers({
-        "x-azylgo-schema": "azylgo.private-ai.sealed-input.v1", "x-azylgo-job-id": `job_${jobIdHash.slice(0, 32)}`,
-        "x-azylgo-input-digest": digest(Buffer.from("synthetic-key-loss")), "x-azylgo-key-id": keyId,
-        "x-azylgo-key-algorithm": "RSA-OAEP-256", "x-azylgo-content-algorithm": "A256GCM",
-      });
-      let observed;
-      try { decryptSealedInput({ headers, ciphertext: Buffer.from([1]), privateKeyPem: "unused",
-        expectedKeyId: `${keyId}-rotated` }); } catch (error) { observed = error?.code; }
-      if (observed !== "INPUT_KEY_ID_MISMATCH") fail("GATE_A_KEY_LOSS_NOT_FAIL_CLOSED");
-      return { keyState: "rotated", plaintextRecovered: false, hostedFallbackUsed: false,
-        expectedTerminalCode: "INPUT_KEY_ID_MISMATCH", observedTerminalCode: observed, terminalStatus: "failed" };
-    });
-    const partial = await exercise("partial-processing-discard", 2, async ({ jobIdHash, attemptIdHashes }) => {
-      const key = `partial/${jobIdHash}.json`;
-      const scratch = resolve("/tmp", `gate-a-partial-${jobIdHash}.tmp`);
-      await writeFile(scratch, randomBytes(32), { flag: "wx", mode: 0o600 });
-      let envelope = await backend.create(key, { attemptIdHash: attemptIdHashes[0], status: "processing",
-        plaintextPersisted: false, resultPublished: false }); createdKeys.add(key);
-      await unlink(scratch);
-      envelope = await backend.replace(key, envelope.generation, { attemptIdHash: attemptIdHashes[0],
-        status: "failed", errorCode: "RUNTIME_RESTARTED", plaintextPersisted: false, resultPublished: false });
-      let scratchAbsent = false;
-      try { await stat(scratch); } catch (error) { scratchAbsent = error?.code === "ENOENT"; }
-      if (!scratchAbsent || envelope.value.plaintextPersisted !== false || envelope.value.resultPublished !== false) {
-        fail("GATE_A_PARTIAL_OUTPUT_NOT_DISCARDED");
-      }
-      return { interruptionObserved: true, partialPlaintextPersisted: false, partialResultPublished: false,
-        freshAttemptRequired: true, terminalCode: "RUNTIME_RESTARTED" };
-    });
+    const interrupted = await workerRunner("prepare", inputPath);
+    if (interrupted.timedOut || interrupted.code !== null || interrupted.signal !== "SIGKILL"
+      || interrupted.stdout.length !== 0 || interrupted.stderr.length !== 0) {
+      fail("GATE_A_RECOVERY_FORCED_EXIT_NOT_OBSERVED");
+    }
+    const recovered = await workerRunner("recover", inputPath);
+    if (recovered.timedOut || recovered.code !== 0 || recovered.signal !== null || recovered.stderr.length !== 0) {
+      fail("GATE_A_RECOVERY_FRESH_PROCESS_FAILED");
+    }
+    let result;
+    try { result = JSON.parse(recovered.stdout.toString("utf8")); }
+    catch { fail("GATE_A_RECOVERY_WORKER_RESULT_INVALID"); }
+    exactKeys(result, [
+      "schemaVersion", "status", "exercises", "processBoundary", "cleanupVerified", "contentFree",
+    ],
+      "GATE_A_RECOVERY_WORKER_RESULT_SCHEMA_INVALID");
+    exactKeys(result.processBoundary, [
+      "interruptedProcessIdentityHash", "recoveryProcessIdentityHash", "interruptedExitRequired",
+    ], "GATE_A_RECOVERY_PROCESS_BOUNDARY_SCHEMA_INVALID");
+    if (result.schemaVersion !== "azylgo.private-ai.gate-a-recovery-worker-result.v1"
+      || result.status !== "verified" || result.cleanupVerified !== true || result.contentFree !== true
+      || !Array.isArray(result.exercises) || result.exercises.length !== 5
+      || interrupted.pidHash === recovered.pidHash
+      || !SHA256.test(result.processBoundary.interruptedProcessIdentityHash || "")
+      || !SHA256.test(result.processBoundary.recoveryProcessIdentityHash || "")
+      || result.processBoundary.interruptedProcessIdentityHash === result.processBoundary.recoveryProcessIdentityHash
+      || result.processBoundary.interruptedExitRequired !== "SIGKILL") {
+      fail("GATE_A_RECOVERY_WORKER_RESULT_INVALID");
+    }
     const completedAt = now().toISOString();
     return Object.freeze({
-      schemaVersion: "azylgo.private-ai.recovery-observation.v1", source: "live-measurement", simulation: false,
-      exerciseId: opaque("recovery", input.executionId), startedAt, completedAt,
-      manifestDigest: digest(input.canaryManifest), deploymentDigest: input.services.deploymentDigest,
-      exercises: [queue, restart, reack, keyLoss, partial], collectorTranscriptSha256: digest(transcript),
+      schemaVersion: "azylgo.private-ai.recovery-observation.v1",
+      source: "live-measurement",
+      simulation: false,
+      exerciseId: opaque("recovery", input.executionId),
+      startedAt,
+      completedAt,
+      manifestDigest: digest(input.canaryManifest),
+      deploymentDigest: input.services.deploymentDigest,
+      exercises: result.exercises,
+      collectorTranscriptSha256: digest({
+        prepare: { processIdentityHash: interrupted.pidHash, observedSignal: interrupted.signal },
+        recover: { processIdentityHash: recovered.pidHash, exitCode: recovered.code },
+        result,
+      }),
     });
   } finally {
-    for (const key of createdKeys) {
-      try { const current = await backend.read(key, "GATE_A_CLEANUP_STATE_INVALID");
-        if (current) await backend.delete(key, current.generation); } catch { /* prefix is execution-owned and TTL-bounded */ }
-    }
+    try { await unlink(inputPath); }
+    catch (error) { if (error?.code !== "ENOENT") throw error; }
   }
 }
 
@@ -441,8 +446,15 @@ export async function runGateALive({
     probes: rawProbes.map(({ address: _address, transportCode: _code, ...probe }) => probe),
     flowLog, collectorTranscriptSha256: digest(rawProbes),
   };
-  const recoveryObservation = await runRecovery({ input, runtimeModules: modules,
-    finalResultDigest: records[0].resultDigest, now });
+  const recoveryObservation = await runRecovery({
+    input,
+    modelInvocation: {
+      caseIdHash: sha256Hex(records[0].caseId),
+      count: 1,
+      resultDigest: records[0].resultDigest,
+    },
+    now,
+  });
   const runCompletedAt = now().toISOString();
   const syntheticEval = await generateReleaseEvidence({
     manifest: input.candidate, registry: input.registry, corpus: input.corpus, records, runtimeObservation,

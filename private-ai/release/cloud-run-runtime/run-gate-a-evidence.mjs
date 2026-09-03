@@ -25,6 +25,7 @@ const IMPLEMENTATION_DIRECTORY = dirname(fileURLToPath(import.meta.url));
 const REPOSITORY_ROOT = resolve(IMPLEMENTATION_DIRECTORY, "../../..");
 const SOURCE_FILES = Object.freeze([
   "private-ai/evals/gate-a-live-runner.mjs",
+  "private-ai/evals/gate-a-recovery-worker.mjs",
   "private-ai/evals/src/harness.mjs",
   "private-ai/runtime/src/canonical.mjs",
   "private-ai/runtime/src/errors.mjs",
@@ -44,6 +45,15 @@ const QUALIFIED_GCS = /^gs:\/\/([a-z0-9][a-z0-9._-]+)\/([A-Za-z0-9._/-]+)#([1-9]
 function fail(code) { const error = new Error(code); error.code = code; throw error; }
 function rawSha256(bytes) { return createHash("sha256").update(bytes).digest("hex"); }
 function digest(value) { return `sha256:${sha256Hex(canonicalJson(value))}`; }
+
+export function isRfc1918Ipv4(value) {
+  const octets = String(value || "").split(".");
+  if (octets.length !== 4 || octets.some((part) => !/^(?:0|[1-9][0-9]{0,2})$/u.test(part))) return false;
+  const [first, second, third, fourth] = octets.map(Number);
+  if ([first, second, third, fourth].some((part) => part < 0 || part > 255)) return false;
+  return first === 10 || (first === 172 && second >= 16 && second <= 31)
+    || (first === 192 && second === 168);
+}
 
 function parseArguments(values) {
   const result = {};
@@ -469,7 +479,7 @@ async function main({ environment = process.env } = {}) {
     const jobName = "azylgo-private-ai-gate-a-evidence";
     jobSnapshot = jobExecutionShape(describeJob(jobName, projectId, region));
     const modelAddress = jobSnapshot.container.environment.AZYLGO_GATE_A_MODEL_ADDRESS;
-    if (!/^(?:10\.|192\.168\.|172\.(?:1[6-9]|2[0-9]|3[01])\.)\d{1,3}\.\d{1,3}$/.test(modelAddress)) {
+    if (!isRfc1918Ipv4(modelAddress)) {
       fail("GATE_A_MODEL_ADDRESS_NOT_RFC1918");
     }
     snapshots = SERVICE_TARGETS.map(([serviceName, containerName]) => {
