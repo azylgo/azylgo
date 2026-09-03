@@ -121,7 +121,7 @@ The controller depends on the foundation-managed interface below; it does not cr
 - Phase-B principal `azylgo-ai-release-proof@azylgo-private-ai-20260831.iam.gserviceaccount.com` with only `storage.objects.create` and `storage.objects.get` on exact prefix `projects/_/buckets/azylgo-private-ai-20260831-runtime-manifest-eu/objects/runtime-candidates/`;
 - `roles/run.invoker` on the exact runtime-evidence Job plus only `run.jobs.get` and `run.executions.get` for strict readback;
 - Gate-A inputs for the generation-qualified stage-candidate receipt object and raw SHA;
-- a create-only wrapper receipt at `runtime-candidates/<S0>/<jobPolicySha256>/runtime-evidence-job-contract.json` with top-level exact keys `schemaVersion`, `status`, `sourceSha`, `activationAllowedByThisRecordAlone`, `stageCandidateReceipt`, `terraform`, `launchDescriptor`, `job`, and `contentFree`;
+- a create-only wrapper receipt at `runtime-candidates/<S0>/<jobPolicySha256>/runtime-evidence-job-contract.json` with top-level exact keys `schemaVersion`, `status`, `sourceSha`, `activationAllowedByThisRecordAlone`, `stageCandidateReceipt`, `terraform`, `launchDescriptor`, `job`, and `contentFree`; foundation bootstrap v1 serializes this record as exact compact single-line UTF-8 JSON plus LF, so the controller requires a lossless compact round trip, the exact raw SHA-256 and the complete semantic contract (pretty JSON, CRLF, BOM and duplicate-key encodings fail closed);
 - `launchDescriptor.object` and the wrapper receipt object generation-qualified, each accompanied by its raw bytes SHA.
 
 No role may grant list, delete, update, bucket administration, service update, or execution override permissions.

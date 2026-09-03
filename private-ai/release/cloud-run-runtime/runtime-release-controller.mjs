@@ -30,6 +30,7 @@ import {
   materializeStageProductionBundle,
   materializeStageCandidate,
   parseCanonicalEvidence,
+  parseCompactJsonEvidence,
   parseRawBoundJsonEvidence,
   rawSha256,
   validateCanonicalPhaseBChain,
@@ -620,6 +621,12 @@ export class GcsRecords {
     return Object.freeze({ ...record, value });
   }
 
+  async downloadCompactJson(ref, code) {
+    const record = await this.downloadBytes(ref, code);
+    const value = parseCompactJsonEvidence(record.bytes, ref.sha256, code);
+    return Object.freeze({ ...record, value });
+  }
+
   async downloadBytes(ref, code) {
     if (!exactKeys(ref, ["object", "sha256"]) || !SHA256.test(ref.sha256 || "")) fail(`${code}_REFERENCE_INVALID`);
     parseQualifiedGcsObject(ref.object, `${code}_OBJECT_NOT_GENERATION_QUALIFIED`);
@@ -809,7 +816,11 @@ async function loadAndVerifyJobContract({
   runGitCommand = defaultGitCommand,
   requireCheckedInS0 = true,
 }) {
-  const downloaded = await records.download(jobReference, "JOB_CONTRACT_RECEIPT");
+  // Foundation bootstrap v1 deliberately emits one-line UTF-8 JSON plus LF and
+  // raw-hash binds those exact bytes. Its fixed field order predates the
+  // lexicographically sorted controller encoding, so validate the stricter
+  // lossless compact round trip here rather than weakening generic records.
+  const downloaded = await records.downloadCompactJson(jobReference, "JOB_CONTRACT_RECEIPT");
   const jobContract = downloaded.value;
   if (jobContract.schemaVersion !== JOB_CONTRACT_RECEIPT_SCHEMA) fail("JOB_CONTRACT_SCHEMA_INVALID");
   const stageChain = await loadAndVerifyStage({

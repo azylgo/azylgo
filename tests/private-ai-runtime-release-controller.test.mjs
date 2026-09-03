@@ -788,6 +788,7 @@ test("deterministic release objects resume only by byte-exact verification while
 });
 
 test("runtime staging keeps canonical internal records and accepts raw-bound external bootstrap JSON", async () => {
+  const { stageReceipt } = await baseFixture();
   const tempRoot = await mkdtemp(join(tmpdir(), "azylgo-runtime-tools-"));
   try {
     const object = `gs://${releaseBucket}/private-ai-release/phase-b/runtime-tools/launcher.py.json`;
@@ -818,6 +819,43 @@ test("runtime staging keeps canonical internal records and accepts raw-bound ext
       records.download(externalReference, "PHASE_B_GOVERNANCE"),
       /PHASE_B_GOVERNANCE_BYTES_NOT_CANONICAL/u,
     );
+
+    const compactObject = `gs://${manifestBucket}/runtime-candidates/${sourceSha}/job-contract.json`;
+    const compactValue = jobContractFixture(stageReceipt);
+    const compactBytes = Buffer.from(`${JSON.stringify(compactValue)}\n`);
+    store.set(compactObject, { bytes: compactBytes, generation: "43" });
+    const compactReference = {
+      object: `${compactObject}#43`,
+      sha256: sha256Hex(compactBytes),
+    };
+    const compact = await records.downloadCompactJson(compactReference, "JOB_CONTRACT_RECEIPT");
+    assert.deepEqual(compact.value, compactValue);
+    await assert.rejects(
+      records.download(compactReference, "JOB_CONTRACT_RECEIPT"),
+      /JOB_CONTRACT_RECEIPT_BYTES_NOT_CANONICAL/u,
+    );
+
+    const rejectedEncodings = [
+      { bytes: Buffer.from(`${JSON.stringify(compactValue, null, 2)}\n`), code: /BYTES_NOT_COMPACT_JSON/u },
+      { bytes: Buffer.from(`${JSON.stringify(compactValue)}\r\n`), code: /BYTES_NOT_COMPACT_JSON/u },
+      { bytes: Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), compactBytes]), code: /JSON_INVALID/u },
+      {
+        bytes: Buffer.from(`{"status":"tampered",${JSON.stringify(compactValue).slice(1)}\n`),
+        code: /BYTES_NOT_COMPACT_JSON/u,
+      },
+    ];
+    for (const [index, rejected] of rejectedEncodings.entries()) {
+      const rejectedObject = `gs://${manifestBucket}/runtime-candidates/${sourceSha}/rejected-job-contract-${index}.json`;
+      const generation = String(44 + index);
+      store.set(rejectedObject, { bytes: rejected.bytes, generation });
+      await assert.rejects(
+        records.downloadCompactJson({
+          object: `${rejectedObject}#${generation}`,
+          sha256: sha256Hex(rejected.bytes),
+        }, "JOB_CONTRACT_RECEIPT"),
+        rejected.code,
+      );
+    }
   } finally {
     await rm(tempRoot, { recursive: true, force: true });
   }
@@ -829,6 +867,7 @@ test("runtime staging keeps canonical internal records and accepts raw-bound ext
   assert.match(controllerText, /records\.download\(harmonyTransportReference, "PHASE_B_HARMONY_TRANSPORT"\)/u);
   assert.match(controllerText, /records\.downloadExternalJson\(distributedInputs\.network, "PHASE_B_NETWORK"\)/u);
   assert.match(controllerText, /records\.downloadExternalJson\(distributedInputs\.governance, "PHASE_B_GOVERNANCE"\)/u);
+  assert.match(controllerText, /records\.downloadCompactJson\(jobReference, "JOB_CONTRACT_RECEIPT"\)/u);
   assert.match(contractText, /HARMONY_VOCAB_TRANSPORT_SHA256 = "f0aa9360d18c71cedd7d63d2edbb507f6256e1a87701451a8fc93102a90e4f2f"/u);
   assert.match(contractText, /harmonyBytes\.toString\("base64"\) !== harmonyTransport\.bytesBase64/u);
   assert.match(contractText, /sha256Hex\(harmonyBytes\) !== HARMONY_VOCAB_SHA256/u);

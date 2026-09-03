@@ -2453,3 +2453,10 @@ export function parseCanonicalEvidence(bytes, expectedRawSha256, code) {
   requireCanonicalBytes(value, bytes, `${code}_BYTES_NOT_CANONICAL`);
   return value;
 }
+
+export function parseCompactJsonEvidence(bytes, expectedRawSha256, code) {
+  const value = parseRawBoundJsonEvidence(bytes, expectedRawSha256, code);
+  const expected = Buffer.from(`${JSON.stringify(value)}\n`);
+  if (!Buffer.from(bytes).equals(expected)) fail(`${code}_BYTES_NOT_COMPACT_JSON`);
+  return value;
+}
