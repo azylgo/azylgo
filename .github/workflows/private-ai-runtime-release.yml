@@ -12,6 +12,10 @@ on:
         description: Exact merged candidate-disabled SHA that produced Phase A/B and isolated evidence.
         required: true
         type: string
+      producer_sha:
+        description: Exact current main SHA whose reviewed workflow and controller tooling executes this operation for immutable S0.
+        required: true
+        type: string
       review_sha:
         description: Promotion operations only - exact R commit whose workflows produced and reviewed all evidence.
         required: false
@@ -54,13 +58,14 @@ jobs:
       OIDC_DIRECTORY: runtime-release-oidc-evidence
       INPUT_OPERATION: ${{ inputs.operation }}
       INPUT_S0_SHA: ${{ inputs.s0_sha }}
+      INPUT_PRODUCER_SHA: ${{ inputs.producer_sha }}
       INPUT_REVIEW_SHA: ${{ inputs.review_sha }}
       INPUT_PROMOTION_SHA: ${{ inputs.promotion_sha }}
       INPUT_OBJECT: ${{ inputs.input_object }}
       INPUT_SHA256: ${{ inputs.input_sha256 }}
       INPUT_CONFIRM_PHRASE: ${{ inputs.confirm_phrase }}
     steps:
-      - name: Require main and exact S0-R-P semantics before checkout
+      - name: Require main and exact S0-producer-R-P semantics before checkout
         shell: bash
         run: |
           set -euo pipefail
@@ -68,6 +73,8 @@ jobs:
           test "${GITHUB_REF}" = "refs/heads/main"
           test "${GITHUB_EVENT_NAME}" = "workflow_dispatch"
           [[ "${INPUT_S0_SHA}" =~ ^[a-f0-9]{40}$ ]]
+          [[ "${INPUT_PRODUCER_SHA}" =~ ^[a-f0-9]{40}$ ]]
+          test "${GITHUB_SHA}" = "${INPUT_PRODUCER_SHA}"
           if test "${INPUT_OPERATION}" = "prepare-promotion-artifacts" || test "${INPUT_OPERATION}" = "stage-production"; then
             [[ "${INPUT_REVIEW_SHA}" =~ ^[a-f0-9]{40}$ ]]
             test "${INPUT_S0_SHA}" != "${INPUT_REVIEW_SHA}"
@@ -78,13 +85,19 @@ jobs:
             [[ "${INPUT_PROMOTION_SHA}" =~ ^[a-f0-9]{40}$ ]]
             test "${INPUT_PROMOTION_SHA}" != "${INPUT_S0_SHA}"
             test "${INPUT_PROMOTION_SHA}" != "${INPUT_REVIEW_SHA}"
-            test "${GITHUB_SHA}" = "${INPUT_PROMOTION_SHA}"
+            test "${INPUT_PRODUCER_SHA}" = "${INPUT_PROMOTION_SHA}"
           elif test "${INPUT_OPERATION}" = "prepare-promotion-artifacts"; then
             test -z "${INPUT_PROMOTION_SHA}"
-            test "${GITHUB_SHA}" = "${INPUT_REVIEW_SHA}"
-          else
+            test "${INPUT_PRODUCER_SHA}" = "${INPUT_REVIEW_SHA}"
+          elif test "${INPUT_OPERATION}" = "prepare-s0-candidate"; then
             test -z "${INPUT_PROMOTION_SHA}"
-            test "${GITHUB_SHA}" = "${INPUT_S0_SHA}"
+            test "${INPUT_PRODUCER_SHA}" = "${INPUT_S0_SHA}"
+          elif test "${INPUT_OPERATION}" = "stage-candidate" || \
+            test "${INPUT_OPERATION}" = "run-evidence" || \
+            test "${INPUT_OPERATION}" = "verify-receipt"; then
+            test -z "${INPUT_PROMOTION_SHA}"
+          else
+            exit 2
           fi
           if test "${INPUT_OPERATION}" = "prepare-s0-candidate"; then
             test -z "${INPUT_OBJECT}"
@@ -101,19 +114,23 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Verify the exact S0-R-P ancestry locally before WIF
-        if: inputs.operation == 'prepare-promotion-artifacts' || inputs.operation == 'stage-production'
+      - name: Verify exact S0-producer-R-P ancestry locally before WIF
         shell: bash
         run: |
           set -euo pipefail
+          test "$(git rev-parse --verify HEAD)" = "${INPUT_PRODUCER_SHA}"
           git cat-file -e "${INPUT_S0_SHA}^{commit}"
-          git cat-file -e "${INPUT_REVIEW_SHA}^{commit}"
-          git merge-base --is-ancestor "${INPUT_S0_SHA}" "${INPUT_REVIEW_SHA}"
-          if test "${INPUT_OPERATION}" = "stage-production"; then
-            git cat-file -e "${INPUT_PROMOTION_SHA}^{commit}"
-            git merge-base --is-ancestor "${INPUT_REVIEW_SHA}" "${INPUT_PROMOTION_SHA}"
-            EXPECTED_PROMOTION_CHANGES=$'M\tinfra/cloudflare/private-ai-model-manifest.json\nM\tprivate-ai/infra/gcp-cloud-run/profile.release.json\nM\tprivate-ai/model-manifest.candidate.json'
-            test "$(git diff --name-status --no-renames "${INPUT_REVIEW_SHA}" "${INPUT_PROMOTION_SHA}")" = "${EXPECTED_PROMOTION_CHANGES}"
+          git cat-file -e "${INPUT_PRODUCER_SHA}^{commit}"
+          git merge-base --is-ancestor "${INPUT_S0_SHA}" "${INPUT_PRODUCER_SHA}"
+          if test "${INPUT_OPERATION}" = "prepare-promotion-artifacts" || test "${INPUT_OPERATION}" = "stage-production"; then
+            git cat-file -e "${INPUT_REVIEW_SHA}^{commit}"
+            git merge-base --is-ancestor "${INPUT_S0_SHA}" "${INPUT_REVIEW_SHA}"
+            if test "${INPUT_OPERATION}" = "stage-production"; then
+              git cat-file -e "${INPUT_PROMOTION_SHA}^{commit}"
+              git merge-base --is-ancestor "${INPUT_REVIEW_SHA}" "${INPUT_PROMOTION_SHA}"
+              EXPECTED_PROMOTION_CHANGES=$'M\tinfra/cloudflare/private-ai-model-manifest.json\nM\tprivate-ai/infra/gcp-cloud-run/profile.release.json\nM\tprivate-ai/model-manifest.candidate.json'
+              test "$(git diff --name-status --no-renames "${INPUT_REVIEW_SHA}" "${INPUT_PROMOTION_SHA}")" = "${EXPECTED_PROMOTION_CHANGES}"
+            fi
           fi
 
       - name: Use the pinned Node runtime
@@ -163,6 +180,7 @@ jobs:
           ARGS=(
             --operation "${INPUT_OPERATION}"
             --s0 "${INPUT_S0_SHA}"
+            --producer "${INPUT_PRODUCER_SHA}"
             --output-directory "${OUTPUT_DIRECTORY}"
             --confirm "${INPUT_CONFIRM_PHRASE}"
           )
@@ -181,7 +199,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: private-ai-runtime-${{ inputs.operation }}-${{ inputs.s0_sha }}-${{ inputs.review_sha || 'no-review' }}-${{ inputs.promotion_sha || 'no-promotion' }}-${{ github.run_id }}-${{ github.run_attempt }}
+          name: private-ai-runtime-${{ inputs.operation }}-${{ inputs.s0_sha }}-${{ inputs.producer_sha }}-${{ inputs.review_sha || 'no-review' }}-${{ inputs.promotion_sha || 'no-promotion' }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
             runtime-release-control-evidence/*.json
             runtime-release-oidc-evidence/*.json

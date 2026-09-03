@@ -112,14 +112,15 @@ function parseArguments(values) {
     args[key] = values[index + 1];
   }
   const allowed = new Set([
-    "operation", "s0", "review", "promotion", "input-object", "input-sha256", "output-directory", "confirm",
+    "operation", "s0", "producer", "review", "promotion", "input-object", "input-sha256", "output-directory", "confirm",
   ]);
   if (Object.keys(args).some((key) => !allowed.has(key))) fail("USAGE");
-  for (const key of ["operation", "s0", "output-directory", "confirm"]) if (!args[key]) fail("USAGE");
+  for (const key of ["operation", "s0", "producer", "output-directory", "confirm"]) if (!args[key]) fail("USAGE");
   if (!OPERATIONS.has(args.operation) || args.confirm !== CONFIRMATIONS[args.operation]) {
     fail("OPERATION_NOT_CONFIRMED");
   }
   if (!GIT_SHA.test(args.s0 || "")) fail("S0_SHA_INVALID");
+  if (!GIT_SHA.test(args.producer || "")) fail("PRODUCER_SHA_INVALID");
   if (args.operation === "prepare-promotion-artifacts" || args.operation === "stage-production") {
     if (!GIT_SHA.test(args.review || "") || args.review === args.s0) fail("REVIEW_SHA_INVALID");
   } else if (args.review) {
@@ -130,6 +131,15 @@ function parseArguments(values) {
       || new Set([args.s0, args.review, args.promotion]).size !== 3) fail("PROMOTION_SHA_INVALID");
   } else if (args.promotion) {
     fail("PROMOTION_SHA_NOT_ALLOWED_FOR_NON_PRODUCTION_OPERATION");
+  }
+  if (args.operation === "prepare-s0-candidate" && args.producer !== args.s0) {
+    fail("S0_PREFLIGHT_PRODUCER_SHA_INVALID");
+  }
+  if (args.operation === "prepare-promotion-artifacts" && args.producer !== args.review) {
+    fail("PROMOTION_PREPARATION_PRODUCER_SHA_INVALID");
+  }
+  if (args.operation === "stage-production" && args.producer !== args.promotion) {
+    fail("STAGE_PRODUCTION_PRODUCER_SHA_INVALID");
   }
   if (args.operation !== "prepare-s0-candidate") {
     if (!args["input-object"] || !SHA256.test(args["input-sha256"] || "")) fail("INPUT_REFERENCE_REQUIRED");
@@ -215,6 +225,30 @@ export function assertCommitChain({
     "GIT_HEAD_READ_FAILED")).trim();
   if (head !== expectedHead) fail("WORKFLOW_HEAD_COMMIT_MISMATCH");
   return Object.freeze({ sourceSha, reviewSha, promotionSha: promotionSha ?? null, verified: true });
+}
+
+export function assertSourceProducerChain({
+  sourceSha,
+  producerSha,
+  repositoryRoot,
+  runGitCommand = defaultGitCommand,
+  requireHead = true,
+}) {
+  if (!GIT_SHA.test(sourceSha || "") || !GIT_SHA.test(producerSha || "")) {
+    fail("SOURCE_PRODUCER_COMMIT_CHAIN_INVALID");
+  }
+  gitSuccess(runGitCommand, ["cat-file", "-e", `${sourceSha}^{commit}`], repositoryRoot,
+    "S0_COMMIT_NOT_AVAILABLE");
+  gitSuccess(runGitCommand, ["cat-file", "-e", `${producerSha}^{commit}`], repositoryRoot,
+    "PRODUCER_COMMIT_NOT_AVAILABLE");
+  gitSuccess(runGitCommand, ["merge-base", "--is-ancestor", sourceSha, producerSha], repositoryRoot,
+    "S0_NOT_ANCESTOR_OF_PRODUCER");
+  if (requireHead) {
+    const head = String(gitSuccess(runGitCommand, ["rev-parse", "--verify", "HEAD"], repositoryRoot,
+      "GIT_HEAD_READ_FAILED")).trim();
+    if (head !== producerSha) fail("WORKFLOW_HEAD_COMMIT_MISMATCH");
+  }
+  return Object.freeze({ sourceSha, producerSha, verified: true });
 }
 
 function verifyReviewWorkflowImplementations({ request, reviewedEvidence, reviewedEvidenceMeasurements, reviewSha, repositoryRoot, runGitCommand }) {
@@ -688,13 +722,22 @@ async function loadAndVerifyStage({
   stageReference,
   sourceSha,
   repositoryRoot,
+  runGitCommand = defaultGitCommand,
   workflowRequired = true,
   requireCheckedInS0 = true,
 }) {
   const downloaded = await records.download(stageReference, "STAGE_CANDIDATE_RECEIPT");
   const stage = downloaded.value;
-  validateStageCandidateReceipt(stage, { sourceSha, receiptReference: stageReference });
-  if (workflowRequired) validateWorkflowBinding(stage.workflow, sourceSha);
+  const producerSha = stage?.workflow?.workflowSha;
+  validateStageCandidateReceipt(stage, { sourceSha, producerSha, receiptReference: stageReference });
+  if (workflowRequired) validateWorkflowBinding(stage.workflow, producerSha);
+  assertSourceProducerChain({
+    sourceSha,
+    producerSha,
+    repositoryRoot,
+    runGitCommand,
+    requireHead: false,
+  });
   const [phaseBRecord, stagedManifestRecord, stagedProfileRecord] = await Promise.all([
     records.download(stage.phaseB, "PHASE_B"),
     records.download(stageObjectReference(stage.candidate.manifest), "STAGED_MANIFEST"),
@@ -734,7 +777,14 @@ async function loadAndVerifyStage({
   });
 }
 
-async function loadAndVerifyJobContract({ records, jobReference, sourceSha, repositoryRoot, requireCheckedInS0 = true }) {
+async function loadAndVerifyJobContract({
+  records,
+  jobReference,
+  sourceSha,
+  repositoryRoot,
+  runGitCommand = defaultGitCommand,
+  requireCheckedInS0 = true,
+}) {
   const downloaded = await records.download(jobReference, "JOB_CONTRACT_RECEIPT");
   const jobContract = downloaded.value;
   if (jobContract.schemaVersion !== JOB_CONTRACT_RECEIPT_SCHEMA) fail("JOB_CONTRACT_SCHEMA_INVALID");
@@ -743,6 +793,7 @@ async function loadAndVerifyJobContract({ records, jobReference, sourceSha, repo
     stageReference: jobContract.stageCandidateReceipt,
     sourceSha,
     repositoryRoot,
+    runGitCommand,
     requireCheckedInS0,
   });
   validateJobContractReceipt(jobContract, {
@@ -760,16 +811,32 @@ async function loadAndVerifyJobContract({ records, jobReference, sourceSha, repo
   return Object.freeze({ jobContract, jobReference, stageChain, launch });
 }
 
-async function loadAndVerifyRun({ records, runReference, sourceSha, repositoryRoot, requireCheckedInS0 = true }) {
+async function loadAndVerifyRun({
+  records,
+  runReference,
+  sourceSha,
+  repositoryRoot,
+  runGitCommand = defaultGitCommand,
+  requireCheckedInS0 = true,
+}) {
   const downloaded = await records.download(runReference, "RUN_EVIDENCE_RECEIPT");
   const runReceipt = downloaded.value;
   if (runReceipt.schemaVersion !== RUN_EVIDENCE_RECEIPT_SCHEMA) fail("RUN_EVIDENCE_SCHEMA_INVALID");
+  const producerSha = runReceipt?.workflow?.workflowSha;
   const jobChain = await loadAndVerifyJobContract({
     records,
     jobReference: runReceipt.jobContractReceipt,
     sourceSha,
     repositoryRoot,
+    runGitCommand,
     requireCheckedInS0,
+  });
+  assertSourceProducerChain({
+    sourceSha,
+    producerSha,
+    repositoryRoot,
+    runGitCommand,
+    requireHead: false,
   });
   assertReference(runReceipt.stageCandidateReceipt, jobChain.stageChain.stageReference, "RUN_STAGE_REFERENCE_MISMATCH");
   assertReference(runReceipt.launchDescriptor,
@@ -779,10 +846,14 @@ async function loadAndVerifyRun({ records, runReference, sourceSha, repositoryRo
   const intent = await records.download(runReceipt.executionIntent, "EXECUTION_INTENT");
   validateExecutionIntent(intent.value, {
     sourceSha,
+    producerSha,
     jobContract: jobChain.jobContract,
     jobContractReference: jobChain.jobReference,
     intentReference: runReceipt.executionIntent,
   });
+  if (canonicalJson(intent.value.workflow) !== canonicalJson(runReceipt.workflow)) {
+    fail("RUN_EVIDENCE_INTENT_WORKFLOW_MISMATCH");
+  }
   validateRuntimeEvidence({
     evidence: evidence.value,
     bytes: evidence.bytes,
@@ -791,7 +862,7 @@ async function loadAndVerifyRun({ records, runReference, sourceSha, repositoryRo
     jobContract: jobChain.jobContract,
     executionNameSha256: runReceipt.execution.executionNameSha256,
   });
-  validateRunEvidenceReceipt(runReceipt, { sourceSha, reference: runReference });
+  validateRunEvidenceReceipt(runReceipt, { sourceSha, producerSha, reference: runReference });
   return Object.freeze({ runReceipt, runReference, jobChain, evidence, intent });
 }
 
@@ -944,7 +1015,7 @@ async function stageCandidate({ records, inputReference, sourceSha, repositoryRo
     mutations: { createOrVerifyExactExisting: true, objectsCreatedOrVerified: 2, readbackVerified: true },
     contentFree: true,
   };
-  validateStageCandidateReceipt(receipt, { sourceSha });
+  validateStageCandidateReceipt(receipt, { sourceSha, producerSha: workflow.workflowSha });
   return publishReceipt({
     records,
     receipt,
@@ -1042,8 +1113,23 @@ function executeProductionPreflightJobOnce(runCommand, spec) {
   ]), "PRODUCTION_PREFLIGHT_EXECUTION_JSON_INVALID");
 }
 
-async function runEvidence({ records, runCommand, inputReference, sourceSha, repositoryRoot, outputDirectory, workflow }) {
-  const chain = await loadAndVerifyJobContract({ records, jobReference: inputReference, sourceSha, repositoryRoot });
+async function runEvidence({
+  records,
+  runCommand,
+  runGitCommand,
+  inputReference,
+  sourceSha,
+  repositoryRoot,
+  outputDirectory,
+  workflow,
+}) {
+  const chain = await loadAndVerifyJobContract({
+    records,
+    jobReference: inputReference,
+    sourceSha,
+    repositoryRoot,
+    runGitCommand,
+  });
   const { jobContract } = chain;
   const liveJob = describeJob(runCommand, jobContract.job);
   assertRuntimeEvidenceJob(liveJob, jobContract);
@@ -1070,6 +1156,7 @@ async function runEvidence({ records, runCommand, inputReference, sourceSha, rep
   };
   validateExecutionIntent(intent, {
     sourceSha,
+    producerSha: workflow.workflowSha,
     jobContract,
     jobContractReference: inputReference,
   });
@@ -1078,6 +1165,7 @@ async function runEvidence({ records, runCommand, inputReference, sourceSha, rep
   const intentReference = reference(intentUpload.object, intentUpload.rawSha256);
   validateExecutionIntent(intent, {
     sourceSha,
+    producerSha: workflow.workflowSha,
     jobContract,
     jobContractReference: inputReference,
     intentReference,
@@ -1135,7 +1223,7 @@ async function runEvidence({ records, runCommand, inputReference, sourceSha, rep
     },
     contentFree: true,
   };
-  validateRunEvidenceReceipt(receipt, { sourceSha });
+  validateRunEvidenceReceipt(receipt, { sourceSha, producerSha: workflow.workflowSha });
   return publishReceipt({
     records,
     receipt,
@@ -1147,8 +1235,23 @@ async function runEvidence({ records, runCommand, inputReference, sourceSha, rep
   });
 }
 
-async function verifyReceipt({ records, runCommand, inputReference, sourceSha, repositoryRoot, outputDirectory, workflow }) {
-  const chain = await loadAndVerifyRun({ records, runReference: inputReference, sourceSha, repositoryRoot });
+async function verifyReceipt({
+  records,
+  runCommand,
+  runGitCommand,
+  inputReference,
+  sourceSha,
+  repositoryRoot,
+  outputDirectory,
+  workflow,
+}) {
+  const chain = await loadAndVerifyRun({
+    records,
+    runReference: inputReference,
+    sourceSha,
+    repositoryRoot,
+    runGitCommand,
+  });
   assertRuntimeEvidenceJob(describeJob(runCommand, chain.jobChain.jobContract.job), chain.jobChain.jobContract);
   const receipt = {
     schemaVersion: VERIFY_EVIDENCE_RECEIPT_SCHEMA,
@@ -1181,7 +1284,7 @@ async function verifyReceipt({ records, runCommand, inputReference, sourceSha, r
     remainingActivationRequirements: [...REMAINING_ACTIVATION_REQUIREMENTS],
     contentFree: true,
   };
-  validateVerificationReceipt(receipt, { sourceSha });
+  validateVerificationReceipt(receipt, { sourceSha, producerSha: workflow.workflowSha });
   return publishReceipt({
     records,
     receipt,
@@ -1213,12 +1316,25 @@ async function loadPromotionInputs({
   validatePromotionRequest(request, { sourceSha, reviewSha });
   const verificationRecord = await records.download(request.verificationReceipt, "VERIFICATION_RECEIPT");
   const verification = verificationRecord.value;
-  validateVerificationReceipt(verification, { sourceSha, reference: request.verificationReceipt });
+  const verificationProducerSha = verification?.workflow?.workflowSha;
+  validateVerificationReceipt(verification, {
+    sourceSha,
+    producerSha: verificationProducerSha,
+    reference: request.verificationReceipt,
+  });
+  assertSourceProducerChain({
+    sourceSha,
+    producerSha: verificationProducerSha,
+    repositoryRoot,
+    runGitCommand,
+    requireHead: false,
+  });
   const runChain = await loadAndVerifyRun({
     records,
     runReference: verification.runEvidenceReceipt,
     sourceSha,
     repositoryRoot,
+    runGitCommand,
     requireCheckedInS0: false,
   });
   assertReference(request.stageCandidateReceipt, runChain.jobChain.stageChain.stageReference, "PROMOTION_STAGE_REFERENCE_MISMATCH");
@@ -1569,10 +1685,13 @@ export async function runController({
   runGitCommand = defaultGitCommand,
   createOnlyUpload = uploadGcsBytesCreateOnly,
 }) {
-  const expectedWorkflowSha = args.operation === "stage-production"
-    ? args.promotion
-    : args.operation === "prepare-promotion-artifacts" ? args.review : args.s0;
-  const workflow = workflowBinding(environment, expectedWorkflowSha);
+  const workflow = workflowBinding(environment, args.producer);
+  assertSourceProducerChain({
+    sourceSha: args.s0,
+    producerSha: args.producer,
+    repositoryRoot,
+    runGitCommand,
+  });
   if (args.operation === "prepare-promotion-artifacts" || args.operation === "stage-production") {
     assertCommitChain({
       sourceSha: args.s0,
@@ -1595,10 +1714,10 @@ export async function runController({
       records, inputReference, sourceSha: args.s0, repositoryRoot, outputDirectory, workflow,
     });
     if (args.operation === "run-evidence") return await runEvidence({
-      records, runCommand, inputReference, sourceSha: args.s0, repositoryRoot, outputDirectory, workflow,
+      records, runCommand, runGitCommand, inputReference, sourceSha: args.s0, repositoryRoot, outputDirectory, workflow,
     });
     if (args.operation === "verify-receipt") return await verifyReceipt({
-      records, runCommand, inputReference, sourceSha: args.s0, repositoryRoot, outputDirectory, workflow,
+      records, runCommand, runGitCommand, inputReference, sourceSha: args.s0, repositoryRoot, outputDirectory, workflow,
     });
     if (args.operation === "prepare-promotion-artifacts") return await preparePromotionArtifacts({
       records,

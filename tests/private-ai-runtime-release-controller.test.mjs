@@ -41,6 +41,7 @@ import {
   validateS0BaseCandidate,
   validatePhaseBGovernanceApproval,
   validateS1GovernanceRecord,
+  validateStageCandidateReceipt,
   validateStageProductionReceipt,
   validateVerificationReceipt,
 } from "../private-ai/release/cloud-run-runtime/runtime-release-contract.mjs";
@@ -49,6 +50,7 @@ import {
   assertCommitChain,
   assertProductionPreflightJob,
   assertRuntimeEvidenceJob,
+  assertSourceProducerChain,
   assertTerminalExecution,
   expectedRuntimeEvidenceEnvironment,
 } from "../private-ai/release/cloud-run-runtime/runtime-release-controller.mjs";
@@ -57,6 +59,7 @@ import { GcsCreateOnlyAlreadyExistsError } from "../private-ai/release/gcs-creat
 const sourceSha = "a".repeat(40);
 const reviewSha = "b".repeat(40);
 const promotionSha = "c".repeat(40);
+const producerSha = "d".repeat(40);
 const manifestBucket = "azylgo-private-ai-20260831-runtime-manifest-eu";
 const releaseBucket = "azylgo-private-ai-20260831-release-evidence-eu";
 const modelBucket = "azylgo-private-ai-models-eu-20260831";
@@ -310,7 +313,7 @@ test("S0 unit inputs are immutable fixtures while stage-production retains exact
 });
 
 test("stage-candidate adds only exact isolatedEvidence and preserves the S0 base digest", async () => {
-  const { candidate, staged } = await baseFixture();
+  const { candidate, staged, stageReceipt } = await baseFixture();
   const stripped = structuredClone(staged.manifest);
   delete stripped.isolatedEvidence;
   assert.deepEqual(stripped, candidate);
@@ -319,6 +322,14 @@ test("stage-candidate adds only exact isolatedEvidence and preserves the S0 base
   assert.equal(staged.manifest.activation.allowed, false);
   assert.equal(staged.manifest.isolatedEvidence.servingAllowed, false);
   assert.equal(staged.manifest.isolatedEvidence.realDossierDataAllowed, false);
+
+  const producedLater = structuredClone(stageReceipt);
+  producedLater.workflow = workflow(producerSha);
+  assert.equal(validateStageCandidateReceipt(producedLater, { sourceSha, producerSha }), producedLater);
+  assert.throws(
+    () => validateStageCandidateReceipt(producedLater, { sourceSha, producerSha: reviewSha }),
+    /WORKFLOW_BINDING_INVALID/u,
+  );
 });
 
 test("Phase-B bootstrap accepts the immutable DPIA operations approval v1 and rejects altered governance", () => {
@@ -1451,6 +1462,30 @@ test("v2 promotion spec and controller require an ordered S0-R-P ancestry withou
   assert.match(workflowText, /permissions:\s*\n\s*contents: read\s*\n\s*id-token: write/u);
   assert.doesNotMatch(workflowText, /contents: write/u);
 
+  const producerCalls = [];
+  const runProducerGitCommand = (args) => {
+    producerCalls.push(args);
+    if (args[0] === "rev-parse") return { status: 0, stdout: `${producerSha}\n` };
+    return { status: 0, stdout: "" };
+  };
+  assert.deepEqual(assertSourceProducerChain({
+    sourceSha,
+    producerSha,
+    repositoryRoot: "/repo",
+    runGitCommand: runProducerGitCommand,
+  }), { sourceSha, producerSha, verified: true });
+  assert.deepEqual(producerCalls.find((args) => args[0] === "merge-base"), [
+    "merge-base", "--is-ancestor", sourceSha, producerSha,
+  ]);
+  assert.throws(() => assertSourceProducerChain({
+    sourceSha,
+    producerSha,
+    repositoryRoot: "/repo",
+    runGitCommand: (args) => args[0] === "merge-base"
+      ? { status: 1, stdout: "" }
+      : args[0] === "rev-parse" ? { status: 0, stdout: `${producerSha}\n` } : { status: 0, stdout: "" },
+  }), /S0_NOT_ANCESTOR_OF_PRODUCER/u);
+
   const calls = [];
   const exactPromotionDiff = [
     "M\tinfra/cloudflare/private-ai-model-manifest.json",
@@ -1497,9 +1532,13 @@ test("workflow pins authority and each evidence operation contains one non-overr
   ]);
   assert.match(workflowText, /environment: private-ai-image-release-phase-b/);
   assert.match(workflowText, /test "\$\{GITHUB_REF\}" = "refs\/heads\/main"/u);
-  assert.match(workflowText, /test "\$\{GITHUB_SHA\}" = "\$\{INPUT_S0_SHA\}"/u);
-  assert.match(workflowText, /test "\$\{GITHUB_SHA\}" = "\$\{INPUT_REVIEW_SHA\}"/u);
-  assert.match(workflowText, /test "\$\{GITHUB_SHA\}" = "\$\{INPUT_PROMOTION_SHA\}"/u);
+  assert.match(workflowText, /INPUT_PRODUCER_SHA: \$\{\{ inputs\.producer_sha \}\}/u);
+  assert.match(workflowText, /test "\$\{GITHUB_SHA\}" = "\$\{INPUT_PRODUCER_SHA\}"/u);
+  assert.match(workflowText, /git merge-base --is-ancestor "\$\{INPUT_S0_SHA\}" "\$\{INPUT_PRODUCER_SHA\}"/u);
+  assert.match(workflowText, /test "\$\{INPUT_PRODUCER_SHA\}" = "\$\{INPUT_S0_SHA\}"/u);
+  assert.match(workflowText, /test "\$\{INPUT_PRODUCER_SHA\}" = "\$\{INPUT_REVIEW_SHA\}"/u);
+  assert.match(workflowText, /test "\$\{INPUT_PRODUCER_SHA\}" = "\$\{INPUT_PROMOTION_SHA\}"/u);
+  assert.match(workflowText, /--producer "\$\{INPUT_PRODUCER_SHA\}"/u);
   assert.doesNotMatch(workflowText, /\$\{\{\s*runner\.temp\s*\}\}/u);
   assert.match(workflowText, /emit-workflow-values\.mjs "\$\{RELEASE_SPEC\}" phase-b/u);
   assert.match(workflowText, /verify-github-oidc-claims\.mjs/u);

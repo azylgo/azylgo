@@ -472,6 +472,7 @@ function validateContentFree(value, code) {
 }
 
 export function validateWorkflowBinding(value, expectedSha) {
+  requireSourceSha(expectedSha, "WORKFLOW_SHA_INVALID");
   requireExactKeys(value, [
     "repository", "ref", "eventName", "workflow", "workflowSha", "runId", "runAttempt",
   ], "WORKFLOW_BINDING_SCHEMA_INVALID");
@@ -1153,7 +1154,11 @@ function validateStageCandidateObject(value, canonicalDigest, expectedPath, code
   return value;
 }
 
-export function validateStageCandidateReceipt(value, { sourceSha, receiptReference = undefined } = {}) {
+export function validateStageCandidateReceipt(value, {
+  sourceSha,
+  producerSha = sourceSha,
+  receiptReference = undefined,
+} = {}) {
   requireExactKeys(value, [
     "schemaVersion", "status", "sourceSha", "activationAllowedByThisRecordAlone",
     "servingAllowed", "realDossierDataAllowed", "phaseB", "candidate", "workflow",
@@ -1180,7 +1185,7 @@ export function validateStageCandidateReceipt(value, { sourceSha, receiptReferen
   if (parseQualifiedGcsObject(value.candidate.profile.object).bucket !== manifestBucket) {
     fail("STAGE_CANDIDATE_BUCKET_MISMATCH");
   }
-  validateWorkflowBinding(value.workflow, sourceSha);
+  validateWorkflowBinding(value.workflow, producerSha);
   requireExactKeys(value.mutations, ["createOrVerifyExactExisting", "objectsCreatedOrVerified", "readbackVerified"],
     "STAGE_CANDIDATE_MUTATION_SCHEMA_INVALID");
   if (value.mutations.createOrVerifyExactExisting !== true || value.mutations.objectsCreatedOrVerified !== 2
@@ -1290,7 +1295,13 @@ export function validateLaunchDescriptorRecord({ descriptor, bytes, qualifiedObj
   return descriptor;
 }
 
-export function validateExecutionIntent(value, { sourceSha, jobContract, jobContractReference, intentReference = undefined }) {
+export function validateExecutionIntent(value, {
+  sourceSha,
+  producerSha = sourceSha,
+  jobContract,
+  jobContractReference,
+  intentReference = undefined,
+}) {
   requireExactKeys(value, [
     "schemaVersion", "status", "sourceSha", "activationAllowedByThisRecordAlone",
     "jobContractReceipt", "job", "workflow", "executionPolicy", "contentFree",
@@ -1308,7 +1319,7 @@ export function validateExecutionIntent(value, { sourceSha, jobContract, jobCont
     || value.job.jobName !== jobContract.job.jobName || value.job.policySha256 !== jobContract.job.policySha256) {
     fail("EXECUTION_INTENT_JOB_MISMATCH");
   }
-  validateWorkflowBinding(value.workflow, sourceSha);
+  validateWorkflowBinding(value.workflow, producerSha);
   requireExactKeys(value.executionPolicy, [
     "maximumStarts", "automaticRetries", "overridesAllowed", "resumeAfterIntentForbidden",
   ], "EXECUTION_INTENT_POLICY_SCHEMA_INVALID");
@@ -1462,7 +1473,11 @@ export function validateRuntimeEvidence({
   return evidence;
 }
 
-export function validateRunEvidenceReceipt(value, { sourceSha, reference = undefined }) {
+export function validateRunEvidenceReceipt(value, {
+  sourceSha,
+  producerSha = sourceSha,
+  reference = undefined,
+}) {
   requireExactKeys(value, [
     "schemaVersion", "status", "sourceSha", "activationAllowedByThisRecordAlone", "servingAllowed",
     "realDossierDataAllowed", "stageCandidateReceipt", "jobContractReceipt", "executionIntent", "launchDescriptor",
@@ -1486,7 +1501,7 @@ export function validateRunEvidenceReceipt(value, { sourceSha, reference = undef
     || value.execution.terminalSuccess !== true || value.execution.taskCount !== 1 || value.execution.retryCount !== 0) {
     fail("RUN_EVIDENCE_EXECUTION_INVALID");
   }
-  validateWorkflowBinding(value.workflow, sourceSha);
+  validateWorkflowBinding(value.workflow, producerSha);
   requireExactKeys(value.mutations, ["jobExecutionsStarted", "executionOverridesUsed", "automaticRetries", "receiptCreateOnly", "receiptReadbackVerified"],
     "RUN_EVIDENCE_MUTATION_SCHEMA_INVALID");
   if (value.mutations.jobExecutionsStarted !== 1 || value.mutations.executionOverridesUsed !== false
@@ -1497,7 +1512,11 @@ export function validateRunEvidenceReceipt(value, { sourceSha, reference = undef
   return value;
 }
 
-export function validateVerificationReceipt(value, { sourceSha, reference = undefined }) {
+export function validateVerificationReceipt(value, {
+  sourceSha,
+  producerSha = sourceSha,
+  reference = undefined,
+}) {
   requireExactKeys(value, [
     "schemaVersion", "status", "sourceSha", "activationAllowedByThisRecordAlone", "servingAllowed",
     "realDossierDataAllowed", "runEvidenceReceipt", "stageCandidateReceipt", "jobContractReceipt",
@@ -1516,7 +1535,7 @@ export function validateVerificationReceipt(value, { sourceSha, reference = unde
     "executionTerminalSuccess", "outputGeneration", "outputRawSha256",
   ], "VERIFY_EVIDENCE_BINDING_SCHEMA_INVALID");
   if (Object.values(value.verifiedBindings).some((item) => item !== true)) fail("VERIFY_EVIDENCE_BINDING_INVALID");
-  validateWorkflowBinding(value.workflow, sourceSha);
+  validateWorkflowBinding(value.workflow, producerSha);
   requireExactKeys(value.mutations, ["nonReceiptCloudMutationsPerformed", "receiptCreateOnly", "receiptReadbackVerified"],
     "VERIFY_EVIDENCE_MUTATION_SCHEMA_INVALID");
   if (value.mutations.nonReceiptCloudMutationsPerformed !== false || value.mutations.receiptCreateOnly !== true
@@ -1925,8 +1944,16 @@ export function materializePromotionArtifacts({
   if (requestReference.sha256 !== rawSha256(Buffer.from(canonicalJson(request) + "\n"))) {
     fail("PROMOTION_REQUEST_RAW_SHA256_MISMATCH");
   }
-  validateStageCandidateReceipt(stageReceipt, { sourceSha, receiptReference: stageReceiptReference });
-  validateVerificationReceipt(verificationReceipt, { sourceSha, reference: verificationReceiptReference });
+  validateStageCandidateReceipt(stageReceipt, {
+    sourceSha,
+    producerSha: stageReceipt?.workflow?.workflowSha,
+    receiptReference: stageReceiptReference,
+  });
+  validateVerificationReceipt(verificationReceipt, {
+    sourceSha,
+    producerSha: verificationReceipt?.workflow?.workflowSha,
+    reference: verificationReceiptReference,
+  });
   if (canonicalJson(request.stageCandidateReceipt) !== canonicalJson(stageReceiptReference)
     || canonicalJson(request.verificationReceipt) !== canonicalJson(verificationReceiptReference)
     || canonicalJson(verificationReceipt.runtimeEvidence) !== canonicalJson(runtimeEvidenceReference)) {
