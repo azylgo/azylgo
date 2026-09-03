@@ -504,6 +504,7 @@ test("Phase B mounts self-verifying vLLM startup diagnostics, consumes GPU evide
   assert.match(runner, /"--command=python3", `--args=\$\{gpuLauncherRuntimePath\},--one-shot-proof`/);
   assert.match(runner, /command: \["python3"\],[\s\S]*?args: \[gpuLauncherRuntimePath, "--one-shot-proof"\]/);
   assert.match(runner, /"--command=", "--args=--one-shot-proof"/);
+  assert.match(runner, /let gpuJobMutationAttempted = false;\s*try \{[\s\S]*?gpuJobMutationAttempted = true;[\s\S]*?"execute"[\s\S]*?\} finally \{\s*if \(gpuJobMutationAttempted\) \{[\s\S]*?GPU_JOB_SCRUB_FAILED/);
   assert.match(runner, /startupDiagnosticsLauncher:[\s\S]*?object: gpuLauncherUpload\.object,[\s\S]*?sha256: gpuLauncherSha256/);
   assert.match(diagnosticsLauncher, /EXPECTED_SHA_ENV = "AZYLGO_VLLM_STARTUP_DIAGNOSTICS_SHA256"/);
   assert.match(diagnosticsLauncher, /REQUEST_LOGGING_DISABLED_FLAG = "--disable-log-requests"/);
@@ -512,12 +513,17 @@ test("Phase B mounts self-verifying vLLM startup diagnostics, consumes GPU evide
   assert.match(diagnosticsLauncher, /if \(stdout, stderr\) == \(subprocess\.DEVNULL, subprocess\.DEVNULL\):/);
   assert.match(diagnosticsLauncher, /kwargs\["stdout"\] = None/);
   assert.match(diagnosticsLauncher, /kwargs\["stderr"\] = None/);
+  assert.match(diagnosticsLauncher, /"LOGNAME": "azylgo-runtime"/);
+  assert.match(diagnosticsLauncher, /"USER": "azylgo-runtime"/);
+  assert.match(diagnosticsLauncher, /"HOME": "\/tmp"/);
+  assert.match(diagnosticsLauncher, /"TORCHINDUCTOR_CACHE_DIR": "\/tmp\/torchinductor"/);
+  assert.match(diagnosticsLauncher, /"TRITON_CACHE_DIR": "\/tmp\/triton"/);
   assert.match(diagnosticsLauncher, /"VLLM_LOGGING_LEVEL": "INFO"/);
   assert.match(diagnosticsLauncher, /AZYLGO_VLLM_CHILD_EXIT returnCode=\{return_code\}/);
   assert.match(diagnosticsLauncher, /return DiagnosedProcess\(_ORIGINAL_POPEN\(command, \*args, \*\*kwargs\)\)/);
   assert.match(diagnosticsLauncher, /actual = hashlib\.sha256\(path\.read_bytes\(\)\)\.hexdigest\(\)/);
   assert.doesNotMatch(diagnosticsLauncher, /shell\s*=\s*True/);
-  assert.match(runner, /const stagedGpuObject = gpuObject/);
+  assert.match(runner, /stagedGpuObject = gpuObject/);
   assert.doesNotMatch(runner, /uploadCreateOnly\(gpuPath/);
   assert.match(runner, /expectedExecutionName: gpuExecutionName/);
   assert.doesNotMatch(runner, /cleanupVerified/);

@@ -258,52 +258,61 @@ async function main() {
   assertJobPolicy({ bytes: gpuJobBefore, expectedJob: phaseB.gpuProof.job,
     expectedServiceAccount: phaseB.gpuProof.serviceAccount, expectedPolicySha256: phaseB.gpuProof.jobPolicySha256, gpu: true });
   const dynamicEnvironmentKeys = Object.keys(gpuEnvironment).sort();
-  run("gcloud", ["run", "jobs", "update", phaseB.gpuProof.job,
-    "--project", spec.bootstrap.projectId, "--region", spec.region,
-    "--service-account", phaseB.gpuProof.serviceAccount, "--tasks", "1", "--parallelism", "1", "--max-retries", "0", "--quiet",
-    "--container", "gpu-proof", "--image", phaseB.gpuProof.image,
-    "--command=python3", `--args=${gpuLauncherRuntimePath},--one-shot-proof`,
-    `--remove-env-vars=${dynamicEnvironmentKeys.join(",")}`,
-    `--update-env-vars=${environmentFlag(gpuEnvironment)}`],
-  { code: "GPU_JOB_UPDATE_FAILED" });
-  const gpuJobAfter = run("gcloud", ["run", "jobs", "describe", phaseB.gpuProof.job,
-    "--project", spec.bootstrap.projectId, "--region", spec.region, "--format=json"], { code: "GPU_JOB_POST_UPDATE_DESCRIBE_FAILED" });
-  assertJobPolicy({ bytes: gpuJobAfter, expectedJob: phaseB.gpuProof.job,
-    expectedServiceAccount: phaseB.gpuProof.serviceAccount, expectedPolicySha256: phaseB.gpuProof.jobPolicySha256, gpu: true });
-  const gpuAfterSerialized = canonicalJson(JSON.parse(gpuJobAfter));
-  if (!gpuAfterSerialized.includes(phaseB.gpuProof.image) || !gpuAfterSerialized.includes("--one-shot-proof")) {
-    fail("GPU_JOB_EXACT_IMAGE_NOT_APPLIED");
+  let gpuExecutionName;
+  let stagedGpuObject;
+  let gpuBytes;
+  let gpuJobMutationAttempted = false;
+  try {
+    gpuJobMutationAttempted = true;
+    run("gcloud", ["run", "jobs", "update", phaseB.gpuProof.job,
+      "--project", spec.bootstrap.projectId, "--region", spec.region,
+      "--service-account", phaseB.gpuProof.serviceAccount, "--tasks", "1", "--parallelism", "1", "--max-retries", "0", "--quiet",
+      "--container", "gpu-proof", "--image", phaseB.gpuProof.image,
+      "--command=python3", `--args=${gpuLauncherRuntimePath},--one-shot-proof`,
+      `--remove-env-vars=${dynamicEnvironmentKeys.join(",")}`,
+      `--update-env-vars=${environmentFlag(gpuEnvironment)}`],
+    { code: "GPU_JOB_UPDATE_FAILED" });
+    const gpuJobAfter = run("gcloud", ["run", "jobs", "describe", phaseB.gpuProof.job,
+      "--project", spec.bootstrap.projectId, "--region", spec.region, "--format=json"], { code: "GPU_JOB_POST_UPDATE_DESCRIBE_FAILED" });
+    assertJobPolicy({ bytes: gpuJobAfter, expectedJob: phaseB.gpuProof.job,
+      expectedServiceAccount: phaseB.gpuProof.serviceAccount, expectedPolicySha256: phaseB.gpuProof.jobPolicySha256, gpu: true });
+    const gpuAfterSerialized = canonicalJson(JSON.parse(gpuJobAfter));
+    if (!gpuAfterSerialized.includes(phaseB.gpuProof.image) || !gpuAfterSerialized.includes("--one-shot-proof")) {
+      fail("GPU_JOB_EXACT_IMAGE_NOT_APPLIED");
+    }
+    assertExactGpuContainer(JSON.parse(gpuJobAfter), {
+      image: phaseB.gpuProof.image,
+      command: ["python3"],
+      args: [gpuLauncherRuntimePath, "--one-shot-proof"],
+      environment: { ...phaseB.gpuProof.staticEnvironment, ...gpuEnvironment },
+    });
+    const gpuExecution = JSON.parse(run("gcloud", ["run", "jobs", "execute", phaseB.gpuProof.job,
+      "--project", spec.bootstrap.projectId, "--region", spec.region, "--wait", "--format=json"], { code: "GPU_JOB_EXECUTION_FAILED" }));
+    gpuExecutionName = assertExecutionSucceeded(gpuExecution, phaseB.gpuProof.job);
+    const gpuObject = describeObject(phaseB.gpuProof.evidenceObject);
+    const gpuPath = resolve(inputsDirectory, "production-gpu-evidence.json");
+    run("gcloud", ["storage", "cp", gpuObject, gpuPath], { code: "GPU_EVIDENCE_DOWNLOAD_FAILED" });
+    gpuBytes = await readFile(gpuPath);
+    const gpuEvidence = JSON.parse(gpuBytes.toString("utf8"));
+    validateProductionGpuEvidence({ spec, phaseA, buildSet, evidence: gpuEvidence,
+      expectedJobName: phaseB.gpuProof.job, expectedExecutionName: gpuExecutionName });
+    stagedGpuObject = gpuObject;
+  } finally {
+    if (gpuJobMutationAttempted) {
+      run("gcloud", ["run", "jobs", "update", phaseB.gpuProof.job,
+        "--project", spec.bootstrap.projectId, "--region", spec.region,
+        "--service-account", phaseB.gpuProof.serviceAccount, "--tasks", "1", "--parallelism", "1", "--max-retries", "0", "--quiet",
+        "--container", "gpu-proof", "--image", phaseB.gpuProof.placeholderImage,
+        "--command=", "--args=--one-shot-proof", `--remove-env-vars=${dynamicEnvironmentKeys.join(",")}`],
+      { code: "GPU_JOB_SCRUB_FAILED" });
+      const gpuJobScrubbed = JSON.parse(run("gcloud", ["run", "jobs", "describe", phaseB.gpuProof.job,
+        "--project", spec.bootstrap.projectId, "--region", spec.region, "--format=json"], { code: "GPU_JOB_SCRUB_DESCRIBE_FAILED" }));
+      assertJobPolicy({ bytes: canonicalJson(gpuJobScrubbed), expectedJob: phaseB.gpuProof.job,
+        expectedServiceAccount: phaseB.gpuProof.serviceAccount, expectedPolicySha256: phaseB.gpuProof.jobPolicySha256, gpu: true });
+      assertExactGpuContainer(gpuJobScrubbed, { image: phaseB.gpuProof.placeholderImage,
+        command: [], args: ["--one-shot-proof"], environment: phaseB.gpuProof.staticEnvironment });
+    }
   }
-  assertExactGpuContainer(JSON.parse(gpuJobAfter), {
-    image: phaseB.gpuProof.image,
-    command: ["python3"],
-    args: [gpuLauncherRuntimePath, "--one-shot-proof"],
-    environment: { ...phaseB.gpuProof.staticEnvironment, ...gpuEnvironment },
-  });
-  const gpuExecution = JSON.parse(run("gcloud", ["run", "jobs", "execute", phaseB.gpuProof.job,
-    "--project", spec.bootstrap.projectId, "--region", spec.region, "--wait", "--format=json"], { code: "GPU_JOB_EXECUTION_FAILED" }));
-  const gpuExecutionName = assertExecutionSucceeded(gpuExecution, phaseB.gpuProof.job);
-  const gpuObject = describeObject(phaseB.gpuProof.evidenceObject);
-  const gpuPath = resolve(inputsDirectory, "production-gpu-evidence.json");
-  run("gcloud", ["storage", "cp", gpuObject, gpuPath], { code: "GPU_EVIDENCE_DOWNLOAD_FAILED" });
-  const gpuBytes = await readFile(gpuPath);
-  const gpuEvidence = JSON.parse(gpuBytes.toString("utf8"));
-  validateProductionGpuEvidence({ spec, phaseA, buildSet, evidence: gpuEvidence,
-    expectedJobName: phaseB.gpuProof.job, expectedExecutionName: gpuExecutionName });
-  const stagedGpuObject = gpuObject;
-
-  run("gcloud", ["run", "jobs", "update", phaseB.gpuProof.job,
-    "--project", spec.bootstrap.projectId, "--region", spec.region,
-    "--service-account", phaseB.gpuProof.serviceAccount, "--tasks", "1", "--parallelism", "1", "--max-retries", "0", "--quiet",
-    "--container", "gpu-proof", "--image", phaseB.gpuProof.placeholderImage,
-    "--command=", "--args=--one-shot-proof", `--remove-env-vars=${dynamicEnvironmentKeys.join(",")}`],
-  { code: "GPU_JOB_SCRUB_FAILED" });
-  const gpuJobScrubbed = JSON.parse(run("gcloud", ["run", "jobs", "describe", phaseB.gpuProof.job,
-    "--project", spec.bootstrap.projectId, "--region", spec.region, "--format=json"], { code: "GPU_JOB_SCRUB_DESCRIBE_FAILED" }));
-  assertJobPolicy({ bytes: canonicalJson(gpuJobScrubbed), expectedJob: phaseB.gpuProof.job,
-    expectedServiceAccount: phaseB.gpuProof.serviceAccount, expectedPolicySha256: phaseB.gpuProof.jobPolicySha256, gpu: true });
-  assertExactGpuContainer(gpuJobScrubbed, { image: phaseB.gpuProof.placeholderImage,
-    command: [], args: ["--one-shot-proof"], environment: phaseB.gpuProof.staticEnvironment });
 
   const requestPath = resolve(inputsDirectory, "request.json");
   run(process.execPath, [resolve(IMPLEMENTATION_DIRECTORY, "materialize-distributed-preflight-request.mjs"),
