@@ -501,6 +501,30 @@ resource "google_cloud_run_v2_service" "gpu" {
         value = "900"
       }
       env {
+        name  = "HOME"
+        value = "/tmp"
+      }
+      env {
+        name  = "LOGNAME"
+        value = "azylgo-runtime"
+      }
+      env {
+        name  = "USER"
+        value = "azylgo-runtime"
+      }
+      env {
+        name  = "XDG_CACHE_HOME"
+        value = "/tmp/.cache"
+      }
+      env {
+        name  = "TORCHINDUCTOR_CACHE_DIR"
+        value = "/tmp/torchinductor"
+      }
+      env {
+        name  = "TRITON_CACHE_DIR"
+        value = "/tmp/triton"
+      }
+      env {
         name  = "HF_HUB_OFFLINE"
         value = "1"
       }

@@ -1933,6 +1933,32 @@ function Test-SafeCloudRunAfterUnknown {
   return $true
 }
 
+function Test-NoTerraformReplacePaths {
+  param([Parameter(Mandatory = $true)]$Change)
+  $property = $Change.PSObject.Properties["replace_paths"]
+  if ($null -eq $property) { return $true }
+  return $null -ne $property.Value -and @($property.Value).Count -eq 0
+}
+
+function Test-ExactIamMemberAfterUnknown {
+  param([Parameter(Mandatory = $true)]$Value)
+  if ($null -eq $Value -or $Value -is [string] -or $Value.GetType().IsValueType) {
+    return $false
+  }
+  $names = @($Value.PSObject.Properties.Name | Sort-Object -CaseSensitive)
+  if ((ConvertTo-CompactJson $names) -cne
+      (ConvertTo-CompactJson @("condition", "etag", "id"))) {
+    return $false
+  }
+  if (-not ($Value.etag -is [bool]) -or -not [bool]$Value.etag -or
+      -not ($Value.id -is [bool]) -or -not [bool]$Value.id) {
+    return $false
+  }
+  $conditions = @($Value.condition)
+  return $conditions.Count -eq 1 -and $null -ne $conditions[0] -and
+    @($conditions[0].PSObject.Properties).Count -eq 0
+}
+
 function Remove-CloudRunComputedProperties {
   param([Parameter(Mandatory = $true)]$Value)
   foreach ($name in @(
@@ -2076,7 +2102,7 @@ function Test-ExactRuntimeCandidateRotationUpdate {
   try {
     if ($Actions.Count -ne 1 -or [string]$Actions[0] -cne "update" -or
         $null -eq $Resource.change.before -or $null -eq $Resource.change.after -or
-        @($Resource.change.replace_paths).Count -ne 0 -or
+        -not (Test-NoTerraformReplacePaths $Resource.change) -or
         -not (Test-SafeCloudRunAfterUnknown $Resource.change.after_unknown)) {
       return $false
     }
@@ -2234,7 +2260,7 @@ function Test-ExactRuntimeActivationUpdate {
   try {
     if ($Actions.Count -ne 1 -or [string]$Actions[0] -cne "update" -or
         $null -eq $Resource.change.before -or $null -eq $Resource.change.after -or
-        @($Resource.change.replace_paths).Count -ne 0 -or
+        -not (Test-NoTerraformReplacePaths $Resource.change) -or
         -not (Test-SafeCloudRunAfterUnknown $Resource.change.after_unknown)) {
       return $false
     }
@@ -2360,7 +2386,7 @@ function Test-ExactSourceBoundCandidateIamRotation {
   if ($Actions.Count -ne 2 -or [string]$Actions[0] -cne "delete" -or
       [string]$Actions[1] -cne "create" -or $null -eq $Resource.change.before -or
       $null -eq $Resource.change.after -or $null -eq $afterUnknownProperty -or
-      -not (Test-NoTruePlanUnknown $afterUnknownProperty.Value)) {
+      -not (Test-ExactIamMemberAfterUnknown $afterUnknownProperty.Value)) {
     return $false
   }
   $replacePaths = @($Resource.change.replace_paths)
@@ -2491,7 +2517,8 @@ function Test-ExactSourceBoundCandidateIamRotation {
   $beforeConditions = @($before.condition)
   $afterConditions = @($after.condition)
   if ($beforeConditions.Count -ne 1 -or $afterConditions.Count -ne 1 -or
-      [string]$before.bucket -cne [string]$identity.bucket -or
+      ([string]$before.bucket -cne [string]$identity.bucket -and
+        [string]$before.bucket -cne "b/$([string]$identity.bucket)") -or
       [string]$after.bucket -cne [string]$identity.bucket -or
       [string]$before.role -cne [string]$identity.role -or
       [string]$after.role -cne [string]$identity.role -or
@@ -3454,14 +3481,12 @@ function Invoke-TerraformFoundationProvision {
         ) -Failure "FOUNDATION_TERRAFORM_VALIDATE_FAILED" | Out-Null
         $gateArguments = if ($isActivation) {
           @(
-            "-var=provision_resources=true", "-var=provision_runtime_candidate=true",
-            "-var=provision_connector_candidate=true", "-var=activate_runtime=true"
+            "-var=provision_resources=true", "-var=activate_runtime=true"
           )
         }
         elseif ($isCandidateRotation) {
           @(
-            "-var=provision_resources=true", "-var=provision_runtime_candidate=true",
-            "-var=provision_connector_candidate=true", "-var=activate_runtime=false"
+            "-var=provision_resources=true", "-var=activate_runtime=false"
           )
         }
         else {

@@ -10,7 +10,16 @@ RUN python -m pip download \
     --dest /wheelhouse \
     --requirement /tmp/requirements.lock
 
-FROM ${PYTHON_IMAGE}
+FROM ${PYTHON_IMAGE} AS native-runtime
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+        libgl1=1.6.0-1 \
+        libglib2.0-0=2.74.6-2+deb12u9 \
+        libgomp1=12.2.0-14+deb12u1 \
+    && rm -rf /var/lib/apt/lists/*
+
+FROM native-runtime
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
@@ -27,6 +36,8 @@ RUN --network=none python -m pip install \
     --requirement /tmp/requirements.lock \
     && rm -rf /wheelhouse /tmp/requirements.lock \
     && python -m pip check
+
+RUN --network=none python -c "import cv2; from paddleocr import PaddleOCRVL"
 
 RUN useradd --uid 10001 --user-group --no-create-home --shell /usr/sbin/nologin azylgo
 USER 10001:10001

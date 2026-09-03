@@ -116,6 +116,25 @@ test("five Cloud Run services are internal-only, scale-to-zero, instance-based a
   assert.match(source, /"nvidia\.com\/gpu"\s+=\s+"1"/);
   assert.match(source, /gpu_zonal_redundancy_disabled\s+=\s+true/);
   assert.match(source, /name\s+=\s+"gpu-supervisor"[\s\S]*?name\s+=\s+"AZYLGO_MANIFEST_PATH"[\s\S]*?local\.runtime_manifest_path/);
+  const gpuService = source.slice(
+    source.indexOf('resource "google_cloud_run_v2_service" "gpu"'),
+    source.indexOf('resource "google_cloud_run_v2_service" "gateway"'),
+  );
+  for (const [name, value] of Object.entries({
+    HOME: "/tmp",
+    LOGNAME: "azylgo-runtime",
+    USER: "azylgo-runtime",
+    XDG_CACHE_HOME: "/tmp/.cache",
+    TORCHINDUCTOR_CACHE_DIR: "/tmp/torchinductor",
+    TRITON_CACHE_DIR: "/tmp/triton",
+  })) {
+    const escapedValue = value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const exactEnvironment = new RegExp(
+      `env\\s*\\{\\s*name\\s*=\\s*"${name}"\\s*value\\s*=\\s*"${escapedValue}"\\s*\\}`,
+    );
+    assert.match(gpuService, exactEnvironment);
+    assert.equal((gpuService.match(new RegExp(`name\\s*=\\s*"${name}"`, "g")) || []).length, 1);
+  }
   assert.doesNotMatch(source, /memory\s+=\s+"30Gi"/);
   assert.match(source, /memory\s+=\s+each\.value\.secret_memory/);
   assert.equal((locals.match(/memory\s+=\s+"24Gi"/g) || []).length, 2);
@@ -355,7 +374,7 @@ test("managed image-release bootstrap is regional, keyless and separates submitt
   assert.match(preflight, /bucket\s+=\s+var\.artifact_bucket_name[\s\S]*?read_only\s+=\s+true/);
   assert.match(preflight, /roles\/run\.developer/);
   assert.match(preflight, /roles\/run\.invoker/);
-  assert.match(preflight, /ignore_changes\s+=\s+\[template\[0\]\.template\[0\]\.containers\[0\]\.image\]/);
+  assert.match(preflight, /ignore_changes\s+=\s+\[[\s\S]*?client,[\s\S]*?client_version,[\s\S]*?containers\[0\]\.image,[\s\S]*?containers\[0\]\.command,[\s\S]*?containers\[0\]\.args,[\s\S]*?\]/);
   assert.doesNotMatch(preflight, /start_execution_token|run_execution_token/);
 });
 

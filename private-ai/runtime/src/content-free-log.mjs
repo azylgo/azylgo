@@ -9,6 +9,7 @@ const ALLOWED_FIELDS = new Set([
   "jobIdHash",
   "operation",
   "manifestId",
+  "runtimeStage",
   "durationMs",
   "queueDepth",
 ]);

@@ -7,6 +7,7 @@ import {
   validateIsolatedEvidenceManifest,
 } from "../private-ai/runtime/src/activation-preflight.mjs";
 import { validateRuntimeStageManifest } from "../private-ai/runtime/src/config.mjs";
+import { createContentFreeLogger } from "../private-ai/runtime/src/content-free-log.mjs";
 import {
   startPrivateAiRuntime,
   waitsForModelsBeforeListening,
@@ -216,7 +217,7 @@ test("isolated server contract accepts only the explicit synthetic probe and no 
   }
 });
 
-function startupHarness(runtimeStage) {
+function startupHarness(runtimeStage, logger = undefined) {
   const events = [];
   const config = {
     runtimeStage,
@@ -240,7 +241,7 @@ function startupHarness(runtimeStage) {
     modelClient,
     start: () => startPrivateAiRuntime({
       environment: Object.freeze({}),
-      logger: { emit(name) { events.push(name); } },
+      logger: logger ?? { emit(name) { events.push(name); } },
       loadConfig: async () => config,
       createStore: () => store,
       createModelClient: () => modelClient,
@@ -252,6 +253,22 @@ function startupHarness(runtimeStage) {
     }),
   };
 }
+
+test("runtime startup emits its stage through the real content-free logger", async () => {
+  const lines = [];
+  const logger = createContentFreeLogger((line) => lines.push(line));
+  const isolated = startupHarness("isolated-evidence", logger);
+  const runtime = await isolated.start();
+  const started = JSON.parse(lines[0]);
+  assert.equal(started.event, "runtime.started");
+  assert.equal(started.runtimeStage, "isolated-evidence");
+  assert.equal(started.result, "ok");
+  assert.throws(
+    () => logger.emit("runtime.started", { runtimeStage: "isolated-evidence", arbitraryField: "forbidden" }),
+    { code: "UNSAFE_LOG_FIELD" },
+  );
+  await runtime.shutdown();
+});
 
 test("isolated stage listens before model readiness while production still waits", async () => {
   const isolated = startupHarness("isolated-evidence");

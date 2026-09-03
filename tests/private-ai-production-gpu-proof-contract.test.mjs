@@ -69,7 +69,7 @@ test("Terraform provisions but never executes one protected no-retry L4 proof Jo
   assert.match(job, /egress\s+=\s+"ALL_TRAFFIC"[\s\S]*?tags\s+=\s+\["azylgo-ai-runtime"\]/);
   assert.match(job, /"azylgo\.pl\/private-ai-policy-sha256"\s+=\s+local\.production_gpu_proof_job_policy_sha256/);
   assert.match(job, /evidencePrecondition\s+=\s+"ifGenerationMatch=0"/);
-  assert.match(job, /ignore_changes[\s\S]*containers\[0\]\.image[\s\S]*containers\[0\]\.args[\s\S]*containers\[0\]\.env/);
+  assert.match(job, /ignore_changes[\s\S]*?client,[\s\S]*?client_version,[\s\S]*?containers\[0\]\.image[\s\S]*?containers\[0\]\.args[\s\S]*?containers\[0\]\.env/);
   assert.equal((job.match(/roles\/run\.developer/g) || []).length, 1);
   assert.equal((job.match(/roles\/run\.invoker/g) || []).length, 1);
   assert.doesNotMatch(job, /execution_token|google_cloud_run_v2_job_execution|run jobs execute|allUsers|secret_key_ref/i);

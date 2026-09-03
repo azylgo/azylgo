@@ -494,9 +494,9 @@ test("candidate rotation accepts only the exact isolated runtime, connector and 
       }],
     }] }] };
   };
-  const change = (address, before, after, actions, replacePaths = []) => ({
+  const change = (address, before, after, actions, replacePaths) => ({
     address, mode: "managed", change: {
-      actions, before, after, replace_paths: replacePaths,
+      actions, before, after, ...(replacePaths === undefined ? {} : { replace_paths: replacePaths }),
     },
   });
   const conditionIdentity = {
@@ -555,16 +555,16 @@ test("candidate rotation accepts only the exact isolated runtime, connector and 
   };
   const conditionChange = (address, identity, oldSource = fromSha, newSource = toSha) => {
     const [title, bucket, role, member] = identity;
-    const value = (sourceSha) => ({
-      bucket, role, member,
+    const value = (sourceSha, prior = false) => ({
+      bucket: prior ? `b/${bucket}` : bucket, role, member,
       condition: [{
         title,
         description: descriptions[title],
         expression: expressionFor(address, sourceSha),
       }],
     });
-    return { ...change(address, value(oldSource), value(newSource), ["delete", "create"],
-      [["condition", 0, "expression"]]), change: { ...change(address, value(oldSource), value(newSource), ["delete", "create"], [["condition", 0, "expression"]]).change, after_unknown: {} } };
+    return { ...change(address, value(oldSource, true), value(newSource), ["delete", "create"],
+      [["condition", 0, "expression"]]), change: { ...change(address, value(oldSource, true), value(newSource), ["delete", "create"], [["condition", 0, "expression"]]).change, after_unknown: { condition: [{}], etag: true, id: true } } };
   };
   const runtimeAddresses = [
     'google_cloud_run_v2_service.model["ocr"]',
@@ -648,6 +648,9 @@ test("candidate rotation accepts only the exact isolated runtime, connector and 
   variants.invalidReplacePath = clone(basePlan);
   variants.invalidReplacePath.resource_changes.find((item) => item.address.includes("runtime_evidence_output_writer"))
     .change.replace_paths = [["condition", 99, "bogus"]];
+  variants.unsafeIamUnknown = clone(basePlan);
+  variants.unsafeIamUnknown.resource_changes.find((item) => item.address.includes("runtime_evidence_output_writer"))
+    .change.after_unknown.member = true;
   const activationAddress = runtimeAddresses[0];
   const activationBefore = serviceRoot(activationAddress, toSha, true);
   const activationAfter = clone(activationBefore);
@@ -688,7 +691,7 @@ test("candidate rotation accepts only the exact isolated runtime, connector and 
   const functions = [
     "Stop-Safely", "ConvertFrom-ExactJson", "ConvertTo-CompactJson", "Test-NoTruePlanUnknown",
     "Get-RequiredPlanVariableValue", "Get-RequiredObjectString", "Assert-ExactPlanSecurityVariables",
-    "Copy-PlanValue", "ConvertTo-CanonicalPlanValue", "Test-SafeCloudRunAfterUnknown",
+    "Copy-PlanValue", "ConvertTo-CanonicalPlanValue", "Test-SafeCloudRunAfterUnknown", "Test-NoTerraformReplacePaths", "Test-ExactIamMemberAfterUnknown",
     "Remove-CloudRunComputedProperties", "Get-CloudRunContainerMap", "Test-CloudRunScalarEnvValue",
     "Remove-CloudRunEnvNames", "Get-ServiceTransitionContract", "Test-ExactRuntimeCandidateRotationUpdate",
     "Test-ExactRuntimeActivationUpdate",
@@ -749,6 +752,7 @@ Assert-Code "attackerImage" "FOUNDATION_ROTATION_TERRAFORM_PLAN_UNEXPECTED_CHANG
 Assert-Code "cpuChange" "FOUNDATION_ROTATION_TERRAFORM_PLAN_UNEXPECTED_CHANGE"
 Assert-Code "unsafeUnknown" "FOUNDATION_ROTATION_TERRAFORM_PLAN_UNEXPECTED_CHANGE"
 Assert-Code "invalidReplacePath" "FOUNDATION_ROTATION_TERRAFORM_PLAN_UNEXPECTED_CHANGE"
+Assert-Code "unsafeIamUnknown" "FOUNDATION_ROTATION_TERRAFORM_PLAN_UNEXPECTED_CHANGE"
 $activation = [IO.File]::ReadAllText((Join-Path $Root "activation-review.json")) | ConvertFrom-Json -Depth 100
 if (-not (Test-ExactRuntimeActivationUpdate -Resource $activation.resource -Actions ([object[]]@($activation.resource.change.actions)) -RuntimeImageSourceSha "${toSha}" -Plan $activation.plan)) { throw "ASSERT:valid-activation-rejected" }
 $reviewEnv = @($activation.resource.change.after.template[0].containers[2].env | Where-Object { [string]$_.name -ceq "AZYLGO_RUNTIME_REVIEW_SHA" })[0]

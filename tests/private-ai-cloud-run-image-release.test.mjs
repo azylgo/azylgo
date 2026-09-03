@@ -299,8 +299,15 @@ test("release spec declares exactly nine deployable images and stays fail-closed
 
 test("specialist image downloads exact CPU wheels and installs only an offline wheelhouse", async () => {
   const dockerfile = await readFile(join(releaseDirectory, "specialist-runtime.Dockerfile"), "utf8");
-  const wheelFetchStage = dockerfile.slice(0, dockerfile.lastIndexOf("FROM ${PYTHON_IMAGE}"));
-  const finalStage = dockerfile.slice(dockerfile.lastIndexOf("FROM ${PYTHON_IMAGE}"));
+  const nativeStageMarker = "FROM ${PYTHON_IMAGE} AS native-runtime";
+  const finalStageMarker = "FROM native-runtime";
+  const nativeStageOffset = dockerfile.indexOf(nativeStageMarker);
+  const finalStageOffset = dockerfile.indexOf(finalStageMarker);
+  assert.ok(nativeStageOffset > 0);
+  assert.ok(finalStageOffset > nativeStageOffset);
+  const wheelFetchStage = dockerfile.slice(0, nativeStageOffset);
+  const nativeStage = dockerfile.slice(nativeStageOffset, finalStageOffset);
+  const finalStage = dockerfile.slice(finalStageOffset);
   assert.match(wheelFetchStage,
     /^[ \t]*--find-links=https:\/\/download\.pytorch\.org\/whl\/cpu\/torch\/[ \t]+\\[ \t]*$/m);
   assert.equal((wheelFetchStage.match(/--find-links=/g) || []).length, 1);
@@ -312,6 +319,12 @@ test("specialist image downloads exact CPU wheels and installs only an offline w
   assert.match(finalStage, /--only-binary=:all:/);
   assert.match(finalStage, /--require-hashes/);
   assert.doesNotMatch(finalStage, /apt-get|curl|wget|pip download/);
+  assert.match(nativeStage, /apt-get install -y --no-install-recommends/);
+  assert.match(nativeStage, /libgl1=1\.6\.0-1/);
+  assert.match(nativeStage, /libglib2\.0-0=2\.74\.6-2\+deb12u9/);
+  assert.match(nativeStage, /libgomp1=12\.2\.0-14\+deb12u1/);
+  assert.match(finalStage,
+    /RUN --network=none python -c "import cv2; from paddleocr import PaddleOCRVL"/);
 });
 
 test("offline plan binds ready Phase A and leaves Phase B blocked only on exact Phase-A evidence", async () => {
