@@ -10,12 +10,14 @@ fi
 worker="${AZYLGO_PROJECT_ROOT}/dist/server/index.js"
 deploy_config="${AZYLGO_PROJECT_ROOT}/dist/server/wrangler.json"
 
+cd "${AZYLGO_PROJECT_ROOT}"
+
 [[ -f "${worker}" ]] || {
   echo "Missing Cloudflare Worker entry: dist/server/index.js" >&2
   exit 66
 }
 
-node --experimental-loader "${script_dir}/cloudflare-test-loader.mjs" --input-type=module - "${worker}" <<'NODE'
+node --experimental-loader "./scripts/cloudflare-test-loader.mjs" --input-type=module - "${worker}" <<'NODE'
 import { pathToFileURL } from "node:url";
 
 const [workerPath] = process.argv.slice(2);

@@ -1439,6 +1439,9 @@ test("production reconstructs exact bindings and capability gate precedes every 
   assert.match(artifactValidator, /Object\.hasOwn\(config, "ai"\)/);
   assert.match(artifactValidator, /binding: "PRIVATE_AI_SERVICE"[\s\S]*service: "azylgo-private-ai-eu"/);
   assert.match(artifactValidator, /binding: "PRIVATE_AI_DOCUMENT_ANALYSIS"[\s\S]*class_name: "PrivateAiDocumentAnalysisWorkflow"/);
+  assert.match(artifactValidator, /cd "\$\{AZYLGO_PROJECT_ROOT\}"/);
+  assert.match(artifactValidator, /--experimental-loader "\.\/scripts\/cloudflare-test-loader\.mjs"/);
+  assert.doesNotMatch(artifactValidator, /--experimental-loader "\$\{script_dir\}/);
   assert.doesNotMatch(artifactValidator, /config\.ai\?\.binding !== "AI"|must contain the AI binding used by document analysis/);
 });
 
