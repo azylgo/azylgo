@@ -187,7 +187,10 @@ function exactFetch(state, calls = []) {
           resolver_network: null,
         },
       };
-      return json(state.service);
+      return json(state.invalidVpcCreateResponseOnly ? {
+        ...state.service,
+        host: { ...state.service.host, hostname: "unexpected.internal" },
+      } : state.service);
     }
     const page = { page: 1, total_pages: 1 };
     if (url.pathname.endsWith("/cfd_tunnel")) return json(state.tunnel ? [state.tunnel] : [], page);
@@ -539,6 +542,42 @@ test("VPC Service creation failure removes the private token and rolls back the 
   } finally {
     await rm(privateDirectory, { recursive: true, force: true });
   }
+});
+
+test("a rejected VPC create response is journaled before validation and rolls back the created service", async () => {
+  const state = await fixture();
+  state.tunnel = null;
+  state.service = null;
+  state.invalidVpcCreateResponseOnly = true;
+  const calls = [];
+  let failure;
+  try {
+    await provisionPrivateAiControlPlane({
+      plan: state.plan,
+      token: TOKEN,
+      confirmationDigest: state.plan.planDigest,
+      tokenOutputPath: `.offline-private-ai-token-${process.pid}`,
+      environment: HMAC_ENVIRONMENT,
+      fetchImpl: exactFetch(state, calls),
+      tokenWriter: async () => {},
+    });
+  } catch (error) {
+    failure = error;
+  }
+  assert.ok(failure instanceof Error);
+  assert.match(failure.message, /one fixed IPv4 address/);
+  assert.deepEqual(failure.failureEvidence?.createdResourceIds, {
+    tunnelId: TUNNEL_ID,
+    vpcServiceId: SERVICE_ID,
+    secretIds: [],
+  });
+  assert.deepEqual(failure.rollbackEvidence?.deleted, {
+    vpcService: true,
+    secrets: [],
+    tunnel: true,
+  });
+  assert.equal(state.service, null);
+  assert.equal(state.tunnel, null);
 });
 
 test("a post-create convergence failure rolls back the new VPC Service before the new Tunnel", async () => {

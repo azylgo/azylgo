@@ -985,8 +985,10 @@ export async function provisionPrivateAiControlPlane({
         operation: "create-private-ai-tunnel",
         body: { name: plan.tunnel.name, config_src: plan.tunnel.configSource },
       });
+      const createdTunnelId = String(created.result?.id || "");
+      invariant(UUID.test(createdTunnelId), "Created Private AI Tunnel ID is invalid.");
+      journal.tunnel = { created: true, id: createdTunnelId };
       tunnel = verifyTunnel(created.result, plan, { requireHealthy: false });
-      journal.tunnel = { created: true, id: tunnel.id };
       const configured = await client.request(
         "PUT",
         `/accounts/${plan.accountId}/cfd_tunnel/${tunnel.id}/configurations`,
@@ -1050,8 +1052,10 @@ export async function provisionPrivateAiControlPlane({
         `/accounts/${plan.accountId}/connectivity/directory/services`,
         { operation: "create-private-ai-vpc-service", body: vpcServiceBody(plan, tunnel.id) },
       );
+      const createdServiceId = String(created.result?.service_id || "");
+      invariant(UUID.test(createdServiceId), "Created Private AI VPC Service ID is invalid.");
+      journal.vpcService = { created: true, id: createdServiceId };
       service = verifyVpcService(created.result, tunnel.id, plan);
-      journal.vpcService = { created: true, id: service.service_id };
     } else {
       journal.vpcService = { created: false, id: service.service_id };
     }
