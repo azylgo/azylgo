@@ -34,6 +34,7 @@ import {
   validateActivationMeasurement,
   validateCanonicalPhaseBChain,
   validateExecutionIntent,
+  validateGpuEvidenceExact,
   validateJobContractReceipt,
   validateProductionPreflightArtifact,
   validateProductionPreflightExecution,
@@ -349,6 +350,69 @@ test("Phase-B bootstrap accepts the immutable DPIA operations approval v1 and re
     () => validatePhaseBGovernanceApproval(s1Governance),
     /PHASE_B_GOVERNANCE_BINDING_INVALID/u,
   );
+});
+
+test("runtime release accepts the canonical Phase-B v1 GPU measurement schema", () => {
+  const imageReference = `europe-west4-docker.pkg.dev/azylgo-private-ai-20260831/azylgo-private-ai/gpu@sha256:${digest("gpu")}`;
+  const evidence = {
+    schemaVersion: "azylgo.private-ai.cloud-run-production-gpu-evidence.v1",
+    status: "passed",
+    activation: { allowed: false },
+    activationAllowedByThisRecordAlone: false,
+    servingAllowed: false,
+    profileId: "gcp-cloud-run-europe-west4-split-l4-v1",
+    region: "europe-west4",
+    sourceSha,
+    specSha256: digest("spec"),
+    phaseA: {
+      evidenceIndexObject: `gs://${releaseBucket}/phase-a.json#1`,
+      evidenceIndexSha256: digest("phase-a"),
+      buildSetSha256: digest("build-set"),
+    },
+    candidate: { manifestSha256: digest("manifest"), status: "candidate-disabled", activationAllowed: false },
+    image: {
+      reference: imageReference,
+      manifestDigest: `sha256:${digest("gpu")}`,
+      signatureBundleSha256: digest("signature"),
+      signerPublicKeySha256: digest("signer"),
+    },
+    imageReference,
+    artifactId: "openai-gpt-oss-20b-mxfp4",
+    artifactRootDigest: digest("artifact"),
+    modelId: "openai/gpt-oss-20b",
+    modelRevision: "1".repeat(40),
+    gpu: {
+      model: "NVIDIA L4",
+      count: 1,
+      totalVramMiB: 23034,
+      driverVersion: "580.126.20",
+      cudaRuntime: "12.9",
+      peakVramMiB: 19276,
+      readinessDurationMs: 228044,
+      inferenceDurationMs: 4007,
+    },
+    syntheticOutputDigest: `sha256:${digest("synthetic")}`,
+    execution: {
+      resourceType: "job",
+      jobName: "azylgo-private-ai-production-gpu-proof",
+      executionName: "azylgo-private-ai-production-gpu-proof-wnnzd",
+      taskIndex: 0,
+      taskCount: 1,
+      parallelism: 1,
+      maxRetries: 0,
+    },
+    startedAt: "2026-09-03T01:25:34Z",
+    finishedAt: "2026-09-03T01:29:40Z",
+    durationMs: 246329,
+  };
+  assert.doesNotThrow(() => validateGpuEvidenceExact(evidence));
+
+  const drifted = structuredClone(evidence);
+  drifted.gpu.memoryTotalMiB = drifted.gpu.totalVramMiB;
+  drifted.gpu.cudaRuntimeVersion = drifted.gpu.cudaRuntime;
+  delete drifted.gpu.totalVramMiB;
+  delete drifted.gpu.cudaRuntime;
+  assert.throws(() => validateGpuEvidenceExact(drifted), /PHASE_B_GPU_MEASUREMENT_SCHEMA_INVALID/u);
 });
 
 test("stage-candidate Phase-B chain rejects unknown fields and wrong checked-in spec bindings before staging", async () => {
@@ -1243,7 +1307,7 @@ test("stage-production preflight is recomputed from exact images, verified locks
   const gpu = {
     sourceSha,
     profileId: manifest.deploymentProfile.profileId,
-    gpu: { model: "NVIDIA L4", count: 1, memoryTotalMiB: 23034 },
+    gpu: { model: "NVIDIA L4", count: 1, totalVramMiB: 23034 },
   };
   const inputs = materializeProductionPreflightInputs({
     manifest, spec, buildSet, distributed, gpu, imageSourceSha: sourceSha,

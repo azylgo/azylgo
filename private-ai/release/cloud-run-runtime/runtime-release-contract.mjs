@@ -608,7 +608,7 @@ function validateBuildSetExact(buildSet) {
   ], "PHASE_A_BUILDER_EXECUTION_SCHEMA_INVALID");
 }
 
-function validateGpuEvidenceExact(gpu) {
+export function validateGpuEvidenceExact(gpu) {
   requireExactKeys(gpu, [
     "schemaVersion", "status", "activation", "activationAllowedByThisRecordAlone", "servingAllowed",
     "profileId", "region", "sourceSha", "specSha256", "phaseA", "candidate", "image",
@@ -623,7 +623,7 @@ function validateGpuEvidenceExact(gpu) {
   requireExactKeys(gpu.image, ["reference", "manifestDigest", "signatureBundleSha256", "signerPublicKeySha256"],
     "PHASE_B_GPU_IMAGE_SCHEMA_INVALID");
   requireExactKeys(gpu.gpu, [
-    "model", "count", "memoryTotalMiB", "driverVersion", "cudaRuntimeVersion", "peakVramMiB",
+    "model", "count", "totalVramMiB", "driverVersion", "cudaRuntime", "peakVramMiB",
     "readinessDurationMs", "inferenceDurationMs",
   ], "PHASE_B_GPU_MEASUREMENT_SCHEMA_INVALID");
   requireExactKeys(gpu.execution, [
@@ -887,8 +887,8 @@ export function materializeProductionPreflightInputs({
     || distributed.execution.modelBucketAccess !== "read-only"
     || gpu?.sourceSha !== imageSourceSha || gpu?.profileId !== manifest.deploymentProfile.profileId
     || gpu?.gpu?.model !== "NVIDIA L4" || gpu.gpu.count !== 1
-    || !Number.isSafeInteger(gpu.gpu.memoryTotalMiB)
-    || gpu.gpu.memoryTotalMiB < manifest.deploymentProfile.minimumVramMiB) {
+    || !Number.isSafeInteger(gpu.gpu.totalVramMiB)
+    || gpu.gpu.totalVramMiB < manifest.deploymentProfile.minimumVramMiB) {
     fail("PRODUCTION_PREFLIGHT_PHASE_B_BINDING_INVALID");
   }
 
@@ -1027,7 +1027,7 @@ export function validateProductionPreflightExecution(value, {
   const expectedGpuInventory = [{
     index: 0,
     name: gpu.gpu.model,
-    memoryTotalMiB: gpu.gpu.memoryTotalMiB,
+    memoryTotalMiB: gpu.gpu.totalVramMiB,
   }];
   if (canonicalJson(value.gpuInventory) !== canonicalJson(expectedGpuInventory)) {
     fail("PRODUCTION_PREFLIGHT_GPU_INVENTORY_MISMATCH");
