@@ -26,10 +26,10 @@ locals {
   github_immutable_repo             = "${local.github_repo_owner}@${local.github_repository_owner_id}/${local.github_repo_name}@${local.github_repository_id}"
   github_ref                        = "refs/heads/main"
   github_environment_subjects = {
-    image_release_phase_a = "repo:${local.github_immutable_repo}:environment:private-ai-image-release-phase-a"
-    image_release_phase_b = "repo:${local.github_immutable_repo}:environment:private-ai-image-release-phase-b"
+    image_release_phase_a     = "repo:${local.github_immutable_repo}:environment:private-ai-image-release-phase-a"
+    image_release_phase_b     = "repo:${local.github_immutable_repo}:environment:private-ai-image-release-phase-b"
     runtime_evidence_producer = "repo:${local.github_immutable_repo}:environment:private-ai-runtime-evidence-producer"
-    production            = "repo:${local.github_immutable_repo}:environment:production"
+    production                = "repo:${local.github_immutable_repo}:environment:production"
   }
   github_subject_condition = join(" || ", [
     for subject in values(local.github_environment_subjects) : "assertion.sub == '${subject}'"
