@@ -82,7 +82,20 @@ def diagnostic_popen(command: Any, *args: Any, **kwargs: Any) -> Any:
         if not isinstance(environment, dict):
             fail("VLLM_STARTUP_DIAGNOSTICS_ENVIRONMENT_UNEXPECTED")
         kwargs = dict(kwargs)
-        kwargs["env"] = {**environment, "PYTHONUNBUFFERED": "1", "VLLM_LOGGING_LEVEL": "INFO"}
+        kwargs["env"] = {
+            **environment,
+            # The immutable image runs as numeric uid 10001 without an
+            # /etc/passwd entry. PyTorch's inductor import otherwise calls
+            # getpass.getuser() and exits before CUDA or the model is loaded.
+            "HOME": "/tmp",
+            "LOGNAME": "azylgo-runtime",
+            "USER": "azylgo-runtime",
+            "XDG_CACHE_HOME": "/tmp/.cache",
+            "TORCHINDUCTOR_CACHE_DIR": "/tmp/torchinductor",
+            "TRITON_CACHE_DIR": "/tmp/triton",
+            "PYTHONUNBUFFERED": "1",
+            "VLLM_LOGGING_LEVEL": "INFO",
+        }
         if (stdout, stderr) == (subprocess.DEVNULL, subprocess.DEVNULL):
             kwargs["stdout"] = None
             kwargs["stderr"] = None
