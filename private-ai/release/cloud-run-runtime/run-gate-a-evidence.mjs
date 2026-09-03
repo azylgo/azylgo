@@ -154,12 +154,16 @@ async function uploadFileCreateOnlyOrVerify(path, object) {
   return Object.freeze({ object: `${object}#${detail.generation}`, sha256: rawSha256(bytes) });
 }
 
-function findContainers(description) {
-  const candidates = [description?.spec?.template?.spec?.containers, description?.template?.containers,
-    description?.template?.template?.containers, description?.template?.template?.spec?.containers]
-    .filter(Array.isArray);
+function serviceTemplate(description) {
+  const candidates = [description?.spec?.template?.spec, description?.template,
+    description?.template?.template, description?.template?.template?.spec]
+    .filter((value) => value && typeof value === "object" && Array.isArray(value.containers));
   if (candidates.length !== 1) fail("GATE_A_SERVICE_SHAPE_UNSUPPORTED");
   return candidates[0];
+}
+
+function findContainers(description) {
+  return serviceTemplate(description).containers;
 }
 
 function serviceAccount(description) {
@@ -180,7 +184,55 @@ function environmentMap(container) {
   return result;
 }
 
+function stableAnnotations(value) {
+  const annotations = structuredClone(value && typeof value === "object" ? value : {});
+  for (const key of [
+    "run.googleapis.com/client-name", "run.googleapis.com/client-version", "run.googleapis.com/operation-id",
+  ]) delete annotations[key];
+  return annotations;
+}
+
+function latestReadyRevision(description) {
+  const value = description?.latestReadyRevision ?? description?.status?.latestReadyRevisionName
+    ?? description?.status?.latestReadyRevision;
+  if (typeof value !== "string" || !/^[a-z][a-z0-9-]{2,62}-[a-z0-9-]{1,63}$/u.test(value)) {
+    fail("GATE_A_SERVICE_LATEST_REVISION_INVALID");
+  }
+  return value;
+}
+
+function normalizedTraffic(description) {
+  const entries = Array.isArray(description?.traffic) ? description.traffic : description?.status?.traffic;
+  const latest = latestReadyRevision(description);
+  if (!Array.isArray(entries) || entries.length !== 1) fail("GATE_A_SERVICE_TRAFFIC_AMBIGUOUS");
+  const entry = entries[0];
+  const isLatest = entry?.latestRevision === true || String(entry?.type || "").toUpperCase().includes("LATEST");
+  const explicitRevisions = [entry?.revision, entry?.revisionName]
+    .filter((value) => typeof value === "string" && value.length > 0);
+  if (new Set(explicitRevisions).size > 1) fail("GATE_A_SERVICE_TRAFFIC_REVISION_AMBIGUOUS");
+  const revision = explicitRevisions[0] || (isLatest ? latest : "");
+  const percent = Number(entry?.percent);
+  if (!revision || percent !== 100 || (entry?.tag !== undefined && entry.tag !== "")) {
+    fail("GATE_A_SERVICE_TRAFFIC_INVALID");
+  }
+  return Object.freeze([{ revision, percent: 100 }]);
+}
+
+function containerSecurityShape(container) {
+  const configuration = structuredClone(container);
+  for (const key of ["name", "image", "command", "args", "env"]) delete configuration[key];
+  return {
+    name: container.name,
+    image: container.image,
+    command: Array.isArray(container.command) ? container.command : [],
+    args: Array.isArray(container.args) ? container.args : [],
+    environment: environmentMap(container),
+    configuration,
+  };
+}
+
 export function serviceSecurityShape(description, targetContainer) {
+  const template = serviceTemplate(description);
   const containers = findContainers(description);
   const target = containers.filter((container) => container?.name === targetContainer);
   if (target.length !== 1 || containers.some((container) => !IMAGE.test(container?.image || ""))) {
@@ -189,14 +241,25 @@ export function serviceSecurityShape(description, targetContainer) {
   const annotations = description?.metadata?.annotations || description?.annotations || description?.effectiveAnnotations || {};
   const ingress = description?.ingress || annotations["run.googleapis.com/ingress"];
   if (!String(ingress || "").toLowerCase().includes("internal")) fail("GATE_A_SERVICE_INGRESS_NOT_INTERNAL");
+  const templateConfiguration = structuredClone(template);
+  for (const key of ["containers", "serviceAccount", "serviceAccountName", "revision"]) {
+    delete templateConfiguration[key];
+  }
+  templateConfiguration.annotations = stableAnnotations(templateConfiguration.annotations);
   return Object.freeze({
-    serviceAccount: serviceAccount(description), ingress: String(ingress),
+    serviceAccount: serviceAccount(description),
+    ingress: String(ingress),
+    invokerIamDisabled: description?.invokerIamDisabled === true,
+    deletionProtection: description?.deletionProtection === true,
+    launchStage: String(description?.launchStage || ""),
+    labels: structuredClone(description?.labels ?? description?.metadata?.labels ?? {}),
+    annotations: stableAnnotations(annotations),
     defaultUrlDisabled: description?.defaultUriDisabled === true
       || annotations["run.googleapis.com/default-url-disabled"] === "true",
-    containers: containers.map((container) => ({ name: container.name, image: container.image,
-      command: Array.isArray(container.command) ? container.command : [],
-      args: Array.isArray(container.args) ? container.args : [],
-      environment: environmentMap(container) })).sort((a, b) => a.name.localeCompare(b.name)),
+    templateConfiguration,
+    containers: containers.map(containerSecurityShape).sort((a, b) => a.name.localeCompare(b.name)),
+    traffic: normalizedTraffic(description),
+    latestReadyRevision: latestReadyRevision(description),
     targetContainer,
   });
 }
@@ -213,6 +276,28 @@ function withCanaryEnvironment(shape, manifestPath, diagnostics = undefined) {
     target.args = [diagnostics.path];
   }
   return copy;
+}
+
+function assertIsolatedBaseline(shape, { sourceSha, stageReceipt }) {
+  const target = shape.containers.find((container) => container.name === shape.targetContainer);
+  const stagedManifest = parseQualified(stageReceipt?.candidate?.manifest?.object,
+    "GATE_A_BASELINE_MANIFEST_REFERENCE_INVALID");
+  const expectedManifestPath = `/runtime-manifest/${stagedManifest.name}`;
+  const environment = target?.environment || {};
+  if (environment.AZYLGO_RUNTIME_STAGE !== "isolated-evidence"
+    || environment.AZYLGO_RUNTIME_ENTRYPOINT !== "isolated-evidence-probe"
+    || environment.AZYLGO_MANIFEST_PATH !== expectedManifestPath
+    || environment.AZYLGO_ISOLATED_EVIDENCE_IMAGE_SOURCE_SHA !== sourceSha
+    || environment.AZYLGO_ISOLATED_EVIDENCE_PHASE_B_OBJECT !== stageReceipt.phaseB.object
+    || environment.AZYLGO_ISOLATED_EVIDENCE_PHASE_B_SHA256 !== stageReceipt.phaseB.sha256
+    || Object.hasOwn(environment, "AZYLGO_VLLM_STARTUP_DIAGNOSTICS_SHA256")
+    || Object.hasOwn(environment, "AZYLGO_RUNTIME_REVIEW_SHA")
+    || Object.hasOwn(environment, "AZYLGO_RUNTIME_PROMOTION_SHA")
+    || shape.invokerIamDisabled !== true || shape.defaultUrlDisabled !== true
+    || shape.deletionProtection !== true || shape.traffic.length !== 1
+    || shape.traffic[0].revision !== shape.latestReadyRevision || shape.traffic[0].percent !== 100) {
+    fail("GATE_A_SERVICE_BASELINE_NOT_ISOLATED");
+  }
 }
 
 function environmentArgs(values) {
@@ -257,9 +342,13 @@ function describeJob(jobName, projectId, region) {
 }
 
 export function jobExecutionShape(description, containerName = "gate-a-evidence") {
-  const template = description?.spec?.template?.spec?.template?.spec
-    ?? description?.template?.template
-    ?? description?.template?.template?.spec;
+  const templateCandidates = [
+    description?.spec?.template?.spec?.template?.spec,
+    description?.template?.template,
+    description?.template?.template?.spec,
+  ].filter((value) => value && typeof value === "object" && Array.isArray(value.containers));
+  if (templateCandidates.length !== 1) fail("GATE_A_JOB_SHAPE_UNSUPPORTED");
+  const [template] = templateCandidates;
   const containers = template?.containers;
   const matches = Array.isArray(containers) ? containers.filter((container) => container?.name === containerName) : [];
   if (matches.length !== 1 || !IMAGE.test(matches[0]?.image || "")) fail("GATE_A_JOB_SHAPE_INVALID");
@@ -267,13 +356,21 @@ export function jobExecutionShape(description, containerName = "gate-a-evidence"
   const args = Array.isArray(matches[0].args) ? matches[0].args : [];
   if (command.some((value) => typeof value !== "string" || /[,\r\n]/.test(value))
     || args.some((value) => typeof value !== "string" || /[,\r\n]/.test(value))) fail("GATE_A_JOB_COMMAND_INVALID");
+  const containerConfiguration = structuredClone(matches[0]);
+  for (const key of ["name", "image", "command", "args", "env"]) delete containerConfiguration[key];
+  const templateConfiguration = structuredClone(template);
+  for (const key of ["containers", "serviceAccount", "serviceAccountName", "maxRetries"]) {
+    delete templateConfiguration[key];
+  }
+  templateConfiguration.annotations = stableAnnotations(templateConfiguration.annotations);
   return Object.freeze({
     serviceAccount: template?.serviceAccount ?? template?.serviceAccountName,
     taskCount: Number(description?.spec?.template?.spec?.taskCount ?? description?.template?.taskCount),
     parallelism: Number(description?.spec?.template?.spec?.parallelism ?? description?.template?.parallelism),
     maxRetries: Number(template?.maxRetries),
+    templateConfiguration,
     container: Object.freeze({ image: matches[0].image, command: Object.freeze(command), args: Object.freeze(args),
-      environment: Object.freeze(environmentMap(matches[0])) }),
+      environment: Object.freeze(environmentMap(matches[0])), configuration: containerConfiguration }),
   });
 }
 
@@ -289,7 +386,12 @@ function updateJob(jobName, shape, projectId, region) {
 
 function assertOnlyCanaryChange(before, after, manifestPath, diagnostics = undefined) {
   const expected = withCanaryEnvironment(before, manifestPath, diagnostics);
-  if (canonicalJson(after) !== canonicalJson(expected) || after.defaultUrlDisabled !== true) {
+  expected.latestReadyRevision = after.latestReadyRevision;
+  expected.traffic = after.traffic;
+  if (canonicalJson(after) !== canonicalJson(expected) || after.defaultUrlDisabled !== true
+    || after.invokerIamDisabled !== true || after.deletionProtection !== true
+    || after.traffic.length !== 1 || after.traffic[0].revision !== after.latestReadyRevision
+    || after.traffic[0].percent !== 100) {
     fail("GATE_A_SERVICE_CANARY_DRIFT");
   }
 }
@@ -314,6 +416,30 @@ function restoreService(snapshot, projectId, region) {
     else fail("GATE_A_SERVICE_RESTORE_COMMAND_INVALID");
   }
   updateService(snapshot.serviceName, snapshot.containerName, restoreEnvironment(snapshot.before), projectId, region, options);
+  const restoredRevision = serviceSecurityShape(
+    describeService(snapshot.serviceName, projectId, region),
+    snapshot.containerName,
+  );
+  const expectedRevision = structuredClone(snapshot.before);
+  expectedRevision.latestReadyRevision = restoredRevision.latestReadyRevision;
+  expectedRevision.traffic = restoredRevision.traffic;
+  if (canonicalJson(restoredRevision) !== canonicalJson(expectedRevision)) {
+    fail("GATE_A_SERVICE_RESTORE_CONFIGURATION_MISMATCH");
+  }
+  const originalTraffic = snapshot.before.traffic;
+  if (originalTraffic.length !== 1 || originalTraffic[0].percent !== 100
+    || !/^[a-z][a-z0-9-]{2,62}-[a-z0-9-]{1,63}$/u.test(originalTraffic[0].revision)) {
+    fail("GATE_A_SERVICE_RESTORE_TRAFFIC_INVALID");
+  }
+  run("gcloud", ["--quiet", "run", "services", "update-traffic", snapshot.serviceName,
+    "--project", projectId, "--region", region,
+    `--to-revisions=${originalTraffic[0].revision}=100`], { code: "GATE_A_SERVICE_RESTORE_TRAFFIC_FAILED" });
+}
+
+function assertServiceRestored(before, after) {
+  const expected = structuredClone(before);
+  expected.latestReadyRevision = after.latestReadyRevision;
+  if (canonicalJson(after) !== canonicalJson(expected)) fail("GATE_A_SERVICE_RESTORE_MISMATCH");
 }
 
 function imagesFromBuildSet(buildSet) {
@@ -484,6 +610,7 @@ async function main({ environment = process.env } = {}) {
     }
     snapshots = SERVICE_TARGETS.map(([serviceName, containerName]) => {
       const before = serviceSecurityShape(describeService(serviceName, projectId, region), containerName);
+      assertIsolatedBaseline(before, { sourceSha, stageReceipt: stageRecord.value });
       if (before.defaultUrlDisabled !== true) fail("GATE_A_SERVICE_DEFAULT_URL_ENABLED");
       const targetImage = serviceName === "azylgo-private-ai-ocr" ? images.AZYLGO_OCR_IMAGE
         : serviceName === "azylgo-private-ai-translation" ? images.AZYLGO_TRANSLATION_IMAGE
@@ -544,7 +671,9 @@ async function main({ environment = process.env } = {}) {
         path: diagnosticsRuntimePath },
       registry, corpus, cases,
       internalTokenPath: "/runtime-secrets/internal/internal_model_token", projectId, region,
-      networkName: "azylgo-private-ai-runtime", stateBucket: "azylgo-private-ai-state-eu-20260901",
+      networkName: "azylgo-ai-cloud-run-private", subnetworkName: "azylgo-ai-run-runtime-eu",
+      denyFirewallRuleName: "azylgo-ai-runtime-deny-egress",
+      stateBucket: "azylgo-private-ai-state-eu-20260901",
       statePrefix: `gate-a/${sourceSha}/${workflow.workflowSha}/${executionId}`,
       releaseBucket: spec.bootstrap.releaseEvidenceBucket,
       outputPrefix: `runtime-evidence/${sourceSha}/gate-a/${workflow.workflowSha}/${executionId}`,
@@ -623,6 +752,12 @@ async function main({ environment = process.env } = {}) {
       "--container", "gate-a-evidence", "--image", images.AZYLGO_RUNTIME_IMAGE, "--command", "node",
       `--args=${gcloudList(["--input-type=module", "--eval", loaderArgument])}`],
     { code: "GATE_A_JOB_UPDATE_FAILED" });
+    const configuredJob = jobExecutionShape(describeJob(jobName, projectId, region));
+    const expectedJob = structuredClone(jobSnapshot);
+    expectedJob.container.image = images.AZYLGO_RUNTIME_IMAGE;
+    expectedJob.container.command = ["node"];
+    expectedJob.container.args = ["--input-type=module", "--eval", loaderArgument];
+    if (canonicalJson(configuredJob) !== canonicalJson(expectedJob)) fail("GATE_A_JOB_CANARY_DRIFT");
     const execution = JSON.parse(run("gcloud", ["--quiet", "run", "jobs", "execute", jobName, "--project", projectId,
       "--region", region, "--wait", "--format=json"], { code: "GATE_A_JOB_EXECUTION_FAILED" }).stdout);
     const executionName = execution?.metadata?.name || execution?.name;
@@ -653,7 +788,7 @@ async function main({ environment = process.env } = {}) {
     for (const snapshot of [...snapshots].reverse()) {
       restoreService(snapshot, projectId, region);
       const restored = serviceSecurityShape(describeService(snapshot.serviceName, projectId, region), snapshot.containerName);
-      if (canonicalJson(restored) !== canonicalJson(snapshot.before)) fail("GATE_A_SERVICE_RESTORE_MISMATCH");
+      assertServiceRestored(snapshot.before, restored);
     }
     snapshots = [];
 

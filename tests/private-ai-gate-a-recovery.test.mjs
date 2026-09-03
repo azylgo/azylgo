@@ -84,10 +84,11 @@ test("Gate-A recovery crosses a forced process boundary and uses only valid exac
   await assert.rejects(prepareInterruptedState(workerInput, {
     metadata,
     sealed,
+    processId: 1001,
     terminate: () => { throw interrupted; },
   }), interrupted);
   assert.equal(SharedGenerationCasBackend.objects.size, 5);
-  const result = await recoverInterruptedState(workerInput, { metadata, sealed });
+  const result = await recoverInterruptedState(workerInput, { metadata, sealed, processId: 1002 });
   assert.equal(result.status, "verified");
   assert.equal(result.cleanupVerified, true);
   assert.deepEqual(result.exercises.map((item) => item.exerciseType), [
@@ -115,8 +116,8 @@ test("Gate-A recovery observation requires an observed SIGKILL and a fresh succe
     status: "verified",
     exercises,
     processBoundary: {
-      interruptedProcessIdentityHash: "1".repeat(64),
-      recoveryProcessIdentityHash: "2".repeat(64),
+      interruptedProcessIdentityHash: "3".repeat(64),
+      recoveryProcessIdentityHash: "4".repeat(64),
       interruptedExitRequired: "SIGKILL",
     },
     cleanupVerified: true,

@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 
+import { serviceSecurityShape } from "../private-ai/release/cloud-run-runtime/run-gate-a-evidence.mjs";
+
 const ROOT = new URL("../private-ai/infra/gcp-cloud-run/", import.meta.url);
 
 async function source(name) {
@@ -119,4 +121,40 @@ test("Phase B can update only the tooling Job and the four closed-canary model s
   assert.doesNotMatch(`${modelUpdater}\n${gpuUpdater}`, /gateway|connector/);
   assert.doesNotMatch(`${modelActAs}\n${gpuActAs}`, /\["gateway"\]|\["connector"\]/);
   for (const block of [updater, invoker, actAs]) assert.match(block, /count = local\.runtime_evidence_authority_count/);
+});
+
+test("Gate-A snapshots the full closed-canary service configuration and fixed revision traffic", () => {
+  const description = {
+    ingress: "INGRESS_TRAFFIC_INTERNAL_ONLY",
+    invokerIamDisabled: true,
+    defaultUriDisabled: true,
+    deletionProtection: true,
+    launchStage: "GA",
+    labels: { managed: "terraform" },
+    annotations: { "run.googleapis.com/default-url-disabled": "true" },
+    latestReadyRevision: "azylgo-private-ai-gpu-00042-abc",
+    traffic: [{ revisionName: "azylgo-private-ai-gpu-00041-xyz", percent: 100 }],
+    template: {
+      serviceAccount: "runtime@example.iam.gserviceaccount.com",
+      timeout: "3600s",
+      vpcAccess: { egress: "ALL_TRAFFIC", networkInterfaces: [{ network: "private", subnetwork: "runtime" }] },
+      volumes: [{ name: "runtime-manifest", gcs: { bucket: "manifest" } }],
+      containers: [{
+        name: "gpu-supervisor",
+        image: `europe-west4-docker.pkg.dev/project/repo/gpu@sha256:${"a".repeat(64)}`,
+        command: ["python3"],
+        args: ["/opt/azylgo/gpu-supervisor.py"],
+        env: [{ name: "AZYLGO_RUNTIME_STAGE", value: "isolated-evidence" }],
+        resources: { limits: { cpu: "8", memory: "32Gi", "nvidia.com/gpu": "1" } },
+        volumeMounts: [{ name: "runtime-manifest", mountPath: "/runtime-manifest" }],
+      }],
+    },
+  };
+  const shape = serviceSecurityShape(description, "gpu-supervisor");
+  assert.deepEqual(shape.traffic, [{ revision: "azylgo-private-ai-gpu-00041-xyz", percent: 100 }]);
+  assert.equal(shape.latestReadyRevision, "azylgo-private-ai-gpu-00042-abc");
+  assert.deepEqual(shape.templateConfiguration.vpcAccess, description.template.vpcAccess);
+  assert.deepEqual(shape.templateConfiguration.volumes, description.template.volumes);
+  assert.deepEqual(shape.containers[0].configuration.resources, description.template.containers[0].resources);
+  assert.deepEqual(shape.containers[0].configuration.volumeMounts, description.template.containers[0].volumeMounts);
 });

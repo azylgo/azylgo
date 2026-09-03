@@ -212,7 +212,7 @@ test("Worker Pool connector is GA, outbound-only Direct VPC, forced QUIC and nar
   assert.doesNotMatch(network, /connector[\s\S]{0,300}ports\s+=\s+\["443"\][\s\S]{0,300}198\.41\./);
 });
 
-test("GitHub WIF accepts only azylgo/azylgo main and can only add two capability-first secret versions", async () => {
+test("GitHub WIF accepts only the four exact azylgo/azylgo main environments and two secret imports", async () => {
   const [foundation, imageRelease, locals] = await Promise.all([
     text("foundation.tf"), text("image-release-bootstrap.tf"), text("locals.tf"),
   ]);
@@ -227,6 +227,7 @@ test("GitHub WIF accepts only azylgo/azylgo main and can only add two capability
   const allowedSubjects = [
     "repo:${local.github_immutable_repo}:environment:private-ai-image-release-phase-a",
     "repo:${local.github_immutable_repo}:environment:private-ai-image-release-phase-b",
+    "repo:${local.github_immutable_repo}:environment:private-ai-runtime-evidence-producer",
     "repo:${local.github_immutable_repo}:environment:production",
   ];
   for (const subject of allowedSubjects) {
@@ -245,7 +246,7 @@ test("GitHub WIF accepts only azylgo/azylgo main and can only add two capability
   assert.match(imageRelease, /member\s+=\s+"principal:\/\/iam\.googleapis\.com\/\$\{google_iam_workload_identity_pool\.github\[0\]\.name\}\/subject\/\$\{local\.github_environment_subjects\.image_release_phase_a\}"/);
   assert.match(imageRelease, /member\s+=\s+"principal:\/\/iam\.googleapis\.com\/\$\{google_iam_workload_identity_pool\.github\[0\]\.name\}\/subject\/\$\{local\.github_environment_subjects\.image_release_phase_b\}"/);
   const wifBindings = `${foundation}\n${imageRelease}`;
-  assert.equal((wifBindings.match(/principal:\/\/iam\.googleapis\.com\/\$\{google_iam_workload_identity_pool\.github\[0\]\.name\}\/subject\//g) || []).length, 3);
+  assert.equal((wifBindings.match(/principal:\/\/iam\.googleapis\.com\/\$\{google_iam_workload_identity_pool\.github\[0\]\.name\}\/subject\//g) || []).length, 4);
   assert.doesNotMatch(wifBindings, /principalSet:\/\/iam\.googleapis\.com\/\$\{google_iam_workload_identity_pool\.github\[0\]\.name\}\/attribute\.repository/);
   assert.deepEqual((locals.match(/azylgo-(?:cloudflare-tunnel-token|private-ai-tunnel-hmac)/g) || []).sort(), [
     "azylgo-cloudflare-tunnel-token",

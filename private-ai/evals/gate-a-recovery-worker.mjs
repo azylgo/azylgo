@@ -88,6 +88,7 @@ export async function prepareInterruptedState(input, {
   metadata,
   sealed,
   terminate = () => process.kill(process.pid, "SIGKILL"),
+  processId = process.pid,
 }) {
   const backend = new metadata.GcsGenerationCasMetadataBackend({
     bucket: input.stateBucket,
@@ -98,7 +99,7 @@ export async function prepareInterruptedState(input, {
   const reack = descriptor(input, EXERCISE_TYPES[2], 1);
   const keyLoss = descriptor(input, EXERCISE_TYPES[3], 1);
   const partial = descriptor(input, EXERCISE_TYPES[4], 2);
-  const processIdentityHash = sha256Hex(randomBytes(32));
+  const processIdentityHash = sha256Hex(`${input.executionId}\0${processId}`);
   await Promise.all([queue, restart, reack, keyLoss, partial].map(({ key }) => requireAbsent(backend, key)));
   await backend.create(queue.key, {
     attemptIdHash: queue.attemptIdHashes[0],
@@ -211,7 +212,7 @@ async function cleanupExact(backend, descriptors) {
   }
 }
 
-export async function recoverInterruptedState(input, { metadata, sealed }) {
+export async function recoverInterruptedState(input, { metadata, sealed, processId = process.pid }) {
   const backend = new metadata.GcsGenerationCasMetadataBackend({
     bucket: input.stateBucket,
     objectPrefix: input.statePrefix,
@@ -223,7 +224,7 @@ export async function recoverInterruptedState(input, { metadata, sealed }) {
   const partial = descriptor(input, EXERCISE_TYPES[4], 2);
   const persisted = [queue, restart, reack, keyLoss, partial];
   const exercises = [];
-  const recoveryProcessIdentityHash = sha256Hex(randomBytes(32));
+  const recoveryProcessIdentityHash = sha256Hex(`${input.executionId}\0${processId}`);
 
   let started = performance.now();
   const queueState = await backend.read(queue.key, "GATE_A_QUEUE_STATE_INVALID");

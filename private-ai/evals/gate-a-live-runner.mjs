@@ -67,6 +67,7 @@ export function validateGateAInput(value) {
     "canaryManifestReference", "profile", "images", "services", "endpoints", "artifactLockPaths",
     "artifactLockObjects", "startupDiagnosticsLauncher",
     "registry", "corpus", "cases", "internalTokenPath", "projectId", "region", "networkName",
+    "subnetworkName", "denyFirewallRuleName",
     "stateBucket", "statePrefix", "releaseBucket", "outputPrefix", "denyPolicyDigest", "runnerImage",
   ], "GATE_A_INPUT_SCHEMA_INVALID");
   if (value.schemaVersion !== "azylgo.private-ai.gate-a-live-input.v1"
@@ -90,7 +91,9 @@ export function validateGateAInput(value) {
     || !Array.isArray(value.cases) || value.cases.length !== 61
     || !SHA256.test(value.denyPolicyDigest || "") || !IMAGE.test(value.runnerImage || "")
     || !/^[a-z][a-z0-9-]{4,62}$/.test(value.projectId || "")
-    || value.region !== "europe-west4" || !/^[a-z][a-z0-9-]{2,62}$/.test(value.networkName || "")
+    || value.region !== "europe-west4" || value.networkName !== "azylgo-ai-cloud-run-private"
+    || value.subnetworkName !== "azylgo-ai-run-runtime-eu"
+    || value.denyFirewallRuleName !== "azylgo-ai-runtime-deny-egress"
     || !/^[a-z0-9][a-z0-9._-]+$/.test(value.stateBucket || "")
     || value.outputPrefix !== `runtime-evidence/${value.sourceSha}/gate-a/${value.producerSha}/${value.executionId}`
     || value.releaseBucket.length < 3) fail("GATE_A_INPUT_INVALID");
@@ -226,14 +229,19 @@ async function observeDenyLogs({ input, probes, startedAt, fetchImpl, token, sle
       headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
       body: canonicalJson({
         resourceNames: [`projects/${input.projectId}`], orderBy: "timestamp desc", pageSize: 1000,
-        filter: `timestamp>=\"${startedAt}\" AND resource.type=\"gce_subnetwork\"`,
+        filter: `timestamp>=\"${startedAt}\"`
+          + ` AND logName=\"projects/${input.projectId}/logs/compute.googleapis.com%2Ffirewall\"`
+          + ` AND resource.type=\"gce_subnetwork\"`
+          + ` AND resource.labels.subnetwork_name=\"${input.subnetworkName}\"`
+          + ` AND jsonPayload.rule_details.reference:\"${input.denyFirewallRuleName}\"`,
       }),
     });
     const payload = await response.json();
     if (!response.ok || !Array.isArray(payload.entries ?? [])) fail("GATE_A_FIREWALL_LOG_QUERY_FAILED");
     const connections = (payload.entries ?? []).map(firewallConnection)
       .filter((entry) => destinationIps.has(entry.destinationIp));
-    denied = connections.filter((entry) => entry.disposition === "DENIED" && entry.rule.includes("azylgo-ai-runtime-deny-egress"));
+    denied = connections.filter((entry) => entry.disposition === "DENIED"
+      && entry.rule.includes(input.denyFirewallRuleName));
     allowedPublic = connections.filter((entry) => entry.disposition === "ALLOWED");
     if (new Set(denied.map((entry) => entry.destinationIp)).size === PROBES.length && allowedPublic.length === 0) break;
     await sleepImpl(10_000);
@@ -250,7 +258,7 @@ async function observeDenyLogs({ input, probes, startedAt, fetchImpl, token, sle
   });
 }
 
-async function runRecoveryWorker(mode, inputPath, timeoutMs = 180_000) {
+async function runRecoveryWorker(mode, inputPath, timeoutMs = 180_000, executionId = "") {
   return new Promise((resolvePromise, rejectPromise) => {
     const child = spawn(process.execPath, [RECOVERY_WORKER, mode, inputPath], {
       env: {},
@@ -285,7 +293,7 @@ async function runRecoveryWorker(mode, inputPath, timeoutMs = 180_000) {
         code,
         signal,
         timedOut,
-        pidHash: sha256Hex(`${inputPath}\0${child.pid}`),
+        pidHash: sha256Hex(`${executionId}\0${child.pid}`),
         stdout,
         stderr,
       }));
@@ -311,12 +319,12 @@ export async function runRecovery({
   const inputPath = resolve(workDirectory, `recovery-${sha256Hex(canonicalJson(workerInput))}.json`);
   await writeFile(inputPath, canonicalJson(workerInput) + "\n", { flag: "wx", mode: 0o600 });
   try {
-    const interrupted = await workerRunner("prepare", inputPath);
+    const interrupted = await workerRunner("prepare", inputPath, 180_000, input.executionId);
     if (interrupted.timedOut || interrupted.code !== null || interrupted.signal !== "SIGKILL"
       || interrupted.stdout.length !== 0 || interrupted.stderr.length !== 0) {
       fail("GATE_A_RECOVERY_FORCED_EXIT_NOT_OBSERVED");
     }
-    const recovered = await workerRunner("recover", inputPath);
+    const recovered = await workerRunner("recover", inputPath, 180_000, input.executionId);
     if (recovered.timedOut || recovered.code !== 0 || recovered.signal !== null || recovered.stderr.length !== 0) {
       fail("GATE_A_RECOVERY_FRESH_PROCESS_FAILED");
     }
@@ -337,6 +345,8 @@ export async function runRecovery({
       || !SHA256.test(result.processBoundary.interruptedProcessIdentityHash || "")
       || !SHA256.test(result.processBoundary.recoveryProcessIdentityHash || "")
       || result.processBoundary.interruptedProcessIdentityHash === result.processBoundary.recoveryProcessIdentityHash
+      || result.processBoundary.interruptedProcessIdentityHash !== interrupted.pidHash
+      || result.processBoundary.recoveryProcessIdentityHash !== recovered.pidHash
       || result.processBoundary.interruptedExitRequired !== "SIGKILL") {
       fail("GATE_A_RECOVERY_WORKER_RESULT_INVALID");
     }
