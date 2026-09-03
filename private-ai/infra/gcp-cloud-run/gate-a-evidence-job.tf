@@ -207,7 +207,6 @@ resource "google_cloud_run_v2_job" "gate_a_evidence" {
   project             = var.project_id
   location            = local.region
   name                = local.gate_a_evidence_job_name
-  description         = "Inert placeholder for exact-R synthetic-only Gate-A evidence tooling."
   launch_stage        = "GA"
   deletion_protection = true
   labels              = merge(var.labels, local.protected_labels, { purpose = "gate-a-live-evidence" })
