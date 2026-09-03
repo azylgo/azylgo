@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -672,6 +673,263 @@ test("connector follow-up reuses the generation-bound Gate-A launch and job cont
   assert.match(reuse, /ToBase64String\(\$jobContractBytes\)[\s\S]*?ToBase64String\(\$expectedJobContractBytes\)/);
   assert.match(reuse, /published\s*= \$false\s*reused\s*= \$true/);
   assert.match(reuse, /readbackVerified\s*= \$true[\s\S]*?jobContract = \[ordered\]@\{[\s\S]*?reused\s*= \$true/);
+});
+
+test("connector reuse executable harness accepts exact Gate-A bytes and rejects drift without writes", async () => {
+  const wrapper = await source("bootstrap-foundation.ps1");
+  const sourceSha = "a".repeat(40);
+  const connectorPlanSha = "b".repeat(64);
+  const gateAPlanSha = "c".repeat(64);
+  const policySha = "d".repeat(64);
+  const projectId = "azylgo-private-ai-20260831";
+  const manifestBucket = `${projectId}-runtime-manifest-eu`;
+  const launchBucket = `${projectId}-runtime-evidence-launch-eu`;
+  const launchName = `runtime-evidence-launch/${sourceSha}/launch.json`;
+  const launchObject = `gs://${launchBucket}/${launchName}`;
+  const qualifiedLaunchObject = `${launchObject}#123`;
+  const jobContractName = `runtime-candidates/${sourceSha}/${policySha}/runtime-evidence-job-contract.json`;
+  const jobContractObject = `gs://${manifestBucket}/${jobContractName}`;
+  const qualifiedJobContractObject = `${jobContractObject}#456`;
+  const candidateManifestSha = "f".repeat(64);
+  const candidateProfileSha = "1".repeat(64);
+  const contract = {
+    projectId,
+    region: "europe-west4",
+    sourceSha,
+    jobName: "azylgo-private-ai-runtime-evidence",
+    serviceAccount: `azylgo-ai-runtime-evidence@${projectId}.iam.gserviceaccount.com`,
+    policySha256: policySha,
+    taskCount: 1,
+    parallelism: 1,
+    maxRetries: 0,
+    externalTimeoutSeconds: 2700,
+    internalDeadlineSeconds: 2400,
+    candidatePhaseOnly: true,
+    executionAuthorityActive: true,
+    executionOverridesAllowed: false,
+    inertAfterActivation: false,
+    launchDescriptorObject: launchObject,
+    launchDescriptorPublisher: "foundation-bootstrap-same-plan-principal-v1",
+    gatewayService: "azylgo-private-ai-gateway",
+    candidateManifest: {
+      object: `gs://${manifestBucket}/runtime-candidates/${sourceSha}/${candidateManifestSha}/model-manifest.json`,
+      baseCanonicalSha256: "e".repeat(64),
+      generatedCanonicalSha256: candidateManifestSha,
+    },
+    candidateProfile: {
+      object: `gs://${manifestBucket}/runtime-candidates/${sourceSha}/${candidateProfileSha}/profile.release.json`,
+      canonicalSha256: candidateProfileSha,
+    },
+    phaseB: {
+      object: `gs://${projectId}-release-evidence-eu/private-ai/phase-b.json#21`,
+      sha256: "2".repeat(64),
+    },
+    outputObject: `gs://${projectId}-release-evidence-eu/runtime-evidence/${sourceSha}/evidence.json`,
+    casBucket: "azylgo-private-ai-runtime-state-eu",
+    privateOrigin: "https://private-ai-origin.azylgo.pl:8443",
+    container: {
+      name: "runtime-evidence",
+      image: `europe-west4-docker.pkg.dev/${projectId}/runtime/image@sha256:${"4".repeat(64)}`,
+      command: ["node"],
+      args: ["src/runtime-evidence-probe.mjs"],
+      cpu: "1",
+      memory: "1Gi",
+    },
+    hmacSecret: {
+      secretId: "azylgo-private-ai-tunnel-hmac",
+      version: "7",
+      mountPath: "/runtime-secrets",
+      filePath: "/runtime-secrets/tunnel_hmac_secret",
+      fileMode: 256,
+    },
+    network: {
+      egress: "ALL_TRAFFIC",
+      network: "azylgo-ai-cloud-run-private",
+      subnetwork: "azylgo-ai-run-runtime-eu",
+      tags: ["azylgo-ai-runtime", "azylgo-ai-runtime-evidence"],
+    },
+    stageCandidateReceipt: {
+      object: `gs://${manifestBucket}/runtime-candidates/${sourceSha}/${"5".repeat(64)}/stage-candidate-receipt.json#8`,
+      sha256: "3".repeat(64),
+    },
+  };
+  const launch = {
+    jobName: contract.jobName,
+    jobPolicySha256: policySha,
+    projectId,
+    region: "europe-west4",
+    schemaVersion: "azylgo.private-ai.runtime-evidence-launch.v1",
+    sourceSha,
+    terraform: {
+      activateRuntime: false,
+      provisionResources: true,
+      provisionRuntimeCandidate: true,
+      savedPlanApplied: true,
+      savedPlanSha256: gateAPlanSha,
+    },
+  };
+  const launchBytes = `${JSON.stringify(launch)}\n`;
+  const launchSha = createHash("sha256").update(launchBytes).digest("hex");
+  const jobContract = {
+    schemaVersion: "azylgo.private-ai.runtime-evidence-job-contract-receipt.v1",
+    status: "verified",
+    sourceSha,
+    activationAllowedByThisRecordAlone: false,
+    stageCandidateReceipt: contract.stageCandidateReceipt,
+    terraform: {
+      savedPlanSha256: gateAPlanSha,
+      savedPlanApplied: true,
+      provisionResources: true,
+      provisionRuntimeCandidate: true,
+      activateRuntime: false,
+    },
+    launchDescriptor: { object: qualifiedLaunchObject, rawSha256: launchSha },
+    job: contract,
+    contentFree: true,
+  };
+  const jobContractBytes = `${JSON.stringify(jobContract)}\n`;
+  const jobContractSha = createHash("sha256").update(jobContractBytes).digest("hex");
+  const tamperedJobContract = {
+    ...jobContract,
+    launchDescriptor: { ...jobContract.launchDescriptor, rawSha256: "6".repeat(64) },
+  };
+
+  const directory = await mkdtemp(join(tmpdir(), "azylgo-connector-reuse-"));
+  const harnessPath = join(directory, "reuse-harness.ps1");
+  await writeFile(join(directory, "contract.json"), JSON.stringify(contract), "utf8");
+  await writeFile(join(directory, "launch.json"), launchBytes, "utf8");
+  await writeFile(join(directory, "job-contract.json"), jobContractBytes, "utf8");
+  await writeFile(join(directory, "job-contract-tampered.json"), `${JSON.stringify(tamperedJobContract)}\n`, "utf8");
+
+  const harness = `
+param([Parameter(Mandatory = $true)][string]$Root)
+Set-StrictMode -Version Latest
+$ErrorActionPreference = "Stop"
+$ProjectId = "${projectId}"
+$Region = "europe-west4"
+$ModulePath = $Root
+$ContractPath = Join-Path $Root "contract.json"
+$LaunchFixturePath = Join-Path $Root "launch.json"
+$script:JobFixturePath = Join-Path $Root "job-contract.json"
+$script:Calls = @()
+
+${powerShellFunction(wrapper, "Stop-Safely")}
+${powerShellFunction(wrapper, "ConvertTo-CompactJson")}
+${powerShellFunction(wrapper, "ConvertFrom-ExactJson")}
+${powerShellFunction(wrapper, "Assert-NoSecretPayloadFields")}
+
+function Invoke-RequiredNative {
+  param(
+    [Parameter(Mandatory = $true)][string]$Executable,
+    [Parameter(Mandatory = $true)][object[]]$Arguments,
+    [Parameter(Mandatory = $true)][string]$Failure
+  )
+  $script:Calls += ,@($Arguments)
+  if ($Executable -ceq "terraform" -and $Arguments.Count -eq 4 -and
+      [string]$Arguments[0] -ceq "-chdir=$ModulePath" -and
+      [string]$Arguments[1] -ceq "output" -and [string]$Arguments[2] -ceq "-json" -and
+      [string]$Arguments[3] -ceq "runtime_evidence_job_contract") {
+    return [pscustomobject]@{ stdout = [IO.File]::ReadAllText($ContractPath) }
+  }
+  if ($Executable -ceq "gcloud" -and $Arguments.Count -eq 7 -and
+      [string]$Arguments[0] -ceq "storage" -and [string]$Arguments[1] -ceq "objects" -and
+      [string]$Arguments[2] -ceq "describe") {
+    if ([string]$Arguments[3] -ceq "${launchObject}") {
+      return [pscustomobject]@{ stdout = '{"generation":"123","bucket":"${launchBucket}","name":"${launchName}"}' }
+    }
+    if ([string]$Arguments[3] -ceq "${jobContractObject}") {
+      return [pscustomobject]@{ stdout = '{"generation":"456","bucket":"${manifestBucket}","name":"${jobContractName}"}' }
+    }
+  }
+  if ($Executable -ceq "gcloud" -and $Arguments.Count -eq 6 -and
+      [string]$Arguments[0] -ceq "storage" -and [string]$Arguments[1] -ceq "cp") {
+    if ([string]$Arguments[2] -ceq "${qualifiedLaunchObject}") {
+      Copy-Item -LiteralPath $LaunchFixturePath -Destination ([string]$Arguments[3])
+      return [pscustomobject]@{ stdout = "" }
+    }
+    if ([string]$Arguments[2] -ceq "${qualifiedJobContractObject}") {
+      Copy-Item -LiteralPath $script:JobFixturePath -Destination ([string]$Arguments[3])
+      return [pscustomobject]@{ stdout = "" }
+    }
+  }
+  Stop-Safely $Failure
+}
+
+${powerShellFunction(wrapper, "Get-ValidatedRuntimeEvidenceJobContract")}
+${powerShellFunction(wrapper, "Reuse-RuntimeEvidenceLaunchDescriptor")}
+
+function Assert-True {
+  param([bool]$Condition, [string]$Message)
+  if (-not $Condition) { throw $Message }
+}
+
+$tooling = [pscustomobject]@{ terraform = "terraform"; gcloud = "gcloud" }
+$summary = [pscustomobject]@{
+  sha256 = "${connectorPlanSha}"
+  provisionRuntimeCandidate = $true
+  provisionConnectorCandidate = $true
+  activateRuntime = $false
+  runtimeImageSourceSha = "${sourceSha}"
+  runtimeStateBucket = "azylgo-private-ai-runtime-state-eu"
+  changes = [pscustomobject]@{
+    runtimeCandidateExisting = 1
+    runtimeCandidateUnchanged = 1
+    connectorCandidateExisting = 0
+    phaseBReleaseReaderMigration = 0
+  }
+}
+$result = Reuse-RuntimeEvidenceLaunchDescriptor -Tooling $tooling -Summary $summary -FinalReadbackFile (Join-Path $Root "readback-launch.json") -JobContractReadbackFile (Join-Path $Root "readback-job.json")
+Assert-True ($result.reused -eq $true -and $result.published -eq $false) "reuse-result-flags"
+Assert-True ([string]$result.savedPlanSha256 -ceq "${gateAPlanSha}") "gate-a-plan-not-preserved"
+Assert-True ([string]$result.object -ceq "${qualifiedLaunchObject}") "launch-generation-not-pinned"
+Assert-True ([string]$result.descriptorBytesSha256 -ceq "${launchSha}") "launch-hash-mismatch"
+Assert-True ([string]$result.jobContract.object -ceq "${qualifiedJobContractObject}") "job-generation-not-pinned"
+Assert-True ([string]$result.jobContract.rawSha256 -ceq "${jobContractSha}") "job-hash-mismatch"
+foreach ($call in $script:Calls) {
+  Assert-True (-not ($call -contains "--if-generation-match=0")) "create-only-call-during-reuse"
+  if ($call.Count -ge 4 -and [string]$call[0] -ceq "storage" -and [string]$call[1] -ceq "cp") {
+    Assert-True ([string]$call[2] -cmatch '^gs://.+#[1-9][0-9]*$') "reuse-cp-source-not-generation-qualified"
+    Assert-True ([string]$call[3] -cnotmatch '^gs://') "reuse-uploaded-cloud-object"
+  }
+}
+
+$script:JobFixturePath = Join-Path $Root "job-contract-tampered.json"
+$tamperRejected = $false
+try {
+  Reuse-RuntimeEvidenceLaunchDescriptor -Tooling $tooling -Summary $summary -FinalReadbackFile (Join-Path $Root "tampered-readback-launch.json") -JobContractReadbackFile (Join-Path $Root "tampered-readback-job.json") | Out-Null
+}
+catch {
+  $tamperRejected = $_.Exception.Message -ceq "FOUNDATION_RUNTIME_EVIDENCE_JOB_CONTRACT_REUSE_READBACK_MISMATCH"
+}
+Assert-True $tamperRejected "tampered-job-contract-accepted"
+
+$summary.changes.runtimeCandidateUnchanged = 0
+$callsBeforeInvalidPlan = $script:Calls.Count
+$invalidPlanRejected = $false
+try {
+  Reuse-RuntimeEvidenceLaunchDescriptor -Tooling $tooling -Summary $summary -FinalReadbackFile (Join-Path $Root "invalid-plan-launch.json") -JobContractReadbackFile (Join-Path $Root "invalid-plan-job.json") | Out-Null
+}
+catch {
+  $invalidPlanRejected = $_.Exception.Message -ceq "FOUNDATION_LAUNCH_DESCRIPTOR_REUSE_PLAN_INVALID"
+}
+Assert-True $invalidPlanRejected "runtime-job-update-plan-accepted"
+Assert-True ($script:Calls.Count -eq $callsBeforeInvalidPlan) "invalid-plan-reached-provider"
+Write-Output "CONNECTOR_REUSE_HARNESS_OK"
+`;
+
+  try {
+    await writeFile(harnessPath, harness, "utf8");
+    const result = spawnSync("pwsh", ["-NoLogo", "-NoProfile", "-NonInteractive", "-File", harnessPath, directory], {
+      encoding: "utf8",
+      timeout: 30_000,
+      windowsHide: true,
+      maxBuffer: 2_000_000,
+    });
+    assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
+    assert.match(result.stdout, /CONNECTOR_REUSE_HARNESS_OK/);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
 });
 
 test("evidence and temporary files are create-new, bounded and content-free", async () => {

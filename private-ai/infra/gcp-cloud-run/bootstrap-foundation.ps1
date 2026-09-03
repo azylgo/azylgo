@@ -1474,8 +1474,8 @@ function Get-ValidatedRuntimeEvidenceJobContract {
       [string]$contract.privateOrigin -cne "https://private-ai-origin.azylgo.pl:8443" -or
       [string]$contract.container.name -cne "runtime-evidence" -or
       [string]$contract.container.image -cnotmatch "^europe-west4-docker\.pkg\.dev/.+@sha256:[a-f0-9]{64}$" -or
-      (ConvertTo-CompactJson $contract.container.command) -cne '["node"]' -or
-      (ConvertTo-CompactJson $contract.container.args) -cne '["src/runtime-evidence-probe.mjs"]' -or
+      (ConvertTo-Json -InputObject @($contract.container.command) -Depth 30 -Compress) -cne '["node"]' -or
+      (ConvertTo-Json -InputObject @($contract.container.args) -Depth 30 -Compress) -cne '["src/runtime-evidence-probe.mjs"]' -or
       [string]$contract.container.cpu -cne "1" -or [string]$contract.container.memory -cne "1Gi" -or
       [string]$contract.hmacSecret.secretId -cne "azylgo-private-ai-tunnel-hmac" -or
       [string]$contract.hmacSecret.version -cnotmatch "^[1-9][0-9]*$" -or
@@ -1485,7 +1485,7 @@ function Get-ValidatedRuntimeEvidenceJobContract {
       [string]$contract.network.egress -cne "ALL_TRAFFIC" -or
       [string]$contract.network.network -cne "azylgo-ai-cloud-run-private" -or
       [string]$contract.network.subnetwork -cne "azylgo-ai-run-runtime-eu" -or
-      (ConvertTo-CompactJson $contract.network.tags) -cne '["azylgo-ai-runtime","azylgo-ai-runtime-evidence"]') {
+      (ConvertTo-Json -InputObject @($contract.network.tags) -Depth 30 -Compress) -cne '["azylgo-ai-runtime","azylgo-ai-runtime-evidence"]') {
     Stop-Safely "FOUNDATION_RUNTIME_EVIDENCE_OUTPUT_INVALID"
   }
 
