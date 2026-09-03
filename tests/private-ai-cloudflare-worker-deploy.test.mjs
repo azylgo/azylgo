@@ -456,7 +456,13 @@ test("live VPC verifier requires one private IPv4, HTTPS 8443, and verify_full",
     http_port: null,
     https_port: 8443,
     tls_settings: { cert_verification_mode: "verify_full" },
-    host: { ipv4: "10.82.0.7", network: { tunnel_id: TUNNEL_ID } },
+    host: {
+      hostname: null,
+      ipv4: "10.82.0.7",
+      ipv6: null,
+      network: { tunnel_id: TUNNEL_ID },
+      resolver_network: null,
+    },
   };
   const fetcher = async (url, init) => {
     assert.match(url, new RegExp(SERVICE_ID + "$"));
@@ -469,6 +475,14 @@ test("live VPC verifier requires one private IPv4, HTTPS 8443, and verify_full",
     token: "runner-private-token-value",
     fetcher,
   }), { serviceId: SERVICE_ID, tls: "verify_full", httpsPort: 8443 });
+  service.host.hostname = "dynamic.internal";
+  await assert.rejects(verifyLivePrivateAiVpcService({
+    accountId: "a".repeat(32),
+    serviceId: SERVICE_ID,
+    token: "runner-private-token-value",
+    fetcher,
+  }), /PRIVATE_AI_LIVE_VPC_SERVICE_INVALID/);
+  service.host.hostname = null;
   service.tls_settings.cert_verification_mode = "verify_ca";
   await assert.rejects(verifyLivePrivateAiVpcService({
     accountId: "a".repeat(32),

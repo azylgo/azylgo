@@ -303,7 +303,13 @@ export function verifyPrivateAiVpcService(service, expectedServiceId) {
     || canonicalJson(service?.tls_settings) !== canonicalJson({ cert_verification_mode: "verify_full" })
     || !isPrivateIpv4(service?.host?.ipv4)
     || !SERVICE_ID.test(service?.host?.network?.tunnel_id ?? "")
-    || !exactKeys(service?.host, ["ipv4", "network"])
+    || !Object.hasOwn(service?.host ?? {}, "ipv4")
+    || !Object.hasOwn(service?.host ?? {}, "network")
+    || !Object.keys(service?.host ?? {}).every((key) =>
+      ["hostname", "ipv4", "ipv6", "network", "resolver_network"].includes(key))
+    || service?.host?.hostname != null
+    || service?.host?.ipv6 != null
+    || service?.host?.resolver_network != null
     || !exactKeys(service?.host?.network, ["tunnel_id"])) {
     fail("PRIVATE_AI_LIVE_VPC_SERVICE_INVALID");
   }

@@ -74,7 +74,13 @@ async function fixture() {
     type: "http",
     https_port: 8443,
     tls_settings: { cert_verification_mode: "verify_full" },
-    host: { ipv4: plan.origin.ipv4, network: { tunnel_id: TUNNEL_ID } },
+    host: {
+      hostname: null,
+      ipv4: plan.origin.ipv4,
+      ipv6: null,
+      network: { tunnel_id: TUNNEL_ID },
+      resolver_network: null,
+    },
   };
   const definitions = [...plan.secrets.managed, ...plan.secrets.prerequisites];
   const secrets = definitions.map((definition, index) => ({
@@ -174,6 +180,12 @@ function exactFetch(state, calls = []) {
       state.service = {
         service_id: SERVICE_ID,
         ...body,
+        host: {
+          hostname: null,
+          ...body.host,
+          ipv6: null,
+          resolver_network: null,
+        },
       };
       return json(state.service);
     }

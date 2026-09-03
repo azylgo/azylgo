@@ -17,8 +17,11 @@ function exactService() {
     https_port: 8443,
     tls_settings: { cert_verification_mode: "verify_full" },
     host: {
+      hostname: null,
       ipv4: "10.82.0.7",
+      ipv6: null,
       network: { tunnel_id: "0191dce4-9ab4-7fce-b660-8e5dec5172da" },
+      resolver_network: null,
     },
   };
 }
@@ -43,6 +46,21 @@ test("live VPC release validation rejects hostname-skipping TLS and plaintext", 
   const plaintext = exactService();
   plaintext.http_port = 8080;
   assert.throws(() => verifyPrivateAiVpcService(plaintext, SERVICE_ID), /plaintext HTTP/);
+  const omittedDefaults = exactService();
+  delete omittedDefaults.host.hostname;
+  delete omittedDefaults.host.ipv6;
+  delete omittedDefaults.host.resolver_network;
+  assert.equal(verifyPrivateAiVpcService(omittedDefaults, SERVICE_ID).serviceId, SERVICE_ID);
+  for (const [key, value] of [
+    ["hostname", "dynamic.internal"],
+    ["ipv6", "fd00::1"],
+    ["resolver_network", { tunnel_id: "0191dce4-9ab4-7fce-b660-8e5dec5172da" }],
+    ["unexpected", null],
+  ]) {
+    const dynamicTarget = exactService();
+    dynamicTarget.host[key] = value;
+    assert.throws(() => verifyPrivateAiVpcService(dynamicTarget, SERVICE_ID), /one fixed IPv4 address/);
+  }
   assert.throws(
     () => verifyPrivateAiVpcService(exactService(), "0191dce4-9ab4-8ace-8ddd-eeeeeeeeeeee"),
     /service ID is invalid/,

@@ -45,7 +45,12 @@ export function verifyPrivateAiVpcService(service, expectedServiceId) {
     "private AI VPC service must explicitly verify both certificate chain and request hostname");
   assert.ok(isPrivateIpv4(service?.host?.ipv4 ?? ""), "private AI VPC service must target one private IPv4 address");
   assert.match(service?.host?.network?.tunnel_id ?? "", SERVICE_ID, "private AI VPC service tunnel ID is invalid");
-  assert.deepEqual(Object.keys(service.host).sort(), ["ipv4", "network"],
+  assert.ok(Object.hasOwn(service.host, "ipv4") && Object.hasOwn(service.host, "network")
+    && Object.keys(service.host).every((key) =>
+      ["hostname", "ipv4", "ipv6", "network", "resolver_network"].includes(key))
+    && service.host.hostname == null
+    && service.host.ipv6 == null
+    && service.host.resolver_network == null,
     "private AI VPC target must be one fixed IPv4 address, not dynamic hostname resolution");
   assert.deepEqual(Object.keys(service.host.network), ["tunnel_id"],
     "private AI VPC target must use one exact tunnel");
