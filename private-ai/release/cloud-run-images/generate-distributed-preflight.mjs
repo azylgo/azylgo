@@ -210,7 +210,9 @@ async function verifyArtifact({ root, binding, specArtifact, sourceSpecSha256 })
     || lock.primary?.revision !== binding.revision || !Array.isArray(lock.files) || lock.files.length < 1) {
     fail("ARTIFACT_LOCK_INVALID:" + binding.artifactId);
   }
-  const actual = (await listArtifactFiles(directory)).sort((left, right) => left.path.localeCompare(right.path, "en"));
+  const actual = (await listArtifactFiles(directory)).sort((left, right) => (
+    left.path < right.path ? -1 : left.path > right.path ? 1 : 0
+  ));
   if (actual.length !== lock.files.length) fail("ARTIFACT_FILE_SET_MISMATCH:" + binding.artifactId);
   let previous = "";
   for (let index = 0; index < lock.files.length; index += 1) {
