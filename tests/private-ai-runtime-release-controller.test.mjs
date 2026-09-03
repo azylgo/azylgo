@@ -649,7 +649,7 @@ test("live Job verification is exact and terminal execution cannot hide retry or
             containers: live.template.template.containers,
             volumes: [{
               name: "tunnel-hmac",
-              secret: { secretName: contract.job.hmacSecret.secretId, items: [{ version: "7", path: "tunnel_hmac_secret", mode: 256 }] },
+              secret: { secretName: contract.job.hmacSecret.secretId, items: [{ key: "7", path: "tunnel_hmac_secret", mode: 256 }] },
             }],
           } },
         },
@@ -658,6 +658,34 @@ test("live Job verification is exact and terminal execution cannot hide retry or
     status: { conditions: [{ type: "Ready", status: "True" }] },
   };
   assert.equal(assertRuntimeEvidenceJob(v1, contract).maxRetries, 0);
+  const v1UsingV2VersionField = structuredClone(v1);
+  const v1Item = v1UsingV2VersionField.spec.template.spec.template.spec.volumes[0].secret.items[0];
+  v1Item.version = v1Item.key;
+  delete v1Item.key;
+  assert.throws(
+    () => assertRuntimeEvidenceJob(v1UsingV2VersionField, contract),
+    /LIVE_JOB_SECRET_VERSION_MISMATCH/u,
+  );
+  const v2UsingV1KeyField = structuredClone(live);
+  const v2Item = v2UsingV1KeyField.template.template.volumes[0].secret.items[0];
+  v2Item.key = v2Item.version;
+  delete v2Item.version;
+  assert.throws(
+    () => assertRuntimeEvidenceJob(v2UsingV1KeyField, contract),
+    /LIVE_JOB_SECRET_VERSION_MISMATCH/u,
+  );
+  const mixedV1SecretShape = structuredClone(v1);
+  mixedV1SecretShape.spec.template.spec.template.spec.volumes[0].secret.items[0].version = "7";
+  assert.throws(
+    () => assertRuntimeEvidenceJob(mixedV1SecretShape, contract),
+    /LIVE_JOB_SECRET_VERSION_MISMATCH/u,
+  );
+  const numericV1SecretVersion = structuredClone(v1);
+  numericV1SecretVersion.spec.template.spec.template.spec.volumes[0].secret.items[0].key = 7;
+  assert.throws(
+    () => assertRuntimeEvidenceJob(numericV1SecretVersion, contract),
+    /LIVE_JOB_SECRET_VERSION_MISMATCH/u,
+  );
   const execution = {
     name: `projects/${contract.job.projectId}/locations/${contract.job.region}/jobs/${contract.job.jobName}/executions/${contract.job.jobName}-abc12`,
     labels: { "run.googleapis.com/job": contract.job.jobName },

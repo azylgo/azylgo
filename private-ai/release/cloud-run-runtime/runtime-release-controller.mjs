@@ -419,7 +419,8 @@ export function assertRuntimeEvidenceJob(value, jobContract) {
   const job = jobContract.job;
   const shape = runtimeJobShape(value);
   const expectedName = `projects/${job.projectId}/locations/${job.region}/jobs/${job.jobName}`;
-  const v1Identity = value?.apiVersion === "run.googleapis.com/v1" && value?.kind === "Job"
+  const v1Job = value?.apiVersion === "run.googleapis.com/v1" && value?.kind === "Job";
+  const v1Identity = v1Job
     && shape.name === job.jobName && /^[1-9][0-9]{5,29}$/.test(String(value?.metadata?.namespace || ""))
     && value?.metadata?.labels?.["cloud.googleapis.com/location"] === job.region;
   if (!(shape.name === job.jobName || shape.name === expectedName
@@ -449,11 +450,21 @@ export function assertRuntimeEvidenceJob(value, jobContract) {
   const volumes = shape.task.volumes;
   const secret = Array.isArray(volumes) && volumes.length === 1 && volumes[0]?.name === "tunnel-hmac"
     ? volumes[0].secret : undefined;
-  if ((secret?.secret || secret?.secretName) !== job.hmacSecret.secretId
-    || !Array.isArray(secret?.items) || secret.items.length !== 1
-    || String(secret.items[0]?.version) !== String(job.hmacSecret.version)
-    || secret.items[0]?.path !== basename(job.hmacSecret.filePath)
-    || Number(secret.items[0]?.mode) !== job.hmacSecret.fileMode) fail("LIVE_JOB_SECRET_VERSION_MISMATCH");
+  const item = Array.isArray(secret?.items) && secret.items.length === 1 ? secret.items[0] : undefined;
+  // `gcloud run jobs describe` emits the Cloud Run v1 representation, whose
+  // SecretVolumeSource uses KeyToPath.key for the pinned version; the v2 API
+  // uses VersionToPath.version. Accept only the field defined by the explicitly
+  // detected API shape so an ambiguous or mixed representation still fails closed.
+  const secretId = v1Job ? secret?.secretName : secret?.secret;
+  const secretVersion = v1Job ? item?.key : item?.version;
+  const mixedShape = v1Job
+    ? Object.hasOwn(secret || {}, "secret") || Object.hasOwn(item || {}, "version")
+    : Object.hasOwn(secret || {}, "secretName") || Object.hasOwn(item || {}, "key");
+  if (secretId !== job.hmacSecret.secretId
+    || !item || mixedShape
+    || typeof secretVersion !== "string" || secretVersion !== job.hmacSecret.version
+    || item.path !== basename(job.hmacSecret.filePath)
+    || Number(item.mode) !== job.hmacSecret.fileMode) fail("LIVE_JOB_SECRET_VERSION_MISMATCH");
   let vpc = shape.task.vpcAccess;
   if (!vpc) {
     let networkInterfaces;
