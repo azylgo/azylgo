@@ -1301,7 +1301,7 @@ function Get-TerraformPlanSummary {
     create = 0; update = 0; read = 0; noOp = 0
     authorityHandoff = 0; wifSubjectRestriction = 0; phaseBReleaseReaderMigration = 0
     candidateAuthorityRevocation = 0
-    connectorCandidateExisting = 0; runtimeCandidateExisting = 0
+    connectorCandidateExisting = 0; runtimeCandidateExisting = 0; runtimeCandidateUnchanged = 0
   }
   foreach ($resource in @($plan.resource_changes)) {
     $actions = @($resource.change.actions)
@@ -1309,6 +1309,9 @@ function Get-TerraformPlanSummary {
         -not ($actions -contains "create") -and -not ($actions -contains "delete") -and
         $null -ne $resource.change.after) {
       $counts.runtimeCandidateExisting += 1
+      if ($actions.Count -eq 1 -and [string]$actions[0] -ceq "no-op") {
+        $counts.runtimeCandidateUnchanged += 1
+      }
     }
     if ([string]$resource.address -in @(
         "google_cloud_run_v2_worker_pool.cloudflare_connector[0]",
@@ -1358,6 +1361,10 @@ function Get-TerraformPlanSummary {
       $counts.runtimeCandidateExisting -ne 1) {
     Stop-Safely "FOUNDATION_CONNECTOR_REQUIRES_EXISTING_RUNTIME_CANDIDATE"
   }
+  if (-not $expectedActivation -and $provisionConnectorCandidate -and
+      $counts.runtimeCandidateUnchanged -ne 1) {
+    Stop-Safely "FOUNDATION_CONNECTOR_REQUIRES_UNCHANGED_RUNTIME_CANDIDATE"
+  }
   if ($counts.authorityHandoff -notin @(0, 3)) {
     Stop-Safely "FOUNDATION_PHASE_B_AUTHORITY_HANDOFF_INCOMPLETE"
   }
@@ -1375,15 +1382,10 @@ function Get-TerraformPlanSummary {
   }
 }
 
-function Publish-RuntimeEvidenceLaunchDescriptor {
+function Get-ValidatedRuntimeEvidenceJobContract {
   param(
     [Parameter(Mandatory = $true)]$Tooling,
-    [Parameter(Mandatory = $true)]$Summary,
-    [Parameter(Mandatory = $true)][string]$LaunchDescriptorFile,
-    [Parameter(Mandatory = $true)][string]$StagingReadbackFile,
-    [Parameter(Mandatory = $true)][string]$FinalReadbackFile,
-    [Parameter(Mandatory = $true)][string]$JobContractFile,
-    [Parameter(Mandatory = $true)][string]$JobContractReadbackFile
+    [Parameter(Mandatory = $true)]$Summary
   )
   if ($Summary.provisionRuntimeCandidate -ne $true -or
       [string]$Summary.runtimeImageSourceSha -cnotmatch "^[a-f0-9]{40}$" -or
@@ -1446,7 +1448,10 @@ function Publish-RuntimeEvidenceLaunchDescriptor {
       -not ($contract.inertAfterActivation -is [bool]) -or $contract.inertAfterActivation -ne $false) {
     Stop-Safely "FOUNDATION_RUNTIME_EVIDENCE_OUTPUT_INVALID"
   }
-  if ($counts.phaseBReleaseReaderMigration -notin @(0, 1)) {
+  if ($null -eq $Summary.changes -or
+      -not ($Summary.changes.phaseBReleaseReaderMigration -is [int] -or
+        $Summary.changes.phaseBReleaseReaderMigration -is [long]) -or
+      [int64]$Summary.changes.phaseBReleaseReaderMigration -notin @(0, 1)) {
     Stop-Safely "FOUNDATION_PHASE_B_RELEASE_READER_MIGRATION_INCOMPLETE"
   }
   $manifestPattern = "^gs://azylgo-private-ai-20260831-runtime-manifest-eu/runtime-candidates/$($Summary.runtimeImageSourceSha)/([a-f0-9]{64})/model-manifest\.json$"
@@ -1483,6 +1488,35 @@ function Publish-RuntimeEvidenceLaunchDescriptor {
       (ConvertTo-CompactJson $contract.network.tags) -cne '["azylgo-ai-runtime","azylgo-ai-runtime-evidence"]') {
     Stop-Safely "FOUNDATION_RUNTIME_EVIDENCE_OUTPUT_INVALID"
   }
+
+  return [ordered]@{
+    contract             = $contract
+    expectedJobName      = $expectedJobName
+    expectedLaunchBucket = $expectedLaunchBucket
+    expectedLaunchName   = $expectedLaunchName
+    expectedLaunchObject = $expectedLaunchObject
+  }
+}
+
+function Publish-RuntimeEvidenceLaunchDescriptor {
+  param(
+    [Parameter(Mandatory = $true)]$Tooling,
+    [Parameter(Mandatory = $true)]$Summary,
+    [Parameter(Mandatory = $true)][string]$LaunchDescriptorFile,
+    [Parameter(Mandatory = $true)][string]$StagingReadbackFile,
+    [Parameter(Mandatory = $true)][string]$FinalReadbackFile,
+    [Parameter(Mandatory = $true)][string]$JobContractFile,
+    [Parameter(Mandatory = $true)][string]$JobContractReadbackFile
+  )
+  if ($Summary.provisionConnectorCandidate -eq $true) {
+    Stop-Safely "FOUNDATION_LAUNCH_DESCRIPTOR_REPUBLISH_REFUSED"
+  }
+  $validated = Get-ValidatedRuntimeEvidenceJobContract -Tooling $Tooling -Summary $Summary
+  $contract = $validated.contract
+  $expectedJobName = [string]$validated.expectedJobName
+  $expectedLaunchBucket = [string]$validated.expectedLaunchBucket
+  $expectedLaunchName = [string]$validated.expectedLaunchName
+  $expectedLaunchObject = [string]$validated.expectedLaunchObject
 
   $descriptor = [ordered]@{
     jobName         = $expectedJobName
@@ -1634,6 +1668,7 @@ function Publish-RuntimeEvidenceLaunchDescriptor {
     descriptorBytesSha256    = $descriptorBytesSha256
     savedPlanSha256          = [string]$Summary.sha256
     published                = $true
+    reused                   = $false
     stagingReadbackVerified  = $true
     readbackVerified         = $true
     jobContract = [ordered]@{
@@ -1641,6 +1676,179 @@ function Publish-RuntimeEvidenceLaunchDescriptor {
       rawSha256        = $jobContractBytesSha256
       savedPlanSha256  = [string]$Summary.sha256
       published        = $true
+      reused           = $false
+      readbackVerified = $true
+    }
+  }
+}
+
+function Reuse-RuntimeEvidenceLaunchDescriptor {
+  param(
+    [Parameter(Mandatory = $true)]$Tooling,
+    [Parameter(Mandatory = $true)]$Summary,
+    [Parameter(Mandatory = $true)][string]$FinalReadbackFile,
+    [Parameter(Mandatory = $true)][string]$JobContractReadbackFile
+  )
+  if ($Summary.activateRuntime -ne $false -or
+      $Summary.provisionRuntimeCandidate -ne $true -or
+      $Summary.provisionConnectorCandidate -ne $true -or
+      $null -eq $Summary.changes -or
+      -not ($Summary.changes.runtimeCandidateExisting -is [int] -or
+        $Summary.changes.runtimeCandidateExisting -is [long]) -or
+      [int64]$Summary.changes.runtimeCandidateExisting -ne 1 -or
+      -not ($Summary.changes.runtimeCandidateUnchanged -is [int] -or
+        $Summary.changes.runtimeCandidateUnchanged -is [long]) -or
+      [int64]$Summary.changes.runtimeCandidateUnchanged -ne 1 -or
+      -not ($Summary.changes.connectorCandidateExisting -is [int] -or
+        $Summary.changes.connectorCandidateExisting -is [long]) -or
+      [int64]$Summary.changes.connectorCandidateExisting -notin @(0, 2)) {
+    Stop-Safely "FOUNDATION_LAUNCH_DESCRIPTOR_REUSE_PLAN_INVALID"
+  }
+
+  $validated = Get-ValidatedRuntimeEvidenceJobContract -Tooling $Tooling -Summary $Summary
+  $contract = $validated.contract
+  $expectedJobName = [string]$validated.expectedJobName
+  $expectedLaunchBucket = [string]$validated.expectedLaunchBucket
+  $expectedLaunchName = [string]$validated.expectedLaunchName
+  $expectedLaunchObject = [string]$validated.expectedLaunchObject
+
+  $launchMetadataResult = Invoke-RequiredNative -Executable $Tooling.gcloud -Arguments @(
+    "storage", "objects", "describe", $expectedLaunchObject, "--raw", "--format=json", "--quiet"
+  ) -Failure "FOUNDATION_LAUNCH_REUSE_METADATA_FAILED"
+  $launchMetadata = ConvertFrom-ExactJson $launchMetadataResult.stdout `
+    "FOUNDATION_LAUNCH_REUSE_METADATA_INVALID"
+  $launchGenerationProperty = if ($null -eq $launchMetadata) { $null } else {
+    $launchMetadata.PSObject.Properties["generation"]
+  }
+  if ($null -eq $launchMetadata -or $null -eq $launchGenerationProperty -or
+      -not ($launchGenerationProperty.Value -is [string]) -or
+      [string]$launchGenerationProperty.Value -cnotmatch "^[1-9][0-9]*$" -or
+      [string]$launchMetadata.bucket -cne $expectedLaunchBucket -or
+      [string]$launchMetadata.name -cne $expectedLaunchName) {
+    Stop-Safely "FOUNDATION_LAUNCH_REUSE_METADATA_INVALID"
+  }
+  $qualifiedLaunchObject = "$expectedLaunchObject#$([string]$launchGenerationProperty.Value)"
+  if (Test-Path -LiteralPath $FinalReadbackFile) {
+    Stop-Safely "FOUNDATION_LAUNCH_REUSE_READBACK_PATH_CONFLICT"
+  }
+  Invoke-RequiredNative -Executable $Tooling.gcloud -Arguments @(
+    "storage", "cp", $qualifiedLaunchObject, $FinalReadbackFile, "--no-clobber", "--quiet"
+  ) -Failure "FOUNDATION_LAUNCH_REUSE_READBACK_FAILED" | Out-Null
+  $launchFile = Get-Item -LiteralPath $FinalReadbackFile -ErrorAction Stop
+  if ($launchFile.Length -lt 2 -or $launchFile.Length -gt 16384) {
+    Stop-Safely "FOUNDATION_LAUNCH_REUSE_READBACK_INVALID"
+  }
+  $launchBytes = [IO.File]::ReadAllBytes($FinalReadbackFile)
+  $launchText = [Text.UTF8Encoding]::new($false, $true).GetString($launchBytes)
+  $launch = ConvertFrom-ExactJson $launchText "FOUNDATION_LAUNCH_REUSE_READBACK_INVALID"
+  Assert-NoSecretPayloadFields $launch
+  $gateASavedPlanSha256 = [string]$launch.terraform.savedPlanSha256
+  if ($gateASavedPlanSha256 -cnotmatch "^[a-f0-9]{64}$" -or
+      $gateASavedPlanSha256 -ceq [string]$Summary.sha256) {
+    Stop-Safely "FOUNDATION_LAUNCH_REUSE_PLAN_BINDING_INVALID"
+  }
+  $expectedLaunch = [ordered]@{
+    jobName         = $expectedJobName
+    jobPolicySha256 = [string]$contract.policySha256
+    projectId       = $ProjectId
+    region          = $Region
+    schemaVersion   = "azylgo.private-ai.runtime-evidence-launch.v1"
+    sourceSha       = [string]$Summary.runtimeImageSourceSha
+    terraform       = [ordered]@{
+      activateRuntime          = $false
+      provisionResources       = $true
+      provisionRuntimeCandidate = $true
+      savedPlanApplied         = $true
+      savedPlanSha256          = $gateASavedPlanSha256
+    }
+  }
+  $expectedLaunchBytes = [Text.UTF8Encoding]::new($false).GetBytes(
+    (ConvertTo-CompactJson $expectedLaunch) + "`n"
+  )
+  if ([Convert]::ToBase64String($launchBytes) -cne
+      [Convert]::ToBase64String($expectedLaunchBytes)) {
+    Stop-Safely "FOUNDATION_LAUNCH_REUSE_READBACK_MISMATCH"
+  }
+  $launchBytesSha256 = (Get-FileHash -LiteralPath $FinalReadbackFile -Algorithm SHA256).Hash.ToLowerInvariant()
+
+  $jobContractBucket = "azylgo-private-ai-20260831-runtime-manifest-eu"
+  $jobContractName = "runtime-candidates/$($Summary.runtimeImageSourceSha)/$($contract.policySha256)/runtime-evidence-job-contract.json"
+  $jobContractObject = "gs://$jobContractBucket/$jobContractName"
+  $jobContractMetadataResult = Invoke-RequiredNative -Executable $Tooling.gcloud -Arguments @(
+    "storage", "objects", "describe", $jobContractObject, "--raw", "--format=json", "--quiet"
+  ) -Failure "FOUNDATION_RUNTIME_EVIDENCE_JOB_CONTRACT_REUSE_METADATA_FAILED"
+  $jobContractMetadata = ConvertFrom-ExactJson $jobContractMetadataResult.stdout `
+    "FOUNDATION_RUNTIME_EVIDENCE_JOB_CONTRACT_REUSE_METADATA_INVALID"
+  $jobContractGenerationProperty = if ($null -eq $jobContractMetadata) { $null } else {
+    $jobContractMetadata.PSObject.Properties["generation"]
+  }
+  if ($null -eq $jobContractMetadata -or $null -eq $jobContractGenerationProperty -or
+      -not ($jobContractGenerationProperty.Value -is [string]) -or
+      [string]$jobContractGenerationProperty.Value -cnotmatch "^[1-9][0-9]*$" -or
+      [string]$jobContractMetadata.bucket -cne $jobContractBucket -or
+      [string]$jobContractMetadata.name -cne $jobContractName) {
+    Stop-Safely "FOUNDATION_RUNTIME_EVIDENCE_JOB_CONTRACT_REUSE_METADATA_INVALID"
+  }
+  $qualifiedJobContractObject = "$jobContractObject#$([string]$jobContractGenerationProperty.Value)"
+  if (Test-Path -LiteralPath $JobContractReadbackFile) {
+    Stop-Safely "FOUNDATION_RUNTIME_EVIDENCE_JOB_CONTRACT_REUSE_READBACK_PATH_CONFLICT"
+  }
+  Invoke-RequiredNative -Executable $Tooling.gcloud -Arguments @(
+    "storage", "cp", $qualifiedJobContractObject, $JobContractReadbackFile, "--no-clobber", "--quiet"
+  ) -Failure "FOUNDATION_RUNTIME_EVIDENCE_JOB_CONTRACT_REUSE_READBACK_FAILED" | Out-Null
+  $jobContractFile = Get-Item -LiteralPath $JobContractReadbackFile -ErrorAction Stop
+  if ($jobContractFile.Length -lt 2 -or $jobContractFile.Length -gt 262144) {
+    Stop-Safely "FOUNDATION_RUNTIME_EVIDENCE_JOB_CONTRACT_REUSE_READBACK_INVALID"
+  }
+  $jobContractBytes = [IO.File]::ReadAllBytes($JobContractReadbackFile)
+  $jobContractText = [Text.UTF8Encoding]::new($false, $true).GetString($jobContractBytes)
+  $jobContract = ConvertFrom-ExactJson $jobContractText `
+    "FOUNDATION_RUNTIME_EVIDENCE_JOB_CONTRACT_REUSE_READBACK_INVALID"
+  Assert-NoSecretPayloadFields $jobContract
+  $expectedJobContract = [ordered]@{
+    schemaVersion                   = "azylgo.private-ai.runtime-evidence-job-contract-receipt.v1"
+    status                          = "verified"
+    sourceSha                       = [string]$contract.sourceSha
+    activationAllowedByThisRecordAlone = $false
+    stageCandidateReceipt           = $contract.stageCandidateReceipt
+    terraform = [ordered]@{
+      savedPlanSha256          = $gateASavedPlanSha256
+      savedPlanApplied         = $true
+      provisionResources       = $true
+      provisionRuntimeCandidate = $true
+      activateRuntime          = $false
+    }
+    launchDescriptor = [ordered]@{
+      object    = $qualifiedLaunchObject
+      rawSha256 = $launchBytesSha256
+    }
+    job         = $contract
+    contentFree = $true
+  }
+  $expectedJobContractBytes = [Text.UTF8Encoding]::new($false).GetBytes(
+    (ConvertTo-CompactJson $expectedJobContract) + "`n"
+  )
+  if ([Convert]::ToBase64String($jobContractBytes) -cne
+      [Convert]::ToBase64String($expectedJobContractBytes)) {
+    Stop-Safely "FOUNDATION_RUNTIME_EVIDENCE_JOB_CONTRACT_REUSE_READBACK_MISMATCH"
+  }
+  $jobContractBytesSha256 = (Get-FileHash -LiteralPath $JobContractReadbackFile -Algorithm SHA256).Hash.ToLowerInvariant()
+
+  return [ordered]@{
+    verifiedStagingObject   = $null
+    object                  = $qualifiedLaunchObject
+    descriptorBytesSha256   = $launchBytesSha256
+    savedPlanSha256         = $gateASavedPlanSha256
+    published               = $false
+    reused                  = $true
+    stagingReadbackVerified = $false
+    readbackVerified        = $true
+    jobContract = [ordered]@{
+      object           = $qualifiedJobContractObject
+      rawSha256        = $jobContractBytesSha256
+      savedPlanSha256  = $gateASavedPlanSha256
+      published        = $false
+      reused           = $true
       readbackVerified = $true
     }
   }
@@ -1827,6 +2035,12 @@ function Invoke-TerraformFoundationProvision {
         $summary = Get-TerraformPlanSummary -Tooling $Tooling -PlanFile $planFile `
           -RuntimeStateBucket $Inputs.runtimeStateBucket -ProjectNumber $ProjectNumber -Mode $Mode `
           -ExpectedProductionPreflightObjectPath $expectedProductionPreflightObjectPath
+        $reusedLaunchDescriptor = $null
+        if (-not $isActivation -and $summary.provisionConnectorCandidate -eq $true) {
+          $reusedLaunchDescriptor = Reuse-RuntimeEvidenceLaunchDescriptor -Tooling $Tooling `
+            -Summary $summary -FinalReadbackFile $launchFinalReadbackFile `
+            -JobContractReadbackFile $jobContractReadbackFile
+        }
         Invoke-RequiredNative -Executable $Tooling.terraform -Arguments @(
           "-chdir=$ModulePath", "apply", "-input=false", "-lock=true", "-lock-timeout=60s",
           "-no-color", $planFile
@@ -1838,6 +2052,9 @@ function Invoke-TerraformFoundationProvision {
         if ($isActivation) {
           $summary["postApply"] = Assert-ActivationPostApplyState -Tooling $Tooling
           $summary["launchDescriptor"] = $null
+        }
+        elseif ($null -ne $reusedLaunchDescriptor) {
+          $summary["launchDescriptor"] = $reusedLaunchDescriptor
         }
         elseif ($summary.provisionRuntimeCandidate -eq $true) {
           $summary["launchDescriptor"] = Publish-RuntimeEvidenceLaunchDescriptor -Tooling $Tooling `
@@ -1852,6 +2069,7 @@ function Invoke-TerraformFoundationProvision {
             descriptorBytesSha256   = $null
             savedPlanSha256         = [string]$summary.sha256
             published               = $false
+            reused                  = $false
             stagingReadbackVerified = $false
             readbackVerified        = $false
             jobContract = [ordered]@{
@@ -1859,6 +2077,7 @@ function Invoke-TerraformFoundationProvision {
               rawSha256        = $null
               savedPlanSha256  = [string]$summary.sha256
               published        = $false
+              reused           = $false
               readbackVerified = $false
             }
           }
@@ -2074,6 +2293,7 @@ try {
       descriptorBytesSha256   = $TerraformPlan.launchDescriptor.descriptorBytesSha256
       savedPlanSha256         = $TerraformPlan.launchDescriptor.savedPlanSha256
       published               = [bool]$TerraformPlan.launchDescriptor.published
+      reused                  = [bool]$TerraformPlan.launchDescriptor.reused
       stagingReadbackVerified = [bool]$TerraformPlan.launchDescriptor.stagingReadbackVerified
       readbackVerified        = [bool]$TerraformPlan.launchDescriptor.readbackVerified
       jobContract = [ordered]@{
@@ -2081,10 +2301,12 @@ try {
         rawSha256        = $TerraformPlan.launchDescriptor.jobContract.rawSha256
         savedPlanSha256  = $TerraformPlan.launchDescriptor.jobContract.savedPlanSha256
         published        = [bool]$TerraformPlan.launchDescriptor.jobContract.published
+        reused           = [bool]$TerraformPlan.launchDescriptor.jobContract.reused
         readbackVerified = [bool]$TerraformPlan.launchDescriptor.jobContract.readbackVerified
       }
     }
     launchDescriptorPublished = [bool]$TerraformPlan.launchDescriptor.published
+    launchDescriptorReused = [bool]$TerraformPlan.launchDescriptor.reused
     provisionLock = [ordered]@{
       object                  = $TerraformPlan.provisionLock.object
       bytesSha256             = $TerraformPlan.provisionLock.bytesSha256

@@ -530,16 +530,21 @@ Write-Output "LOCK_HARNESS_OK"
 
 test("candidate provision publishes one canonical same-plan launch descriptor create-only and verifies exact readback", async () => {
   const wrapper = await source("bootstrap-foundation.ps1");
+  const validatorStart = wrapper.indexOf("function Get-ValidatedRuntimeEvidenceJobContract");
   const publishStart = wrapper.indexOf("function Publish-RuntimeEvidenceLaunchDescriptor");
+  const reuseStart = wrapper.indexOf("function Reuse-RuntimeEvidenceLaunchDescriptor");
   const provisionStart = wrapper.indexOf("function Invoke-TerraformFoundationProvision");
   const mainStart = wrapper.indexOf("\ntry {", provisionStart);
-  assert.ok(publishStart >= 0 && provisionStart > publishStart && mainStart > provisionStart);
-  const publisher = wrapper.slice(publishStart, provisionStart);
+  assert.ok(validatorStart >= 0 && publishStart > validatorStart && reuseStart > publishStart
+    && provisionStart > reuseStart && mainStart > provisionStart);
+  const validator = wrapper.slice(validatorStart, publishStart);
+  const publisher = wrapper.slice(publishStart, reuseStart);
   const provision = wrapper.slice(provisionStart, mainStart);
 
   const applyIndex = provision.indexOf('"-chdir=$ModulePath", "apply"');
   const tokenBindingIndex = provision.indexOf("$env:GOOGLE_OAUTH_ACCESS_TOKEN = $accessToken");
   const rehashIndex = provision.indexOf("$postApplyPlanSha256 = (Get-FileHash -LiteralPath $planFile");
+  const reuseIndex = provision.indexOf("Reuse-RuntimeEvidenceLaunchDescriptor");
   const publishIndex = provision.indexOf("Publish-RuntimeEvidenceLaunchDescriptor");
   const descriptorDeleteIndex = provision.indexOf("Remove-PrivateTempFile $launchDescriptorFile");
   const stagingReadbackDeleteIndex = provision.indexOf("Remove-PrivateTempFile $launchStagingReadbackFile");
@@ -547,15 +552,17 @@ test("candidate provision publishes one canonical same-plan launch descriptor cr
   const backendDeleteIndex = provision.indexOf("Remove-PrivateTempFile $backendFile");
   const planDeleteIndex = provision.indexOf("Remove-PrivateTempFile $planFile");
   const dataDeleteIndex = provision.indexOf("Remove-PrivateTempDirectory $terraformDataDirectory");
-  assert.ok(tokenBindingIndex < applyIndex && applyIndex < rehashIndex && rehashIndex < publishIndex);
+  assert.ok(tokenBindingIndex < reuseIndex && reuseIndex < applyIndex
+    && applyIndex < rehashIndex && rehashIndex < publishIndex);
   assert.ok(publishIndex < descriptorDeleteIndex && descriptorDeleteIndex < stagingReadbackDeleteIndex
     && stagingReadbackDeleteIndex < finalReadbackDeleteIndex && finalReadbackDeleteIndex < backendDeleteIndex
     && backendDeleteIndex < planDeleteIndex && planDeleteIndex < dataDeleteIndex);
   assert.match(provision, /\$postApplyPlanSha256 -cne \[string\]\$summary\.sha256/);
-  assert.match(provision, /elseif \(\$summary\.provisionRuntimeCandidate -eq \$true\) \{[\s\S]*?Publish-RuntimeEvidenceLaunchDescriptor[\s\S]*?\}\s*else \{[\s\S]*?published\s*= \$false[\s\S]*?readbackVerified\s*= \$false/);
+  assert.match(provision, /if \(-not \$isActivation -and \$summary\.provisionConnectorCandidate -eq \$true\) \{[\s\S]*?Reuse-RuntimeEvidenceLaunchDescriptor[\s\S]*?\}[\s\S]*?"apply"/);
+  assert.match(provision, /elseif \(\$null -ne \$reusedLaunchDescriptor\) \{[\s\S]*?launchDescriptor["\]]+\s*= \$reusedLaunchDescriptor[\s\S]*?\}\s*elseif \(\$summary\.provisionRuntimeCandidate -eq \$true\) \{[\s\S]*?Publish-RuntimeEvidenceLaunchDescriptor/);
   assert.match(provision, /else \{[\s\S]*?verifiedStagingObject\s*= \$null[\s\S]*?object\s*= \$null[\s\S]*?stagingReadbackVerified\s*= \$false/);
 
-  const outputIndex = publisher.indexOf('"-chdir=$ModulePath", "output", "-json", "runtime_evidence_job_contract"');
+  const outputIndex = validator.indexOf('"-chdir=$ModulePath", "output", "-json", "runtime_evidence_job_contract"');
   const writeIndex = publisher.indexOf("Write-NewCanonicalLaunchDescriptor");
   const stagingUploadIndex = publisher.indexOf('"storage", "cp", $LaunchDescriptorFile, $stagingObject');
   const stagingMetadataIndex = publisher.indexOf('"storage", "objects", "describe", $stagingObject');
@@ -563,7 +570,7 @@ test("candidate provision publishes one canonical same-plan launch descriptor cr
   const promotionIndex = publisher.indexOf('"storage", "cp", $verifiedStagingObject, $expectedLaunchObject');
   const finalMetadataIndex = publisher.indexOf('"storage", "objects", "describe", $expectedLaunchObject');
   const finalReadbackIndex = publisher.indexOf('"storage", "cp", $generationQualifiedLaunchObject, $FinalReadbackFile');
-  assert.ok(outputIndex < writeIndex && writeIndex < stagingUploadIndex
+  assert.ok(outputIndex >= 0 && writeIndex >= 0 && writeIndex < stagingUploadIndex
     && stagingUploadIndex < stagingMetadataIndex && stagingMetadataIndex < stagingReadbackIndex
     && stagingReadbackIndex < promotionIndex && promotionIndex < finalMetadataIndex
     && finalMetadataIndex < finalReadbackIndex);
@@ -581,7 +588,7 @@ test("candidate provision publishes one canonical same-plan launch descriptor cr
   assert.match(publisher, /\$stagingReadbackSha256 -cne \$descriptorBytesSha256/);
   assert.match(publisher, /\$finalReadbackSha256 -cne \$descriptorBytesSha256/);
 
-  const keyBlock = publisher.match(/\$expectedContractKeys = @\(([\s\S]*?)\r?\n  \)/);
+  const keyBlock = validator.match(/\$expectedContractKeys = @\(([\s\S]*?)\r?\n  \)/);
   assert.ok(keyBlock);
   assert.deepEqual([...keyBlock[1].matchAll(/"([A-Za-z0-9]+)"/g)].map((match) => match[1]), [
     "projectId", "region", "sourceSha", "jobName", "serviceAccount", "policySha256",
@@ -591,28 +598,29 @@ test("candidate provision publishes one canonical same-plan launch descriptor cr
     "gatewayService", "candidateManifest", "candidateProfile", "phaseB", "outputObject",
     "casBucket", "privateOrigin", "container", "hmacSecret", "network", "stageCandidateReceipt",
   ]);
-  assert.match(publisher, /\$actualContractKeys\.Count -ne \$expectedContractKeys\.Count/);
-  assert.match(publisher, /\$actualContractKeySet -cne \$expectedContractKeySet/);
-  assert.match(publisher, /\$expectedServiceAccount = "azylgo-ai-runtime-evidence@\$ProjectId\.iam\.gserviceaccount\.com"/);
-  assert.match(publisher, /serviceAccount -is \[string\][\s\S]*?serviceAccount -cne \$expectedServiceAccount/);
+  assert.match(validator, /\$actualContractKeys\.Count -ne \$expectedContractKeys\.Count/);
+  assert.match(validator, /\$actualContractKeySet -cne \$expectedContractKeySet/);
+  assert.match(validator, /\$expectedServiceAccount = "azylgo-ai-runtime-evidence@\$ProjectId\.iam\.gserviceaccount\.com"/);
+  assert.match(validator, /serviceAccount -is \[string\][\s\S]*?serviceAccount -cne \$expectedServiceAccount/);
   for (const [field, value] of [
     ["taskCount", 1], ["parallelism", 1], ["maxRetries", 0],
     ["externalTimeoutSeconds", 2700], ["internalDeadlineSeconds", 2400],
   ]) {
-    assert.match(publisher, new RegExp(`${field} -is \\[int\\][\\s\\S]*?${field} -is \\[long\\]`));
-    assert.match(publisher, new RegExp(`\\[int64\\]\\$contract\\.${field} -ne ${value}`));
+    assert.match(validator, new RegExp(`${field} -is \\[int\\][\\s\\S]*?${field} -is \\[long\\]`));
+    assert.match(validator, new RegExp(`\\[int64\\]\\$contract\\.${field} -ne ${value}`));
   }
-  assert.match(publisher, /launchDescriptorPublisher -cne "foundation-bootstrap-same-plan-principal-v1"/);
-  assert.match(publisher, /executionOverridesAllowed -ne \$false/);
-  assert.match(publisher, /candidatePhaseOnly -ne \$true/);
-  assert.match(publisher, /executionAuthorityActive -ne \$true/);
-  assert.match(publisher, /inertAfterActivation -ne \$false/);
+  assert.match(validator, /launchDescriptorPublisher -cne "foundation-bootstrap-same-plan-principal-v1"/);
+  assert.match(validator, /executionOverridesAllowed -ne \$false/);
+  assert.match(validator, /candidatePhaseOnly -ne \$true/);
+  assert.match(validator, /executionAuthorityActive -ne \$true/);
+  assert.match(validator, /inertAfterActivation -ne \$false/);
 
   assert.match(wrapper, /\$descriptor = \[ordered\]@\{\s*jobName[\s\S]*?jobPolicySha256[\s\S]*?projectId[\s\S]*?region[\s\S]*?schemaVersion[\s\S]*?sourceSha[\s\S]*?terraform/);
   assert.match(wrapper, /terraform\s*= \[ordered\]@\{\s*activateRuntime[\s\S]*?provisionResources[\s\S]*?provisionRuntimeCandidate[\s\S]*?savedPlanApplied[\s\S]*?savedPlanSha256/);
   assert.match(wrapper, /\[Text\.UTF8Encoding\]::new\(\$false\)\.GetBytes\(\$serialized \+ "`n"\)/);
   assert.match(wrapper, /\[IO\.FileMode\]::CreateNew/);
   assert.match(wrapper, /launchDescriptorPublished\s*= \[bool\]\$TerraformPlan\.launchDescriptor\.published/);
+  assert.match(wrapper, /launchDescriptorReused\s*= \[bool\]\$TerraformPlan\.launchDescriptor\.reused/);
   assert.match(wrapper, /verifiedStagingObject\s*= \$TerraformPlan\.launchDescriptor\.verifiedStagingObject/);
   assert.match(wrapper, /stagingReadbackVerified\s*= \[bool\]\$TerraformPlan\.launchDescriptor\.stagingReadbackVerified/);
   assert.match(publisher, /azylgo\.private-ai\.runtime-evidence-job-contract-receipt\.v1/);
@@ -626,6 +634,44 @@ test("candidate provision publishes one canonical same-plan launch descriptor cr
   assert.equal((wrapper.match(/"storage", "rm"/g) ?? []).length, 1);
   assert.doesNotMatch(wrapper, /"storage", "objects", "delete"|"storage", "rm", \$(?:stagingObject|verifiedStagingObject|expectedLaunchObject|generationQualifiedLaunchObject)/i);
   assert.doesNotMatch(wrapper, /gcloud[^\r\n]*(?:run jobs|jobs run)|"run", "jobs"|"jobs", "execute"/i);
+});
+
+test("connector follow-up reuses the generation-bound Gate-A launch and job contract before apply", async () => {
+  const wrapper = await source("bootstrap-foundation.ps1");
+  const validator = powerShellFunction(wrapper, "Get-ValidatedRuntimeEvidenceJobContract");
+  const publisher = powerShellFunction(wrapper, "Publish-RuntimeEvidenceLaunchDescriptor");
+  const reuse = powerShellFunction(wrapper, "Reuse-RuntimeEvidenceLaunchDescriptor");
+  const provision = powerShellFunction(wrapper, "Invoke-TerraformFoundationProvision");
+
+  assert.match(publisher, /provisionConnectorCandidate -eq \$true[\s\S]*?FOUNDATION_LAUNCH_DESCRIPTOR_REPUBLISH_REFUSED/);
+  assert.match(validator, /\$Summary\.changes\.phaseBReleaseReaderMigration/);
+  assert.doesNotMatch(validator, /\$counts\.phaseBReleaseReaderMigration/);
+  assert.match(wrapper, /runtimeCandidateUnchanged\s*= 0/);
+  assert.match(wrapper, /\$actions\.Count -eq 1 -and \[string\]\$actions\[0\] -ceq "no-op"/);
+  assert.match(wrapper, /FOUNDATION_CONNECTOR_REQUIRES_UNCHANGED_RUNTIME_CANDIDATE/);
+
+  const reuseIndex = provision.indexOf("Reuse-RuntimeEvidenceLaunchDescriptor");
+  const applyIndex = provision.indexOf('"-chdir=$ModulePath", "apply"');
+  const publishIndex = provision.indexOf("Publish-RuntimeEvidenceLaunchDescriptor");
+  assert.ok(reuseIndex >= 0 && reuseIndex < applyIndex && applyIndex < publishIndex);
+  assert.match(reuse, /"storage", "objects", "describe", \$expectedLaunchObject/);
+  assert.match(reuse, /\$qualifiedLaunchObject = "\$expectedLaunchObject#/);
+  assert.match(reuse, /"storage", "cp", \$qualifiedLaunchObject, \$FinalReadbackFile, "--no-clobber"/);
+  assert.match(reuse, /"storage", "objects", "describe", \$jobContractObject/);
+  assert.match(reuse, /\$qualifiedJobContractObject = "\$jobContractObject#/);
+  assert.match(reuse, /"storage", "cp", \$qualifiedJobContractObject, \$JobContractReadbackFile, "--no-clobber"/);
+  assert.doesNotMatch(reuse, /--if-generation-match|--content-type/);
+  assert.doesNotMatch(reuse, /"storage", "cp", \$(?:LaunchDescriptorFile|JobContractFile|verifiedStagingObject)/);
+
+  assert.match(reuse, /\$gateASavedPlanSha256 = \[string\]\$launch\.terraform\.savedPlanSha256/);
+  assert.match(reuse, /\$gateASavedPlanSha256 -ceq \[string\]\$Summary\.sha256/);
+  assert.match(reuse, /jobPolicySha256 = \[string\]\$contract\.policySha256/);
+  assert.match(reuse, /savedPlanSha256\s*= \$gateASavedPlanSha256[\s\S]*?job\s*= \$contract/);
+  assert.match(reuse, /object\s*= \$qualifiedLaunchObject\s*rawSha256\s*= \$launchBytesSha256/);
+  assert.match(reuse, /ToBase64String\(\$launchBytes\)[\s\S]*?ToBase64String\(\$expectedLaunchBytes\)/);
+  assert.match(reuse, /ToBase64String\(\$jobContractBytes\)[\s\S]*?ToBase64String\(\$expectedJobContractBytes\)/);
+  assert.match(reuse, /published\s*= \$false\s*reused\s*= \$true/);
+  assert.match(reuse, /readbackVerified\s*= \$true[\s\S]*?jobContract = \[ordered\]@\{[\s\S]*?reused\s*= \$true/);
 });
 
 test("evidence and temporary files are create-new, bounded and content-free", async () => {
