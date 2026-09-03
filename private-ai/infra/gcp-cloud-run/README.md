@@ -238,6 +238,32 @@ The writer refuses arguments, malformed/extra fields and overwrites. Its only ou
 
 Build every image from reviewed sources and pin the `europe-west4-docker.pkg.dev/...@sha256:<64 hex>` reference. Phase B writes and reads back the two create-only runtime-manifest objects under the exact source/canonical-digest paths above. Create/review the remotely managed Tunnel and Workers VPC service with the reserved private-origin contract, then use the keyless WIF identity to add the two fixed secret versions. Supply only the returned numeric versions to Terraform. Separately add reviewed numeric versions for the loopback TLS chain/key, input unwrap key and internal model token without putting payloads in state.
 
+Secret-version ownership is exclusive and intentionally split:
+
+- `provision-runtime-secrets.ps1` owns only the five base runtime versions: `gateway_tls_ca`, `gateway_tls_cert`, `gateway_tls_key`, `input_unwrap_key`, and `internal_model_token`;
+- `.github/workflows/bootstrap-private-ai-cloudflare-control-plane.yml` owns both transport versions: `tunnel_hmac` and `tunnel_token`.
+
+The base provisioner neither reads nor mutates either transport-secret container. Its v2 plan/evidence contract records the external owner and the two excluded secret IDs so an operator cannot mistake one contour for the other. Run its read-only `plan`, review the exact phrase, and then run `provision` against the same empty five-container state:
+
+```powershell
+$secretPlan = Join-Path $evidence "runtime-secrets-plan.json"
+$secretProvision = Join-Path $evidence "runtime-secrets-provision.json"
+$gcloud = (Get-Command gcloud -ErrorAction Stop).Source
+$gcloudConfig = "<existing-private-gcloud-config-directory>"
+
+pwsh -File "$module/provision-runtime-secrets.ps1" -Action plan `
+  -ProjectId "azylgo-private-ai-20260831" -GcloudPath $gcloud `
+  -GcloudConfigPath $gcloudConfig -EvidenceOut $secretPlan
+$secretPlanRecord = Get-Content -Raw -LiteralPath $secretPlan | ConvertFrom-Json
+$secretConfirmation = "PROVISION FIVE AZYLGO PRIVATE AI BASE RUNTIME SECRET VERSIONS IN azylgo-private-ai-20260831 FOR PLAN $($secretPlanRecord.planDigest)"
+pwsh -File "$module/provision-runtime-secrets.ps1" -Action provision `
+  -ProjectId "azylgo-private-ai-20260831" -GcloudPath $gcloud `
+  -GcloudConfigPath $gcloudConfig -EvidenceOut $secretProvision `
+  -ConfirmMutation $secretConfirmation
+```
+
+After the foundation has reserved `private_origin.private_ipv4`, provision the Cloudflare control plane and use only its `handoff.json` numeric `tunnelHmac` and `tunnelToken` versions in `secret_versions`. Never substitute a base-provisioner version for either transport field. Because the two producers touch disjoint secret containers, base-secret provisioning may run in parallel with the Cloudflare handoff once their respective prerequisites are satisfied.
+
 ### 3. Gate A: isolated runtime candidate
 
 Set `provision_runtime_candidate=true`, keep `provision_connector_candidate=false` and `activate_runtime=false`, and supply exact source SHA, generation-qualified Phase-B/stage-receipt objects and SHA-256 values, candidate manifest/profile objects and canonical digests, digest-pinned non-connector images, locked artifact paths and numeric non-tunnel secret versions. Run `plan`, `preflight` and `provision` with fresh evidence filenames and the new plan digest. This creates the isolated runtime candidate and runtime-evidence Job but no connector or user traffic. The wrapper publishes the generation-qualified launch descriptor and job-contract receipt only after the exact saved plan applies and byte readback succeeds.
