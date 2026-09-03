@@ -146,7 +146,7 @@ resource "google_cloud_run_v2_service" "model" {
         startup_cpu_boost = true
         limits = {
           cpu    = "1"
-          memory = "1Gi"
+          memory = each.value.secret_memory
         }
       }
 
@@ -401,7 +401,7 @@ resource "google_cloud_run_v2_service" "gpu" {
         startup_cpu_boost = true
         limits = {
           cpu    = "1"
-          memory = "1Gi"
+          memory = "4Gi"
         }
       }
       startup_probe {
@@ -437,7 +437,7 @@ resource "google_cloud_run_v2_service" "gpu" {
         startup_cpu_boost = true
         limits = {
           cpu    = "1"
-          memory = "1Gi"
+          memory = "4Gi"
         }
       }
       startup_probe {
@@ -534,7 +534,7 @@ resource "google_cloud_run_v2_service" "gpu" {
         startup_cpu_boost = true
         limits = {
           cpu              = "6"
-          memory           = "30Gi"
+          memory           = "24Gi"
           "nvidia.com/gpu" = "1"
         }
       }

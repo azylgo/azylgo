@@ -40,7 +40,6 @@ resource "google_compute_region_backend_service" "model" {
   description           = "Content-free private backend for the ${each.key} Cloud Run slice."
   load_balancing_scheme = "INTERNAL_MANAGED"
   protocol              = "HTTP"
-  timeout_sec           = 1800
   enable_cdn            = false
   session_affinity      = "NONE"
 
@@ -117,7 +116,6 @@ resource "google_compute_region_backend_service" "gateway" {
   description           = "Content-free internal backend for the dossier gateway."
   load_balancing_scheme = "INTERNAL_MANAGED"
   protocol              = "HTTP"
-  timeout_sec           = 1800
   enable_cdn            = false
   session_affinity      = "NONE"
 

@@ -131,9 +131,12 @@ locals {
       model_id      = "PaddlePaddle/PaddleOCR-VL-1.6"
       artifact_path = var.artifact_paths.ocr
       cpu           = "6"
-      memory        = "30Gi"
+      # Cloud Run caps a 6-vCPU container at 24 GiB. Keep the reviewed
+      # 32-GiB service total by assigning the remaining memory to sidecars.
+      memory        = "24Gi"
       proxy_cpu     = "1"
-      proxy_memory  = "1Gi"
+      proxy_memory  = "4Gi"
+      secret_memory = "4Gi"
     }
     translation = {
       service_name  = "azylgo-private-ai-translation"
@@ -145,9 +148,10 @@ locals {
       model_id      = "google/madlad400-3b-mt"
       artifact_path = var.artifact_paths.translation
       cpu           = "6"
-      memory        = "30Gi"
+      memory        = "24Gi"
       proxy_cpu     = "1"
-      proxy_memory  = "1Gi"
+      proxy_memory  = "4Gi"
+      secret_memory = "4Gi"
     }
     retrieval = {
       service_name  = "azylgo-private-ai-retrieval"
@@ -162,6 +166,7 @@ locals {
       memory        = "14Gi"
       proxy_cpu     = "1"
       proxy_memory  = "1Gi"
+      secret_memory = "1Gi"
     }
   }
 }

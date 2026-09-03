@@ -116,6 +116,11 @@ test("five Cloud Run services are internal-only, scale-to-zero, instance-based a
   assert.match(source, /"nvidia\.com\/gpu"\s+=\s+"1"/);
   assert.match(source, /gpu_zonal_redundancy_disabled\s+=\s+true/);
   assert.match(source, /name\s+=\s+"gpu-supervisor"[\s\S]*?name\s+=\s+"AZYLGO_MANIFEST_PATH"[\s\S]*?local\.runtime_manifest_path/);
+  assert.doesNotMatch(source, /memory\s+=\s+"30Gi"/);
+  assert.match(source, /memory\s+=\s+each\.value\.secret_memory/);
+  assert.equal((locals.match(/memory\s+=\s+"24Gi"/g) || []).length, 2);
+  assert.equal((locals.match(/proxy_memory\s+=\s+"4Gi"/g) || []).length, 2);
+  assert.equal((locals.match(/secret_memory\s+=\s+"4Gi"/g) || []).length, 2);
 });
 
 test("every activation image must be an exact europe-west4 Artifact Registry digest", async () => {
@@ -174,6 +179,7 @@ test("origin is a private regional HTTPS ALB with a public-CA managed certificat
   assert.match(loadBalancers, /managed\[0\]\.state == "ACTIVE"/);
   assert.ok((loadBalancers.match(/load_balancing_scheme\s+=\s+"INTERNAL_MANAGED"/g) || []).length >= 3);
   assert.match(loadBalancers, /ports\s+=\s+\["8443"\]/);
+  assert.doesNotMatch(loadBalancers, /timeout_sec\s+=/);
   assert.match(network, /purpose\s+=\s+"SHARED_LOADBALANCER_VIP"/);
   assert.match(outputs, /validationOnly\s+=\s+true/);
   assert.match(outputs, /publicOriginRouteCreated\s+=\s+false/);
