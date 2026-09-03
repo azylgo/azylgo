@@ -17,6 +17,29 @@ const EXPECTED_IMAGES = [
   "boundary_proxy", "cloudflared", "gateway_runtime", "gpu_supervisor", "model_proxy",
   "ocr", "retrieval", "secret_bootstrap", "translation",
 ];
+const EXACT_GOVERNANCE_APPROVAL = Object.freeze({
+  controller: "AzylGo",
+  signerRole: "data-controller-and-production-owner",
+  authoritySource: "explicit-production-release-authorization-in-owner-controlled-codex-session-2026-09-01",
+  signatureType: "repository-record-bound-to-file-sha256-and-release-commit",
+  legalCounselOpinionClaimed: false,
+  scope: "inference-only-private-ai-production-v1",
+});
+const EXACT_GOVERNANCE_ACTIVATION_CONDITIONS = Object.freeze([
+  "all-container-signatures-and-sboms-verified",
+  "synthetic-multilingual-evaluation-passed",
+  "live-no-egress-and-scale-from-zero-recovery-passed",
+  "certificate-and-private-routing-evidence-passed",
+  "one-independent-release-review-passed",
+]);
+const REQUIRED_GOVERNANCE_RISK_IDS = Object.freeze([
+  "R1-data-exfiltration",
+  "R2-inaccurate-or-invented-output",
+  "R3-cross-dossier-access",
+  "R4-sensitive-data-retained-too-long",
+  "R5-model-or-image-supply-chain-substitution",
+  "R6-service-unavailability-or-cost-runaway",
+]);
 export const DISTRIBUTED_PREFLIGHT_CANDIDATE_ELIGIBILITY = Object.freeze({
   manifest: Object.freeze({
     schemaVersion: "azylgo.private-ai.manifest.v1",
@@ -75,6 +98,42 @@ function exactKeys(value, keys) {
 
 function fail(code) {
   throw new Error(code);
+}
+
+function validateGovernanceApproval(governance) {
+  const processing = governance?.processing;
+  const risks = Array.isArray(governance?.riskAssessment) ? governance.riskAssessment : [];
+  const riskIds = new Set(risks.map((risk) => risk?.id));
+  const operations = governance?.operations;
+  if (governance?.schemaVersion !== "azylgo.private-ai.dpia-operations-approval.v1"
+    || governance.recordId !== "private-ai-production-approval-2026-09-01"
+    || governance.decision !== "approved-with-mandatory-controls"
+    || governance.approvedAt !== "2026-09-01T14:26:50Z"
+    || !exactKeys(governance.approval, Object.keys(EXACT_GOVERNANCE_APPROVAL))
+    || Object.entries(EXACT_GOVERNANCE_APPROVAL).some(([key, value]) => governance.approval[key] !== value)
+    || processing?.automatedLegalDecisionMaking !== false
+    || processing?.modelTrainingFromDossierContent !== false
+    || processing?.externalHostedAiReceivesDossierContent !== false
+    || processing?.realDossierEvaluationAllowed !== false
+    || processing?.humanConfirmationRequiredForConsequentialOutput !== true
+    || !governance.mandatoryControls?.retentionAndPurge?.includes(
+      "audit-archive-accepts-only-pseudonymous-metadata-never-dossier-content",
+    )
+    || riskIds.size !== REQUIRED_GOVERNANCE_RISK_IDS.length
+    || REQUIRED_GOVERNANCE_RISK_IDS.some((riskId) => !riskIds.has(riskId))
+    || !risks.every((risk) => Array.isArray(risk?.controls) && risk.controls.length >= 3
+      && ["low", "medium"].includes(risk.residualRisk) && risk.accepted === true)
+    || !Array.isArray(operations?.activationConditions)
+    || canonicalJson(operations?.activationConditions)
+      !== canonicalJson(EXACT_GOVERNANCE_ACTIVATION_CONDITIONS)
+    || !operations?.onCallOwner || !operations?.privacyIncidentOwner || !operations?.costOwner
+    || !(operations?.incidentResponse?.length >= 5)
+    || !(operations?.keyRotation?.length >= 5)
+    || !(operations?.rollback?.length >= 4)
+    || governance.residualRiskDecision?.accepted !== true
+    || !(governance.residualRiskDecision?.reassessmentTriggers?.length >= 6)) {
+    fail("RISK_OPERATIONS_APPROVAL_INVALID");
+  }
 }
 
 function cloudBuildExecutionProfileSha256(spec) {
@@ -224,11 +283,7 @@ function validateReleaseInputs({ spec, manifest, profile, buildSet, gpu, network
     || gpu.gpu.inferenceDurationMs < 1 || !SHA256_DIGEST.test(gpu.syntheticOutputDigest || "")) {
     fail("GPU_PRODUCTION_EVIDENCE_INVALID");
   }
-  if (governance.schemaVersion !== "azylgo.private-ai.risk-operations-approval.v1" || governance.status !== "approved"
-    || !SHA256.test(governance.dpiaRecordDigest || "") || !SHA256.test(governance.operationsRecordDigest || "")
-    || typeof governance.approvedAt !== "string" || Number.isNaN(Date.parse(governance.approvedAt))) {
-    fail("RISK_OPERATIONS_APPROVAL_INVALID");
-  }
+  validateGovernanceApproval(governance);
 }
 
 function validateImageRecord(spec, name, definition, image) {

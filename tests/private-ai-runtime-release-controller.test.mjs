@@ -31,6 +31,7 @@ import {
   validateJobContractReceipt,
   validateRuntimePromotionSpec,
   validateS0BaseCandidate,
+  validatePhaseBGovernanceApproval,
   validateS1GovernanceRecord,
   validateStageProductionReceipt,
   validateVerificationReceipt,
@@ -52,6 +53,69 @@ const releaseBucket = "azylgo-private-ai-20260831-release-evidence-eu";
 
 function digest(value) {
   return createHash("sha256").update(String(value)).digest("hex");
+}
+
+// Phase B consumes the immutable external bootstrap record, not the mutable
+// repository governance record that becomes v2 at S1 promotion.
+function phaseBExternalGovernanceFixture() {
+  return {
+    schemaVersion: "azylgo.private-ai.dpia-operations-approval.v1",
+    recordId: "private-ai-production-approval-2026-09-01",
+    decision: "approved-with-mandatory-controls",
+    approvedAt: "2026-09-01T14:26:50Z",
+    approval: {
+      controller: "AzylGo",
+      signerRole: "data-controller-and-production-owner",
+      authoritySource: "explicit-production-release-authorization-in-owner-controlled-codex-session-2026-09-01",
+      signatureType: "repository-record-bound-to-file-sha256-and-release-commit",
+      legalCounselOpinionClaimed: false,
+      scope: "inference-only-private-ai-production-v1",
+    },
+    processing: {
+      automatedLegalDecisionMaking: false,
+      modelTrainingFromDossierContent: false,
+      externalHostedAiReceivesDossierContent: false,
+      realDossierEvaluationAllowed: false,
+      humanConfirmationRequiredForConsequentialOutput: true,
+    },
+    mandatoryControls: {
+      retentionAndPurge: [
+        "audit-archive-accepts-only-pseudonymous-metadata-never-dossier-content",
+      ],
+    },
+    riskAssessment: [
+      ["R1-data-exfiltration", "low"],
+      ["R2-inaccurate-or-invented-output", "medium"],
+      ["R3-cross-dossier-access", "low"],
+      ["R4-sensitive-data-retained-too-long", "medium"],
+      ["R5-model-or-image-supply-chain-substitution", "low"],
+      ["R6-service-unavailability-or-cost-runaway", "low"],
+    ].map(([id, residualRisk]) => ({
+      id,
+      controls: ["control-1", "control-2", "control-3"],
+      residualRisk,
+      accepted: true,
+    })),
+    operations: {
+      onCallOwner: "AzylGo production owner",
+      privacyIncidentOwner: "AzylGo data controller",
+      costOwner: "AzylGo production owner",
+      incidentResponse: ["disable", "stop", "rotate", "assess", "restore"],
+      keyRotation: ["tunnel", "model", "wrap", "tls", "kms"],
+      rollback: ["disable", "rollback", "preserve", "verify"],
+      activationConditions: [
+        "all-container-signatures-and-sboms-verified",
+        "synthetic-multilingual-evaluation-passed",
+        "live-no-egress-and-scale-from-zero-recovery-passed",
+        "certificate-and-private-routing-evidence-passed",
+        "one-independent-release-review-passed",
+      ],
+    },
+    residualRiskDecision: {
+      accepted: true,
+      reassessmentTriggers: ["training", "model", "region", "incident", "human-review", "retention"],
+    },
+  };
 }
 
 function ref(name, value = name) {
@@ -245,6 +309,25 @@ test("stage-candidate adds only exact isolatedEvidence and preserves the S0 base
   assert.equal(staged.manifest.activation.allowed, false);
   assert.equal(staged.manifest.isolatedEvidence.servingAllowed, false);
   assert.equal(staged.manifest.isolatedEvidence.realDossierDataAllowed, false);
+});
+
+test("Phase-B bootstrap accepts the immutable DPIA operations approval v1 and rejects altered governance", () => {
+  const governance = phaseBExternalGovernanceFixture();
+  assert.equal(validatePhaseBGovernanceApproval(governance), governance);
+
+  const rejected = structuredClone(governance);
+  rejected.decision = "rejected";
+  assert.throws(
+    () => validatePhaseBGovernanceApproval(rejected),
+    /PHASE_B_GOVERNANCE_BINDING_INVALID/u,
+  );
+
+  const s1Governance = structuredClone(governance);
+  s1Governance.schemaVersion = "azylgo.private-ai.dpia-operations-approval.v2";
+  assert.throws(
+    () => validatePhaseBGovernanceApproval(s1Governance),
+    /PHASE_B_GOVERNANCE_BINDING_INVALID/u,
+  );
 });
 
 test("stage-candidate Phase-B chain rejects unknown fields and wrong checked-in spec bindings before staging", async () => {
@@ -615,7 +698,7 @@ test("deterministic release objects resume only by byte-exact verification while
   assert.doesNotMatch(receiptText, /uploadDeterministic/u);
 });
 
-test("runtime staging reads launcher bytes and canonical Harmony transport by exact generation and digest", async () => {
+test("runtime staging keeps canonical internal records and accepts raw-bound external bootstrap JSON", async () => {
   const tempRoot = await mkdtemp(join(tmpdir(), "azylgo-runtime-tools-"));
   try {
     const object = `gs://${releaseBucket}/private-ai-release/phase-b/runtime-tools/launcher.py.json`;
@@ -630,6 +713,22 @@ test("runtime staging reads launcher bytes and canonical Harmony transport by ex
       records.downloadBytes({ object: `${object}#41`, sha256: "0".repeat(64) }, "LAUNCHER"),
       /LAUNCHER_DIGEST_MISMATCH/u,
     );
+
+    const externalObject = `gs://${releaseBucket}/private-ai-release/bootstrap/governance/v1.json`;
+    const externalValue = phaseBExternalGovernanceFixture();
+    const externalBytes = Buffer.from(`${JSON.stringify(externalValue, null, 2).replaceAll("\n", "\r\n")}\r\n`);
+    store.set(externalObject, { bytes: externalBytes, generation: "42" });
+    const externalReference = {
+      object: `${externalObject}#42`,
+      sha256: sha256Hex(externalBytes),
+    };
+    const external = await records.downloadExternalJson(externalReference, "PHASE_B_GOVERNANCE");
+    assert.deepEqual(external.value, externalValue);
+    assert.deepEqual(external.bytes, externalBytes);
+    await assert.rejects(
+      records.download(externalReference, "PHASE_B_GOVERNANCE"),
+      /PHASE_B_GOVERNANCE_BYTES_NOT_CANONICAL/u,
+    );
   } finally {
     await rm(tempRoot, { recursive: true, force: true });
   }
@@ -639,6 +738,8 @@ test("runtime staging reads launcher bytes and canonical Harmony transport by ex
   ]);
   assert.match(controllerText, /records\.downloadBytes\(launcherReference, "PHASE_B_GPU_LAUNCHER"\)/u);
   assert.match(controllerText, /records\.download\(harmonyTransportReference, "PHASE_B_HARMONY_TRANSPORT"\)/u);
+  assert.match(controllerText, /records\.downloadExternalJson\(distributedInputs\.network, "PHASE_B_NETWORK"\)/u);
+  assert.match(controllerText, /records\.downloadExternalJson\(distributedInputs\.governance, "PHASE_B_GOVERNANCE"\)/u);
   assert.match(contractText, /HARMONY_VOCAB_TRANSPORT_SHA256 = "f0aa9360d18c71cedd7d63d2edbb507f6256e1a87701451a8fc93102a90e4f2f"/u);
   assert.match(contractText, /harmonyBytes\.toString\("base64"\) !== harmonyTransport\.bytesBase64/u);
   assert.match(contractText, /sha256Hex\(harmonyBytes\) !== HARMONY_VOCAB_SHA256/u);
@@ -1138,9 +1239,12 @@ test("workflow and executor pin authority and contain one non-overridden execute
     controllerText.indexOf("async function stageCandidate"),
     controllerText.indexOf("function describeJob"),
   );
-  for (const code of [
-    "PHASE_A", "PHASE_A_BUILD_SET", "PHASE_B_GPU", "PHASE_B_DISTRIBUTED", "PHASE_B_NETWORK", "PHASE_B_GOVERNANCE",
-  ]) assert.match(stageCandidateText, new RegExp(`records\\.download\\([^)]*"${code}"`, "u"));
+  for (const code of ["PHASE_A", "PHASE_A_BUILD_SET", "PHASE_B_GPU", "PHASE_B_DISTRIBUTED"]) {
+    assert.match(stageCandidateText, new RegExp(`records\\.download\\([^)]*"${code}"`, "u"));
+  }
+  for (const code of ["PHASE_B_NETWORK", "PHASE_B_GOVERNANCE"]) {
+    assert.match(stageCandidateText, new RegExp(`records\\.downloadExternalJson\\([^)]*"${code}"`, "u"));
+  }
   assert.match(stageCandidateText, /validateCanonicalPhaseBChain/u);
   assert.match(contractText, /verifyPhaseAEvidence\(/u);
   assert.match(contractText, /validateProductionGpuEvidence\(/u);
