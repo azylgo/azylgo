@@ -86,7 +86,7 @@ resource "google_compute_forwarding_rule" "model" {
   network               = google_compute_network.runtime[0].id
   subnetwork            = google_compute_subnetwork.frontend[0].id
   ip_address            = google_compute_address.models[0].address
-  ports                 = [tostring(each.value.frontend_port)]
+  port_range            = tostring(each.value.frontend_port)
   target                = google_compute_region_target_http_proxy.model[each.key].id
   allow_global_access   = false
   no_automate_dns_zone  = true
@@ -182,7 +182,7 @@ resource "google_compute_forwarding_rule" "gateway" {
   network               = google_compute_network.runtime[0].id
   subnetwork            = google_compute_subnetwork.frontend[0].id
   ip_address            = google_compute_address.origin[0].address
-  ports                 = ["8443"]
+  port_range            = "8443"
   target                = google_compute_region_target_https_proxy.gateway[0].id
   allow_global_access   = false
   no_automate_dns_zone  = true

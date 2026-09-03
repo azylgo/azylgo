@@ -178,7 +178,8 @@ test("origin is a private regional HTTPS ALB with a public-CA managed certificat
   assert.match(loadBalancers, /certificate_manager_certificates/);
   assert.match(loadBalancers, /managed\[0\]\.state == "ACTIVE"/);
   assert.ok((loadBalancers.match(/load_balancing_scheme\s+=\s+"INTERNAL_MANAGED"/g) || []).length >= 3);
-  assert.match(loadBalancers, /ports\s+=\s+\["8443"\]/);
+  assert.match(loadBalancers, /port_range\s+=\s+"8443"/);
+  assert.doesNotMatch(loadBalancers, /^\s*ports\s+=/m);
   assert.doesNotMatch(loadBalancers, /timeout_sec\s+=/);
   assert.match(network, /purpose\s+=\s+"SHARED_LOADBALANCER_VIP"/);
   assert.match(outputs, /validationOnly\s+=\s+true/);
