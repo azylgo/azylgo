@@ -3,7 +3,7 @@
   "status": "authorized",
   "repository": "azylgo/azylgo",
   "ref": "refs/heads/main",
-  "sourceSha": "b04a150daa64dc0296037ef280f547da7f3a0b9e",
+  "sourceSha": "fb12eef47eed623d67c032ad3d118115e20723f8",
   "authorizedAt": "2026-09-03T23:00:18Z",
   "expiresAt": "2026-09-05T23:00:18Z",
   "authorizer": {
