@@ -4,18 +4,23 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 
 import {
+  selectReleaseAuthorizer,
   selectProtectedEnvironmentReviewer,
 } from "../private-ai/release/cloud-run-runtime/runtime-evidence-review.mjs";
 import {
   REVIEWED_EVIDENCE_CLAIMS,
   REVIEWED_EVIDENCE_CONTRACTS,
+  ownerBreakGlassAuthorizationSha256,
+  ownerBreakGlassConfirmation,
   validateActivationMeasurement,
+  validateOwnerBreakGlassAuthorization,
 } from "../private-ai/release/cloud-run-runtime/runtime-release-contract.mjs";
 import { canonicalJson } from "../private-ai/release/cloud-run-images/phase-evidence-contract.mjs";
 
 const sourceSha = "1".repeat(40);
 const reviewSha = "2".repeat(40);
 const sha = (value) => createHash("sha256").update(value).digest("hex");
+const evidenceBindingSha256 = sha("evidence-binding");
 const ref = (name, seed) => ({
   object: `gs://azylgo-private-ai-20260831-release-evidence-eu/${name}#42`,
   sha256: sha(seed),
@@ -40,47 +45,161 @@ test("protected-environment review selects one actual approval and emits only a 
       run_attempt: 1,
       event: "workflow_dispatch",
       head_sha: reviewSha,
-      triggering_actor: { id: 10, login: "dispatcher" },
+      actor: { id: 10, login: "dispatcher", node_id: "node-dispatcher" },
+      triggering_actor: { id: 11, login: "rerunner", node_id: "node-rerunner" },
     },
     approvals: [{
       state: "approved",
       environments: [{ name: "private-ai-image-release-phase-b" }],
       user: { id: 20, login: "reviewer", node_id: "MDQ6VXNlcjIw" },
     }],
+    evidenceBindingSha256,
     now: new Date("2026-09-03T01:02:03.000Z"),
   });
   assert.deepEqual(Object.keys(reviewer).sort(), [
-    "decision", "environment", "identitySha256", "kind", "reviewedAt",
-  ]);
+    "authorizationRecordPath", "authorizationRecordRawSha256", "authorizationSha256", "authorizedAt",
+    "decision", "environment", "evidenceBindingSha256", "identitySha256", "independentReviewCompleted",
+    "kind", "ownerBreakGlassAuthorizationRecorded", "recordedAt",
+  ].sort());
   assert.match(reviewer.identitySha256, /^[a-f0-9]{64}$/u);
-  assert.equal(reviewer.reviewedAt, "2026-09-03T01:02:03.000Z");
+  assert.equal(reviewer.recordedAt, "2026-09-03T01:02:03.000Z");
+  assert.equal(reviewer.independentReviewCompleted, true);
+  assert.equal(reviewer.ownerBreakGlassAuthorizationRecorded, false);
   assert.doesNotMatch(JSON.stringify(reviewer), /dispatcher|reviewer|MDQ6/u);
 });
 
-test("the authenticated owner may approve their run, while no or ambiguous approval fails closed", () => {
+test("protected review rejects self-review, missing approval and ambiguous approval", () => {
   const run = {
     id: 987654321,
     run_attempt: 1,
     event: "workflow_dispatch",
     head_sha: reviewSha,
-    triggering_actor: { id: 10, login: "dispatcher" },
+    actor: { id: 10, login: "dispatcher", node_id: "node-dispatcher" },
+    triggering_actor: { id: 11, login: "rerunner", node_id: "node-rerunner" },
   };
   const approval = (id, login) => ({
     state: "approved",
     environments: [{ name: "private-ai-image-release-phase-b" }],
     user: { id, login, node_id: `node-${id}` },
   });
-  assert.throws(() => selectProtectedEnvironmentReviewer({ approvals: [], run, workflow }),
+  assert.throws(() => selectProtectedEnvironmentReviewer({ approvals: [], run, workflow, evidenceBindingSha256 }),
     /EXACTLY_ONE_INDEPENDENT_PROTECTED_REVIEW_REQUIRED/u);
-  const ownerReview = selectProtectedEnvironmentReviewer({
+  assert.throws(() => selectProtectedEnvironmentReviewer({
     approvals: [approval(10, "dispatcher")], run, workflow,
+    evidenceBindingSha256,
     now: new Date("2026-09-03T01:02:03.000Z"),
-  });
-  assert.equal(ownerReview.kind, "protected-environment-review");
-  assert.match(ownerReview.identitySha256, /^[a-f0-9]{64}$/u);
+  }), /PROTECTED_REVIEWER_MUST_DIFFER_FROM_WORKFLOW_ACTORS/u);
+  assert.throws(() => selectProtectedEnvironmentReviewer({
+    approvals: [approval(11, "rerunner")], run, workflow,
+    evidenceBindingSha256,
+    now: new Date("2026-09-03T01:02:03.000Z"),
+  }), /PROTECTED_REVIEWER_MUST_DIFFER_FROM_WORKFLOW_ACTORS/u);
   assert.throws(() => selectProtectedEnvironmentReviewer({
     approvals: [approval(20, "first"), approval(21, "second")], run, workflow,
+    evidenceBindingSha256,
   }), /EXACTLY_ONE_INDEPENDENT_PROTECTED_REVIEW_REQUIRED/u);
+  const rerunWorkflow = { ...workflow, runAttempt: "2" };
+  const rerun = {
+    ...run,
+    run_attempt: 2,
+    actor: { id: 20, login: "original-reviewer", node_id: "node-original-reviewer" },
+    triggering_actor: { id: 30, login: "rerunner", node_id: "node-rerunner" },
+  };
+  assert.throws(() => selectProtectedEnvironmentReviewer({
+    approvals: [approval(20, "original-reviewer")],
+    run: rerun,
+    workflow: rerunWorkflow,
+    evidenceBindingSha256,
+  }), /PROTECTED_REVIEWER_MUST_DIFFER_FROM_WORKFLOW_ACTORS/u);
+});
+
+test("owner break-glass is explicit, S0/R/run/evidence bound and never claims independent review", async () => {
+  const authorizationBytes = await readFile(new URL(
+    "../private-ai/governance/owner-break-glass-authorization.2026-09-03.json", import.meta.url));
+  const ownerAuthorization = JSON.parse(authorizationBytes);
+  const ownerSourceSha = ownerAuthorization.sourceSha;
+  const ownerAuthorizationRecordSha256 = sha(authorizationBytes);
+  const run = {
+    id: 987654321,
+    run_attempt: 1,
+    event: "workflow_dispatch",
+    head_sha: reviewSha,
+    created_at: "2026-09-03T14:40:00Z",
+    actor: { id: 311873853, login: "azylgo", node_id: "U_kgDOEpbRPQ" },
+    triggering_actor: { id: 311873853, login: "azylgo", node_id: "U_kgDOEpbRPQ" },
+  };
+  const args = {
+    run,
+    workflow,
+    sourceSha: ownerSourceSha,
+    authorizationMode: "owner-break-glass-v1",
+    ownerConfirmation: `AUTHORIZE_PRIVATE_AI_OWNER_BREAK_GLASS_V1:${ownerSourceSha}:${reviewSha}:INDEPENDENT_REVIEW_NOT_COMPLETED`,
+    ownerAuthorizationRecordSha256,
+    ownerAuthorization,
+    ownerAuthorizationRawSha256: ownerAuthorizationRecordSha256,
+    evidenceBindingSha256,
+    now: new Date("2026-09-03T14:50:00Z"),
+  };
+  const authorization = selectReleaseAuthorizer(args);
+  assert.equal(authorization.kind, "repository-owner-break-glass-authorization");
+  assert.equal(authorization.decision, "owner-authorized");
+  assert.equal(authorization.independentReviewCompleted, false);
+  assert.equal(authorization.ownerBreakGlassAuthorizationRecorded, true);
+  assert.equal(authorization.authorizedAt, "2026-09-03T14:40:00.000Z");
+  assert.equal(authorization.recordedAt, "2026-09-03T14:50:00.000Z");
+  assert.equal(authorization.authorizationSha256, ownerBreakGlassAuthorizationSha256({
+    authorizationRecordRawSha256: ownerAuthorizationRecordSha256,
+    sourceSha: ownerSourceSha,
+    reviewSha,
+    workflow,
+    authorizerIdentitySha256: authorization.identitySha256,
+    evidenceBindingSha256,
+    ownerConfirmation: ownerBreakGlassConfirmation({ sourceSha: ownerSourceSha, reviewSha }),
+    authorizedAt: authorization.authorizedAt,
+  }));
+  for (const boundary of [ownerAuthorization.authorizedAt, ownerAuthorization.expiresAt]) {
+    const atBoundary = selectReleaseAuthorizer({
+      ...args,
+      run: { ...run, created_at: boundary },
+      now: new Date("2026-09-06T00:00:00Z"),
+    });
+    assert.equal(atBoundary.authorizedAt, new Date(boundary).toISOString());
+  }
+  assert.throws(() => selectReleaseAuthorizer({ ...args, ownerConfirmation: "wrong" }),
+    /OWNER_BREAK_GLASS_AUTHORIZATION_INPUT_INVALID/u);
+  assert.throws(() => selectReleaseAuthorizer({ ...args, run: { ...run, run_attempt: 2 } }),
+    /PROTECTED_ENVIRONMENT_REVIEW_CONTEXT_INVALID|OWNER_BREAK_GLASS_AUTHORIZATION_INPUT_INVALID/u);
+  assert.throws(() => selectReleaseAuthorizer({
+    ...args,
+    run: {
+      ...run,
+      actor: { ...run.actor, id: 1, node_id: "node-other" },
+    },
+  }), /OWNER_BREAK_GLASS_ACTOR_NOT_REPOSITORY_OWNER/u);
+  assert.throws(() => selectReleaseAuthorizer({
+    ...args,
+    run: { ...run, created_at: "2026-09-03T14:32:26.999Z" },
+  }), /OWNER_BREAK_GLASS_AUTHORIZATION_RECORD_INVALID/u);
+  assert.throws(() => selectReleaseAuthorizer({
+    ...args,
+    run: { ...run, created_at: "2026-09-05T14:32:27.001Z" },
+    now: new Date("2026-09-05T14:33:00Z"),
+  }), /OWNER_BREAK_GLASS_AUTHORIZATION_RECORD_INVALID/u);
+  for (const alteredRecord of [
+    { ...ownerAuthorization, expiresAt: "invalid" },
+    { ...ownerAuthorization, expiresAt: ownerAuthorization.authorizedAt },
+  ]) {
+    assert.throws(
+      () => validateOwnerBreakGlassAuthorization(alteredRecord, { sourceSha: ownerSourceSha }),
+      /OWNER_BREAK_GLASS_AUTHORIZATION_RECORD_INVALID/u,
+    );
+  }
+  const missingExpiry = structuredClone(ownerAuthorization);
+  delete missingExpiry.expiresAt;
+  assert.throws(
+    () => validateOwnerBreakGlassAuthorization(missingExpiry, { sourceSha: ownerSourceSha }),
+    /OWNER_BREAK_GLASS_AUTHORIZATION_RECORD_INVALID/u,
+  );
 });
 
 test("every measurement cryptographically names the real Gate-A inputs", () => {
@@ -141,6 +260,22 @@ test("review workflow is main-only, protected, read-only in GitHub, and uses the
   assert.doesNotMatch(workflowText, /(?:actions|contents): write/u);
   assert.match(workflowText, /git merge-base --is-ancestor "\$\{INPUT_S0_SHA\}" "\$\{GITHUB_SHA\}"/u);
   assert.match(workflowText, /PUBLISH_PRIVATE_AI_RUNTIME_REVIEW_EVIDENCE/u);
+  assert.match(workflowText, /owner-break-glass-v1/u);
+  assert.match(workflowText, /INDEPENDENT_REVIEW_NOT_COMPLETED/u);
+  assert.match(workflowText, /test "\$\{GITHUB_ACTOR\}" = "\$\{EXPECTED_OWNER_GITHUB_LOGIN\}"/u);
+  assert.match(workflowText, /test "\$\{GITHUB_TRIGGERING_ACTOR\}" = "\$\{EXPECTED_OWNER_GITHUB_LOGIN\}"/u);
+  assert.match(workflowText, /test "\$\{GITHUB_ACTOR_ID\}" = "\$\{EXPECTED_OWNER_GITHUB_ACTOR_ID\}"/u);
+  const producerJob = workflowText.slice(
+    workflowText.indexOf("produce_gate_a:"),
+    workflowText.indexOf("review_and_publish:"),
+  );
+  for (const marker of [
+    "GITHUB_ACTOR}", "GITHUB_TRIGGERING_ACTOR}", "GITHUB_ACTOR_ID}", "payload.created_at",
+  ]) {
+    assert.ok(producerJob.indexOf(marker) >= 0);
+    assert.ok(producerJob.indexOf(marker) < producerJob.indexOf("google-github-actions/auth"));
+  }
+  assert.match(workflowText, /payload\.created_at/u);
   assert.match(workflowText, /tests\/private-ai-runtime-evidence-job\.test\.mjs/u);
   assert.match(implementationText, /actions\/runs\/\$\{workflow\.runId\}.*approvals/su);
   assert.match(implementationText, /new GcsRecords\(options\)/u);

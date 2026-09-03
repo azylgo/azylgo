@@ -5,7 +5,7 @@ This directory contains the fail-closed bridge from immutable image Phase A/B ev
 ## Source semantics
 
 - **S0** is the exact merged `main` SHA whose checked-in `candidate-disabled` manifest and profile produced Phase A, Phase B, and the isolated live runtime evidence. Every S0 receipt has `sourceSha=S0` and has no `promotionSha` field.
-- **R** is a later immutable `main` SHA containing the final measurement/review workflow implementations. The 12 measurements, reviewed envelopes, and promotion request are produced after R exists, are stored as generation-qualified objects, and bind `reviewSha=R` plus the exact workflow blob at R. They are never checked into R and therefore do not self-reference its Git SHA.
+- **R** is a later immutable `main` SHA containing the final measurement/review workflow implementations. The 12 measurements, authorization-bound envelopes, and promotion request are produced after R exists, are stored as generation-qualified objects, and bind `reviewSha=R` plus the exact workflow blob at R. They are never checked into R and therefore do not self-reference its Git SHA.
 - **P** is a descendant of R containing the exact deterministic `production-active` manifest, `release-approved` profile, and `deploymentReady=true` Cloudflare boundary prepared from the R-bound request. None of those three checked-in artifact bytes contains P. The stage-production receipt is created only after P exists and binds `sourceSha=S0`, `reviewSha=R`, and `promotionSha=P`.
 - S0, R, and P must be distinct and ordered ancestors. The workflow checks out full history using the existing read-only repository permission and verifies `S0` is an ancestor of `R` and `R` is an ancestor of `P` locally with Git before WIF authentication. The complete R-to-P diff must contain modifications to exactly the three recorded production artifact paths and nothing else. No API write scope or additional token permission is used.
 
@@ -74,7 +74,9 @@ Confirmation phrase: `VERIFY_PRIVATE_AI_RUNTIME_EVIDENCE`.
 
 ### `prepare-promotion-artifacts`
 
-This read-only preparation operation runs at R. Its input is a canonical `azylgo.private-ai.runtime-promotion-request.v2` with S0, R, the exact stage and verification receipt references, an exact `.github/workflows/private-ai-runtime-evidence-review.yml` protected-environment binding at R, and exactly 12 generation-qualified reviewed evidence records. Every evidence key has a distinct v2 schema. Each reviewed envelope and underlying measurement binds S0, R, the runtime receipt chain, the exact producing workflow, and an approved protected-environment reviewer identity digest. The controller reads the workflow blob at R and requires its SHA-256 to equal the measurement producer's `implementationSha256`.
+This read-only preparation operation runs at R. Its input is a canonical `azylgo.private-ai.runtime-promotion-request.v3` with S0, R, the exact stage and verification receipt references, an exact `.github/workflows/private-ai-runtime-evidence-review.yml` environment binding at R, and exactly 12 generation-qualified authorization-bound evidence records. Every evidence key has a distinct v3 schema. Each envelope and underlying measurement binds S0, R, the runtime receipt chain, the exact producing workflow, the common evidence-set digest, and either an independent protected-environment review or an explicit repository-owner break-glass authorization that records `independentReviewCompleted: false`. The controller reads the workflow and, for break-glass, the authorization record blobs at R and verifies their SHA-256 bindings before promotion.
+
+Independent protected-environment review is the preferred authorization mode. Repository-owner break-glass is exceptional and is allowed only when required reviewer protection is unavailable: its authorization must be explicit, expire at a finite `expiresAt`, remain valid when the workflow run starts, and bind the exact S0, R, evidence set, workflow run and first run attempt. It preserves every technical, DPIA and operational gate, records `independentReviewCompleted: false`, and is neither an independent review, a legal opinion nor a reusable standing waiver.
 
 The `dpia_approval` measurement additionally requires the human-governance recorder kind and exact raw-SHA bindings to the v2 repository governance record and current Polish privacy policy at R. The governance record must approve `S1-sealed-document-analysis` and real-dossier evaluation, retain human confirmation, training and hosted-AI prohibitions, name operational/privacy/cost owners, accept residual risk, and explicitly claim no legal-counsel opinion. Its signature type is `repository-record-bound-by-review-evidence-at-review-commit`: the external R-bound measurement supplies the digest, so the repository record does not self-reference a future commit. The production boundary carries those two exact digests and permits real-dossier evaluation only after all 12 records pass. Claims-only/self-declared envelopes, unknown keys, missing real records, content-like fields, naked hex digests, workflow files absent from R, the old v1 governance record, or a stale privacy-policy digest are rejected.
 
@@ -86,7 +88,7 @@ This operation runs only at P and consumes the same R-bound promotion request. I
 
 `runtime-candidates/<S0>/reviews/<R>/promotions/<P>/...`
 
-It never replaces those deterministic objects. The v2 stage-production receipt remains strictly create-only, contains S0, R, and P, and is itself activation-ineligible: staging reviewed production artifacts is not a substitute for the separately reviewed Terraform activation and Worker deployment.
+It never replaces those deterministic objects. The v4 stage-production receipt remains strictly create-only, contains S0, R, and P, and is itself activation-ineligible: staging release-authorized production artifacts is not a substitute for the separately reviewed Terraform activation and Worker deployment.
 
 Confirmation phrase: `STAGE_PRIVATE_AI_RUNTIME_PRODUCTION`.
 
@@ -107,7 +109,9 @@ Worker digests are SHA-256 values of canonical projection records containing the
 | `noEgressTestDigest` | `no_egress` |
 | `recoveryExerciseDigest` | `scale_to_zero_recovery` |
 | `dpiaApprovalDigest` | `dpia_approval` |
-| `independentReviewDigest` | all 12 records in fixed order |
+| `independentReviewDigest` | all 12 authorization-bound records in fixed order |
+
+`independentReviewDigest` is the existing Worker boundary field name. Under owner break-glass it still binds the complete 12-record set, but the bound records explicitly state that independent review was not completed.
 
 ## Required Terraform and IAM interface
 
@@ -129,7 +133,7 @@ No role may grant list, delete, update, bucket administration, service update, o
 3. Run `stage-candidate` with the Phase-B generation and raw SHA.
 4. Apply the reviewed candidate-only Terraform plan with the exact stage receipt and `activate_runtime=false`; consume its job-contract wrapper receipt.
 5. Run `run-evidence`, then `verify-receipt`.
-6. Commit the exact evidence/review workflow implementation, the truthful v2 S1 governance reapproval, and the current privacy notice as R. Produce and independently review all 12 R-bound measurement/envelope pairs and the R-bound promotion request. Until those real objects exist, `TWELVE_REAL_REVIEWED_ACTIVATION_RECORDS_REQUIRED` and `APPROVED_DPIA_AND_OPERATIONS_GATES_REQUIRED` remain explicit blockers. Owner deployment authorization is not represented as an independent reviewer or legal opinion.
+6. Commit the exact evidence/review workflow implementation, the truthful v2 S1 governance reapproval, and the current privacy notice as R. Produce all 12 R-bound measurement/envelope pairs and the R-bound promotion request, then authorize that complete evidence set through the preferred independent protected-environment review or the exceptional explicit, unexpired, run-bound owner break-glass mode described above. Until those real objects exist, `TWELVE_REAL_REVIEWED_ACTIVATION_RECORDS_REQUIRED` and `APPROVED_DPIA_AND_OPERATIONS_GATES_REQUIRED` remain explicit blockers. Owner break-glass is recorded as owner authorization with `independentReviewCompleted: false`; it is not represented as an independent reviewer or legal opinion.
 7. Run `prepare-promotion-artifacts` at R. Copy its three deterministic outputs to the recorded repository paths and commit only those promotion artifacts as descendant P.
 8. Run `stage-production` at P with the same request. Use the resulting S0+R+P receipt as an input to separately reviewed Terraform activation and route-free Cloudflare Worker deployment. Connect the main cabinet only after those live receipts succeed.
 

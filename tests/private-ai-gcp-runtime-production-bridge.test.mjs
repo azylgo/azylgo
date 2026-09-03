@@ -178,7 +178,7 @@ test("activation is bound to an exact S0-R-P production manifest generation and 
   assert.match(outputs, /stageProductionReceipt = var\.activate_runtime/);
   assert.match(wrapper, /function Assert-ActivationPromotionContract/);
   assert.match(wrapper, /ACTIVATION_PROMOTION_RAW_SHA256_MISMATCH/);
-  assert.match(wrapper, /azylgo\.private-ai\.runtime-stage-production-receipt\.v3/);
+  assert.match(wrapper, /azylgo\.private-ai\.runtime-stage-production-receipt\.v4/);
   assert.match(wrapper, /receipt\.reviewSha -cne \$reviewSha/);
   assert.match(wrapper, /receipt\.production\.manifest\.object -cne \$manifestObject/);
   assert.match(wrapper, /\$distributedAttestation -cne \$ExpectedProductionPreflightObjectPath/);

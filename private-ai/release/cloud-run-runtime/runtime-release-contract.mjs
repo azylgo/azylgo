@@ -22,18 +22,22 @@ export const JOB_CONTRACT_RECEIPT_SCHEMA = "azylgo.private-ai.runtime-evidence-j
 export const EXECUTION_INTENT_SCHEMA = "azylgo.private-ai.runtime-evidence-execution-intent.v1";
 export const RUN_EVIDENCE_RECEIPT_SCHEMA = "azylgo.private-ai.runtime-run-evidence-receipt.v1";
 export const VERIFY_EVIDENCE_RECEIPT_SCHEMA = "azylgo.private-ai.runtime-verify-evidence-receipt.v1";
-export const RUNTIME_PROMOTION_SPEC_SCHEMA = "azylgo.private-ai.runtime-promotion-spec.v2";
-export const PROMOTION_REQUEST_SCHEMA = "azylgo.private-ai.runtime-promotion-request.v2";
-export const REVIEWED_EVIDENCE_SCHEMA = "azylgo.private-ai.reviewed-activation-evidence.v2";
-export const PROMOTION_ARTIFACT_PLAN_SCHEMA = "azylgo.private-ai.runtime-promotion-artifact-plan.v2";
-export const PROMOTION_BUNDLE_SCHEMA = "azylgo.private-ai.runtime-promotion-bundle.v2";
-export const STAGE_PRODUCTION_BUNDLE_SCHEMA = "azylgo.private-ai.runtime-stage-production-bundle.v1";
-export const STAGE_PRODUCTION_RECEIPT_SCHEMA = "azylgo.private-ai.runtime-stage-production-receipt.v3";
+export const RUNTIME_PROMOTION_SPEC_SCHEMA = "azylgo.private-ai.runtime-promotion-spec.v3";
+export const PROMOTION_REQUEST_SCHEMA = "azylgo.private-ai.runtime-promotion-request.v3";
+export const REVIEWED_EVIDENCE_SCHEMA = "azylgo.private-ai.reviewed-activation-evidence.v3";
+export const PROMOTION_ARTIFACT_PLAN_SCHEMA = "azylgo.private-ai.runtime-promotion-artifact-plan.v3";
+export const PROMOTION_BUNDLE_SCHEMA = "azylgo.private-ai.runtime-promotion-bundle.v3";
+export const STAGE_PRODUCTION_BUNDLE_SCHEMA = "azylgo.private-ai.runtime-stage-production-bundle.v2";
+export const STAGE_PRODUCTION_RECEIPT_SCHEMA = "azylgo.private-ai.runtime-stage-production-receipt.v4";
 export const PRODUCTION_PREFLIGHT_SCHEMA = "azylgo.private-ai.preflight.v1";
 export const PRODUCTION_PREFLIGHT_EXECUTION_SCHEMA = "azylgo.private-ai.production-preflight-execution.v1";
 export const RUNTIME_EVIDENCE_REVIEW_WORKFLOW = ".github/workflows/private-ai-runtime-evidence-review.yml";
 export const PRIVATE_AI_GOVERNANCE_RECORD_PATH = "private-ai/governance/dpia-and-operational-approval.2026-09-01.json";
 export const PRIVATE_AI_PRIVACY_POLICY_PATH = "app/content/privacy-policy-pl.ts";
+export const OWNER_BREAK_GLASS_RECORD_PATH = "private-ai/governance/owner-break-glass-authorization.2026-09-03.json";
+export const OWNER_BREAK_GLASS_AUTHORIZATION_SCHEMA = "azylgo.private-ai.owner-break-glass-authorization.v1";
+export const OWNER_BREAK_GLASS_PUBLICATION_AUTHORIZATION_SCHEMA =
+  "azylgo.private-ai.owner-break-glass-publication-authorization.v1";
 export const PRIVATE_AI_APPLICATION_PROFILE = "S1-sealed-document-analysis";
 
 export const RUNTIME_PROMOTION_INPUT_BLOCKERS = Object.freeze([
@@ -129,8 +133,8 @@ export const WORKER_EVIDENCE_INPUTS = Object.freeze({
 
 const REVIEWED_CLAIMS = Object.freeze({
   profile_contract: Object.freeze([
-    "fiveServiceTopologyReviewed", "independentReviewCompleted", "privateIngressReviewed",
-    "profileMatchesCandidate",
+    "fiveServiceTopologyReviewed", "independentReviewCompleted", "ownerBreakGlassAuthorizationRecorded",
+    "releaseAuthorizationRecorded", "privateIngressReviewed", "profileMatchesCandidate",
   ]),
   runtime_compatibility: Object.freeze([
     "runtimeEvidenceVerified", "singleTaskZeroRetryVerified", "syntheticOnlyVerified",
@@ -174,8 +178,8 @@ export const REVIEWED_EVIDENCE_CONTRACTS = Object.freeze(Object.fromEntries(
   TERRAFORM_EVIDENCE_KEYS.map((key) => {
     const slug = key.replaceAll("_", "-");
     return [key, Object.freeze({
-      reviewedSchemaVersion: `azylgo.private-ai.reviewed-activation-evidence.${slug}.v2`,
-      measurementSchemaVersion: `azylgo.private-ai.activation-measurement.${slug}.v2`,
+      reviewedSchemaVersion: `azylgo.private-ai.reviewed-activation-evidence.${slug}.v3`,
+      measurementSchemaVersion: `azylgo.private-ai.activation-measurement.${slug}.v3`,
       claims: REVIEWED_CLAIMS[key],
     })];
   }),
@@ -203,6 +207,11 @@ const RUNTIME_PROMOTION_SPEC_GOVERNANCE = Object.freeze({
   realDossierEvaluationAllowed: true,
   legalCounselOpinionClaimed: false,
 });
+
+const RUNTIME_REVIEW_AUTHORIZATION_MODES = Object.freeze([
+  "protected-environment-review",
+  "repository-owner-break-glass-authorization",
+]);
 
 const S1_GOVERNANCE_ACTIVATION_CONDITIONS = Object.freeze([
   "all-container-signatures-and-sboms-verified",
@@ -272,7 +281,8 @@ export function validateRuntimePromotionSpec(value) {
   requireExactKeys(value.evidence, [
     "requiredCount", "keys", "generationQualified", "claimsOnlyAllowed",
     "reviewWorkflow", "reviewWorkflowRequiredAtReviewSha", "producerImplementationBoundToReviewSha",
-    "reviewerIdentityBound",
+    "reviewerIdentityBound", "authorizationDigestBound", "authorizationModes",
+    "ownerBreakGlassIndependentReviewClaimed",
   ], "RUNTIME_PROMOTION_EVIDENCE_POLICY_SCHEMA_INVALID");
   if (value.evidence.requiredCount !== TERRAFORM_EVIDENCE_KEYS.length
     || canonicalJson(value.evidence.keys) !== canonicalJson(TERRAFORM_EVIDENCE_KEYS)
@@ -281,6 +291,9 @@ export function validateRuntimePromotionSpec(value) {
     || value.evidence.reviewWorkflowRequiredAtReviewSha !== true
     || value.evidence.producerImplementationBoundToReviewSha !== true
     || value.evidence.reviewerIdentityBound !== true
+    || value.evidence.authorizationDigestBound !== true
+    || canonicalJson(value.evidence.authorizationModes) !== canonicalJson(RUNTIME_REVIEW_AUTHORIZATION_MODES)
+    || value.evidence.ownerBreakGlassIndependentReviewClaimed !== false
     || canonicalJson(value.runtimeInputBlockers) !== canonicalJson(RUNTIME_PROMOTION_INPUT_BLOCKERS)) {
     fail("RUNTIME_PROMOTION_EVIDENCE_POLICY_INVALID");
   }
@@ -1565,6 +1578,177 @@ function validateRepositoryGovernanceBinding(value, code) {
   return value;
 }
 
+export function validateOwnerBreakGlassAuthorization(value, { sourceSha, exercisedAt = undefined }) {
+  const boundaryKeys = [
+    "runtimeEvidenceRequired", "noEgressVerificationRequired", "signatureAndSbomVerificationRequired",
+    "dpiaAndHumanReviewControlsRequired",
+  ];
+  const timestampPattern = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/u;
+  const recordAuthorizedAt = Date.parse(value?.authorizedAt || "");
+  const expiresAt = Date.parse(value?.expiresAt || "");
+  const exercisedTimestamp = exercisedAt === undefined ? undefined : Date.parse(exercisedAt || "");
+  if (!exactKeys(value, [
+    "schemaVersion", "status", "repository", "ref", "sourceSha", "authorizedAt", "expiresAt",
+    "authorizer", "scope", "safetyBoundary",
+  ]) || value.schemaVersion !== OWNER_BREAK_GLASS_AUTHORIZATION_SCHEMA
+    || value.status !== "authorized" || value.repository !== "azylgo/azylgo" || value.ref !== "refs/heads/main"
+    || value.sourceSha !== sourceSha || !GIT_SHA.test(value.sourceSha || "")
+    || typeof value.authorizedAt !== "string" || !timestampPattern.test(value.authorizedAt)
+    || typeof value.expiresAt !== "string" || !timestampPattern.test(value.expiresAt)
+    || !Number.isFinite(recordAuthorizedAt) || !Number.isFinite(expiresAt) || expiresAt <= recordAuthorizedAt
+    || (exercisedAt !== undefined && (!Number.isFinite(exercisedTimestamp)
+      || exercisedTimestamp < recordAuthorizedAt || exercisedTimestamp > expiresAt))
+    || !exactKeys(value.authorizer, [
+      "githubLogin", "ownerIdentitySha256", "role", "authoritySource", "independentReviewClaimed",
+    ]) || value.authorizer.githubLogin !== "azylgo"
+    || value.authorizer.ownerIdentitySha256 !== "d156f9a5bb5c9a98f127efda0aad6df979a2a11658f43903ad101805b7960646"
+    || value.authorizer.role !== "repository-owner-and-production-owner"
+    || value.authorizer.authoritySource
+      !== "explicit-production-release-authorization-in-owner-controlled-codex-session-2026-09-03"
+    || value.authorizer.independentReviewClaimed !== false
+    || !exactKeys(value.scope, [
+      "release", "waivedCondition", "replacementCondition", "reason", "workflowRunBoundAtPublication",
+    ]) || value.scope.release !== "private-ai-production-v1"
+    || value.scope.waivedCondition !== "one-independent-release-review-passed"
+    || value.scope.replacementCondition !== "one-owner-break-glass-release-authorization-recorded"
+    || value.scope.reason !== "repository-environment-has-no-required-reviewer-protection"
+    || value.scope.workflowRunBoundAtPublication !== true
+    || !exactKeys(value.safetyBoundary, boundaryKeys)
+    || boundaryKeys.some((key) => value.safetyBoundary[key] !== true)) {
+    fail("OWNER_BREAK_GLASS_AUTHORIZATION_RECORD_INVALID");
+  }
+  return value;
+}
+
+export function ownerBreakGlassConfirmation({ sourceSha, reviewSha }) {
+  requireSourceSha(sourceSha);
+  requireSourceSha(reviewSha, "REVIEW_SHA_INVALID");
+  if (sourceSha === reviewSha) fail("OWNER_BREAK_GLASS_AUTHORIZATION_INPUT_INVALID");
+  return `AUTHORIZE_PRIVATE_AI_OWNER_BREAK_GLASS_V1:${sourceSha}`
+    + `:${reviewSha}:INDEPENDENT_REVIEW_NOT_COMPLETED`;
+}
+
+export function ownerBreakGlassAuthorizationSha256({
+  authorizationRecordRawSha256,
+  sourceSha,
+  reviewSha,
+  workflow,
+  authorizerIdentitySha256,
+  evidenceBindingSha256,
+  ownerConfirmation,
+  authorizedAt,
+}) {
+  validateEvidenceWorkflowProvenance(workflow, reviewSha, "OWNER_BREAK_GLASS_AUTHORIZATION_WORKFLOW");
+  const expectedConfirmation = ownerBreakGlassConfirmation({ sourceSha, reviewSha });
+  if (workflow.runAttempt !== "1"
+    || !SHA256.test(authorizationRecordRawSha256 || "")
+    || !SHA256.test(authorizerIdentitySha256 || "")
+    || !SHA256.test(evidenceBindingSha256 || "")
+    || ownerConfirmation !== expectedConfirmation
+    || typeof authorizedAt !== "string" || !Number.isFinite(Date.parse(authorizedAt))) {
+    fail("OWNER_BREAK_GLASS_AUTHORIZATION_INPUT_INVALID");
+  }
+  return sha256Hex(canonicalJson({
+    schemaVersion: OWNER_BREAK_GLASS_PUBLICATION_AUTHORIZATION_SCHEMA,
+    authorizationMode: "owner-break-glass-v1",
+    authorizationRecordPath: OWNER_BREAK_GLASS_RECORD_PATH,
+    authorizationRecordRawSha256,
+    sourceSha,
+    reviewSha,
+    repository: workflow.repository,
+    ref: workflow.ref,
+    workflow: workflow.workflow,
+    runId: workflow.runId,
+    runAttempt: workflow.runAttempt,
+    environment: workflow.environment,
+    eventName: workflow.eventName,
+    authorizerIdentitySha256,
+    evidenceBindingSha256,
+    confirmationSha256: rawSha256(Buffer.from(ownerConfirmation)),
+    authorizedAt,
+  }));
+}
+
+const RELEASE_AUTHORIZATION_FIELDS = Object.freeze([
+  "kind", "environment", "decision", "identitySha256", "authorizationSha256",
+  "authorizationRecordPath", "authorizationRecordRawSha256", "evidenceBindingSha256",
+  "independentReviewCompleted", "ownerBreakGlassAuthorizationRecorded", "authorizedAt", "recordedAt",
+]);
+
+function validateReleaseAuthorization(value, code, {
+  subjectSha256 = undefined,
+  measurementRecordedAt = undefined,
+  expectedEvidenceBindingSha256 = undefined,
+} = {}) {
+  const keys = subjectSha256 === undefined
+    ? RELEASE_AUTHORIZATION_FIELDS
+    : [...RELEASE_AUTHORIZATION_FIELDS, "subjectSha256"];
+  const protectedReview = value?.kind === "protected-environment-review"
+    && value?.decision === "approved"
+    && value?.independentReviewCompleted === true
+    && value?.ownerBreakGlassAuthorizationRecorded === false
+    && value?.authorizationRecordPath === null
+    && value?.authorizationRecordRawSha256 === null;
+  const ownerBreakGlass = value?.kind === "repository-owner-break-glass-authorization"
+    && value?.decision === "owner-authorized"
+    && value?.independentReviewCompleted === false
+    && value?.ownerBreakGlassAuthorizationRecorded === true
+    && value?.authorizationRecordPath === OWNER_BREAK_GLASS_RECORD_PATH
+    && SHA256.test(value?.authorizationRecordRawSha256 || "");
+  const authorizedAt = Date.parse(value?.authorizedAt || "");
+  const recordedAt = Date.parse(value?.recordedAt || "");
+  const measurementAt = measurementRecordedAt === undefined ? undefined : Date.parse(measurementRecordedAt || "");
+  if (!exactKeys(value, keys) || (!protectedReview && !ownerBreakGlass)
+    || value.environment !== "private-ai-image-release-phase-b"
+    || !SHA256.test(value.identitySha256 || "") || !SHA256.test(value.authorizationSha256 || "")
+    || !SHA256.test(value.evidenceBindingSha256 || "")
+    || !Number.isFinite(authorizedAt) || !Number.isFinite(recordedAt) || recordedAt < authorizedAt
+    || (subjectSha256 !== undefined && value.subjectSha256 !== subjectSha256)
+    || (expectedEvidenceBindingSha256 !== undefined
+      && value.evidenceBindingSha256 !== expectedEvidenceBindingSha256)
+    || (measurementAt !== undefined && (!Number.isFinite(measurementAt)
+      || (protectedReview && authorizedAt < measurementAt)
+      || (ownerBreakGlass && (authorizedAt > measurementAt || recordedAt < measurementAt))))) {
+    fail(code);
+  }
+  return value;
+}
+
+export function validateOwnerBreakGlassReleaseAuthorization(value, {
+  sourceSha,
+  reviewSha,
+  workflow,
+  ownerAuthorization,
+  ownerAuthorizationRawSha256,
+}) {
+  validateReleaseAuthorization(value, "OWNER_BREAK_GLASS_RELEASE_AUTHORIZATION_INVALID");
+  if (value.kind !== "repository-owner-break-glass-authorization"
+    || value.authorizationRecordPath !== OWNER_BREAK_GLASS_RECORD_PATH
+    || value.authorizationRecordRawSha256 !== ownerAuthorizationRawSha256) {
+    fail("OWNER_BREAK_GLASS_RELEASE_AUTHORIZATION_INVALID");
+  }
+  validateOwnerBreakGlassAuthorization(ownerAuthorization, {
+    sourceSha,
+    exercisedAt: value.authorizedAt,
+  });
+  const ownerConfirmation = ownerBreakGlassConfirmation({ sourceSha, reviewSha });
+  const expectedAuthorizationSha256 = ownerBreakGlassAuthorizationSha256({
+    authorizationRecordRawSha256: ownerAuthorizationRawSha256,
+    sourceSha,
+    reviewSha,
+    workflow,
+    authorizerIdentitySha256: value.identitySha256,
+    evidenceBindingSha256: value.evidenceBindingSha256,
+    ownerConfirmation,
+    authorizedAt: value.authorizedAt,
+  });
+  if (value.identitySha256 !== ownerAuthorization.authorizer.ownerIdentitySha256
+    || value.authorizationSha256 !== expectedAuthorizationSha256) {
+    fail("OWNER_BREAK_GLASS_RELEASE_AUTHORIZATION_INVALID");
+  }
+  return value;
+}
+
 export function validateS1GovernanceRecord(value, policyBytes) {
   const stringArray = (candidate, minimum) => Array.isArray(candidate)
     && candidate.length >= minimum
@@ -1666,6 +1850,19 @@ function validateStrictActivationContentFree(value, code) {
     .test(canonicalJson(value))) fail(code);
 }
 
+function reviewedClaimsValid(key, claims, contract) {
+  if (!exactKeys(claims, contract.claims)) return false;
+  if (key !== "profile_contract") return contract.claims.every((claim) => claims[claim] === true);
+  const modeValid = claims.releaseAuthorizationRecorded === true
+    && claims.independentReviewCompleted !== claims.ownerBreakGlassAuthorizationRecorded
+    && [claims.independentReviewCompleted, claims.ownerBreakGlassAuthorizationRecorded]
+      .every((claim) => typeof claim === "boolean");
+  return modeValid && contract.claims
+    .filter((claim) => !new Set(["independentReviewCompleted", "ownerBreakGlassAuthorizationRecorded"])
+      .has(claim))
+    .every((claim) => claims[claim] === true);
+}
+
 export function validateActivationMeasurement(value, {
   key,
   sourceSha,
@@ -1710,8 +1907,7 @@ export function validateActivationMeasurement(value, {
   if (key === "dpia_approval") {
     validateRepositoryGovernanceBinding(value.repositoryGovernance, "ACTIVATION_MEASUREMENT_DPIA_GOVERNANCE");
   }
-  if (!exactKeys(value.observations, contract.claims)
-    || contract.claims.some((claim) => value.observations[claim] !== true)) {
+  if (!reviewedClaimsValid(key, value.observations, contract)) {
     fail(`ACTIVATION_MEASUREMENT_OBSERVATIONS_INVALID:${key}`);
   }
   validateObjectReference(measurementReference, `ACTIVATION_MEASUREMENT_REFERENCE_INVALID:${key}`);
@@ -1755,14 +1951,16 @@ export function validateReviewedEvidenceRecord(value, {
     fail(`REVIEWED_EVIDENCE_BINDINGS_INVALID:${key}`);
   }
   validateEvidenceWorkflowProvenance(value.workflow, reviewSha, `REVIEWED_EVIDENCE_WORKFLOW:${key}`);
-  requireExactKeys(value.reviewer, ["kind", "environment", "decision", "identitySha256", "subjectSha256", "reviewedAt"],
+  requireExactKeys(value.reviewer, [...RELEASE_AUTHORIZATION_FIELDS, "subjectSha256"],
     `REVIEWED_EVIDENCE_REVIEWER_SCHEMA_INVALID:${key}`);
-  if (value.reviewer.kind !== "protected-environment-review"
-    || value.reviewer.environment !== "private-ai-image-release-phase-b"
-    || value.reviewer.decision !== "approved" || !SHA256.test(value.reviewer.identitySha256 || "")
-    || value.reviewer.identitySha256 === measurement?.producer?.identitySha256
-    || value.reviewer.subjectSha256 !== measurementReference?.sha256
-    || !Number.isFinite(Date.parse(value.reviewer.reviewedAt || ""))) {
+  validateReleaseAuthorization(value.reviewer, `REVIEWED_EVIDENCE_REVIEWER_INVALID:${key}`, {
+    subjectSha256: measurementReference?.sha256,
+    measurementRecordedAt: measurement?.producer?.recordedAt,
+    expectedEvidenceBindingSha256: measurement?.sourceEvidence
+      ? sha256Hex(canonicalJson(measurement.sourceEvidence))
+      : undefined,
+  });
+  if (value.reviewer.identitySha256 === measurement?.producer?.identitySha256) {
     fail(`REVIEWED_EVIDENCE_REVIEWER_INVALID:${key}`);
   }
   requireExactKeys(value.underlyingEvidence, ["schemaVersion", "object", "sha256"],
@@ -1791,12 +1989,12 @@ export function validateReviewedEvidenceRecord(value, {
       && canonicalJson(measurement.sourceEvidence.gateAProducer) !== canonicalJson(gateAProducerReceipt))) {
     fail(`REVIEWED_EVIDENCE_SOURCE_BINDINGS_INVALID:${key}`);
   }
-  if (Date.parse(value.reviewer.reviewedAt) < Date.parse(measurement.producer.recordedAt)) {
-    fail(`REVIEWED_EVIDENCE_REVIEW_PRECEDES_MEASUREMENT:${key}`);
-  }
-  if (!exactKeys(value.claims, contract.claims)
-    || contract.claims.some((claim) => value.claims[claim] !== true)
-    || canonicalJson(value.claims) !== canonicalJson(measurement.observations)) {
+  if (!reviewedClaimsValid(key, value.claims, contract)
+    || canonicalJson(value.claims) !== canonicalJson(measurement.observations)
+    || (key === "profile_contract"
+      && (value.claims.independentReviewCompleted !== value.reviewer.independentReviewCompleted
+        || value.claims.ownerBreakGlassAuthorizationRecorded
+          !== value.reviewer.ownerBreakGlassAuthorizationRecorded))) {
     fail(`REVIEWED_EVIDENCE_CLAIMS_INVALID:${key}`);
   }
   validateStrictActivationContentFree(value, `REVIEWED_EVIDENCE_NOT_CONTENT_FREE:${key}`);
@@ -1806,9 +2004,9 @@ export function validateReviewedEvidenceRecord(value, {
 export function validatePromotionRequest(value, { sourceSha, reviewSha }) {
   requireExactKeys(value, [
     "schemaVersion", "status", "sourceSha", "reviewSha", "activationAllowedByThisRecordAlone",
-    "stageCandidateReceipt", "verificationReceipt", "evidence", "workflow",
+    "stageCandidateReceipt", "verificationReceipt", "evidence", "workflow", "authorization",
   ], "PROMOTION_REQUEST_SCHEMA_INVALID");
-  if (value.schemaVersion !== PROMOTION_REQUEST_SCHEMA || value.status !== "reviewed"
+  if (value.schemaVersion !== PROMOTION_REQUEST_SCHEMA || value.status !== "authorized-for-promotion"
     || value.sourceSha !== sourceSha || value.reviewSha !== reviewSha || sourceSha === reviewSha
     || value.activationAllowedByThisRecordAlone !== false) fail("PROMOTION_REQUEST_INVALID");
   validateObjectReference(value.stageCandidateReceipt, "PROMOTION_STAGE_REFERENCE_INVALID");
@@ -1816,7 +2014,12 @@ export function validatePromotionRequest(value, { sourceSha, reviewSha }) {
   requireExactKeys(value.evidence, TERRAFORM_EVIDENCE_KEYS, "PROMOTION_EVIDENCE_SET_INVALID");
   for (const key of TERRAFORM_EVIDENCE_KEYS) validateObjectReference(value.evidence[key], `PROMOTION_EVIDENCE_REFERENCE_INVALID:${key}`);
   validateEvidenceWorkflowProvenance(value.workflow, reviewSha, "PROMOTION_REQUEST_WORKFLOW");
+  validateReleaseAuthorization(value.authorization, "PROMOTION_REQUEST_AUTHORIZATION_INVALID");
   return value;
+}
+
+function releaseAuthorizationProjection(reviewer) {
+  return Object.freeze(Object.fromEntries(RELEASE_AUTHORIZATION_FIELDS.map((key) => [key, reviewer?.[key]])));
 }
 
 function workerEvidenceProjection(key, sourceSha, reviewSha, inputs, evidenceReferences) {
@@ -1953,6 +2156,7 @@ export function materializePromotionArtifacts({
   }
   let commonPhaseBProducerReference;
   let commonGateAProducerReference;
+  let commonAuthorization;
   for (const key of TERRAFORM_EVIDENCE_KEYS) {
     if (!reviewedEvidence[key]) fail(`PROMOTION_EVIDENCE_MISSING:${key}`);
     validateReviewScopedReference(request.evidence[key], {
@@ -1982,6 +2186,12 @@ export function materializePromotionArtifacts({
       measurement: reviewedEvidenceMeasurements?.[key]?.value,
       measurementReference: reviewedEvidenceMeasurements?.[key]?.reference,
     });
+    const authorization = releaseAuthorizationProjection(reviewedEvidence[key].reviewer);
+    validateReleaseAuthorization(authorization, `PROMOTION_AUTHORIZATION_INVALID:${key}`);
+    if (commonAuthorization === undefined) commonAuthorization = authorization;
+    else if (canonicalJson(commonAuthorization) !== canonicalJson(authorization)) {
+      fail("PROMOTION_MIXED_RELEASE_AUTHORIZATIONS");
+    }
     const phaseBProducerReference = reviewedEvidenceMeasurements?.[key]?.value?.sourceEvidence?.phaseBProducer;
     if (commonPhaseBProducerReference === undefined) commonPhaseBProducerReference = phaseBProducerReference;
     else if (canonicalJson(commonPhaseBProducerReference) !== canonicalJson(phaseBProducerReference)) {
@@ -1995,6 +2205,16 @@ export function materializePromotionArtifacts({
     if (request.evidence[key].sha256 !== rawSha256(Buffer.from(canonicalJson(reviewedEvidence[key]) + "\n"))) {
       fail(`PROMOTION_EVIDENCE_RAW_SHA256_MISMATCH:${key}`);
     }
+  }
+  if (canonicalJson(request.authorization) !== canonicalJson(commonAuthorization)) {
+    fail("PROMOTION_REQUEST_AUTHORIZATION_MISMATCH");
+  }
+  const profileAuthorizationClaims = reviewedEvidence.profile_contract.claims;
+  if (profileAuthorizationClaims.independentReviewCompleted
+      !== request.authorization.independentReviewCompleted
+    || profileAuthorizationClaims.ownerBreakGlassAuthorizationRecorded
+      !== request.authorization.ownerBreakGlassAuthorizationRecorded) {
+    fail("PROMOTION_REQUEST_AUTHORIZATION_CLAIMS_MISMATCH");
   }
   const terraformEvidence = Object.fromEntries(TERRAFORM_EVIDENCE_KEYS.map((key) => [key, request.evidence[key].sha256]));
   const workerProjections = {};
@@ -2030,6 +2250,7 @@ export function materializePromotionArtifacts({
     stageCandidateReceipt: stageReceiptReference,
     verificationReceipt: verificationReceiptReference,
     runtimeEvidence: runtimeEvidenceReference,
+    authorization: commonAuthorization,
     terraformEvidence,
     workerEvidence,
     workerEvidenceProjections: workerProjections,
@@ -2048,6 +2269,8 @@ export function materializePromotionArtifacts({
       keys: [...TERRAFORM_EVIDENCE_KEYS],
       allRecordsVerified: true,
       dpiaAndOperationsApproved: true,
+      independentReviewCompleted: commonAuthorization.independentReviewCompleted,
+      ownerBreakGlassAuthorizationRecorded: commonAuthorization.ownerBreakGlassAuthorizationRecorded,
     },
     contentFree: true,
   };
@@ -2072,6 +2295,7 @@ export function materializePromotionBundle(args) {
     stageCandidateReceipt: materialized.plan.stageCandidateReceipt,
     verificationReceipt: materialized.plan.verificationReceipt,
     runtimeEvidence: materialized.plan.runtimeEvidence,
+    authorization: materialized.plan.authorization,
     terraformEvidence: materialized.plan.terraformEvidence,
     workerEvidence: materialized.plan.workerEvidence,
     workerEvidenceProjections: materialized.plan.workerEvidenceProjections,

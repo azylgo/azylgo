@@ -777,7 +777,7 @@ function Assert-ActivationPromotionContract {
           "request", "stageCandidateReceipt", "verificationReceipt", "promotionBundle", "production",
           "workflow", "mutations", "contentFree"
         )) -or
-        [string]$receipt.schemaVersion -cne "azylgo.private-ai.runtime-stage-production-receipt.v3" -or
+        [string]$receipt.schemaVersion -cne "azylgo.private-ai.runtime-stage-production-receipt.v4" -or
         [string]$receipt.status -cne "verified" -or [string]$receipt.sourceSha -cne $sourceSha -or
         [string]$receipt.reviewSha -cne $reviewSha -or
         [string]$receipt.promotionSha -cne $promotionSha -or

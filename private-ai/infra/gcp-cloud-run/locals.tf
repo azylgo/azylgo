@@ -179,7 +179,7 @@ check "profile_is_explicitly_release_approved" {
       local.deployment_profile.activation.allowed == true &&
       length(local.deployment_profile.activation.blockers) == 0
     )
-    error_message = "activate_runtime is locked until profile.release.json is independently reviewed and explicitly promoted from candidate-disabled."
+    error_message = "activate_runtime is locked until profile.release.json is validly release-authorized and explicitly promoted from candidate-disabled."
   }
 }
 

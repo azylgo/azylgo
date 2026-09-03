@@ -1,0 +1,29 @@
+{
+  "schemaVersion": "azylgo.private-ai.owner-break-glass-authorization.v1",
+  "status": "authorized",
+  "repository": "azylgo/azylgo",
+  "ref": "refs/heads/main",
+  "sourceSha": "aacb56321f6dcf7822c120c2673e76c99f4e9e01",
+  "authorizedAt": "2026-09-03T14:32:27Z",
+  "expiresAt": "2026-09-05T14:32:27Z",
+  "authorizer": {
+    "githubLogin": "azylgo",
+    "ownerIdentitySha256": "d156f9a5bb5c9a98f127efda0aad6df979a2a11658f43903ad101805b7960646",
+    "role": "repository-owner-and-production-owner",
+    "authoritySource": "explicit-production-release-authorization-in-owner-controlled-codex-session-2026-09-03",
+    "independentReviewClaimed": false
+  },
+  "scope": {
+    "release": "private-ai-production-v1",
+    "waivedCondition": "one-independent-release-review-passed",
+    "replacementCondition": "one-owner-break-glass-release-authorization-recorded",
+    "reason": "repository-environment-has-no-required-reviewer-protection",
+    "workflowRunBoundAtPublication": true
+  },
+  "safetyBoundary": {
+    "runtimeEvidenceRequired": true,
+    "noEgressVerificationRequired": true,
+    "signatureAndSbomVerificationRequired": true,
+    "dpiaAndHumanReviewControlsRequired": true
+  }
+}

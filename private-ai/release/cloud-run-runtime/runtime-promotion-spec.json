@@ -1,5 +1,5 @@
 {
-  "schemaVersion": "azylgo.private-ai.runtime-promotion-spec.v2",
+  "schemaVersion": "azylgo.private-ai.runtime-promotion-spec.v3",
   "repository": "azylgo/azylgo",
   "ref": "refs/heads/main",
   "workflow": ".github/workflows/private-ai-runtime-release.yml",
@@ -38,7 +38,13 @@
     "reviewWorkflow": ".github/workflows/private-ai-runtime-evidence-review.yml",
     "reviewWorkflowRequiredAtReviewSha": true,
     "producerImplementationBoundToReviewSha": true,
-    "reviewerIdentityBound": true
+    "reviewerIdentityBound": true,
+    "authorizationDigestBound": true,
+    "authorizationModes": [
+      "protected-environment-review",
+      "repository-owner-break-glass-authorization"
+    ],
+    "ownerBreakGlassIndependentReviewClaimed": false
   },
   "governance": {
     "recordPath": "private-ai/governance/dpia-and-operational-approval.2026-09-01.json",

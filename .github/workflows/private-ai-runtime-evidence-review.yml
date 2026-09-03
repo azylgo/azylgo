@@ -47,6 +47,24 @@ on:
         description: Raw SHA-256 of the isolated runtime evidence bytes.
         required: true
         type: string
+      authorization_mode:
+        description: Exact release-authorization mode; owner break-glass never claims independent review.
+        required: true
+        default: protected-environment-review-v1
+        type: choice
+        options:
+          - protected-environment-review-v1
+          - owner-break-glass-v1
+      owner_confirmation:
+        description: Exact S0-and-R-bound owner break-glass phrase; empty for protected review.
+        required: false
+        default: ""
+        type: string
+      owner_authorization_record_sha256:
+        description: Raw SHA-256 of the R-committed owner authorization record; empty for protected review.
+        required: false
+        default: ""
+        type: string
       confirm_phrase:
         description: Exact irreversible evidence-publication confirmation phrase.
         required: true
@@ -95,7 +113,12 @@ jobs:
       INPUT_JOB_SHA256: ${{ inputs.gate_a_job_contract_sha256 }}
       INPUT_RUNTIME_OBJECT: ${{ inputs.runtime_evidence_object }}
       INPUT_RUNTIME_SHA256: ${{ inputs.runtime_evidence_sha256 }}
+      INPUT_AUTHORIZATION_MODE: ${{ inputs.authorization_mode }}
+      INPUT_OWNER_CONFIRMATION: ${{ inputs.owner_confirmation }}
+      INPUT_OWNER_AUTHORIZATION_RECORD_SHA256: ${{ inputs.owner_authorization_record_sha256 }}
       INPUT_CONFIRM_PHRASE: ${{ inputs.confirm_phrase }}
+      EXPECTED_OWNER_GITHUB_LOGIN: azylgo
+      EXPECTED_OWNER_GITHUB_ACTOR_ID: "311873853"
     steps:
       - name: Require exact main R and generation-qualified immutable inputs
         shell: bash
@@ -107,6 +130,21 @@ jobs:
           test "${GITHUB_SHA}" != "${INPUT_S0_SHA}"
           [[ "${INPUT_S0_SHA}" =~ ^[a-f0-9]{40}$ ]]
           test "${INPUT_CONFIRM_PHRASE}" = "PUBLISH_PRIVATE_AI_RUNTIME_REVIEW_EVIDENCE"
+          case "${INPUT_AUTHORIZATION_MODE}" in
+            protected-environment-review-v1)
+              test -z "${INPUT_OWNER_CONFIRMATION}"
+              test -z "${INPUT_OWNER_AUTHORIZATION_RECORD_SHA256}"
+              ;;
+            owner-break-glass-v1)
+              test "${GITHUB_RUN_ATTEMPT}" = "1"
+              test "${GITHUB_ACTOR}" = "${EXPECTED_OWNER_GITHUB_LOGIN}"
+              test "${GITHUB_TRIGGERING_ACTOR}" = "${EXPECTED_OWNER_GITHUB_LOGIN}"
+              test "${GITHUB_ACTOR_ID}" = "${EXPECTED_OWNER_GITHUB_ACTOR_ID}"
+              test "${INPUT_OWNER_CONFIRMATION}" = "AUTHORIZE_PRIVATE_AI_OWNER_BREAK_GLASS_V1:${INPUT_S0_SHA}:${GITHUB_SHA}:INDEPENDENT_REVIEW_NOT_COMPLETED"
+              [[ "${INPUT_OWNER_AUTHORIZATION_RECORD_SHA256}" =~ ^[a-f0-9]{64}$ ]]
+              ;;
+            *) exit 2 ;;
+          esac
           for value in \
             "${INPUT_PHASE_B_PRODUCER_OBJECT}" "${INPUT_STAGE_OBJECT}" "${INPUT_VERIFICATION_OBJECT}" "${INPUT_JOB_OBJECT}" \
             "${INPUT_RUNTIME_OBJECT}"; do
@@ -133,6 +171,9 @@ jobs:
           git cat-file -e "${INPUT_S0_SHA}^{commit}"
           git merge-base --is-ancestor "${INPUT_S0_SHA}" "${GITHUB_SHA}"
           test -f .github/workflows/private-ai-runtime-evidence-review.yml
+          if test "${INPUT_AUTHORIZATION_MODE}" = "owner-break-glass-v1"; then
+            test "$(sha256sum private-ai/governance/owner-break-glass-authorization.2026-09-03.json | cut -d ' ' -f 1)" = "${INPUT_OWNER_AUTHORIZATION_RECORD_SHA256}"
+          fi
 
       - name: Use the pinned Node runtime
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
@@ -152,6 +193,24 @@ jobs:
           tests/private-ai-governance-approval.test.mjs
           tests/private-ai-gcs-create-only.test.mjs
           tests/private-ai-runtime-release-controller.test.mjs
+
+      - name: Require a live owner break-glass authorization window before cloud access
+        if: ${{ inputs.authorization_mode == 'owner-break-glass-v1' }}
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: >-
+          node --input-type=module -e
+          'import { readFileSync } from "node:fs";
+          import { validateOwnerBreakGlassAuthorization } from "./private-ai/release/cloud-run-runtime/runtime-release-contract.mjs";
+          const record = JSON.parse(readFileSync("private-ai/governance/owner-break-glass-authorization.2026-09-03.json", "utf8"));
+          const response = await fetch(`${process.env.GITHUB_API_URL}/repos/${process.env.GITHUB_REPOSITORY}/actions/runs/${process.env.GITHUB_RUN_ID}`, {
+            headers: { accept: "application/vnd.github+json", authorization: `Bearer ${process.env.GITHUB_TOKEN}`, "x-github-api-version": "2022-11-28" },
+          });
+          if (!response.ok) throw new Error("GITHUB_RUN_CONTEXT_FETCH_FAILED");
+          const payload = await response.json();
+          if (String(payload.id) !== process.env.GITHUB_RUN_ID) throw new Error("GITHUB_RUN_CONTEXT_INVALID");
+          validateOwnerBreakGlassAuthorization(record, { sourceSha: process.env.INPUT_S0_SHA, exercisedAt: payload.created_at });'
 
       - name: Read the reviewed Phase-B WIF interface
         id: phase_b
@@ -221,7 +280,7 @@ jobs:
           retention-days: 30
 
   review_and_publish:
-    name: Independently review and publish R-bound evidence
+    name: Validate authorization and publish R-bound evidence
     needs: produce_gate_a
     runs-on: ubuntu-24.04
     timeout-minutes: 90
@@ -245,7 +304,12 @@ jobs:
       INPUT_JOB_SHA256: ${{ inputs.gate_a_job_contract_sha256 }}
       INPUT_RUNTIME_OBJECT: ${{ inputs.runtime_evidence_object }}
       INPUT_RUNTIME_SHA256: ${{ inputs.runtime_evidence_sha256 }}
+      INPUT_AUTHORIZATION_MODE: ${{ inputs.authorization_mode }}
+      INPUT_OWNER_CONFIRMATION: ${{ inputs.owner_confirmation }}
+      INPUT_OWNER_AUTHORIZATION_RECORD_SHA256: ${{ inputs.owner_authorization_record_sha256 }}
       INPUT_CONFIRM_PHRASE: ${{ inputs.confirm_phrase }}
+      EXPECTED_OWNER_GITHUB_LOGIN: azylgo
+      EXPECTED_OWNER_GITHUB_ACTOR_ID: "311873853"
     steps:
       - name: Check out exact R without persisted credentials
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
@@ -265,6 +329,22 @@ jobs:
           test "$(git rev-parse --verify HEAD)" = "${GITHUB_SHA}"
           git cat-file -e "${INPUT_S0_SHA}^{commit}"
           git merge-base --is-ancestor "${INPUT_S0_SHA}" "${GITHUB_SHA}"
+          case "${INPUT_AUTHORIZATION_MODE}" in
+            protected-environment-review-v1)
+              test -z "${INPUT_OWNER_CONFIRMATION}"
+              test -z "${INPUT_OWNER_AUTHORIZATION_RECORD_SHA256}"
+              ;;
+            owner-break-glass-v1)
+              test "${GITHUB_RUN_ATTEMPT}" = "1"
+              test "${GITHUB_ACTOR}" = "${EXPECTED_OWNER_GITHUB_LOGIN}"
+              test "${GITHUB_TRIGGERING_ACTOR}" = "${EXPECTED_OWNER_GITHUB_LOGIN}"
+              test "${GITHUB_ACTOR_ID}" = "${EXPECTED_OWNER_GITHUB_ACTOR_ID}"
+              test "${INPUT_OWNER_CONFIRMATION}" = "AUTHORIZE_PRIVATE_AI_OWNER_BREAK_GLASS_V1:${INPUT_S0_SHA}:${GITHUB_SHA}:INDEPENDENT_REVIEW_NOT_COMPLETED"
+              [[ "${INPUT_OWNER_AUTHORIZATION_RECORD_SHA256}" =~ ^[a-f0-9]{64}$ ]]
+              test "$(sha256sum private-ai/governance/owner-break-glass-authorization.2026-09-03.json | cut -d ' ' -f 1)" = "${INPUT_OWNER_AUTHORIZATION_RECORD_SHA256}"
+              ;;
+            *) exit 2 ;;
+          esac
 
       - name: Use the pinned Node runtime
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
@@ -274,7 +354,7 @@ jobs:
       - name: Install the exact locked review dependencies
         run: npm ci --no-audit --no-fund
 
-      - name: Run the focused independent-review contract tests
+      - name: Run the focused release-authorization contract tests
         run: >-
           node --test
           tests/private-ai-runtime-evidence-review.test.mjs
@@ -310,7 +390,7 @@ jobs:
           version: 543.0.0
           project_id: ${{ steps.phase_b.outputs.project_id }}
 
-      - name: Validate real Gate-A evidence and publish 12 independently reviewed records
+      - name: Validate real Gate-A evidence and publish 12 authorization-bound records
         shell: bash
         env:
           GITHUB_REVIEW_TOKEN: ${{ github.token }}
@@ -334,7 +414,10 @@ jobs:
             --no-egress-observation-sha256 "${{ needs.produce_gate_a.outputs.no_egress_sha256 }}" \
             --recovery-observation-object "${{ needs.produce_gate_a.outputs.recovery_object }}" \
             --recovery-observation-sha256 "${{ needs.produce_gate_a.outputs.recovery_sha256 }}" \
-            --output-directory "${OUTPUT_DIRECTORY}" --confirm "${INPUT_CONFIRM_PHRASE}"
+            --output-directory "${OUTPUT_DIRECTORY}" --confirm "${INPUT_CONFIRM_PHRASE}" \
+            --authorization-mode "${INPUT_AUTHORIZATION_MODE}" \
+            --owner-confirmation "${INPUT_OWNER_CONFIRMATION}" \
+            --owner-authorization-record-sha256 "${INPUT_OWNER_AUTHORIZATION_RECORD_SHA256}"
 
       - name: Preserve only content-free review records and exact references
         if: always()

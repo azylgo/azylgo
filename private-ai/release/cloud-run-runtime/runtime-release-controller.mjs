@@ -13,6 +13,7 @@ import {
   PRODUCTION_PREFLIGHT_EXECUTION_SCHEMA,
   PRIVATE_AI_GOVERNANCE_RECORD_PATH,
   PRIVATE_AI_PRIVACY_POLICY_PATH,
+  OWNER_BREAK_GLASS_RECORD_PATH,
   RUNTIME_EVIDENCE_REVIEW_WORKFLOW,
   RUN_EVIDENCE_RECEIPT_SCHEMA,
   REVIEWED_EVIDENCE_CONTRACTS,
@@ -35,6 +36,7 @@ import {
   validateJobContractReceipt,
   validateExecutionIntent,
   validateLaunchDescriptorRecord,
+  validateOwnerBreakGlassReleaseAuthorization,
   validatePromotionRequest,
   validateProductionPreflightArtifact,
   validateProductionPreflightExecution,
@@ -259,6 +261,28 @@ function verifyReviewWorkflowImplementations({ request, reviewedEvidence, review
   }
   gitSuccess(runGitCommand, ["show", `${reviewSha}:${requestWorkflow}`], repositoryRoot,
     "PROMOTION_REQUEST_WORKFLOW_NOT_PRESENT_AT_REVIEW_SHA");
+  if (request.authorization?.kind === "repository-owner-break-glass-authorization") {
+    const authorizationBytes = Buffer.from(gitSuccess(runGitCommand,
+      ["show", `${reviewSha}:${OWNER_BREAK_GLASS_RECORD_PATH}`], repositoryRoot,
+      "OWNER_BREAK_GLASS_RECORD_NOT_PRESENT_AT_REVIEW_SHA"));
+    if (request.authorization.authorizationRecordPath !== OWNER_BREAK_GLASS_RECORD_PATH
+      || request.authorization.authorizationRecordRawSha256 !== sha256Hex(authorizationBytes)) {
+      fail("OWNER_BREAK_GLASS_REPOSITORY_DIGEST_MISMATCH");
+    }
+    let authorization;
+    try {
+      authorization = JSON.parse(authorizationBytes.toString("utf8"));
+    } catch {
+      fail("OWNER_BREAK_GLASS_RECORD_JSON_INVALID");
+    }
+    validateOwnerBreakGlassReleaseAuthorization(request.authorization, {
+      sourceSha: request.sourceSha,
+      reviewSha,
+      workflow: request.workflow,
+      ownerAuthorization: authorization,
+      ownerAuthorizationRawSha256: sha256Hex(authorizationBytes),
+    });
+  }
   for (const key of TERRAFORM_EVIDENCE_KEYS) {
     const reviewed = reviewedEvidence[key];
     const measurement = reviewedEvidenceMeasurements[key]?.value;

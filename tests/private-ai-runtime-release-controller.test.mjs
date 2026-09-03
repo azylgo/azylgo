@@ -9,6 +9,7 @@ import test from "node:test";
 import { canonicalJson, sha256Hex } from "../private-ai/release/cloud-run-images/phase-evidence-contract.mjs";
 import {
   EXECUTION_INTENT_SCHEMA,
+  OWNER_BREAK_GLASS_RECORD_PATH,
   PRIVATE_AI_APPLICATION_PROFILE,
   PRIVATE_AI_GOVERNANCE_RECORD_PATH,
   PRIVATE_AI_PRIVACY_POLICY_PATH,
@@ -30,12 +31,15 @@ import {
   materializeS0Preflight,
   materializeStageCandidate,
   materializeStageProductionBundle,
+  ownerBreakGlassAuthorizationSha256,
+  ownerBreakGlassConfirmation,
   productionPreflightObjectName,
   validateActivationMeasurement,
   validateCanonicalPhaseBChain,
   validateExecutionIntent,
   validateGpuEvidenceExact,
   validateJobContractReceipt,
+  validateOwnerBreakGlassReleaseAuthorization,
   validateProductionPreflightArtifact,
   validateProductionPreflightExecution,
   validateRuntimePromotionSpec,
@@ -879,6 +883,120 @@ test("R accepts the immutable old-S0 v1 verification receipt with its historical
   );
 });
 
+test("owner break-glass release authorization is identity, digest, evidence and time bound", async () => {
+  const authorizationBytes = await readFile(new URL(
+    "../private-ai/governance/owner-break-glass-authorization.2026-09-03.json", import.meta.url));
+  const ownerAuthorization = JSON.parse(authorizationBytes);
+  const ownerSourceSha = ownerAuthorization.sourceSha;
+  const ownerReviewSha = "2".repeat(40);
+  const ownerWorkflow = {
+    repository: "azylgo/azylgo",
+    ref: "refs/heads/main",
+    eventName: "workflow_dispatch",
+    workflow: ".github/workflows/private-ai-runtime-evidence-review.yml",
+    workflowSha: ownerReviewSha,
+    runId: "987654321",
+    runAttempt: "1",
+    environment: "private-ai-image-release-phase-b",
+  };
+  const authorizationRecordRawSha256 = sha256Hex(authorizationBytes);
+  const evidenceBindingSha256 = digest("owner-evidence-binding");
+  const authorizedAt = "2026-09-03T14:40:00.000Z";
+  const ownerConfirmation = ownerBreakGlassConfirmation({
+    sourceSha: ownerSourceSha,
+    reviewSha: ownerReviewSha,
+  });
+  const authorizationSha256 = ownerBreakGlassAuthorizationSha256({
+    authorizationRecordRawSha256,
+    sourceSha: ownerSourceSha,
+    reviewSha: ownerReviewSha,
+    workflow: ownerWorkflow,
+    authorizerIdentitySha256: ownerAuthorization.authorizer.ownerIdentitySha256,
+    evidenceBindingSha256,
+    ownerConfirmation,
+    authorizedAt,
+  });
+  const authorization = {
+    kind: "repository-owner-break-glass-authorization",
+    environment: "private-ai-image-release-phase-b",
+    decision: "owner-authorized",
+    identitySha256: ownerAuthorization.authorizer.ownerIdentitySha256,
+    authorizationSha256,
+    authorizationRecordPath: OWNER_BREAK_GLASS_RECORD_PATH,
+    authorizationRecordRawSha256,
+    evidenceBindingSha256,
+    independentReviewCompleted: false,
+    ownerBreakGlassAuthorizationRecorded: true,
+    authorizedAt,
+    recordedAt: "2026-09-06T00:00:00.000Z",
+  };
+  const validationArgs = {
+    sourceSha: ownerSourceSha,
+    reviewSha: ownerReviewSha,
+    workflow: ownerWorkflow,
+    ownerAuthorization,
+    ownerAuthorizationRawSha256: authorizationRecordRawSha256,
+  };
+  assert.equal(validateOwnerBreakGlassReleaseAuthorization(authorization, validationArgs), authorization);
+
+  const forgedIdentity = digest("forged-owner");
+  const forgedAuthorization = {
+    ...authorization,
+    identitySha256: forgedIdentity,
+    authorizationSha256: ownerBreakGlassAuthorizationSha256({
+      authorizationRecordRawSha256,
+      sourceSha: ownerSourceSha,
+      reviewSha: ownerReviewSha,
+      workflow: ownerWorkflow,
+      authorizerIdentitySha256: forgedIdentity,
+      evidenceBindingSha256,
+      ownerConfirmation,
+      authorizedAt,
+    }),
+  };
+  assert.throws(
+    () => validateOwnerBreakGlassReleaseAuthorization(forgedAuthorization, validationArgs),
+    /OWNER_BREAK_GLASS_RELEASE_AUTHORIZATION_INVALID/u,
+  );
+
+  assert.throws(
+    () => validateOwnerBreakGlassReleaseAuthorization({
+      ...authorization,
+      authorizationSha256: digest("different-owner-authorization"),
+    }, validationArgs),
+    /OWNER_BREAK_GLASS_RELEASE_AUTHORIZATION_INVALID/u,
+  );
+
+  assert.throws(
+    () => validateOwnerBreakGlassReleaseAuthorization({
+      ...authorization,
+      evidenceBindingSha256: digest("changed-evidence-binding"),
+    }, validationArgs),
+    /OWNER_BREAK_GLASS_RELEASE_AUTHORIZATION_INVALID/u,
+  );
+
+  const expiredAuthorizedAt = "2026-09-05T14:32:27.001Z";
+  const expiredAuthorization = {
+    ...authorization,
+    authorizedAt: expiredAuthorizedAt,
+    recordedAt: expiredAuthorizedAt,
+    authorizationSha256: ownerBreakGlassAuthorizationSha256({
+      authorizationRecordRawSha256,
+      sourceSha: ownerSourceSha,
+      reviewSha: ownerReviewSha,
+      workflow: ownerWorkflow,
+      authorizerIdentitySha256: ownerAuthorization.authorizer.ownerIdentitySha256,
+      evidenceBindingSha256,
+      ownerConfirmation,
+      authorizedAt: expiredAuthorizedAt,
+    }),
+  };
+  assert.throws(
+    () => validateOwnerBreakGlassReleaseAuthorization(expiredAuthorization, validationArgs),
+    /OWNER_BREAK_GLASS_AUTHORIZATION_RECORD_INVALID/u,
+  );
+});
+
 test("promotion deterministically maps 12 verified Terraform records into 8 Worker digests", async () => {
   const { profile, staged, stageReceipt } = await baseFixture();
   const stageReference = ref(`runtime-candidates/${sourceSha}/stage/receipt.json`, "stage-receipt");
@@ -933,9 +1051,37 @@ test("promotion deterministically maps 12 verified Terraform records into 8 Work
   const reviewedEvidenceMeasurements = {};
   const reviewedEvidence = {};
   const evidence = {};
+  const commonSourceEvidence = {
+    stageCandidateReceipt: stageReference,
+    jobContractReceipt: verificationReceipt.jobContractReceipt,
+    phaseB: stageReceipt.phaseB,
+    phaseBProducer: ref(`private-ai-release/phase-b/${sourceSha}/producer.json`, "phase-b-producer"),
+    gateAProducer: ref(`runtime-candidates/${sourceSha}/gate-a/${reviewSha}/producer.json`, "gate-a-producer"),
+    runtimeEvidence: runtimeEvidenceReference,
+    verificationReceipt: verificationReference,
+    syntheticEval: ref(`runtime-evidence/${sourceSha}/gate-a/synthetic-eval.json`, "synthetic-eval"),
+    runtimeObservation: ref(`runtime-evidence/${sourceSha}/gate-a/runtime-observation.json`, "runtime-observation"),
+    noEgressObservation: ref(`runtime-evidence/${sourceSha}/gate-a/no-egress-observation.json`, "no-egress"),
+    recoveryObservation: ref(`runtime-evidence/${sourceSha}/gate-a/recovery-observation.json`, "recovery"),
+  };
+  const releaseAuthorization = {
+    kind: "protected-environment-review",
+    environment: "private-ai-image-release-phase-b",
+    decision: "approved",
+    identitySha256: digest("reviewer"),
+    authorizationSha256: digest("release-authorization"),
+    authorizationRecordPath: null,
+    authorizationRecordRawSha256: null,
+    evidenceBindingSha256: sha256Hex(canonicalJson(commonSourceEvidence)),
+    independentReviewCompleted: true,
+    ownerBreakGlassAuthorizationRecorded: false,
+    authorizedAt: "2026-09-02T11:00:00.000Z",
+    recordedAt: "2026-09-02T11:00:00.000Z",
+  };
   for (let index = 0; index < TERRAFORM_EVIDENCE_KEYS.length; index += 1) {
     const key = TERRAFORM_EVIDENCE_KEYS[index];
     const claims = Object.fromEntries(REVIEWED_EVIDENCE_CLAIMS[key].map((claim) => [claim, true]));
+    if (key === "profile_contract") claims.ownerBreakGlassAuthorizationRecorded = false;
     const measurement = {
       schemaVersion: REVIEWED_EVIDENCE_CONTRACTS[key].measurementSchemaVersion,
       evidenceKey: key,
@@ -950,19 +1096,7 @@ test("promotion deterministically maps 12 verified Terraform records into 8 Work
         implementationSha256: digest(`implementation:${key}`),
         recordedAt: "2026-09-02T10:00:00.000Z",
       },
-      sourceEvidence: {
-        stageCandidateReceipt: stageReference,
-        jobContractReceipt: verificationReceipt.jobContractReceipt,
-        phaseB: stageReceipt.phaseB,
-        phaseBProducer: ref(`private-ai-release/phase-b/${sourceSha}/producer.json`, "phase-b-producer"),
-        gateAProducer: ref(`runtime-candidates/${sourceSha}/gate-a/${reviewSha}/producer.json`, "gate-a-producer"),
-        runtimeEvidence: runtimeEvidenceReference,
-        verificationReceipt: verificationReference,
-        syntheticEval: ref(`runtime-evidence/${sourceSha}/gate-a/synthetic-eval.json`, "synthetic-eval"),
-        runtimeObservation: ref(`runtime-evidence/${sourceSha}/gate-a/runtime-observation.json`, "runtime-observation"),
-        noEgressObservation: ref(`runtime-evidence/${sourceSha}/gate-a/no-egress-observation.json`, "no-egress"),
-        recoveryObservation: ref(`runtime-evidence/${sourceSha}/gate-a/recovery-observation.json`, "recovery"),
-      },
+      sourceEvidence: structuredClone(commonSourceEvidence),
       ...(key === "dpia_approval" ? {
         repositoryGovernance: {
           path: PRIVATE_AI_GOVERNANCE_RECORD_PATH,
@@ -996,12 +1130,8 @@ test("promotion deterministically maps 12 verified Terraform records into 8 Work
       },
       workflow: evidenceWorkflow,
       reviewer: {
-        kind: "protected-environment-review",
-        environment: "private-ai-image-release-phase-b",
-        decision: "approved",
-        identitySha256: digest(`reviewer:${key}`),
+        ...releaseAuthorization,
         subjectSha256: measurementReference.sha256,
-        reviewedAt: "2026-09-02T11:00:00.000Z",
       },
       underlyingEvidence: {
         schemaVersion: REVIEWED_EVIDENCE_CONTRACTS[key].measurementSchemaVersion,
@@ -1018,7 +1148,7 @@ test("promotion deterministically maps 12 verified Terraform records into 8 Work
   }
   const request = {
     schemaVersion: PROMOTION_REQUEST_SCHEMA,
-    status: "reviewed",
+    status: "authorized-for-promotion",
     sourceSha,
     reviewSha,
     activationAllowedByThisRecordAlone: false,
@@ -1026,6 +1156,7 @@ test("promotion deterministically maps 12 verified Terraform records into 8 Work
     verificationReceipt: verificationReference,
     evidence,
     workflow: evidenceWorkflow,
+    authorization: releaseAuthorization,
   };
   const requestRawSha256 = sha256Hex(canonicalJson(request) + "\n");
   const promotionArgs = {
@@ -1046,6 +1177,54 @@ test("promotion deterministically maps 12 verified Terraform records into 8 Work
     reviewedEvidenceMeasurements,
     stagedManifest: staged.manifest,
     candidateProfile: profile,
+  };
+  const rewriteProfileAuthorizationClaims = ({
+    measurements,
+    reviewed,
+    promotionRequest,
+    independentReviewCompleted,
+    ownerBreakGlassAuthorizationRecorded,
+  }) => {
+    const rewrittenMeasurements = structuredClone(measurements);
+    const rewrittenEvidence = structuredClone(reviewed);
+    const rewrittenRequest = structuredClone(promotionRequest);
+    const profileMeasurement = rewrittenMeasurements.profile_contract.value;
+    profileMeasurement.observations.independentReviewCompleted = independentReviewCompleted;
+    profileMeasurement.observations.ownerBreakGlassAuthorizationRecorded =
+      ownerBreakGlassAuthorizationRecorded;
+    const measurementSha256 = sha256Hex(`${canonicalJson(profileMeasurement)}\n`);
+    const measurementReference = {
+      object: `gs://${manifestBucket}/runtime-candidates/${sourceSha}/reviews/${reviewSha}`
+        + `/measurements/profile_contract/${measurementSha256}/measurement.json#220`,
+      sha256: measurementSha256,
+    };
+    rewrittenMeasurements.profile_contract.reference = measurementReference;
+    const profileEvidence = rewrittenEvidence.profile_contract;
+    profileEvidence.underlyingEvidence = {
+      schemaVersion: REVIEWED_EVIDENCE_CONTRACTS.profile_contract.measurementSchemaVersion,
+      ...measurementReference,
+    };
+    profileEvidence.reviewer.subjectSha256 = measurementSha256;
+    profileEvidence.claims.independentReviewCompleted = independentReviewCompleted;
+    profileEvidence.claims.ownerBreakGlassAuthorizationRecorded =
+      ownerBreakGlassAuthorizationRecorded;
+    const reviewedSha256 = sha256Hex(`${canonicalJson(profileEvidence)}\n`);
+    rewrittenRequest.evidence.profile_contract = {
+      object: `gs://${manifestBucket}/runtime-candidates/${sourceSha}/reviews/${reviewSha}`
+        + `/reviewed/profile_contract/${reviewedSha256}/reviewed-evidence.json#221`,
+      sha256: reviewedSha256,
+    };
+    const requestSha256 = sha256Hex(`${canonicalJson(rewrittenRequest)}\n`);
+    return {
+      reviewedEvidenceMeasurements: rewrittenMeasurements,
+      reviewedEvidence: rewrittenEvidence,
+      request: rewrittenRequest,
+      requestReference: {
+        object: `gs://${manifestBucket}/runtime-candidates/${sourceSha}/reviews/${reviewSha}`
+          + `/${requestSha256}/promotion-request.json#222`,
+        sha256: requestSha256,
+      },
+    };
   };
   const result = materializePromotionBundle(promotionArgs);
   const artifacts = materializePromotionArtifacts(promotionArgs);
@@ -1071,6 +1250,17 @@ test("promotion deterministically maps 12 verified Terraform records into 8 Work
   assert.deepEqual(
     result.bundle.workerEvidenceProjections.noEgressTestDigest.inputs,
     [{ terraformEvidenceKey: "no_egress", object: evidence.no_egress.object, rawSha256: evidence.no_egress.sha256 }],
+  );
+  const protectedClaimAttack = rewriteProfileAuthorizationClaims({
+    measurements: reviewedEvidenceMeasurements,
+    reviewed: reviewedEvidence,
+    promotionRequest: request,
+    independentReviewCompleted: false,
+    ownerBreakGlassAuthorizationRecorded: true,
+  });
+  assert.throws(
+    () => materializePromotionBundle({ ...promotionArgs, ...protectedClaimAttack }),
+    /REVIEWED_EVIDENCE_CLAIMS_INVALID:profile_contract/u,
   );
   const productionPrefix = `runtime-candidates/${sourceSha}/reviews/${reviewSha}/promotions/${promotionSha}`;
   const productionObject = (name, artifact, generation) => ({
@@ -1168,6 +1358,83 @@ test("promotion deterministically maps 12 verified Terraform records into 8 Work
     preflight,
   };
   assert.equal(validateStageProductionReceipt(stageProductionReceipt, stageProductionArgs), stageProductionReceipt);
+  const emergencyAuthorization = {
+    ...releaseAuthorization,
+    kind: "repository-owner-break-glass-authorization",
+    decision: "owner-authorized",
+    authorizationSha256: digest("owner-break-glass-authorization"),
+    authorizationRecordPath: "private-ai/governance/owner-break-glass-authorization.2026-09-03.json",
+    authorizationRecordRawSha256: digest("owner-break-glass-record"),
+    independentReviewCompleted: false,
+    ownerBreakGlassAuthorizationRecorded: true,
+    authorizedAt: "2026-09-02T09:00:00.000Z",
+  };
+  const emergencyEvidence = structuredClone(reviewedEvidence);
+  const emergencyMeasurements = structuredClone(reviewedEvidenceMeasurements);
+  emergencyMeasurements.profile_contract.value.observations.independentReviewCompleted = false;
+  emergencyMeasurements.profile_contract.value.observations.ownerBreakGlassAuthorizationRecorded = true;
+  const emergencyProfileMeasurementSha256 = sha256Hex(
+    `${canonicalJson(emergencyMeasurements.profile_contract.value)}\n`);
+  emergencyMeasurements.profile_contract.reference = {
+    object: `gs://${manifestBucket}/runtime-candidates/${sourceSha}/reviews/${reviewSha}`
+      + `/measurements/profile_contract/${emergencyProfileMeasurementSha256}/measurement.json#200`,
+    sha256: emergencyProfileMeasurementSha256,
+  };
+  const emergencyRequestEvidence = {};
+  for (let index = 0; index < TERRAFORM_EVIDENCE_KEYS.length; index += 1) {
+    const key = TERRAFORM_EVIDENCE_KEYS[index];
+    if (key === "profile_contract") {
+      emergencyEvidence[key].underlyingEvidence = {
+        schemaVersion: REVIEWED_EVIDENCE_CONTRACTS[key].measurementSchemaVersion,
+        ...emergencyMeasurements[key].reference,
+      };
+      emergencyEvidence[key].claims.independentReviewCompleted = false;
+      emergencyEvidence[key].claims.ownerBreakGlassAuthorizationRecorded = true;
+    }
+    emergencyEvidence[key].reviewer = {
+      ...emergencyAuthorization,
+      subjectSha256: emergencyMeasurements[key].reference.sha256,
+    };
+    const reviewedSha256 = sha256Hex(`${canonicalJson(emergencyEvidence[key])}\n`);
+    emergencyRequestEvidence[key] = {
+      object: `gs://${manifestBucket}/runtime-candidates/${sourceSha}/reviews/${reviewSha}`
+        + `/reviewed/${key}/${reviewedSha256}/reviewed-evidence.json#${100 + index}`,
+      sha256: reviewedSha256,
+    };
+  }
+  const emergencyRequest = {
+    ...promotionArgs.request,
+    evidence: emergencyRequestEvidence,
+    authorization: emergencyAuthorization,
+  };
+  const emergencyRequestSha256 = sha256Hex(`${canonicalJson(emergencyRequest)}\n`);
+  const emergencyRequestReference = {
+    object: `gs://${manifestBucket}/runtime-candidates/${sourceSha}/reviews/${reviewSha}`
+      + `/${emergencyRequestSha256}/promotion-request.json#301`,
+    sha256: emergencyRequestSha256,
+  };
+  const emergencyResult = materializePromotionBundle({
+    ...promotionArgs,
+    request: emergencyRequest,
+    requestReference: emergencyRequestReference,
+    reviewedEvidence: emergencyEvidence,
+    reviewedEvidenceMeasurements: emergencyMeasurements,
+  });
+  assert.equal(emergencyResult.plan.authorization.independentReviewCompleted, false);
+  assert.equal(emergencyResult.plan.authorization.ownerBreakGlassAuthorizationRecorded, true);
+  assert.equal(emergencyResult.bundle.authorization.authorizationSha256,
+    emergencyAuthorization.authorizationSha256);
+  const ownerClaimAttack = rewriteProfileAuthorizationClaims({
+    measurements: emergencyMeasurements,
+    reviewed: emergencyEvidence,
+    promotionRequest: emergencyRequest,
+    independentReviewCompleted: true,
+    ownerBreakGlassAuthorizationRecorded: false,
+  });
+  assert.throws(
+    () => materializePromotionBundle({ ...promotionArgs, ...ownerClaimAttack }),
+    /REVIEWED_EVIDENCE_CLAIMS_INVALID:profile_contract/u,
+  );
   const wrongBundleReference = structuredClone(stageProductionReceipt);
   wrongBundleReference.promotionBundle.sha256 = digest("unrelated-bundle");
   assert.throws(
@@ -1197,6 +1464,12 @@ test("promotion deterministically maps 12 verified Terraform records into 8 Work
   assert.throws(
     () => materializePromotionBundle({ ...promotionArgs, reviewedEvidence: unreviewed }),
     /REVIEWED_EVIDENCE_REVIEWER_INVALID:dpia_approval/u,
+  );
+  const mixedAuthorization = structuredClone(reviewedEvidence);
+  mixedAuthorization.no_egress.reviewer.authorizationSha256 = digest("different-authorization");
+  assert.throws(
+    () => materializePromotionBundle({ ...promotionArgs, reviewedEvidence: mixedAuthorization }),
+    /PROMOTION_MIXED_RELEASE_AUTHORIZATIONS/u,
   );
   const wrongReviewSubject = structuredClone(reviewedEvidence);
   wrongReviewSubject.scale_to_zero_recovery.reviewer.subjectSha256 = digest("different-measurement");
@@ -1446,7 +1719,7 @@ test("stage-production preflight is recomputed from exact images, verified locks
     iam.indexOf('resource "google_storage_bucket_iam_member" "phase_b_production_preflight_objects"')), /storage\.objects\.(?:list|delete|update)/u);
   assert.match(iam, /objects\/release\/activation-preflight\/\$\{var\.runtime_image_source_sha\}\//u);
   assert.match(variables, /release\/activation-preflight\/\$\{var\.runtime_image_source_sha\}\/reviews/u);
-  assert.match(bootstrap, /runtime-stage-production-receipt\.v3/u);
+  assert.match(bootstrap, /runtime-stage-production-receipt\.v4/u);
   assert.match(bootstrap, /candidateAuthorityRevocation -ne 13/u);
 });
 
@@ -1504,7 +1777,7 @@ test("R governance binding rejects the historical v1 record and stale privacy-po
   );
 });
 
-test("v2 promotion spec and controller require an ordered S0-R-P ancestry without broader GitHub permissions", async () => {
+test("v3 promotion spec and controller require an ordered S0-R-P ancestry without broader GitHub permissions", async () => {
   const [spec, workflowText] = await Promise.all([
     readFile(new URL("../private-ai/release/cloud-run-runtime/runtime-promotion-spec.json", import.meta.url), "utf8").then(JSON.parse),
     readFile(new URL("../.github/workflows/private-ai-runtime-release.yml", import.meta.url), "utf8"),
@@ -1649,4 +1922,6 @@ test("workflow pins authority and each evidence operation contains one non-overr
   assert.match(phaseBChainText, /validateCanonicalPhaseBChain/u);
   assert.match(contractText, /verifyPhaseAEvidence\(/u);
   assert.match(contractText, /validateProductionGpuEvidence\(/u);
+  assert.match(controllerText, /validateOwnerBreakGlassReleaseAuthorization\(request\.authorization/u);
+  assert.match(controllerText, /`\$\{reviewSha\}:\$\{OWNER_BREAK_GLASS_RECORD_PATH\}`/u);
 });

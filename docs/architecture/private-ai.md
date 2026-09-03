@@ -136,7 +136,16 @@ is blocked until all of the following are attached to one immutable manifest ver
 4. synthetic multilingual quality, attribution, safety and latency results;
 5. restore, key-loss, queue-replay and partial-processing exercises;
 6. DPIA and operational approval for real special-category personal data;
-7. an independent review of the integrated candidate.
+7. a release authorization for the integrated candidate, normally an independent
+   protected-environment review. If required reviewer protection is unavailable,
+   only an explicit, time-bounded repository-owner break-glass authorization bound
+   to the exact candidate, review commit, evidence set, workflow run and first run
+   attempt may replace that one condition.
+
+The break-glass path is an exceptional release authorization, not a standing waiver.
+It does not relax any technical, privacy or operational gate above, expires at its
+recorded deadline, and must record that independent review was not completed. It must
+never be presented as an independent review or a legal opinion.
 
 Promotion creates a new manifest version. Challengers replace an active model only if
 they improve the role metric by at least three absolute percentage points, stay within

@@ -2,7 +2,7 @@
 
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -19,7 +19,6 @@ import {
 import {
   canonicalJson,
   parseQualifiedGcsObject,
-  sha256Hex,
 } from "../cloud-run-images/phase-evidence-contract.mjs";
 import { validateReleaseSpec } from "../cloud-run-images/validate-image-release-spec.mjs";
 import { GcsRecords } from "./runtime-release-controller.mjs";
@@ -31,16 +30,20 @@ import {
 import {
   PRIVATE_AI_GOVERNANCE_RECORD_PATH,
   PRIVATE_AI_PRIVACY_POLICY_PATH,
+  OWNER_BREAK_GLASS_RECORD_PATH,
   PROMOTION_REQUEST_SCHEMA,
   REVIEWED_EVIDENCE_CLAIMS,
   REVIEWED_EVIDENCE_CONTRACTS,
   RUNTIME_EVIDENCE_REVIEW_WORKFLOW,
   TERRAFORM_EVIDENCE_KEYS,
   canonicalSha256,
+  ownerBreakGlassAuthorizationSha256,
+  ownerBreakGlassConfirmation,
   rawSha256,
   validateActivationMeasurement,
   validateCanonicalPhaseBChain,
   validateJobContractReceipt,
+  validateOwnerBreakGlassAuthorization,
   validatePromotionRequest,
   validateReviewedEvidenceRecord,
   validateRunEvidenceReceipt,
@@ -60,6 +63,8 @@ const REF = "refs/heads/main";
 const EVENT = "workflow_dispatch";
 const MANIFEST_BUCKET = "azylgo-private-ai-20260831-runtime-manifest-eu";
 const CONFIRMATION = "PUBLISH_PRIVATE_AI_RUNTIME_REVIEW_EVIDENCE";
+const PROTECTED_REVIEW_MODE = "protected-environment-review-v1";
+const OWNER_BREAK_GLASS_MODE = "owner-break-glass-v1";
 const GITHUB_API_VERSION = "2022-11-28";
 const HTTP_TIMEOUT_MS = 20_000;
 const COMMAND_TIMEOUT_MS = 90_000;
@@ -110,10 +115,12 @@ function sameReference(left, right) {
 
 function parseArguments(argv) {
   const values = new Map();
+  const emptyAllowed = new Set(["--owner-confirmation", "--owner-authorization-record-sha256"]);
   for (let index = 0; index < argv.length; index += 2) {
     const flag = argv[index];
     const value = argv[index + 1];
-    if (!flag?.startsWith("--") || typeof value !== "string" || !value || values.has(flag)) fail("USAGE");
+    if (!flag?.startsWith("--") || typeof value !== "string"
+      || (!value && !emptyAllowed.has(flag)) || values.has(flag)) fail("USAGE");
     values.set(flag, value);
   }
   const expected = [
@@ -124,10 +131,21 @@ function parseArguments(argv) {
     "--synthetic-eval-object", "--synthetic-eval-sha256", "--runtime-observation-object",
     "--runtime-observation-sha256", "--no-egress-observation-object", "--no-egress-observation-sha256",
     "--recovery-observation-object", "--recovery-observation-sha256", "--output-directory", "--confirm",
+    "--authorization-mode", "--owner-confirmation", "--owner-authorization-record-sha256",
   ];
   if (values.size !== expected.length || expected.some((key) => !values.has(key))) fail("USAGE");
   if (!GIT_SHA.test(values.get("--s0")) || values.get("--confirm") !== CONFIRMATION) {
     fail("REVIEW_OPERATION_NOT_CONFIRMED");
+  }
+  const authorizationMode = values.get("--authorization-mode");
+  const ownerConfirmation = values.get("--owner-confirmation");
+  const ownerAuthorizationRecordSha256 = values.get("--owner-authorization-record-sha256");
+  if (!new Set([PROTECTED_REVIEW_MODE, OWNER_BREAK_GLASS_MODE]).has(authorizationMode)
+    || (authorizationMode === PROTECTED_REVIEW_MODE
+      && (ownerConfirmation !== "" || ownerAuthorizationRecordSha256 !== ""))
+    || (authorizationMode === OWNER_BREAK_GLASS_MODE
+      && (!ownerConfirmation || !SHA256.test(ownerAuthorizationRecordSha256)))) {
+    fail("REVIEW_AUTHORIZATION_MODE_INVALID");
   }
   return Object.freeze({
     sourceSha: values.get("--s0"),
@@ -142,6 +160,9 @@ function parseArguments(argv) {
     noEgressObservation: reference(values.get("--no-egress-observation-object"), values.get("--no-egress-observation-sha256")),
     recoveryObservation: reference(values.get("--recovery-observation-object"), values.get("--recovery-observation-sha256")),
     outputDirectory: resolve(values.get("--output-directory")),
+    authorizationMode,
+    ownerConfirmation,
+    ownerAuthorizationRecordSha256,
   });
 }
 
@@ -228,11 +249,42 @@ async function fetchGithubJson(url, token, fetchImpl = globalThis.fetch) {
   }
 }
 
-export function selectProtectedEnvironmentReviewer({ approvals, run, workflow, now = new Date() }) {
-  if (!Array.isArray(approvals) || !objectValue(run) || !objectValue(workflow)
+function validateGithubRunContext(run, workflow) {
+  if (!objectValue(run) || !objectValue(workflow)
     || run.id?.toString() !== workflow.runId || run.run_attempt?.toString() !== workflow.runAttempt
     || run.event !== EVENT || run.head_sha !== workflow.workflowSha
-    || run.triggering_actor?.id === undefined || typeof run.triggering_actor?.login !== "string") {
+    || !Number.isSafeInteger(run.actor?.id) || run.actor.id <= 0
+    || typeof run.actor?.login !== "string" || typeof run.actor?.node_id !== "string"
+    || !Number.isSafeInteger(run.triggering_actor?.id) || run.triggering_actor.id <= 0
+    || typeof run.triggering_actor?.login !== "string" || typeof run.triggering_actor?.node_id !== "string") {
+    fail("PROTECTED_ENVIRONMENT_REVIEW_CONTEXT_INVALID");
+  }
+}
+
+function githubIdentitySha256(user, schemaVersion) {
+  if (!Number.isSafeInteger(user?.id) || user.id <= 0
+    || typeof user?.login !== "string" || !/^[A-Za-z0-9-]{1,100}$/u.test(user.login)
+    || typeof user?.node_id !== "string" || user.node_id.length < 4) {
+    fail("GITHUB_RELEASE_AUTHORIZER_IDENTITY_INVALID");
+  }
+  return digest(canonicalJson({
+    schemaVersion,
+    provider: "github",
+    userId: String(user.id),
+    nodeId: user.node_id,
+    login: user.login.toLowerCase(),
+  }));
+}
+
+export function selectProtectedEnvironmentReviewer({
+  approvals,
+  run,
+  workflow,
+  evidenceBindingSha256,
+  now = new Date(),
+}) {
+  validateGithubRunContext(run, workflow);
+  if (!Array.isArray(approvals) || !SHA256.test(evidenceBindingSha256 || "")) {
     fail("PROTECTED_ENVIRONMENT_REVIEW_CONTEXT_INVALID");
   }
   const candidates = approvals.filter((approval) => approval?.state === "approved"
@@ -243,30 +295,115 @@ export function selectProtectedEnvironmentReviewer({ approvals, run, workflow, n
     && typeof approval.user?.node_id === "string" && approval.user.node_id.length >= 4);
   if (candidates.length !== 1) fail("EXACTLY_ONE_INDEPENDENT_PROTECTED_REVIEW_REQUIRED");
   const selected = candidates[0].user;
-  const reviewedAt = now instanceof Date && Number.isFinite(now.getTime()) ? now.toISOString() : null;
-  if (!reviewedAt) fail("PROTECTED_ENVIRONMENT_REVIEW_TIME_INVALID");
+  if (selected.id === run.actor.id || selected.id === run.triggering_actor.id) {
+    fail("PROTECTED_REVIEWER_MUST_DIFFER_FROM_WORKFLOW_ACTORS");
+  }
+  const recordedAt = now instanceof Date && Number.isFinite(now.getTime()) ? now.toISOString() : null;
+  if (!recordedAt) fail("PROTECTED_ENVIRONMENT_REVIEW_TIME_INVALID");
+  const identitySha256 = githubIdentitySha256(selected, "azylgo.github-protected-environment-reviewer.v1");
   return Object.freeze({
     kind: "protected-environment-review",
     environment: REVIEW_ENVIRONMENT,
     decision: "approved",
-    identitySha256: digest(canonicalJson({
-      schemaVersion: "azylgo.github-protected-environment-reviewer.v1",
-      provider: "github",
-      userId: String(selected.id),
-      nodeId: selected.node_id,
-      login: selected.login.toLowerCase(),
+    identitySha256,
+    authorizationSha256: digest(canonicalJson({
+      schemaVersion: "azylgo.github-protected-environment-review-authorization.v1",
+      repository: workflow.repository,
+      workflowSha: workflow.workflowSha,
+      runId: workflow.runId,
+      runAttempt: workflow.runAttempt,
+      environment: REVIEW_ENVIRONMENT,
+      reviewerIdentitySha256: identitySha256,
+      evidenceBindingSha256,
     })),
-    reviewedAt,
+    authorizationRecordPath: null,
+    authorizationRecordRawSha256: null,
+    evidenceBindingSha256,
+    independentReviewCompleted: true,
+    ownerBreakGlassAuthorizationRecorded: false,
+    authorizedAt: recordedAt,
+    recordedAt,
   });
 }
 
-async function githubReviewer(workflow, token, fetchImpl = globalThis.fetch) {
+export function selectReleaseAuthorizer({
+  approvals = undefined,
+  run,
+  workflow,
+  sourceSha,
+  authorizationMode,
+  ownerConfirmation,
+  ownerAuthorizationRecordSha256,
+  ownerAuthorization,
+  ownerAuthorizationRawSha256,
+  evidenceBindingSha256,
+  now = new Date(),
+}) {
+  validateGithubRunContext(run, workflow);
+  if (authorizationMode === PROTECTED_REVIEW_MODE) {
+    if (ownerConfirmation !== "" || ownerAuthorizationRecordSha256 !== ""
+      || ownerAuthorization !== undefined || ownerAuthorizationRawSha256 !== undefined) {
+      fail("PROTECTED_REVIEW_OWNER_AUTHORIZATION_INPUTS_FORBIDDEN");
+    }
+    return selectProtectedEnvironmentReviewer({ approvals, run, workflow, evidenceBindingSha256, now });
+  }
+  const expectedConfirmation = ownerBreakGlassConfirmation({ sourceSha, reviewSha: workflow.workflowSha });
+  if (authorizationMode !== OWNER_BREAK_GLASS_MODE || approvals !== undefined
+    || ownerConfirmation !== expectedConfirmation || workflow.runAttempt !== "1"
+    || !SHA256.test(ownerAuthorizationRecordSha256 || "")
+    || ownerAuthorizationRecordSha256 !== ownerAuthorizationRawSha256
+    || !SHA256.test(evidenceBindingSha256 || "")) {
+    fail("OWNER_BREAK_GLASS_AUTHORIZATION_INPUT_INVALID");
+  }
+  const actor = run.triggering_actor;
+  const actorIdentitySha256 = githubIdentitySha256(actor, "azylgo.github-repository-owner-authorizer.v1");
+  const dispatchActorIdentitySha256 = githubIdentitySha256(run.actor,
+    "azylgo.github-repository-owner-authorizer.v1");
+  if (actorIdentitySha256 !== dispatchActorIdentitySha256
+    || actorIdentitySha256 !== ownerAuthorization.authorizer.ownerIdentitySha256
+    || actor.login.toLowerCase() !== ownerAuthorization.authorizer.githubLogin) {
+    fail("OWNER_BREAK_GLASS_ACTOR_NOT_REPOSITORY_OWNER");
+  }
+  const authorizedAt = typeof run.created_at === "string" && Number.isFinite(Date.parse(run.created_at))
+    ? new Date(run.created_at).toISOString()
+    : null;
+  const recordedAt = now instanceof Date && Number.isFinite(now.getTime()) ? now.toISOString() : null;
+  if (!authorizedAt || !recordedAt || Date.parse(recordedAt) < Date.parse(authorizedAt)) {
+    fail("OWNER_BREAK_GLASS_AUTHORIZATION_TIME_INVALID");
+  }
+  validateOwnerBreakGlassAuthorization(ownerAuthorization, { sourceSha, exercisedAt: authorizedAt });
+  return Object.freeze({
+    kind: "repository-owner-break-glass-authorization",
+    environment: REVIEW_ENVIRONMENT,
+    decision: "owner-authorized",
+    identitySha256: actorIdentitySha256,
+    authorizationSha256: ownerBreakGlassAuthorizationSha256({
+      authorizationRecordRawSha256: ownerAuthorizationRawSha256,
+      sourceSha,
+      reviewSha: workflow.workflowSha,
+      workflow,
+      authorizerIdentitySha256: actorIdentitySha256,
+      evidenceBindingSha256,
+      ownerConfirmation,
+      authorizedAt,
+    }),
+    authorizationRecordPath: OWNER_BREAK_GLASS_RECORD_PATH,
+    authorizationRecordRawSha256: ownerAuthorizationRawSha256,
+    evidenceBindingSha256,
+    independentReviewCompleted: false,
+    ownerBreakGlassAuthorizationRecorded: true,
+    authorizedAt,
+    recordedAt,
+  });
+}
+
+async function githubAuthorizer(workflow, token, options, fetchImpl = globalThis.fetch) {
   const base = new URL(`https://api.github.com/repos/${REPOSITORY}/actions/runs/${workflow.runId}`);
-  const [run, approvals] = await Promise.all([
-    fetchGithubJson(base, token, fetchImpl),
-    fetchGithubJson(new URL(`${base.href}/approvals`), token, fetchImpl),
-  ]);
-  return selectProtectedEnvironmentReviewer({ approvals, run, workflow });
+  const run = await fetchGithubJson(base, token, fetchImpl);
+  const approvals = options.authorizationMode === PROTECTED_REVIEW_MODE
+    ? await fetchGithubJson(new URL(`${base.href}/approvals`), token, fetchImpl)
+    : undefined;
+  return selectReleaseAuthorizer({ approvals, run, workflow, ...options });
 }
 
 function expectedCaseDescriptors(corpus) {
@@ -468,7 +605,14 @@ function deriveClaims(key, context) {
   const values = {
     profile_contract: {
       fiveServiceTopologyReviewed: profile.execution.serviceCount === 5 && Object.keys(profile.services).length === 5,
-      independentReviewCompleted: reviewer.decision === "approved",
+      independentReviewCompleted: reviewer.independentReviewCompleted,
+      ownerBreakGlassAuthorizationRecorded: reviewer.ownerBreakGlassAuthorizationRecorded,
+      releaseAuthorizationRecorded: (reviewer.kind === "protected-environment-review"
+        && reviewer.decision === "approved" && reviewer.independentReviewCompleted === true
+        && reviewer.ownerBreakGlassAuthorizationRecorded === false)
+        || (reviewer.kind === "repository-owner-break-glass-authorization"
+          && reviewer.decision === "owner-authorized" && reviewer.independentReviewCompleted === false
+          && reviewer.ownerBreakGlassAuthorizationRecorded === true),
       privateIngressReviewed: profile.network.publicInbound === false
         && runtimeObservation.profile.publicInbound === false && runtimeEvidence.privateOrigin.dns.allAddressesRfc1918 === true,
       profileMatchesCandidate: stageReceipt.candidate.profileCanonicalSha256 === canonicalSha256(profile),
@@ -547,8 +691,17 @@ function deriveClaims(key, context) {
     },
   };
   const result = values[key];
+  const profileAuthorizationValid = key === "profile_contract"
+    && result?.releaseAuthorizationRecorded === true
+    && result.independentReviewCompleted !== result.ownerBreakGlassAuthorizationRecorded
+    && [result.independentReviewCompleted, result.ownerBreakGlassAuthorizationRecorded]
+      .every((value) => typeof value === "boolean")
+    && Object.entries(result).filter(([claim]) => !new Set([
+      "independentReviewCompleted", "ownerBreakGlassAuthorizationRecorded",
+    ]).has(claim)).every(([, value]) => value === true);
   if (!result || !exactKeys(result, REVIEWED_EVIDENCE_CLAIMS[key])
-    || Object.values(result).some((value) => value !== true)) fail(`ACTIVATION_CLAIMS_NOT_PROVEN:${key}`);
+    || (key === "profile_contract" ? !profileAuthorizationValid
+      : Object.values(result).some((value) => value !== true))) fail(`ACTIVATION_CLAIMS_NOT_PROVEN:${key}`);
   return Object.freeze(result);
 }
 
@@ -585,7 +738,7 @@ export function materializeReviewRecords({
   if (!SHA256.test(reviewer?.identitySha256 || "")
     || reviewer.identitySha256 === technicalProducerIdentity
     || reviewer.identitySha256 === governanceProducerIdentity) {
-    fail("PROTECTED_REVIEWER_MUST_DIFFER_FROM_EVIDENCE_PRODUCER");
+    fail("RELEASE_AUTHORIZER_MUST_DIFFER_FROM_EVIDENCE_PRODUCER");
   }
   const measurements = {};
   for (const key of TERRAFORM_EVIDENCE_KEYS) {
@@ -909,8 +1062,18 @@ export async function runReview({
     let governance;
     try { governance = JSON.parse(governanceBytes.toString("utf8")); } catch { fail("REVIEW_GOVERNANCE_JSON_INVALID"); }
     validateS1GovernanceRecord(governance, privacyPolicyBytes);
-    const reviewer = await githubReviewer(workflow, environment.GITHUB_REVIEW_TOKEN, fetchImpl);
-    const recordedAt = reviewer.reviewedAt;
+    let ownerAuthorization;
+    let ownerAuthorizationRawSha256;
+    if (inputs.authorizationMode === OWNER_BREAK_GLASS_MODE) {
+      const ownerAuthorizationBytes = gitShowBytes(repositoryRoot, reviewSha, OWNER_BREAK_GLASS_RECORD_PATH);
+      ownerAuthorizationRawSha256 = rawSha256(ownerAuthorizationBytes);
+      try {
+        ownerAuthorization = JSON.parse(ownerAuthorizationBytes.toString("utf8"));
+      } catch {
+        fail("OWNER_BREAK_GLASS_AUTHORIZATION_JSON_INVALID");
+      }
+      validateOwnerBreakGlassAuthorization(ownerAuthorization, { sourceSha: inputs.sourceSha });
+    }
     const governanceBinding = Object.freeze({
       path: PRIVATE_AI_GOVERNANCE_RECORD_PATH,
       rawSha256: rawSha256(governanceBytes),
@@ -918,6 +1081,16 @@ export async function runReview({
       privacyPolicy: Object.freeze({ path: PRIVATE_AI_PRIVACY_POLICY_PATH, rawSha256: rawSha256(privacyPolicyBytes) }),
     });
     const sourceEvidence = sourceEvidenceReferences(inputs, stageReceipt);
+    const reviewer = await githubAuthorizer(workflow, environment.GITHUB_REVIEW_TOKEN, {
+      sourceSha: inputs.sourceSha,
+      authorizationMode: inputs.authorizationMode,
+      ownerConfirmation: inputs.ownerConfirmation,
+      ownerAuthorizationRecordSha256: inputs.ownerAuthorizationRecordSha256,
+      ownerAuthorization,
+      ownerAuthorizationRawSha256,
+      evidenceBindingSha256: digest(canonicalJson(sourceEvidence)),
+    }, fetchImpl);
+    const recordedAt = reviewer.recordedAt;
     const context = {
       candidate,
       profile,
@@ -1013,7 +1186,7 @@ export async function runReview({
 
     const request = {
       schemaVersion: PROMOTION_REQUEST_SCHEMA,
-      status: "reviewed",
+      status: "authorized-for-promotion",
       sourceSha: inputs.sourceSha,
       reviewSha,
       activationAllowedByThisRecordAlone: false,
@@ -1021,6 +1194,7 @@ export async function runReview({
       verificationReceipt: inputs.verification,
       evidence: reviewedReferences,
       workflow,
+      authorization: reviewer,
     };
     validatePromotionRequest(request, { sourceSha: inputs.sourceSha, reviewSha });
     const requestBytes = canonicalBytes(request);
@@ -1040,6 +1214,9 @@ export async function runReview({
       reviewedEvidence: reviewedReferences,
       promotionRequest: requestReference,
       reviewerIdentitySha256: reviewer.identitySha256,
+      authorizationSha256: reviewer.authorizationSha256,
+      independentReviewCompleted: reviewer.independentReviewCompleted,
+      ownerBreakGlassAuthorizationRecorded: reviewer.ownerBreakGlassAuthorizationRecorded,
       workflowImplementationSha256: rawSha256(workflowBytes),
       contentFree: true,
     };
