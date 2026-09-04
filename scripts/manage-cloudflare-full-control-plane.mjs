@@ -533,7 +533,27 @@ function createCloudflareClient({
   return { request, audit };
 }
 
-async function readAll(client, rawPath, operation) {
+async function readAll(client, rawPath, operation, { singlePage = false } = {}) {
+  if (singlePage) {
+    const payload = await client.request("GET", rawPath, { operation });
+    invariant(Array.isArray(payload.result), `Cloudflare ${operation} list is invalid.`);
+    const info = payload.result_info;
+    if (info !== undefined) {
+      invariant(info && typeof info === "object" && !Array.isArray(info),
+        `Cloudflare ${operation} pagination is invalid.`);
+      for (const field of ["count", "page", "per_page", "total_count", "total_pages"]) {
+        invariant(info[field] === undefined
+          || (Number.isInteger(info[field]) && info[field] >= 0),
+        `Cloudflare ${operation} pagination is invalid.`);
+      }
+      invariant((info.page === undefined || info.page === 1)
+        && (info.total_pages === undefined || info.total_pages <= 1)
+        && (info.count === undefined || info.count === payload.result.length)
+        && (info.total_count === undefined || info.total_count === payload.result.length),
+      `Cloudflare ${operation} single-page response is incomplete.`);
+    }
+    return payload.result;
+  }
   const values = [];
   for (let page = 1; page <= MAX_PAGES; page += 1) {
     const separator = rawPath.includes("?") ? "&" : "?";
@@ -775,7 +795,7 @@ export async function readFullControlPlaneState({
   zoneQuery.append("account.id", plan.accountId);
   const [d1List, queueList, apps, idps, organization, zones, r2] = await Promise.all([
     readAll(client, `${accountBase}/d1/database`, "d1-databases"),
-    readAll(client, `${accountBase}/queues`, "queues"),
+    readAll(client, `${accountBase}/queues`, "queues", { singlePage: true }),
     readAll(client, `${accountBase}/access/apps`, "access-applications"),
     readAll(client, `${accountBase}/access/identity_providers`, "access-identity-providers"),
     client.request("GET", `${accountBase}/access/organizations`, { operation: "access-organization" }),
