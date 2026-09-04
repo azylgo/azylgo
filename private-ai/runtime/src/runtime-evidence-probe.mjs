@@ -20,10 +20,18 @@ export const RUNTIME_EVIDENCE_LAUNCH_SCHEMA = "azylgo.private-ai.runtime-evidenc
 export const GLOBAL_DEADLINE_MS = 2_400_000;
 export const MONITORING_VISIBILITY_WAIT_MS = 190_000;
 export const MONITORING_FRESHNESS_MS = 240_000;
+export const SCALE_TO_ZERO_BASELINE_POLL_MS = 60_000;
+export const SCALE_TO_ZERO_BASELINE_WAIT_MS = 80_000;
 export const ISOLATED_PROBE_PATH = "/v1/evidence-probe";
 
 const MINIMUM_ACCESS_TOKEN_LIFETIME_SECONDS = 240;
 const MAXIMUM_ACCESS_TOKEN_LIFETIME_SECONDS = 86_400;
+const GATEWAY_LISTENER_TIMEOUT_MS = 180_000;
+const GATEWAY_REJECTION_TIMEOUT_MS = 30_000;
+const GATEWAY_PRIMARY_TIMEOUT_MS = 1_830_000;
+const POST_BASELINE_DEADLINE_RESERVE_MS = GATEWAY_LISTENER_TIMEOUT_MS
+  + (4 * GATEWAY_REJECTION_TIMEOUT_MS) + GATEWAY_PRIMARY_TIMEOUT_MS + MONITORING_VISIBILITY_WAIT_MS;
+const MONITORING_LOOKBACK_MS = 900_000;
 
 const SHA256 = /^[a-f0-9]{64}$/;
 const GIT_SHA = /^[a-f0-9]{40}$/;
@@ -424,6 +432,11 @@ export function validateMonitoringTimeSeries(payload, { projectId, region, servi
   const timestamps = [...seriesByState.get("active").keys()]
     .filter((timeMs) => seriesByState.get("idle").has(timeMs)).sort((left, right) => left - right);
   if (timestamps.length < 1) fail("MONITORING_ALIGNED_SAMPLE_MISSING");
+  const latestAlignedTimeMs = timestamps.at(-1);
+  for (const state of MONITORING_STATES) {
+    const latestStateTimeMs = Math.max(...seriesByState.get(state).keys());
+    if (latestStateTimeMs !== latestAlignedTimeMs) fail("MONITORING_ALIGNED_SAMPLE_MISSING");
+  }
   return Object.freeze(timestamps.map((timeMs) => Object.freeze({
     timeMs,
     timestamp: new Date(timeMs).toISOString(),
@@ -433,17 +446,27 @@ export function validateMonitoringTimeSeries(payload, { projectId, region, servi
   })));
 }
 
-export function validateScaleRecoveryObservations({ baseline, recovery, baselineObservedAtMs, triggerStartedAtMs,
-  recoveryObservedAtMs }) {
+export function validateScaleToZeroBaseline({
+  baseline,
+  baselineObservedAtMs,
+  baselineQueryEndMs = baselineObservedAtMs,
+}) {
   const baselineSamples = [...baseline];
-  const recoverySamples = [...recovery];
   const baselineSample = baselineSamples.at(-1);
-  const recoveryAfterTrigger = recoverySamples.filter((sample) => sample.timeMs >= triggerStartedAtMs).at(-1);
-  if (!baselineSample || baselineSample.timeMs > baselineObservedAtMs
+  if (!Number.isFinite(baselineObservedAtMs) || !Number.isFinite(baselineQueryEndMs)
+    || !baselineSample || baselineQueryEndMs > baselineObservedAtMs || baselineSample.timeMs > baselineQueryEndMs
     || baselineObservedAtMs - baselineSample.timeMs > MONITORING_FRESHNESS_MS
     || baselineSample.active !== 0 || baselineSample.idle !== 0 || baselineSample.total !== 0) {
     fail("SCALE_TO_ZERO_BASELINE_NOT_PROVEN");
   }
+  return baselineSample;
+}
+
+export function validateScaleRecoveryObservations({ baseline, recovery, baselineObservedAtMs,
+  baselineQueryEndMs = baselineObservedAtMs, triggerStartedAtMs, recoveryObservedAtMs }) {
+  const recoverySamples = [...recovery];
+  const baselineSample = validateScaleToZeroBaseline({ baseline, baselineObservedAtMs, baselineQueryEndMs });
+  const recoveryAfterTrigger = recoverySamples.filter((sample) => sample.timeMs >= triggerStartedAtMs).at(-1);
   if (!recoveryAfterTrigger || recoveryAfterTrigger.timeMs > recoveryObservedAtMs
     || recoveryObservedAtMs - recoveryAfterTrigger.timeMs > MONITORING_FRESHNESS_MS
     || recoveryAfterTrigger.active < 1 || recoveryAfterTrigger.total < 1) {
@@ -887,7 +910,7 @@ function authenticatedHeaders({ secret, timestamp, nonce, body, contentType = "a
 }
 
 async function gatewayRequest({ config, identityToken, address, method, headers = {}, body, signal,
-  timeoutMs = 1_830_000 }) {
+  timeoutMs = GATEWAY_PRIMARY_TIMEOUT_MS }) {
   return await requestBytes(config.privateOrigin.origin + ISOLATED_PROBE_PATH, {
     method,
     headers: {
@@ -908,7 +931,7 @@ export async function runGatewayChecks({ config, bindings, manifest, secret, ide
   const body = Buffer.from(canonicalJson(ISOLATED_REQUEST));
   const runtimeTriggerStartedAtMs = now();
   const listener = await gatewayRequest({
-    config, identityToken, address, method: "GET", signal, timeoutMs: 180_000,
+    config, identityToken, address, method: "GET", signal, timeoutMs: GATEWAY_LISTENER_TIMEOUT_MS,
   });
   parseProblem(listener, 503, "ISOLATED_EVIDENCE_SERVING_DISABLED");
   const tls = validateTlsObservation(listener.tls, addresses);
@@ -923,7 +946,7 @@ export async function runGatewayChecks({ config, bindings, manifest, secret, ide
     headers: authenticatedHeaders({ secret, timestamp: staleTimestamp, nonce: staleNonce, body }),
     body,
     signal,
-    timeoutMs: 30_000,
+    timeoutMs: GATEWAY_REJECTION_TIMEOUT_MS,
   });
   validateTlsObservation(stale.tls, addresses, tls.observedFingerprintSha256);
   const pastClockSkew = parseProblem(stale, 401, "REQUEST_CLOCK_SKEW");
@@ -938,7 +961,7 @@ export async function runGatewayChecks({ config, bindings, manifest, secret, ide
     headers: authenticatedHeaders({ secret, timestamp: futureTimestamp, nonce: futureNonce, body }),
     body,
     signal,
-    timeoutMs: 30_000,
+    timeoutMs: GATEWAY_REJECTION_TIMEOUT_MS,
   });
   validateTlsObservation(future.tls, addresses, tls.observedFingerprintSha256);
   const futureClockSkew = parseProblem(future, 401, "REQUEST_CLOCK_SKEW");
@@ -949,12 +972,14 @@ export async function runGatewayChecks({ config, bindings, manifest, secret, ide
     secret, timestamp: replayTimestamp, nonce: replayNonce, body, contentType: "text/plain",
   });
   const replaySeed = await gatewayRequest({
-    config, identityToken, address, method: "POST", headers: replayHeaders, body, signal, timeoutMs: 30_000,
+    config, identityToken, address, method: "POST", headers: replayHeaders, body, signal,
+    timeoutMs: GATEWAY_REJECTION_TIMEOUT_MS,
   });
   validateTlsObservation(replaySeed.tls, addresses, tls.observedFingerprintSha256);
   parseProblem(replaySeed, 415, "CONTENT_TYPE_REQUIRED");
   const replay = await gatewayRequest({
-    config, identityToken, address, method: "POST", headers: replayHeaders, body, signal, timeoutMs: 30_000,
+    config, identityToken, address, method: "POST", headers: replayHeaders, body, signal,
+    timeoutMs: GATEWAY_REJECTION_TIMEOUT_MS,
   });
   validateTlsObservation(replay.tls, addresses, tls.observedFingerprintSha256);
   const replayRejection = parseProblem(replay, 409, "REQUEST_REPLAY_DETECTED");
@@ -1098,6 +1123,76 @@ function assertBeforeDeadline(signal) {
   if (signal.aborted) fail("GLOBAL_DEADLINE_EXCEEDED", signal.reason);
 }
 
+function assertBaselineWaitBudget({ signal, nowMs, globalDeadlineAtMs, baselineDeadlineAtMs }) {
+  assertBeforeDeadline(signal);
+  if (!Number.isFinite(nowMs) || nowMs >= globalDeadlineAtMs) fail("GLOBAL_DEADLINE_EXCEEDED");
+  if (nowMs >= baselineDeadlineAtMs) fail("SCALE_TO_ZERO_BASELINE_NOT_PROVEN");
+}
+
+export async function waitForScaleToZeroBaseline({
+  config,
+  signal,
+  globalDeadlineAtMs,
+  obtainAccessToken = obtainMetadataAccessToken,
+  observe = observeInstanceCount,
+  sleep: sleepImplementation = sleep,
+  now = () => Date.now(),
+}) {
+  const waitStartedAtMs = now();
+  if (!Number.isFinite(waitStartedAtMs) || !Number.isFinite(globalDeadlineAtMs)) {
+    fail("GLOBAL_DEADLINE_EXCEEDED");
+  }
+  const baselineDeadlineAtMs = Math.min(
+    waitStartedAtMs + SCALE_TO_ZERO_BASELINE_WAIT_MS,
+    globalDeadlineAtMs - POST_BASELINE_DEADLINE_RESERVE_MS,
+  );
+  while (true) {
+    assertBaselineWaitBudget({ signal, nowMs: now(), globalDeadlineAtMs, baselineDeadlineAtMs });
+    let access;
+    try {
+      access = await obtainAccessToken({ signal });
+    } catch (error) {
+      if (signal.aborted) fail("GLOBAL_DEADLINE_EXCEEDED", signal.reason || error);
+      assertBaselineWaitBudget({ signal, nowMs: now(), globalDeadlineAtMs, baselineDeadlineAtMs });
+      throw error;
+    }
+    const queryEndMs = now();
+    assertBaselineWaitBudget({ signal, nowMs: queryEndMs, globalDeadlineAtMs, baselineDeadlineAtMs });
+    let baseline;
+    try {
+      baseline = await observe({
+        config,
+        accessToken: access.accessToken,
+        startMs: queryEndMs - MONITORING_LOOKBACK_MS,
+        endMs: queryEndMs,
+        signal,
+      });
+    } catch (error) {
+      if (signal.aborted) fail("GLOBAL_DEADLINE_EXCEEDED", signal.reason || error);
+      assertBaselineWaitBudget({ signal, nowMs: now(), globalDeadlineAtMs, baselineDeadlineAtMs });
+      throw error;
+    }
+    const baselineObservedAtMs = now();
+    assertBaselineWaitBudget({ signal, nowMs: baselineObservedAtMs, globalDeadlineAtMs, baselineDeadlineAtMs });
+    try {
+      validateScaleToZeroBaseline({ baseline, baselineObservedAtMs, baselineQueryEndMs: queryEndMs });
+      return Object.freeze({ baseline, baselineObservedAtMs, baselineQueryEndMs: queryEndMs });
+    } catch (error) {
+      if (error?.code !== "SCALE_TO_ZERO_BASELINE_NOT_PROVEN") throw error;
+    }
+    const beforeSleepMs = now();
+    assertBaselineWaitBudget({ signal, nowMs: beforeSleepMs, globalDeadlineAtMs, baselineDeadlineAtMs });
+    const waitMs = Math.min(SCALE_TO_ZERO_BASELINE_POLL_MS, baselineDeadlineAtMs - beforeSleepMs);
+    try {
+      await sleepImplementation(waitMs, signal);
+    } catch (error) {
+      if (signal.aborted) fail("GLOBAL_DEADLINE_EXCEEDED", signal.reason || error);
+      assertBaselineWaitBudget({ signal, nowMs: now(), globalDeadlineAtMs, baselineDeadlineAtMs });
+      throw error;
+    }
+  }
+}
+
 function defaultDependencies() {
   return Object.freeze({
     readFile,
@@ -1166,30 +1261,47 @@ export async function runRuntimeEvidenceProbe({ environment = process.env, depen
     const profile = parseJsonBytes(profileRead.bytes, "CANDIDATE_PROFILE_JSON_INVALID");
     const phaseB = parseJsonBytes(phaseBBytes, "PHASE_B_JSON_INVALID");
     const bindings = validateReleaseBindings({ config, manifest, profile, phaseB, phaseBBytes });
-    const baselineAccess = await deps.obtainMetadataAccessToken({ signal });
-    const baselineObservedAtMs = deps.now();
-    const baseline = await deps.observeInstanceCount({
+    await waitForScaleToZeroBaseline({
       config,
-      accessToken: baselineAccess.accessToken,
-      startMs: baselineObservedAtMs - 900_000,
-      endMs: baselineObservedAtMs,
       signal,
+      globalDeadlineAtMs,
+      obtainAccessToken: deps.obtainMetadataAccessToken,
+      observe: deps.observeInstanceCount,
+      sleep: deps.sleep,
+      now: deps.now,
     });
     assertBeforeDeadline(signal);
-    const dnsRecords = await deps.resolveDns(config.privateOrigin.hostname);
+    const [dnsRecords, casAccess] = await Promise.all([
+      deps.resolveDns(config.privateOrigin.hostname),
+      deps.obtainMetadataAccessToken({ signal }),
+    ]);
     const addresses = validatePrivateDnsAddresses(dnsRecords);
-    const casAccess = await deps.obtainMetadataAccessToken({ signal });
+    const { baseline, baselineQueryEndMs } = await waitForScaleToZeroBaseline({
+      config,
+      signal,
+      globalDeadlineAtMs,
+      obtainAccessToken: deps.obtainMetadataAccessToken,
+      observe: deps.observeInstanceCount,
+      sleep: deps.sleep,
+      now: deps.now,
+    });
+    validateScaleToZeroBaseline({
+      baseline,
+      baselineObservedAtMs: deps.now(),
+      baselineQueryEndMs,
+    });
+    const gatewayPromise = deps.runGatewayChecks({
+      config,
+      bindings,
+      manifest,
+      secret,
+      identityToken: credentials.identityToken,
+      addresses,
+      signal,
+      now: deps.now,
+    });
     const [gateway, cas, egressReachabilityObservation] = await Promise.all([
-      deps.runGatewayChecks({
-        config,
-        bindings,
-        manifest,
-        secret,
-        identityToken: credentials.identityToken,
-        addresses,
-        signal,
-        now: deps.now,
-      }),
+      gatewayPromise,
       deps.runGcsCasProbe({ config, accessToken: casAccess.accessToken, signal }),
       deps.runEgressReachabilityObservation({ signal }),
     ]);
@@ -1208,7 +1320,8 @@ export async function runRuntimeEvidenceProbe({ environment = process.env, depen
     const scaleRecovery = validateScaleRecoveryObservations({
       baseline,
       recovery,
-      baselineObservedAtMs,
+      baselineObservedAtMs: gateway.runtimeTriggerStartedAtMs,
+      baselineQueryEndMs,
       triggerStartedAtMs: gateway.runtimeTriggerStartedAtMs,
       recoveryObservedAtMs,
     });

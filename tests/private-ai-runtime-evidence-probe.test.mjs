@@ -9,7 +9,10 @@ import { InternalModelClient } from "../private-ai/runtime/src/internal-model-cl
 import {
   decodeHmacSecret,
   GLOBAL_DEADLINE_MS,
+  MONITORING_FRESHNESS_MS,
   MONITORING_VISIBILITY_WAIT_MS,
+  SCALE_TO_ZERO_BASELINE_POLL_MS,
+  SCALE_TO_ZERO_BASELINE_WAIT_MS,
   parseGenerationQualifiedGcsObject,
   parseUnqualifiedGcsObject,
   readExactGcsObject,
@@ -18,6 +21,7 @@ import {
   runGcsCasProbe,
   runRuntimeEvidenceProbe,
   uploadCanonicalEvidence,
+  waitForScaleToZeroBaseline,
   validateEvidenceEnvironment,
   validateGatewayProbeResult,
   validateLaunchDescriptor,
@@ -26,6 +30,7 @@ import {
   validateMonitoringTimeSeries,
   validatePrivateDnsAddresses,
   validateReleaseBindings,
+  validateScaleToZeroBaseline,
   validateScaleRecoveryObservations,
   validateTlsObservation,
 } from "../private-ai/runtime/src/runtime-evidence-probe.mjs";
@@ -1014,7 +1019,30 @@ test("Monitoring observations require aligned active and idle series, fresh zero
   assertCode(() => validateMonitoringTimeSeries(missingIdle, {
     projectId: "azylgo-prod-12345", region: "europe-west4", serviceName: "azylgo-private-ai-gateway",
   }), "MONITORING_RESPONSE_INVALID");
+  for (const stateIndex of [0, 1]) {
+    const unmatchedNewestPoint = monitoringPayload({ timestamp: nowMs, active: 0, idle: 0 });
+    unmatchedNewestPoint.timeSeries[stateIndex].points.unshift({
+      interval: { endTime: new Date(nowMs + 60_000).toISOString() },
+      value: { int64Value: "0" },
+    });
+    assertCode(() => validateMonitoringTimeSeries(unmatchedNewestPoint, {
+      projectId: "azylgo-prod-12345", region: "europe-west4", serviceName: "azylgo-private-ai-gateway",
+    }), "MONITORING_ALIGNED_SAMPLE_MISSING");
+  }
   const nonzeroBaseline = baseline.map((sample) => ({ ...sample, idle: 1, total: 1 }));
+  assertCode(() => validateScaleToZeroBaseline({
+    baseline: [{ ...baseline[0], timeMs: baselineObservedAtMs + 1 }],
+    baselineObservedAtMs,
+  }), "SCALE_TO_ZERO_BASELINE_NOT_PROVEN");
+  assertCode(() => validateScaleToZeroBaseline({
+    baseline: [{ ...baseline[0], timeMs: baselineObservedAtMs - MONITORING_FRESHNESS_MS - 1 }],
+    baselineObservedAtMs,
+  }), "SCALE_TO_ZERO_BASELINE_NOT_PROVEN");
+  assertCode(() => validateScaleToZeroBaseline({
+    baseline: [{ ...baseline[0], timeMs: baselineObservedAtMs - 1 }],
+    baselineObservedAtMs,
+    baselineQueryEndMs: baselineObservedAtMs - 2,
+  }), "SCALE_TO_ZERO_BASELINE_NOT_PROVEN");
   assertCode(() => validateScaleRecoveryObservations({
     baseline: nonzeroBaseline, recovery, baselineObservedAtMs, triggerStartedAtMs, recoveryObservedAtMs,
   }), "SCALE_TO_ZERO_BASELINE_NOT_PROVEN");
@@ -1022,6 +1050,142 @@ test("Monitoring observations require aligned active and idle series, fresh zero
   assertCode(() => validateScaleRecoveryObservations({
     baseline, recovery: noRecovery, baselineObservedAtMs, triggerStartedAtMs, recoveryObservedAtMs,
   }), "SCALE_FROM_ZERO_RECOVERY_NOT_PROVEN");
+});
+
+test("scale-to-zero baseline wait measures freshness at request completion and refreshes its access token", async () => {
+  let currentTime = nowMs;
+  let attempt = 0;
+  const accessTokens = [];
+  const observationWindows = [];
+  const sleeps = [];
+  const signal = new AbortController().signal;
+  const result = await waitForScaleToZeroBaseline({
+    config: { gatewayService: "azylgo-private-ai-gateway" },
+    signal,
+    globalDeadlineAtMs: nowMs + GLOBAL_DEADLINE_MS,
+    now: () => currentTime,
+    obtainAccessToken: async ({ signal: attemptSignal }) => {
+      assert.equal(attemptSignal, signal);
+      const accessToken = `access-token-${attempt + 1}`;
+      accessTokens.push(accessToken);
+      return { accessToken };
+    },
+    observe: async ({ accessToken, startMs, endMs, signal: attemptSignal }) => {
+      attempt += 1;
+      assert.equal(attemptSignal, signal);
+      assert.equal(accessToken, `access-token-${attempt}`);
+      observationWindows.push({ startMs, endMs });
+      const attributes = attempt === 1
+        ? { timeMs: endMs - MONITORING_FRESHNESS_MS + 2_000, active: 0, idle: 0, total: 0 }
+        : { timeMs: endMs - 60_000, active: 0, idle: 0, total: 0 };
+      currentTime += 5_000;
+      return [{ ...attributes, timestamp: new Date(attributes.timeMs).toISOString() }];
+    },
+    sleep: async (milliseconds, attemptSignal) => {
+      assert.equal(attemptSignal, signal);
+      sleeps.push(milliseconds);
+      currentTime += milliseconds;
+    },
+  });
+  assert.equal(attempt, 2);
+  assert.deepEqual(accessTokens, ["access-token-1", "access-token-2"]);
+  assert.deepEqual(sleeps, [SCALE_TO_ZERO_BASELINE_POLL_MS]);
+  assert.deepEqual(observationWindows.map(({ startMs, endMs }) => endMs - startMs), [900_000, 900_000]);
+  assert.deepEqual(observationWindows.map(({ endMs }) => endMs), [
+    nowMs,
+    nowMs + SCALE_TO_ZERO_BASELINE_POLL_MS + 5_000,
+  ]);
+  assert.equal(result.baselineObservedAtMs, observationWindows.at(-1).endMs + 5_000);
+  assert.equal(result.baselineQueryEndMs, observationWindows.at(-1).endMs);
+  assert.equal(result.baseline.at(-1).total, 0);
+});
+
+test("scale-to-zero baseline wait stops at its safe bound without triggering another observation", async () => {
+  let currentTime = nowMs;
+  let tokenAttempts = 0;
+  let observations = 0;
+  const sleeps = [];
+  await assert.rejects(waitForScaleToZeroBaseline({
+    config: { gatewayService: "azylgo-private-ai-gateway" },
+    signal: new AbortController().signal,
+    globalDeadlineAtMs: nowMs + GLOBAL_DEADLINE_MS,
+    now: () => currentTime,
+    obtainAccessToken: async () => ({ accessToken: `access-token-${++tokenAttempts}` }),
+    observe: async ({ endMs }) => {
+      observations += 1;
+      return [{
+        timeMs: endMs - 60_000,
+        timestamp: new Date(endMs - 60_000).toISOString(),
+        active: 1,
+        idle: 0,
+        total: 1,
+      }];
+    },
+    sleep: async (milliseconds) => {
+      sleeps.push(milliseconds);
+      currentTime += milliseconds;
+    },
+  }), { code: "SCALE_TO_ZERO_BASELINE_NOT_PROVEN" });
+  assert.equal(currentTime, nowMs + SCALE_TO_ZERO_BASELINE_WAIT_MS);
+  assert.equal(observations, Math.ceil(SCALE_TO_ZERO_BASELINE_WAIT_MS / SCALE_TO_ZERO_BASELINE_POLL_MS));
+  assert.equal(tokenAttempts, observations);
+  assert.equal(sleeps.length, observations);
+  assert.equal(sleeps.reduce((total, milliseconds) => total + milliseconds, 0), SCALE_TO_ZERO_BASELINE_WAIT_MS);
+});
+
+test("scale-to-zero baseline wait maps aborts to the global deadline and never retries Monitoring failures", async () => {
+  const monitoringFailure = Object.assign(new Error("synthetic monitoring failure"), {
+    code: "MONITORING_API_UNAVAILABLE",
+  });
+  let monitoringAttempts = 0;
+  let sleeps = 0;
+  await assert.rejects(waitForScaleToZeroBaseline({
+    config: { gatewayService: "azylgo-private-ai-gateway" },
+    signal: new AbortController().signal,
+    globalDeadlineAtMs: nowMs + GLOBAL_DEADLINE_MS,
+    now: () => nowMs,
+    obtainAccessToken: async () => ({ accessToken: "access-token" }),
+    observe: async () => {
+      monitoringAttempts += 1;
+      throw monitoringFailure;
+    },
+    sleep: async () => { sleeps += 1; },
+  }), (error) => error === monitoringFailure);
+  assert.equal(monitoringAttempts, 1);
+  assert.equal(sleeps, 0);
+
+  let expiredDeadlineTokenAttempts = 0;
+  await assert.rejects(waitForScaleToZeroBaseline({
+    config: { gatewayService: "azylgo-private-ai-gateway" },
+    signal: new AbortController().signal,
+    globalDeadlineAtMs: nowMs,
+    now: () => nowMs,
+    obtainAccessToken: async () => {
+      expiredDeadlineTokenAttempts += 1;
+      return { accessToken: "access-token" };
+    },
+  }), { code: "GLOBAL_DEADLINE_EXCEEDED" });
+  assert.equal(expiredDeadlineTokenAttempts, 0);
+
+  const controller = new AbortController();
+  await assert.rejects(waitForScaleToZeroBaseline({
+    config: { gatewayService: "azylgo-private-ai-gateway" },
+    signal: controller.signal,
+    globalDeadlineAtMs: nowMs + GLOBAL_DEADLINE_MS,
+    now: () => nowMs,
+    obtainAccessToken: async () => ({ accessToken: "access-token" }),
+    observe: async () => [{
+      timeMs: nowMs - 60_000,
+      timestamp: new Date(nowMs - 60_000).toISOString(),
+      active: 1,
+      idle: 0,
+      total: 1,
+    }],
+    sleep: async (_milliseconds, signal) => {
+      controller.abort(new DOMException("synthetic abort", "AbortError"));
+      throw signal.reason;
+    },
+  }), { code: "GLOBAL_DEADLINE_EXCEEDED" });
 });
 
 test("gateway result accepts only the exact non-serving synthetic sequence and release binding", async () => {
@@ -1196,7 +1360,7 @@ test("egress reachability observation propagates AbortError unchanged", async ()
   }), (error) => error === sentinel);
 });
 
-async function runOrchestrationScenario({ forceDeadlineOverrun = false } = {}) {
+async function runOrchestrationScenario({ forceDeadlineOverrun = false, baselineNeverZero = false } = {}) {
   const { fixture, environment, launchDescriptorBytes } = await environmentFixture();
   let currentTime = nowMs;
   const calls = [];
@@ -1207,7 +1371,8 @@ async function runOrchestrationScenario({ forceDeadlineOverrun = false } = {}) {
     idle: 0,
     total: 0,
   }];
-  const primaryStartedAtMs = nowMs + 1_000;
+  const activeBaseline = baseline.map((sample) => ({ ...sample, active: 1, total: 1 }));
+  const primaryStartedAtMs = nowMs + SCALE_TO_ZERO_BASELINE_POLL_MS + 3_000;
   const recoveryTime = primaryStartedAtMs + 120_000;
   const recovery = [{
     timeMs: recoveryTime,
@@ -1218,6 +1383,7 @@ async function runOrchestrationScenario({ forceDeadlineOverrun = false } = {}) {
   }];
   const signal = new AbortController().signal;
   let observations = 0;
+  let initialAcceptedBaselineTimeMs;
   let uploadedEvidence;
   let stageSecret;
   const secretBytes = Buffer.alloc(32, 7);
@@ -1274,13 +1440,31 @@ async function runOrchestrationScenario({ forceDeadlineOverrun = false } = {}) {
         assert.equal(accessToken, "initial-access-token");
         return fixture.phaseBBytes;
       },
-      observeInstanceCount: async ({ accessToken }) => {
+      observeInstanceCount: async ({ accessToken, endMs }) => {
         calls.push("monitoring");
         observations += 1;
-        assert.equal(accessToken, observations === 1 ? "refreshed-access-token-1" : "refreshed-access-token-3");
-        return observations === 1 ? baseline : recovery;
+        if (baselineNeverZero) {
+          assert.equal(accessToken, `refreshed-access-token-${observations}`);
+          return activeBaseline;
+        }
+        const expectedAccessToken = observations <= 2
+          ? `refreshed-access-token-${observations}`
+          : observations === 3 ? "refreshed-access-token-4" : "refreshed-access-token-5";
+        assert.equal(accessToken, expectedAccessToken);
+        if (observations === 1) return activeBaseline;
+        if (observations === 2) {
+          const timeMs = endMs - MONITORING_FRESHNESS_MS + 1_000;
+          initialAcceptedBaselineTimeMs = timeMs;
+          return [{ timeMs, timestamp: new Date(timeMs).toISOString(), active: 0, idle: 0, total: 0 }];
+        }
+        return observations === 3 ? baseline : recovery;
       },
-      resolveDns: async () => { calls.push("dns"); return [{ address: "10.12.0.8", family: 4 }]; },
+      resolveDns: async () => {
+        calls.push("dns");
+        currentTime += 2_000;
+        assert.ok(currentTime - initialAcceptedBaselineTimeMs > MONITORING_FRESHNESS_MS);
+        return [{ address: "10.12.0.8", family: 4 }];
+      },
       runGatewayChecks: async ({ secret }) => {
         calls.push("gateway");
         stageSecret = secret;
@@ -1328,7 +1512,7 @@ async function runOrchestrationScenario({ forceDeadlineOverrun = false } = {}) {
       },
       runGcsCasProbe: async ({ accessToken }) => {
         calls.push("cas");
-        assert.equal(accessToken, "refreshed-access-token-2");
+        assert.equal(accessToken, "refreshed-access-token-3");
         return {
           schemaVersion: "azylgo.private-ai.gcs-cas-evidence.v1",
           status: "verified",
@@ -1360,12 +1544,17 @@ async function runOrchestrationScenario({ forceDeadlineOverrun = false } = {}) {
       },
       sleep: async (milliseconds) => {
         calls.push("sleep");
-        assert.equal(milliseconds, MONITORING_VISIBILITY_WAIT_MS);
+        const sleepAttempt = calls.filter((item) => item === "sleep").length;
+        const expectedWaitMs = baselineNeverZero
+          ? Math.min(SCALE_TO_ZERO_BASELINE_POLL_MS,
+            SCALE_TO_ZERO_BASELINE_WAIT_MS - ((sleepAttempt - 1) * SCALE_TO_ZERO_BASELINE_POLL_MS))
+          : sleepAttempt === 1 ? SCALE_TO_ZERO_BASELINE_POLL_MS : MONITORING_VISIBILITY_WAIT_MS;
+        assert.equal(milliseconds, expectedWaitMs);
         currentTime += milliseconds;
       },
       uploadCanonicalEvidence: async ({ evidence, accessToken }) => {
         calls.push("upload");
-        assert.equal(accessToken, "refreshed-access-token-4");
+        assert.equal(accessToken, "refreshed-access-token-6");
         uploadedEvidence = structuredClone(evidence);
         const serialized = canonicalJson(evidence);
         assert.doesNotMatch(serialized, /identityToken|accessToken|nonce|requestBody|responseBody|synthetic readiness only/i);
@@ -1379,6 +1568,11 @@ async function runOrchestrationScenario({ forceDeadlineOverrun = false } = {}) {
         assert.equal(evidence.release.terraformPlanBinding.appliedTopologyVerifiedByThisRecord, false);
         assert.equal(evidence.metadataIdentity.platformEnforcementClaimed, false);
         assert.equal(evidence.authenticatedGateway.replayRejection.resetSafeReplayProtectionClaimed, false);
+        assert.equal(evidence.scaleRecovery.baseline.timestamp, baseline[0].timestamp);
+        assert.notEqual(evidence.scaleRecovery.baseline.timestamp,
+          new Date(initialAcceptedBaselineTimeMs).toISOString());
+        assert.ok(primaryStartedAtMs - Date.parse(evidence.scaleRecovery.baseline.timestamp)
+          <= MONITORING_FRESHNESS_MS);
         assert.equal(Object.hasOwn(evidence.execution, "checksCompletedAt"), true);
         assert.equal(Object.hasOwn(evidence.execution, "completedAt"), false);
         assert.equal(Object.hasOwn(evidence, "egressReachabilityObservation"), true);
@@ -1392,6 +1586,11 @@ async function runOrchestrationScenario({ forceDeadlineOverrun = false } = {}) {
       },
     },
   });
+  if (baselineNeverZero) {
+    await assert.rejects(probe, { code: "SCALE_TO_ZERO_BASELINE_NOT_PROVEN" });
+    assert.ok(secretBytes.every((byte) => byte === 0));
+    return { calls };
+  }
   if (forceDeadlineOverrun) {
     await assert.rejects(probe, { code: "GLOBAL_DEADLINE_EXCEEDED" });
     assert.ok(uploadedEvidence);
@@ -1402,15 +1601,21 @@ async function runOrchestrationScenario({ forceDeadlineOverrun = false } = {}) {
   assert.equal(receipt.status, "ok");
   assert.equal(receipt.realDossierDataUsed, false);
   assert.equal(receipt.activationAllowedByThisRecordAlone, false);
-  assert.equal(calls.filter((item) => item === "monitoring").length, 2);
+  assert.equal(calls.filter((item) => item === "monitoring").length, 4);
   for (const stage of [
-    "metadata", "launch", "manifest", "profile", "phaseB", "dns", "gateway", "cas", "egress", "sleep", "upload",
+    "metadata", "launch", "manifest", "profile", "phaseB", "dns", "gateway", "cas", "egress", "upload",
   ]) {
     assert.equal(calls.filter((item) => item === stage).length, 1, stage);
   }
-  assert.equal(calls.filter((item) => item === "accessRefresh").length, 4);
+  assert.equal(calls.filter((item) => item === "sleep").length, 2);
+  assert.equal(calls.filter((item) => item === "accessRefresh").length, 6);
   assert.ok(calls.indexOf("accessRefresh") < calls.indexOf("sleep"));
   assert.ok(calls.lastIndexOf("accessRefresh") > calls.indexOf("sleep"));
+  const monitoringIndexes = calls.flatMap((item, index) => item === "monitoring" ? [index] : []);
+  assert.ok(calls.indexOf("dns") > monitoringIndexes[1], "dns");
+  for (const downstreamStage of ["gateway", "cas", "egress"]) {
+    assert.ok(calls.indexOf(downstreamStage) > monitoringIndexes[2], downstreamStage);
+  }
   assert.ok(uploadedEvidence);
   assert.equal(stageSecret, secretBytes);
   assert.ok(secretBytes.every((byte) => byte === 0));
@@ -1433,4 +1638,13 @@ test("one-shot orchestration rejects when evidence upload finishes past the glob
   const { calls, uploadedEvidence } = await runOrchestrationScenario({ forceDeadlineOverrun: true });
   assert.equal(calls.filter((item) => item === "upload").length, 1);
   assert.equal(Object.hasOwn(uploadedEvidence.execution, "completedAt"), false);
+});
+
+test("one-shot orchestration never triggers runtime work when the zero baseline deadline expires", async () => {
+  const { calls } = await runOrchestrationScenario({ baselineNeverZero: true });
+  assert.equal(calls.filter((item) => item === "monitoring").length,
+    Math.ceil(SCALE_TO_ZERO_BASELINE_WAIT_MS / SCALE_TO_ZERO_BASELINE_POLL_MS));
+  for (const forbiddenStage of ["dns", "gateway", "cas", "egress", "upload"]) {
+    assert.equal(calls.includes(forbiddenStage), false, forbiddenStage);
+  }
 });
