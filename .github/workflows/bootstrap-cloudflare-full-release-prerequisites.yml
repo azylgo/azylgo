@@ -23,6 +23,7 @@ on:
         options:
           - deploy
           - legacy
+          - global
       confirmation_digest:
         description: Exact plan digest for drill/provision, or journal digest for rollback
         required: false
@@ -60,7 +61,9 @@ jobs:
     environment:
       name: production
     env:
-      CLOUDFLARE_API_TOKEN: ${{ inputs.credential == 'legacy' && secrets.CLOUDFLARE_API_TOKEN || secrets.CLOUDFLARE_DEPLOY_TOKEN }}
+      CLOUDFLARE_API_TOKEN: ${{ inputs.credential == 'deploy' && secrets.CLOUDFLARE_DEPLOY_TOKEN || inputs.credential == 'legacy' && secrets.CLOUDFLARE_API_TOKEN || '' }}
+      CLOUDFLARE_EMAIL_SENDING_API_EMAIL: ${{ inputs.credential == 'global' && secrets.CLOUDFLARE_EMAIL_SENDING_API_EMAIL || '' }}
+      CLOUDFLARE_EMAIL_SENDING_GLOBAL_API_KEY: ${{ inputs.credential == 'global' && secrets.CLOUDFLARE_EMAIL_SENDING_GLOBAL_API_KEY || '' }}
       AZYLGO_CORE_D1_ID: ${{ vars.AZYLGO_CORE_D1_ID }}
       AZYLGO_SECRETS_STORE_ID: ${{ vars.AZYLGO_SECRETS_STORE_ID }}
       AZYLGO_STAFF_ACCESS_EMAIL: ${{ secrets.AZYLGO_STAFF_ACCESS_EMAIL }}

@@ -27,6 +27,7 @@ const TARGET_ENCODINGS = new Set([
   "base64url-unpadded-32-bytes-as-text",
 ]);
 const DNS_NAME = /^(?=.{1,253}$)(?:_[a-z0-9_-]{1,62}|[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)(?:\.(?:_[a-z0-9_-]{1,62}|[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?))*$/;
+const EMAIL = /^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+$/;
 
 function invariant(condition, message) {
   if (!condition) throw new Error(message);
@@ -72,6 +73,45 @@ function exactToken(value) {
     "CLOUDFLARE_API_TOKEN is invalid.",
   );
   return token;
+}
+
+function exactGlobalApiEmail(value) {
+  const email = String(value || "").trim().toLowerCase();
+  invariant(email.length <= 254 && EMAIL.test(email) && !/[\r\n\0]/.test(email),
+    "Cloudflare Global API Key email is invalid.");
+  return email;
+}
+
+function exactGlobalApiKey(value) {
+  const key = String(value || "");
+  invariant(key === key.trim() && key.length >= 20 && key.length <= 4_096
+    && /^[A-Za-z0-9._~+/=-]+$/.test(key) && !/[\r\n\0]/.test(key),
+  "Cloudflare Global API Key is invalid.");
+  return key;
+}
+
+export function resolvePrivateAiPrerequisiteCloudflareAuth({ token, apiEmail, globalApiKey }) {
+  const tokenPresent = String(token ?? "").length > 0;
+  const emailPresent = String(apiEmail ?? "").length > 0;
+  const globalKeyPresent = String(globalApiKey ?? "").length > 0;
+  const globalModePresent = emailPresent || globalKeyPresent;
+  invariant(Number(tokenPresent) + Number(globalModePresent) === 1,
+    "Exactly one Cloudflare authentication mode must be configured.");
+  if (tokenPresent) {
+    return Object.freeze({
+      mode: "bearer",
+      headers: Object.freeze({ authorization: `Bearer ${exactToken(token)}` }),
+    });
+  }
+  invariant(emailPresent && globalKeyPresent,
+    "Cloudflare Global API Key authentication requires both email and key.");
+  return Object.freeze({
+    mode: "global-api-key",
+    headers: Object.freeze({
+      "X-Auth-Email": exactGlobalApiEmail(apiEmail),
+      "X-Auth-Key": exactGlobalApiKey(globalApiKey),
+    }),
+  });
 }
 
 function exactStoreId(value) {
@@ -303,8 +343,13 @@ async function boundedJson(response, operation) {
   }
 }
 
-function createCloudflareClient({ token, fetchImpl = globalThis.fetch }) {
-  const apiToken = exactToken(token);
+function createCloudflareClient({
+  token,
+  apiEmail,
+  globalApiKey,
+  fetchImpl = globalThis.fetch,
+}) {
+  const auth = resolvePrivateAiPrerequisiteCloudflareAuth({ token, apiEmail, globalApiKey });
   invariant(typeof fetchImpl === "function", "Cloudflare fetch implementation is invalid.");
   const audit = [];
   const request = async (method, requestPath, {
@@ -324,7 +369,7 @@ function createCloudflareClient({ token, fetchImpl = globalThis.fetch }) {
         headers: {
           ...(headers ?? {}),
           accept: "application/json",
-          authorization: `Bearer ${apiToken}`,
+          ...auth.headers,
           ...(body === undefined ? {} : { "content-type": "application/json" }),
         },
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
@@ -455,10 +500,14 @@ export async function readPrivateAiPublicOriginAbsence({
   plan,
   token,
   zoneToken,
+  apiEmail,
+  globalApiKey,
   fetchImpl = globalThis.fetch,
 }) {
   invariant(planDigestIsValid(plan), "Cloudflare private-AI prerequisite plan digest is invalid.");
-  const client = createCloudflareClient({ token: zoneToken ?? token, fetchImpl });
+  const client = createCloudflareClient({
+    token: zoneToken ?? token, apiEmail, globalApiKey, fetchImpl,
+  });
   const zone = await readProductionZone(client, plan);
   const records = await readPublicOriginRecords(client, plan, zone.id);
   const blockers = records.length ? ["PUBLIC_ORIGIN_DNS_RECORD_PRESENT"] : [];
@@ -512,11 +561,17 @@ export async function readPrivateAiPrerequisiteState({
   token,
   accountToken,
   zoneToken,
+  apiEmail,
+  globalApiKey,
   fetchImpl = globalThis.fetch,
 }) {
   invariant(planDigestIsValid(plan), "Cloudflare private-AI prerequisite plan digest is invalid.");
-  const accountClient = createCloudflareClient({ token: accountToken ?? token, fetchImpl });
-  const zoneClient = createCloudflareClient({ token: zoneToken ?? token, fetchImpl });
+  const accountClient = createCloudflareClient({
+    token: accountToken ?? token, apiEmail, globalApiKey, fetchImpl,
+  });
+  const zoneClient = createCloudflareClient({
+    token: zoneToken ?? token, apiEmail, globalApiKey, fetchImpl,
+  });
   const [store, listedSecrets, zone, r2] = await Promise.all([
     accountClient.request("GET",
       `/accounts/${plan.accountId}/secrets_store/stores/${plan.secretsStoreId}`,
@@ -948,6 +1003,8 @@ export async function rollbackPrivateAiPrerequisites({
   token,
   accountToken,
   zoneToken,
+  apiEmail,
+  globalApiKey,
   journal: rawJournal,
   sourceSha,
   fetchImpl = globalThis.fetch,
@@ -955,8 +1012,12 @@ export async function rollbackPrivateAiPrerequisites({
   confirmationDelaysMs = [250, 500, 1_000, 2_000],
 }) {
   const journal = exactJournal(rawJournal, plan, sourceSha);
-  const accountClient = createCloudflareClient({ token: accountToken ?? token, fetchImpl });
-  const zoneClient = createCloudflareClient({ token: zoneToken ?? token, fetchImpl });
+  const accountClient = createCloudflareClient({
+    token: accountToken ?? token, apiEmail, globalApiKey, fetchImpl,
+  });
+  const zoneClient = createCloudflareClient({
+    token: zoneToken ?? token, apiEmail, globalApiKey, fetchImpl,
+  });
   const deleted = { dns: false, secrets: [], r2Bucket: false };
   let lifecycle = "not-changed-by-run";
 
@@ -1106,6 +1167,8 @@ export async function provisionPrivateAiPrerequisites({
   token,
   accountToken,
   zoneToken,
+  apiEmail,
+  globalApiKey,
   confirmationDigest,
   sourceSha,
   fetchImpl = globalThis.fetch,
@@ -1117,12 +1180,16 @@ export async function provisionPrivateAiPrerequisites({
     "Cloudflare private-AI prerequisite confirmation does not match the exact plan digest.");
   exactSourceSha(sourceSha);
   const initial = await readPrivateAiPrerequisiteState({
-    plan, token, accountToken, zoneToken, fetchImpl,
+    plan, token, accountToken, zoneToken, apiEmail, globalApiKey, fetchImpl,
   });
   invariant(initial.blockers.length === 0,
     `Cloudflare private-AI prerequisite provision is blocked: ${initial.blockers.join(", ")}.`);
-  const accountClient = createCloudflareClient({ token: accountToken ?? token, fetchImpl });
-  const zoneClient = createCloudflareClient({ token: zoneToken ?? token, fetchImpl });
+  const accountClient = createCloudflareClient({
+    token: accountToken ?? token, apiEmail, globalApiKey, fetchImpl,
+  });
+  const zoneClient = createCloudflareClient({
+    token: zoneToken ?? token, apiEmail, globalApiKey, fetchImpl,
+  });
   const journal = newProvisionJournal(plan, sourceSha);
   const values = generateMissingSecretValues(plan, initial, randomBytesImpl);
   try {
@@ -1209,7 +1276,7 @@ export async function provisionPrivateAiPrerequisites({
     }
 
     const finalState = await readPrivateAiPrerequisiteState({
-      plan, token, accountToken, zoneToken, fetchImpl,
+      plan, token, accountToken, zoneToken, apiEmail, globalApiKey, fetchImpl,
     });
     invariant(finalState.blockers.length === 0 && !finalState.changesNeeded
       && finalState.secrets.every(({ status }) => status === "active")
@@ -1238,6 +1305,8 @@ export async function provisionPrivateAiPrerequisites({
         token,
         accountToken,
         zoneToken,
+        apiEmail,
+        globalApiKey,
         journal: finalJournal,
         sourceSha,
         fetchImpl,
@@ -1256,10 +1325,11 @@ export async function provisionPrivateAiPrerequisites({
 }
 
 export async function checkPrivateAiPrerequisites({
-  plan, token, accountToken, zoneToken, fetchImpl = globalThis.fetch,
+  plan, token, accountToken, zoneToken, apiEmail, globalApiKey,
+  fetchImpl = globalThis.fetch,
 }) {
   const state = await readPrivateAiPrerequisiteState({
-    plan, token, accountToken, zoneToken, fetchImpl,
+    plan, token, accountToken, zoneToken, apiEmail, globalApiKey, fetchImpl,
   });
   const evidence = privateAiPrerequisitePreflightEvidence(state);
   invariant(evidence.result === "pass", "Cloudflare private-AI prerequisites are not exact and active.");
@@ -1298,8 +1368,15 @@ function parseArgs(args) {
   return { action, values };
 }
 
-async function writeNewJson(filePath, value) {
-  await writeFile(path.resolve(filePath), `${JSON.stringify(value, null, 2)}\n`, {
+async function writeNewJson(filePath, value, forbiddenValues = []) {
+  const serialized = `${JSON.stringify(value, null, 2)}\n`;
+  for (const forbidden of forbiddenValues) {
+    if (typeof forbidden === "string" && forbidden.length) {
+      invariant(!serialized.includes(forbidden),
+        "Refusing to write a Cloudflare authentication value into evidence or journal.");
+    }
+  }
+  await writeFile(path.resolve(filePath), serialized, {
     encoding: "utf8",
     flag: "wx",
     mode: 0o600,
@@ -1341,6 +1418,16 @@ export async function main(
   const sourceSha = action === "provision" || action === "rollback"
     ? exactSourceSha(values["--source-sha"])
     : null;
+  const apiEmail = environment.CLOUDFLARE_EMAIL_SENDING_API_EMAIL;
+  const globalApiKey = environment.CLOUDFLARE_EMAIL_SENDING_GLOBAL_API_KEY;
+  const forbiddenAuthValues = [
+    environment.CLOUDFLARE_API_TOKEN,
+    environment.CLOUDFLARE_ACCOUNT_API_TOKEN,
+    environment.CLOUDFLARE_ZONE_API_TOKEN,
+    apiEmail,
+    typeof apiEmail === "string" ? apiEmail.trim().toLowerCase() : "",
+    globalApiKey,
+  ];
   let evidence;
   try {
     const accountToken = environment.CLOUDFLARE_ACCOUNT_API_TOKEN
@@ -1350,13 +1437,15 @@ export async function main(
     if (action === "plan") {
       evidence = privateAiPrerequisitePlanEvidence(
         plan,
-        await readPrivateAiPublicOriginAbsence({ plan, zoneToken, fetchImpl }),
+        await readPrivateAiPublicOriginAbsence({
+          plan, zoneToken, apiEmail, globalApiKey, fetchImpl,
+        }),
       );
     } else {
       if (action === "preflight") {
         evidence = privateAiPrerequisitePreflightEvidence(
           await readPrivateAiPrerequisiteState({
-            plan, accountToken, zoneToken, fetchImpl,
+            plan, accountToken, zoneToken, apiEmail, globalApiKey, fetchImpl,
           }),
         );
       } else if (action === "provision") {
@@ -1364,15 +1453,17 @@ export async function main(
           plan,
           accountToken,
           zoneToken,
+          apiEmail,
+          globalApiKey,
           confirmationDigest: values["--confirm"],
           sourceSha,
           fetchImpl,
         });
         evidence = result.evidence;
-        await writeNewJson(values["--journal-out"], result.journal);
+        await writeNewJson(values["--journal-out"], result.journal, forbiddenAuthValues);
       } else if (action === "check") {
         evidence = await checkPrivateAiPrerequisites({
-          plan, accountToken, zoneToken, fetchImpl,
+          plan, accountToken, zoneToken, apiEmail, globalApiKey, fetchImpl,
         });
       } else {
         const journal = JSON.parse(await readFile(path.resolve(values["--journal"]), "utf8"));
@@ -1383,13 +1474,15 @@ export async function main(
           plan,
           accountToken,
           zoneToken,
+          apiEmail,
+          globalApiKey,
           journal,
           sourceSha,
           fetchImpl,
         });
       }
     }
-    await writeNewJson(values["--evidence-out"], evidence);
+    await writeNewJson(values["--evidence-out"], evidence, forbiddenAuthValues);
     console.log(JSON.stringify({
       ok: evidence.result === "pass" || evidence.result === "ready-to-provision",
       action,
@@ -1402,14 +1495,14 @@ export async function main(
   } catch (error) {
     if (action === "provision" && error?.provisionJournal) {
       try {
-        await writeNewJson(values["--journal-out"], error.provisionJournal);
+        await writeNewJson(values["--journal-out"], error.provisionJournal, forbiddenAuthValues);
       } catch {
         // Evidence and journals are write-once. Never overwrite prior release evidence.
       }
     }
     try {
       await writeNewJson(values["--evidence-out"],
-        safeFailureEvidence(plan, action, error, sourceSha));
+        safeFailureEvidence(plan, action, error, sourceSha), forbiddenAuthValues);
     } catch {
       // The primary error remains authoritative when the write-once evidence path already exists.
     }

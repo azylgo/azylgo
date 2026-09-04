@@ -77,6 +77,45 @@ function exactToken(value) {
   return result;
 }
 
+function exactGlobalApiEmail(value) {
+  const result = String(value || "").trim().toLowerCase();
+  invariant(result.length <= 254 && EMAIL.test(result) && !/[\r\n\0]/.test(result),
+    "Cloudflare Global API Key email is invalid.");
+  return result;
+}
+
+function exactGlobalApiKey(value) {
+  const result = String(value || "");
+  invariant(result === result.trim() && result.length >= 20 && result.length <= 4_096
+    && /^[A-Za-z0-9._~+/=-]+$/.test(result) && !/[\r\n\0]/.test(result),
+  "Cloudflare Global API Key is invalid.");
+  return result;
+}
+
+export function resolveCloudflareAuth({ token, apiEmail, globalApiKey }) {
+  const tokenPresent = String(token ?? "").length > 0;
+  const emailPresent = String(apiEmail ?? "").length > 0;
+  const globalKeyPresent = String(globalApiKey ?? "").length > 0;
+  const globalModePresent = emailPresent || globalKeyPresent;
+  invariant(Number(tokenPresent) + Number(globalModePresent) === 1,
+    "Exactly one Cloudflare authentication mode must be configured.");
+  if (tokenPresent) {
+    return Object.freeze({
+      mode: "bearer",
+      headers: Object.freeze({ authorization: `Bearer ${exactToken(token)}` }),
+    });
+  }
+  invariant(emailPresent && globalKeyPresent,
+    "Cloudflare Global API Key authentication requires both email and key.");
+  return Object.freeze({
+    mode: "global-api-key",
+    headers: Object.freeze({
+      "X-Auth-Email": exactGlobalApiEmail(apiEmail),
+      "X-Auth-Key": exactGlobalApiKey(globalApiKey),
+    }),
+  });
+}
+
 function exactStoreId(value) {
   const result = String(value || "").trim();
   invariant(RESOURCE_ID.test(result), "AZYLGO_SECRETS_STORE_ID is invalid.");
@@ -452,8 +491,13 @@ async function boundedJson(response, operation) {
   }
 }
 
-function createCloudflareClient({ token, fetchImpl = globalThis.fetch }) {
-  const apiToken = exactToken(token);
+function createCloudflareClient({
+  token,
+  apiEmail,
+  globalApiKey,
+  fetchImpl = globalThis.fetch,
+}) {
+  const auth = resolveCloudflareAuth({ token, apiEmail, globalApiKey });
   invariant(typeof fetchImpl === "function", "Cloudflare fetch implementation is invalid.");
   const audit = [];
   const request = async (method, requestPath, {
@@ -468,9 +512,9 @@ function createCloudflareClient({ token, fetchImpl = globalThis.fetch }) {
         method,
         redirect: "error",
         headers: {
-          accept: "application/json",
-          authorization: `Bearer ${apiToken}`,
           ...(headers ?? {}),
+          accept: "application/json",
+          ...auth.headers,
           ...(body === undefined ? {} : { "content-type": "application/json" }),
         },
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
@@ -720,10 +764,12 @@ async function readR2State(client, plan, definition) {
 export async function readFullControlPlaneState({
   plan,
   token,
+  apiEmail,
+  globalApiKey,
   fetchImpl = globalThis.fetch,
 }) {
   invariant(planDigestIsValid(plan), "Cloudflare full control-plane plan digest is invalid.");
-  const client = createCloudflareClient({ token, fetchImpl });
+  const client = createCloudflareClient({ token, apiEmail, globalApiKey, fetchImpl });
   const accountBase = `/accounts/${plan.accountId}`;
   const zoneQuery = new URLSearchParams({ name: plan.zoneName, status: "active" });
   zoneQuery.append("account.id", plan.accountId);
@@ -813,6 +859,8 @@ export async function readFullControlPlaneState({
   const prerequisites = await readFullReleasePrerequisiteState({
     plan: plan.prerequisitePlan,
     token,
+    apiEmail,
+    globalApiKey,
     fetchImpl,
   });
 
@@ -982,6 +1030,8 @@ function exactSentinelValue(result, expected, operation) {
 export async function runD1RestoreDrill({
   plan,
   token,
+  apiEmail,
+  globalApiKey,
   runId,
   fetchImpl = globalThis.fetch,
   sleepImpl = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds)),
@@ -997,7 +1047,7 @@ export async function runD1RestoreDrill({
   const databaseName = `${drill.temporaryDatabasePrefix}-${exactRunId}`;
   invariant(databaseName !== plan.d1.name && databaseName.length <= 64,
     "D1 restore-drill database identity is invalid.");
-  const client = createCloudflareClient({ token, fetchImpl });
+  const client = createCloudflareClient({ token, apiEmail, globalApiKey, fetchImpl });
   let databaseId = null;
   let cleanupStatus = "not-created";
   let primaryFailure = null;
@@ -1454,6 +1504,8 @@ function provisionEvidence(plan, initial, finalState, journal, drillEvidence, ap
 export async function provisionFullControlPlane({
   plan,
   token,
+  apiEmail,
+  globalApiKey,
   confirmationDigest,
   runId,
   fetchImpl = globalThis.fetch,
@@ -1463,10 +1515,12 @@ export async function provisionFullControlPlane({
 }) {
   invariant(confirmationDigest === plan.planDigest,
     "Cloudflare full control-plane confirmation does not match the exact plan digest.");
-  const initial = await readFullControlPlaneState({ plan, token, fetchImpl });
+  const initial = await readFullControlPlaneState({
+    plan, token, apiEmail, globalApiKey, fetchImpl,
+  });
   invariant(initial.blockers.length === 0,
     `Cloudflare full control-plane provision is blocked: ${initial.blockers.join(", ")}.`);
-  const client = createCloudflareClient({ token, fetchImpl });
+  const client = createCloudflareClient({ token, apiEmail, globalApiKey, fetchImpl });
   const journal = newProvisionJournal(plan);
   let drillEvidence = null;
   try {
@@ -1475,7 +1529,7 @@ export async function provisionFullControlPlane({
     await journalCheckpoint(finalizeJournal(journal));
     if (initial.changesNeeded) {
       drillEvidence = await runD1RestoreDrill({
-        plan, token, runId, fetchImpl,
+        plan, token, apiEmail, globalApiKey, runId, fetchImpl,
         ...(sleepImpl ? { sleepImpl } : {}),
         ...(confirmationDelaysMs ? { confirmationDelaysMs } : {}),
       });
@@ -1486,7 +1540,9 @@ export async function provisionFullControlPlane({
     await createQueuesIfMissing({ client, plan, initial, journal, journalCheckpoint });
     await configureAccess({ client, plan, initial, journal, journalCheckpoint });
 
-    const finalState = await readFullControlPlaneState({ plan, token, fetchImpl });
+    const finalState = await readFullControlPlaneState({
+      plan, token, apiEmail, globalApiKey, fetchImpl,
+    });
     invariant(finalState.blockers.length === 0 && finalState.changesNeeded === false,
       "Cloudflare full control-plane did not converge to the exact final state.");
     const finalJournal = finalizeJournal(journal);
@@ -1514,7 +1570,7 @@ export async function provisionFullControlPlane({
     failure.provisionJournal = finalJournal;
     try {
       failure.rollbackEvidence = await rollbackFullControlPlane({
-        plan, token, journal: finalJournal, fetchImpl,
+        plan, token, apiEmail, globalApiKey, journal: finalJournal, fetchImpl,
         ...(sleepImpl ? { sleepImpl } : {}),
         ...(confirmationDelaysMs ? { confirmationDelaysMs } : {}),
       });
@@ -1700,11 +1756,13 @@ async function rollbackD1(client, plan, journal, deleted) {
 export async function rollbackFullControlPlane({
   plan,
   token,
+  apiEmail,
+  globalApiKey,
   journal: rawJournal,
   fetchImpl = globalThis.fetch,
 }) {
   const journal = exactJournal(rawJournal, plan);
-  const client = createCloudflareClient({ token, fetchImpl });
+  const client = createCloudflareClient({ token, apiEmail, globalApiKey, fetchImpl });
   const deleted = {
     accessPolicy: false,
     accessApplication: false,
@@ -1737,8 +1795,16 @@ export async function rollbackFullControlPlane({
   });
 }
 
-export async function checkFullControlPlane({ plan, token, fetchImpl = globalThis.fetch }) {
-  const state = await readFullControlPlaneState({ plan, token, fetchImpl });
+export async function checkFullControlPlane({
+  plan,
+  token,
+  apiEmail,
+  globalApiKey,
+  fetchImpl = globalThis.fetch,
+}) {
+  const state = await readFullControlPlaneState({
+    plan, token, apiEmail, globalApiKey, fetchImpl,
+  });
   const preflight = fullControlPlanePreflightEvidence(state);
   invariant(preflight.result === "pass", "Cloudflare full control-plane is not exact and active.");
   return Object.freeze({
@@ -1847,22 +1913,33 @@ export async function main(
     protectedIdentity: environment.AZYLGO_STAFF_ACCESS_EMAIL,
     gcpDnsAuthorizationPath: values["--gcp-dns-authorization"],
   });
+  const auth = {
+    token: environment.CLOUDFLARE_API_TOKEN,
+    apiEmail: environment.CLOUDFLARE_EMAIL_SENDING_API_EMAIL,
+    globalApiKey: environment.CLOUDFLARE_EMAIL_SENDING_GLOBAL_API_KEY,
+  };
+  const forbiddenAuthValues = [
+    auth.token,
+    auth.apiEmail,
+    typeof auth.apiEmail === "string" ? auth.apiEmail.trim().toLowerCase() : "",
+    auth.globalApiKey,
+  ];
   let evidence;
   let journal = null;
   if (action === "plan") {
     evidence = fullControlPlanePlanEvidence(plan);
   } else if (action === "preflight") {
     evidence = fullControlPlanePreflightEvidence(await readFullControlPlaneState({
-      plan, token: environment.CLOUDFLARE_API_TOKEN, fetchImpl,
+      plan, ...auth, fetchImpl,
     }));
   } else if (action === "provision") {
     const forbiddenJournalValues = [
       plan.access.policy.protectedIdentity,
-      environment.CLOUDFLARE_API_TOKEN,
+      ...forbiddenAuthValues,
     ];
     const result = await provisionFullControlPlane({
       plan,
-      token: environment.CLOUDFLARE_API_TOKEN,
+      ...auth,
       confirmationDigest: values["--confirm"],
       runId: values["--run-id"],
       fetchImpl,
@@ -1876,14 +1953,14 @@ export async function main(
     journal = result.journal;
   } else if (action === "check") {
     evidence = await checkFullControlPlane({
-      plan, token: environment.CLOUDFLARE_API_TOKEN, fetchImpl,
+      plan, ...auth, fetchImpl,
     });
   } else if (action === "drill") {
     invariant(values["--confirm"] === plan.planDigest,
       "D1 restore drill confirmation does not match the exact plan digest.");
     evidence = await runD1RestoreDrill({
       plan,
-      token: environment.CLOUDFLARE_API_TOKEN,
+      ...auth,
       runId: values["--run-id"],
       fetchImpl,
     });
@@ -1893,14 +1970,14 @@ export async function main(
       "Rollback confirmation does not match the exact journal digest.");
     evidence = await rollbackFullControlPlane({
       plan,
-      token: environment.CLOUDFLARE_API_TOKEN,
+      ...auth,
       journal: currentJournal,
       fetchImpl,
     });
   }
   const forbiddenEvidenceValues = [
     plan.access.policy.protectedIdentity,
-    environment.CLOUDFLARE_API_TOKEN,
+    ...forbiddenAuthValues,
   ];
   await writeNewEvidence(values["--evidence-out"], evidence, forbiddenEvidenceValues);
   if (journal) {

@@ -17,6 +17,7 @@ const STORE_ID = /^[A-Za-z0-9_-]{8,128}$/;
 const UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-[1-7][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i;
 const SECRET_ID = /^[a-f0-9]{32}$/i;
 const BASE64URL_32 = /^[A-Za-z0-9_-]{43}$/;
+const EMAIL = /^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+$/;
 const HMAC_BINDING_COMMENT_PREFIX = "azylgo.private-ai.tunnel-hmac.v1 sha256=";
 const MAX_RESPONSE_BYTES = 2 * 1024 * 1024;
 const MAX_PAGES = 20;
@@ -82,6 +83,45 @@ function exactToken(value) {
     "CLOUDFLARE_API_TOKEN is invalid.",
   );
   return result;
+}
+
+function exactGlobalApiEmail(value) {
+  const result = String(value || "").trim().toLowerCase();
+  invariant(result.length <= 254 && EMAIL.test(result) && !/[\r\n\0]/.test(result),
+    "Cloudflare Global API Key email is invalid.");
+  return result;
+}
+
+function exactGlobalApiKey(value) {
+  const result = String(value || "");
+  invariant(result === result.trim() && result.length >= 20 && result.length <= 4_096
+    && /^[A-Za-z0-9._~+/=-]+$/.test(result) && !/[\r\n\0]/.test(result),
+  "Cloudflare Global API Key is invalid.");
+  return result;
+}
+
+export function resolvePrivateAiControlPlaneCloudflareAuth({ token, apiEmail, globalApiKey }) {
+  const tokenPresent = String(token ?? "").length > 0;
+  const emailPresent = String(apiEmail ?? "").length > 0;
+  const globalKeyPresent = String(globalApiKey ?? "").length > 0;
+  const globalModePresent = emailPresent || globalKeyPresent;
+  invariant(Number(tokenPresent) + Number(globalModePresent) === 1,
+    "Exactly one Cloudflare authentication mode must be configured.");
+  if (tokenPresent) {
+    return Object.freeze({
+      mode: "bearer",
+      headers: Object.freeze({ authorization: `Bearer ${exactToken(token)}` }),
+    });
+  }
+  invariant(emailPresent && globalKeyPresent,
+    "Cloudflare Global API Key authentication requires both email and key.");
+  return Object.freeze({
+    mode: "global-api-key",
+    headers: Object.freeze({
+      "X-Auth-Email": exactGlobalApiEmail(apiEmail),
+      "X-Auth-Key": exactGlobalApiKey(globalApiKey),
+    }),
+  });
 }
 
 function exactSecretValue(value, name) {
@@ -273,8 +313,14 @@ async function boundedJson(response, operation) {
   }
 }
 
-function createCloudflareClient({ plan, token, fetchImpl = globalThis.fetch }) {
-  const exactApiToken = exactToken(token);
+function createCloudflareClient({
+  plan,
+  token,
+  apiEmail,
+  globalApiKey,
+  fetchImpl = globalThis.fetch,
+}) {
+  const auth = resolvePrivateAiControlPlaneCloudflareAuth({ token, apiEmail, globalApiKey });
   invariant(typeof fetchImpl === "function", "Cloudflare fetch implementation is invalid.");
   const audit = [];
   const request = async (method, requestPath, {
@@ -301,7 +347,7 @@ function createCloudflareClient({ plan, token, fetchImpl = globalThis.fetch }) {
         headers: {
           ...(headers ?? {}),
           accept: "application/json",
-          authorization: `Bearer ${exactApiToken}`,
+          ...auth.headers,
           ...(body === undefined ? {} : { "content-type": "application/json" }),
         },
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
@@ -432,6 +478,8 @@ function hasExactLifecycle(lifecycle, plan) {
 export async function readPrivateAiControlPlaneState({
   plan,
   token,
+  apiEmail,
+  globalApiKey,
   fetchImpl = globalThis.fetch,
   requireHealthyTunnel = false,
   environment = process.env,
@@ -439,7 +487,7 @@ export async function readPrivateAiControlPlaneState({
 }) {
   const effectiveManagedSecretBindings = managedSecretBindings
     ?? managedSecretMaterials(plan, environment, { required: false });
-  const client = createCloudflareClient({ plan, token, fetchImpl });
+  const client = createCloudflareClient({ plan, token, apiEmail, globalApiKey, fetchImpl });
   const tunnelQuery = new URLSearchParams({
     is_deleted: "false",
     name: plan.tunnel.name,
@@ -858,12 +906,14 @@ function provisionFailureEvidence(plan, journal, failure) {
 export async function rollbackPrivateAiControlPlaneJournal({
   plan,
   token,
+  apiEmail,
+  globalApiKey,
   journal,
   fetchImpl = globalThis.fetch,
 }) {
   invariant(journal?.schemaVersion === 1 && journal.planDigest === plan.planDigest
     && journal.accountId === plan.accountId, "Private AI rollback journal does not match this exact plan.");
-  const client = createCloudflareClient({ plan, token, fetchImpl });
+  const client = createCloudflareClient({ plan, token, apiEmail, globalApiKey, fetchImpl });
   const deleted = { vpcService: false, secrets: [], tunnel: false };
   try {
     if (journal.vpcService?.created) {
@@ -956,6 +1006,8 @@ export async function rollbackPrivateAiControlPlaneJournal({
 export async function provisionPrivateAiControlPlane({
   plan,
   token,
+  apiEmail,
+  globalApiKey,
   confirmationDigest,
   tokenOutputPath,
   environment = process.env,
@@ -969,13 +1021,13 @@ export async function provisionPrivateAiControlPlane({
   const exactTokenOutputPath = await ensureTokenOutputAvailable(tokenOutputPath);
   const secretMaterials = managedSecretMaterials(plan, environment, { required: true });
   const initial = await readPrivateAiControlPlaneState({
-    plan, token, fetchImpl, managedSecretBindings: secretMaterials,
+    plan, token, apiEmail, globalApiKey, fetchImpl, managedSecretBindings: secretMaterials,
   });
   invariant(initial.blockers.length === 0,
     `Private AI Cloudflare prerequisites are blocked: ${initial.blockers.join(", ")}.`);
   invariant(typeof tokenWriter === "function" && typeof sleepImpl === "function",
     "Private AI Cloudflare provision dependencies are invalid.");
-  const client = createCloudflareClient({ plan, token, fetchImpl });
+  const client = createCloudflareClient({ plan, token, apiEmail, globalApiKey, fetchImpl });
   const journal = provisionJournal(plan);
   let tunnel = initial.tunnel;
   let tokenOutputOwned = false;
@@ -1061,7 +1113,7 @@ export async function provisionPrivateAiControlPlane({
     }
 
     const finalState = await readPrivateAiControlPlaneState({
-      plan, token, fetchImpl, managedSecretBindings: secretMaterials,
+      plan, token, apiEmail, globalApiKey, fetchImpl, managedSecretBindings: secretMaterials,
     });
     invariant(finalState.tunnel?.id === tunnel.id && finalState.service?.service_id === service.service_id
       && finalState.blockers.length === 0
@@ -1087,7 +1139,7 @@ export async function provisionPrivateAiControlPlane({
     }
     try {
       failure.rollbackEvidence = await rollbackPrivateAiControlPlaneJournal({
-        plan, token, journal, fetchImpl,
+        plan, token, apiEmail, globalApiKey, journal, fetchImpl,
       });
     } catch (rollbackError) {
       failure.rollbackFailure = rollbackError instanceof Error ? rollbackError.message : String(rollbackError);
@@ -1099,12 +1151,15 @@ export async function provisionPrivateAiControlPlane({
 }
 
 export async function checkPrivateAiControlPlane({
-  plan, token, environment = process.env, fetchImpl = globalThis.fetch,
+  plan, token, apiEmail, globalApiKey, environment = process.env,
+  fetchImpl = globalThis.fetch,
 }) {
   const secretMaterials = managedSecretMaterials(plan, environment, { required: true });
   const state = await readPrivateAiControlPlaneState({
     plan,
     token,
+    apiEmail,
+    globalApiKey,
     fetchImpl,
     requireHealthyTunnel: true,
     managedSecretBindings: secretMaterials,
@@ -1182,9 +1237,16 @@ function parseArgs(args) {
   return { action, values };
 }
 
-async function writeNewEvidence(filePath, value) {
+async function writeNewEvidence(filePath, value, forbiddenValues = []) {
   const resolved = path.resolve(filePath);
-  await writeFile(resolved, `${JSON.stringify(value, null, 2)}\n`, {
+  const serialized = `${JSON.stringify(value, null, 2)}\n`;
+  for (const forbidden of forbiddenValues) {
+    if (typeof forbidden === "string" && forbidden.length) {
+      invariant(!serialized.includes(forbidden),
+        "Refusing to write a Cloudflare authentication or managed secret value into evidence.");
+    }
+  }
+  await writeFile(resolved, serialized, {
     encoding: "utf8",
     flag: "wx",
     mode: 0o600,
@@ -1272,25 +1334,36 @@ export async function main(
     }));
     return;
   }
-  const token = environment.CLOUDFLARE_API_TOKEN;
+  const auth = {
+    token: environment.CLOUDFLARE_API_TOKEN,
+    apiEmail: environment.CLOUDFLARE_EMAIL_SENDING_API_EMAIL,
+    globalApiKey: environment.CLOUDFLARE_EMAIL_SENDING_GLOBAL_API_KEY,
+  };
+  const forbiddenEvidenceValues = [
+    auth.token,
+    auth.apiEmail,
+    typeof auth.apiEmail === "string" ? auth.apiEmail.trim().toLowerCase() : "",
+    auth.globalApiKey,
+    ...plan.secrets.managed.map(({ valueEnvironment }) => environment[valueEnvironment]),
+  ];
   let evidence;
   try {
     if (action === "preflight") {
       const managedSecretBindings = managedSecretMaterials(plan, environment, { required: false });
       evidence = privateAiControlPlanePreflightEvidence(await readPrivateAiControlPlaneState({
-        plan, token, fetchImpl, managedSecretBindings,
+        plan, ...auth, fetchImpl, managedSecretBindings,
       }));
     } else if (action === "provision") {
       evidence = await provisionPrivateAiControlPlane({
         plan,
-        token,
+        ...auth,
         confirmationDigest: values["--confirm"],
         tokenOutputPath: values["--tunnel-token-out"],
         environment,
         fetchImpl,
       });
     } else if (action === "check") {
-      evidence = await checkPrivateAiControlPlane({ plan, token, environment, fetchImpl });
+      evidence = await checkPrivateAiControlPlane({ plan, ...auth, environment, fetchImpl });
     } else {
       const provision = exactProvisionEvidence(
         JSON.parse(await readFile(path.resolve(values["--provision-evidence"]), "utf8")),
@@ -1300,7 +1373,7 @@ export async function main(
         "Private AI rollback confirmation does not match the provision evidence.");
       evidence = await rollbackPrivateAiControlPlaneJournal({
         plan,
-        token,
+        ...auth,
         journal: provision.mutationJournal,
         fetchImpl,
       });
@@ -1309,13 +1382,13 @@ export async function main(
     const failureEvidence = error?.failureEvidence ?? error?.rollbackFailureEvidence;
     if (failureEvidence && values["--evidence-out"]) {
       const bound = bindFailureEvidence(failureEvidence, environment);
-      await writeNewEvidence(values["--evidence-out"], bound);
+      await writeNewEvidence(values["--evidence-out"], bound, forbiddenEvidenceValues);
       error.failureEvidence = bound;
       error.failureEvidenceWritten = true;
     }
     throw error;
   }
-  await writeNewEvidence(values["--evidence-out"], evidence);
+  await writeNewEvidence(values["--evidence-out"], evidence, forbiddenEvidenceValues);
   console.log(JSON.stringify({
     ok: evidence.result === "pass",
     action,

@@ -233,13 +233,14 @@ jobs:
         shell: bash
         env:
           GCP_DNS_AUTHORIZATION: ${{ steps.gcp.outputs.contract }}
+          CLOUDFLARE_EMAIL_SENDING_API_EMAIL: ${{ secrets.CLOUDFLARE_EMAIL_SENDING_API_EMAIL }}
+          CLOUDFLARE_EMAIL_SENDING_GLOBAL_API_KEY: ${{ secrets.CLOUDFLARE_EMAIL_SENDING_GLOBAL_API_KEY }}
         run: |
           set -euo pipefail
           evidence_dir="${RUNNER_TEMP}/azylgo-break-glass-evidence"
-          node scripts/select-cloudflare-deploy-credential.mjs run deploy -- \
-            node scripts/manage-cloudflare-full-control-plane.mjs check \
-              --gcp-dns-authorization "${GCP_DNS_AUTHORIZATION}" \
-              --evidence-out "${evidence_dir}/control-plane-check.json"
+          node scripts/manage-cloudflare-full-control-plane.mjs check \
+            --gcp-dns-authorization "${GCP_DNS_AUTHORIZATION}" \
+            --evidence-out "${evidence_dir}/control-plane-check.json"
           result="$(jq -r '.result' "${evidence_dir}/control-plane-check.json")"
           if [[ "${result}" != "pass" ]]; then
             echo "::error::The live Cloudflare full control plane is not exact and active." >&2
@@ -925,7 +926,24 @@ jobs:
               --manifest infra/cloudflare/resource-manifest.json \
               --config-dir "${AZYLGO_FULL_RELEASE_CONFIG_DIR}" \
               --apex-config dist/server/wrangler-deploy.json \
-            | tee "${evidence_dir}/live-data-boundary.json"
+             | tee "${evidence_dir}/live-data-boundary.json"
+
+      - name: Bootstrap the exact owner account as the first staff administrator
+        timeout-minutes: 5
+        shell: bash
+        run: |
+          set -euo pipefail
+          evidence_dir="${RUNNER_TEMP}/azylgo-break-glass-evidence"
+          node scripts/select-cloudflare-deploy-credential.mjs run email-sending -- \
+            node scripts/bootstrap-owner-staff-admin.mjs \
+            | tee "${evidence_dir}/owner-staff-admin.json"
+          jq -e '
+            .schemaVersion == 1
+            and .kind == "azylgo-owner-staff-admin-bootstrap"
+            and .result == "pass"
+            and .activeCapabilities == 11
+            and .sensitiveValuesRecorded == false
+          ' "${evidence_dir}/owner-staff-admin.json" >/dev/null
 
       - name: Arm the maintenance scheduler through the internal service binding
         timeout-minutes: 5

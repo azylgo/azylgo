@@ -172,12 +172,16 @@ export function fullReleasePrerequisitePlanEvidence(plan) {
 export async function readFullReleasePrerequisiteState({
   plan,
   token,
+  apiEmail,
+  globalApiKey,
   fetchImpl = globalThis.fetch,
 }) {
   invariant(planDigestIsValid(plan), "Full-release external prerequisite plan digest is invalid.");
   const source = await readPrivateAiPrerequisiteState({
     plan: plan.sourcePlan,
     token,
+    apiEmail,
+    globalApiKey,
     fetchImpl,
   });
   invariant(source.apiAudit.every(({ method }) => method === "GET"),
@@ -230,10 +234,14 @@ export function fullReleasePrerequisitePreflightEvidence(state) {
 export async function checkFullReleasePrerequisites({
   plan,
   token,
+  apiEmail,
+  globalApiKey,
   fetchImpl = globalThis.fetch,
 }) {
   const evidence = fullReleasePrerequisitePreflightEvidence(
-    await readFullReleasePrerequisiteState({ plan, token, fetchImpl }),
+    await readFullReleasePrerequisiteState({
+      plan, token, apiEmail, globalApiKey, fetchImpl,
+    }),
   );
   invariant(evidence.result === "pass",
     "Existing private-AI prerequisites are not exact and active.");
@@ -259,8 +267,15 @@ function parseArgs(args) {
   return { action, values };
 }
 
-async function writeNewJson(file, value) {
-  await writeFile(path.resolve(file), `${JSON.stringify(value, null, 2)}\n`, {
+async function writeNewJson(file, value, forbiddenValues = []) {
+  const serialized = `${JSON.stringify(value, null, 2)}\n`;
+  for (const forbidden of forbiddenValues) {
+    if (typeof forbidden === "string" && forbidden.length) {
+      invariant(!serialized.includes(forbidden),
+        "Refusing to write a Cloudflare authentication value into prerequisite evidence.");
+    }
+  }
+  await writeFile(path.resolve(file), serialized, {
     encoding: "utf8",
     flag: "wx",
     mode: 0o600,
@@ -277,20 +292,30 @@ export async function main(
     spec,
     secretsStoreId: environment.AZYLGO_SECRETS_STORE_ID,
   });
+  const auth = {
+    token: environment.CLOUDFLARE_API_TOKEN,
+    apiEmail: environment.CLOUDFLARE_EMAIL_SENDING_API_EMAIL,
+    globalApiKey: environment.CLOUDFLARE_EMAIL_SENDING_GLOBAL_API_KEY,
+  };
   const evidence = action === "plan"
     ? fullReleasePrerequisitePlanEvidence(plan)
     : (action === "preflight"
         ? fullReleasePrerequisitePreflightEvidence(await readFullReleasePrerequisiteState({
             plan,
-            token: environment.CLOUDFLARE_API_TOKEN,
+            ...auth,
             fetchImpl,
           }))
         : await checkFullReleasePrerequisites({
             plan,
-            token: environment.CLOUDFLARE_API_TOKEN,
+            ...auth,
             fetchImpl,
           }));
-  await writeNewJson(values["--evidence-out"], evidence);
+  await writeNewJson(values["--evidence-out"], evidence, [
+    auth.token,
+    auth.apiEmail,
+    typeof auth.apiEmail === "string" ? auth.apiEmail.trim().toLowerCase() : "",
+    auth.globalApiKey,
+  ]);
   console.log(JSON.stringify({
     ok: evidence.result === "pass",
     action,
