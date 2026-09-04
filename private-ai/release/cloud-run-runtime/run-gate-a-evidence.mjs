@@ -216,8 +216,31 @@ function stableAnnotations(value) {
   const annotations = structuredClone(value && typeof value === "object" ? value : {});
   for (const key of [
     "run.googleapis.com/client-name", "run.googleapis.com/client-version", "run.googleapis.com/operation-id",
+    "serving.knative.dev/creator", "serving.knative.dev/lastModifier",
   ]) delete annotations[key];
   return annotations;
+}
+
+function stableLabels(value) {
+  const labels = structuredClone(value && typeof value === "object" ? value : {});
+  delete labels["client.knative.dev/nonce"];
+  delete labels["cloud.googleapis.com/location"];
+  delete labels["run.googleapis.com/lastUpdatedTime"];
+  return labels;
+}
+
+function normalizedBooleanControl(topLevel, annotation) {
+  const hasTopLevel = topLevel !== undefined;
+  const hasAnnotation = annotation !== undefined;
+  if ((hasTopLevel && typeof topLevel !== "boolean")
+    || (hasAnnotation && annotation !== "true" && annotation !== "false")) {
+    fail("GATE_A_SERVICE_SECURITY_CONTROL_INVALID");
+  }
+  const annotationValue = annotation === "true";
+  if (hasTopLevel && hasAnnotation && topLevel !== annotationValue) {
+    fail("GATE_A_SERVICE_SECURITY_CONTROL_AMBIGUOUS");
+  }
+  return hasTopLevel ? topLevel : hasAnnotation ? annotationValue : false;
 }
 
 function latestReadyRevision(description) {
@@ -243,7 +266,7 @@ function normalizedTraffic(description) {
   if (!revision || percent !== 100 || (entry?.tag !== undefined && entry.tag !== "")) {
     fail("GATE_A_SERVICE_TRAFFIC_INVALID");
   }
-  return Object.freeze([{ revision, percent: 100 }]);
+  return Object.freeze([{ revision, percent: 100, latestRevision: isLatest }]);
 }
 
 function containerSecurityShape(container) {
@@ -259,8 +282,18 @@ function containerSecurityShape(container) {
   };
 }
 
+function serviceTemplateMetadata(description) {
+  if (description?.spec?.template?.metadata && typeof description.spec.template.metadata === "object") {
+    return description.spec.template.metadata;
+  }
+  const template = description?.template?.template ?? description?.template;
+  if (!template || typeof template !== "object") return {};
+  return template.metadata && typeof template.metadata === "object" ? template.metadata : template;
+}
+
 export function serviceSecurityShape(description, targetContainer) {
   const template = serviceTemplate(description);
+  const templateMetadata = serviceTemplateMetadata(description);
   const containers = findContainers(description);
   const target = containers.filter((container) => container?.name === targetContainer);
   if (target.length !== 1 || containers.some((container) => !IMAGE.test(container?.image || ""))) {
@@ -273,17 +306,21 @@ export function serviceSecurityShape(description, targetContainer) {
   for (const key of ["containers", "serviceAccount", "serviceAccountName", "revision"]) {
     delete templateConfiguration[key];
   }
-  templateConfiguration.annotations = stableAnnotations(templateConfiguration.annotations);
+  templateConfiguration.annotations = stableAnnotations(templateMetadata.annotations
+    ?? templateConfiguration.annotations);
+  templateConfiguration.labels = stableLabels(templateMetadata.labels ?? templateConfiguration.labels);
+  // Terraform deletion protection is provider state rather than a Cloud Run API field. The focused exact-R
+  // Terraform test and applied-plan receipt own that invariant; this live shape contains only observable controls.
   return Object.freeze({
     serviceAccount: serviceAccount(description),
     ingress: String(ingress),
-    invokerIamDisabled: description?.invokerIamDisabled === true,
-    deletionProtection: description?.deletionProtection === true,
+    invokerIamDisabled: normalizedBooleanControl(description?.invokerIamDisabled,
+      annotations["run.googleapis.com/invoker-iam-disabled"]),
     launchStage: String(description?.launchStage || ""),
-    labels: structuredClone(description?.labels ?? description?.metadata?.labels ?? {}),
+    labels: stableLabels(description?.labels ?? description?.metadata?.labels),
     annotations: stableAnnotations(annotations),
-    defaultUrlDisabled: description?.defaultUriDisabled === true
-      || annotations["run.googleapis.com/default-url-disabled"] === "true",
+    defaultUrlDisabled: normalizedBooleanControl(description?.defaultUriDisabled,
+      annotations["run.googleapis.com/default-url-disabled"]),
     templateConfiguration,
     containers: containers.map(containerSecurityShape).sort((a, b) => a.name.localeCompare(b.name)),
     traffic: normalizedTraffic(description),
@@ -320,7 +357,7 @@ function assertIsolatedBaseline(shape, { sourceSha, stageReceipt }) {
     || Object.hasOwn(environment, "AZYLGO_RUNTIME_REVIEW_SHA")
     || Object.hasOwn(environment, "AZYLGO_RUNTIME_PROMOTION_SHA")
     || shape.invokerIamDisabled !== true || shape.defaultUrlDisabled !== true
-    || shape.deletionProtection !== true || shape.traffic.length !== 1
+    || shape.traffic.length !== 1 || shape.traffic[0].latestRevision !== true
     || shape.traffic[0].revision !== shape.latestReadyRevision || shape.traffic[0].percent !== 100) {
     fail("GATE_A_SERVICE_BASELINE_NOT_ISOLATED");
   }
@@ -369,15 +406,23 @@ function describeJob(jobName, projectId, region) {
 
 export function jobExecutionShape(description, containerName = "gate-a-evidence") {
   const templateCandidates = [
-    description?.spec?.template?.spec?.template?.spec,
-    description?.template?.template,
-    description?.template?.template?.spec,
-  ].filter((value) => value && typeof value === "object" && Array.isArray(value.containers));
+    { execution: description?.spec?.template, executionSpec: description?.spec?.template?.spec,
+      template: description?.spec?.template?.spec?.template?.spec },
+    { execution: description?.template, executionSpec: description?.template,
+      template: description?.template?.template },
+    { execution: description?.template, executionSpec: description?.template,
+      template: description?.template?.template?.spec },
+  ].filter(({ execution, executionSpec, template }) => execution && typeof execution === "object"
+    && executionSpec && typeof executionSpec === "object"
+    && template && typeof template === "object" && Array.isArray(template.containers));
   if (templateCandidates.length !== 1) fail("GATE_A_JOB_SHAPE_UNSUPPORTED");
-  const [template] = templateCandidates;
+  const [{ execution, executionSpec, template }] = templateCandidates;
   const containers = template?.containers;
   const matches = Array.isArray(containers) ? containers.filter((container) => container?.name === containerName) : [];
-  if (matches.length !== 1 || !IMAGE.test(matches[0]?.image || "")) fail("GATE_A_JOB_SHAPE_INVALID");
+  if (!Array.isArray(containers) || containers.length !== 1 || matches.length !== 1
+    || !IMAGE.test(matches[0]?.image || "")) {
+    fail("GATE_A_JOB_SHAPE_INVALID");
+  }
   const command = Array.isArray(matches[0].command) ? matches[0].command : [];
   const args = Array.isArray(matches[0].args) ? matches[0].args : [];
   if (command.some((value) => typeof value !== "string" || /[,\r\n]/.test(value))
@@ -389,15 +434,119 @@ export function jobExecutionShape(description, containerName = "gate-a-evidence"
     delete templateConfiguration[key];
   }
   templateConfiguration.annotations = stableAnnotations(templateConfiguration.annotations);
+  const executionConfiguration = structuredClone(executionSpec);
+  for (const key of ["parallelism", "taskCount", "task_count", "template"]) delete executionConfiguration[key];
+  executionConfiguration.annotations = stableAnnotations(execution?.metadata?.annotations
+    ?? executionConfiguration.annotations);
+  executionConfiguration.labels = stableLabels(execution?.metadata?.labels ?? executionConfiguration.labels);
   return Object.freeze({
+    labels: stableLabels(description?.labels ?? description?.metadata?.labels),
     serviceAccount: template?.serviceAccount ?? template?.serviceAccountName,
-    taskCount: Number(description?.spec?.template?.spec?.taskCount ?? description?.template?.taskCount),
-    parallelism: Number(description?.spec?.template?.spec?.parallelism ?? description?.template?.parallelism),
+    taskCount: Number(executionSpec?.taskCount ?? executionSpec?.task_count),
+    parallelism: Number(executionSpec?.parallelism),
     maxRetries: Number(template?.maxRetries),
+    executionConfiguration,
     templateConfiguration,
     container: Object.freeze({ image: matches[0].image, command: Object.freeze(command), args: Object.freeze(args),
       environment: Object.freeze(environmentMap(matches[0])), configuration: containerConfiguration }),
   });
+}
+
+function exactSecretVolume(volume, { name, secretName, path }) {
+  const secret = volume?.secret;
+  const item = Array.isArray(secret?.items) && secret.items.length === 1 ? secret.items[0] : null;
+  return exactKeys(volume, ["name", "secret"]) && volume.name === name
+    && exactKeys(secret, ["items", "secretName"]) && secret.secretName === secretName
+    && exactKeys(item, ["key", "mode", "path"]) && /^[1-9][0-9]*$/u.test(String(item.key || ""))
+    && item.mode === 256 && item.path === path;
+}
+
+export function assertInertJobBaseline(shape, { projectId, region, expectedImage, releaseBucket }) {
+  const actualRepository = String(shape?.container?.image || "").split("@sha256:")[0];
+  const expectedRepository = String(expectedImage || "").split("@sha256:")[0];
+  const environment = shape?.container?.environment;
+  const sourceSha = environment?.AZYLGO_GATE_A_SOURCE_SHA;
+  const volumes = shape?.templateConfiguration?.volumes;
+  const volumeByName = new Map(Array.isArray(volumes) ? volumes.map((volume) => [volume?.name, volume]) : []);
+  const expectedExecutionAnnotations = {
+    "run.googleapis.com/execution-environment": "gen2",
+    "run.googleapis.com/network-interfaces": JSON.stringify([{
+      network: "azylgo-ai-cloud-run-private", subnetwork: "azylgo-ai-run-runtime-eu",
+      tags: ["azylgo-ai-runtime", "azylgo-ai-gate-a-evidence"],
+    }]),
+    "run.googleapis.com/vpc-access-egress": "all-traffic",
+  };
+  const expectedLabels = {
+    application: "azylgo-private-ai", data_class: "special-category", environment: "production",
+    "goog-terraform-provisioned": "true", managed_by: "terraform", purpose: "gate-a-live-evidence",
+  };
+  if (!/^[a-z][a-z0-9-]{4,28}[a-z0-9]$/u.test(projectId || "")
+    || region !== "europe-west4" || releaseBucket !== "azylgo-private-ai-20260831-release-evidence-eu"
+    || !IMAGE.test(expectedImage || "") || actualRepository !== expectedRepository
+    || canonicalJson(shape?.labels) !== canonicalJson(expectedLabels)
+    || canonicalJson(shape?.container?.command) !== canonicalJson(["/bin/sh"])
+    || canonicalJson(shape?.container?.args) !== canonicalJson(["-c", "exit 64"])
+    || shape?.taskCount !== 1 || shape?.parallelism !== 1 || shape?.maxRetries !== 0
+    || shape?.serviceAccount !== `azylgo-ai-gate-a-evidence@${projectId}.iam.gserviceaccount.com`
+    || canonicalJson(shape?.executionConfiguration) !== canonicalJson({
+      annotations: expectedExecutionAnnotations, labels: {},
+    })
+    || !exactKeys(shape?.templateConfiguration, ["timeoutSeconds", "volumes", "annotations"])
+    || shape.templateConfiguration.timeoutSeconds !== "14400"
+    || !exactKeys(shape.templateConfiguration.annotations, []) || volumeByName.size !== 2
+    || !exactSecretVolume(volumeByName.get("gate-a-internal-token"), {
+      name: "gate-a-internal-token", secretName: "azylgo-private-ai-internal-model-token", path: "internal_model_token",
+    })
+    || !exactSecretVolume(volumeByName.get("gate-a-hmac"), {
+      name: "gate-a-hmac", secretName: "azylgo-private-ai-tunnel-hmac", path: "tunnel_hmac_secret",
+    })
+    || !exactKeys(shape?.container?.configuration, ["resources", "volumeMounts"])
+    || canonicalJson(shape.container.configuration.resources) !== canonicalJson({ limits: { cpu: "2", memory: "2Gi" } })
+    || canonicalJson(shape.container.configuration.volumeMounts) !== canonicalJson([
+      { mountPath: "/runtime-secrets/internal", name: "gate-a-internal-token" },
+      { mountPath: "/runtime-secrets/hmac", name: "gate-a-hmac" },
+    ])
+    || !exactKeys(environment, [
+      "AZYLGO_GATE_A_OUTPUT_PREFIX", "AZYLGO_GATE_A_INTERNAL_TOKEN_PATH", "AZYLGO_GATE_A_SOURCE_SHA",
+      "AZYLGO_GATE_A_OUTPUT_BUCKET", "AZYLGO_GATE_A_PROJECT_ID", "AZYLGO_GATE_A_PRIVATE_ORIGIN",
+      "AZYLGO_GATE_A_REGION", "AZYLGO_GATE_A_MODEL_ADDRESS", "AZYLGO_GATE_A_HMAC_PATH",
+    ])
+    || !GIT_SHA.test(sourceSha || "")
+    || environment.AZYLGO_GATE_A_OUTPUT_PREFIX !== `runtime-evidence/${sourceSha}/gate-a/`
+    || environment.AZYLGO_GATE_A_INTERNAL_TOKEN_PATH !== "/runtime-secrets/internal/internal_model_token"
+    || environment.AZYLGO_GATE_A_OUTPUT_BUCKET !== releaseBucket
+    || environment.AZYLGO_GATE_A_PROJECT_ID !== projectId
+    || environment.AZYLGO_GATE_A_PRIVATE_ORIGIN !== "https://private-ai-origin.azylgo.pl:8443"
+    || environment.AZYLGO_GATE_A_REGION !== region
+    || !isRfc1918Ipv4(environment.AZYLGO_GATE_A_MODEL_ADDRESS)
+    || environment.AZYLGO_GATE_A_HMAC_PATH !== "/runtime-secrets/hmac/tunnel_hmac_secret") {
+    fail("GATE_A_JOB_NOT_INERT");
+  }
+}
+
+export function assertJobExecutionsQuiescent(executions) {
+  if (!Array.isArray(executions)) fail("GATE_A_JOB_EXECUTIONS_INVALID");
+  for (const execution of executions) {
+    const completionTime = execution?.status?.completionTime ?? execution?.completionTime;
+    const conditions = execution?.status?.conditions ?? execution?.conditions ?? [];
+    const terminalCondition = Array.isArray(conditions) && conditions.some((condition) => {
+      if (condition?.type !== "Completed") return false;
+      return condition.status === "True" || condition.status === "False"
+        || new Set(["CONDITION_SUCCEEDED", "CONDITION_FAILED", "CONDITION_CANCELLED"]).has(condition.state);
+    });
+    if (!(typeof completionTime === "string" && Number.isFinite(Date.parse(completionTime))) && !terminalCondition) {
+      fail("GATE_A_JOB_EXECUTION_ACTIVE");
+    }
+  }
+}
+
+function listJobExecutions(jobName, projectId, region) {
+  const stdout = run("gcloud", ["--quiet", "run", "jobs", "executions", "list", "--job", jobName,
+    "--project", projectId, "--region", region, "--format=json"], {
+    code: "GATE_A_JOB_EXECUTIONS_LIST_FAILED",
+  }).stdout;
+  try { return JSON.parse(stdout || "[]"); }
+  catch { fail("GATE_A_JOB_EXECUTIONS_INVALID"); }
 }
 
 function updateJob(jobName, shape, projectId, region) {
@@ -415,8 +564,9 @@ function assertOnlyCanaryChange(before, after, manifestPath, diagnostics = undef
   expected.latestReadyRevision = after.latestReadyRevision;
   expected.traffic = after.traffic;
   if (canonicalJson(after) !== canonicalJson(expected) || after.defaultUrlDisabled !== true
-    || after.invokerIamDisabled !== true || after.deletionProtection !== true
-    || after.traffic.length !== 1 || after.traffic[0].revision !== after.latestReadyRevision
+    || after.invokerIamDisabled !== true
+    || after.traffic.length !== 1 || after.traffic[0].latestRevision !== true
+    || after.traffic[0].revision !== after.latestReadyRevision
     || after.traffic[0].percent !== 100) {
     fail("GATE_A_SERVICE_CANARY_DRIFT");
   }
@@ -451,19 +601,16 @@ function restoreService(snapshot, projectId, region) {
   if (canonicalJson(restoredRevision) !== canonicalJson(expectedRevision)) {
     fail("GATE_A_SERVICE_RESTORE_CONFIGURATION_MISMATCH");
   }
-  const originalTraffic = snapshot.before.traffic;
-  if (originalTraffic.length !== 1 || originalTraffic[0].percent !== 100
-    || !/^[a-z][a-z0-9-]{2,62}-[a-z0-9-]{1,63}$/u.test(originalTraffic[0].revision)) {
-    fail("GATE_A_SERVICE_RESTORE_TRAFFIC_INVALID");
-  }
   run("gcloud", ["--quiet", "run", "services", "update-traffic", snapshot.serviceName,
-    "--project", projectId, "--region", region,
-    `--to-revisions=${originalTraffic[0].revision}=100`], { code: "GATE_A_SERVICE_RESTORE_TRAFFIC_FAILED" });
+    "--project", projectId, "--region", region, "--to-latest"], {
+    code: "GATE_A_SERVICE_RESTORE_TRAFFIC_FAILED",
+  });
 }
 
 function assertServiceRestored(before, after) {
   const expected = structuredClone(before);
   expected.latestReadyRevision = after.latestReadyRevision;
+  expected.traffic = [{ revision: after.latestReadyRevision, percent: 100, latestRevision: true }];
   if (canonicalJson(after) !== canonicalJson(expected)) fail("GATE_A_SERVICE_RESTORE_MISMATCH");
 }
 
@@ -531,6 +678,7 @@ async function main({ environment = process.env } = {}) {
   validateLanguageRegistry(registry); validateCorpus(corpus, registry);
 
   let snapshots = [];
+  const pendingServiceRestores = [];
   let jobMutated = false;
   let jobSnapshot;
   try {
@@ -649,6 +797,9 @@ async function main({ environment = process.env } = {}) {
     const region = spec.region;
     const jobName = "azylgo-private-ai-gate-a-evidence";
     jobSnapshot = jobExecutionShape(describeJob(jobName, projectId, region));
+    assertInertJobBaseline(jobSnapshot, { projectId, region, expectedImage: images.AZYLGO_RUNTIME_IMAGE,
+      releaseBucket: spec.bootstrap.releaseEvidenceBucket });
+    assertJobExecutionsQuiescent(listJobExecutions(jobName, projectId, region));
     const modelAddress = jobSnapshot.container.environment.AZYLGO_GATE_A_MODEL_ADDRESS;
     if (!isRfc1918Ipv4(modelAddress)) {
       fail("GATE_A_MODEL_ADDRESS_NOT_RFC1918");
@@ -783,19 +934,14 @@ async function main({ environment = process.env } = {}) {
         AZYLGO_RUNTIME_STAGE: "production", AZYLGO_RUNTIME_ENTRYPOINT: "application-serving",
         AZYLGO_MANIFEST_PATH: manifestMountPath,
       };
+      // Register the compensation before the CLI call because a failed update can still have committed remotely.
+      pendingServiceRestores.push(snapshot);
       updateService(snapshot.serviceName, snapshot.containerName, environment, projectId, region,
         diagnostics ? { command: "python3", args: [diagnostics.path] } : {});
       const after = serviceSecurityShape(describeService(snapshot.serviceName, projectId, region), snapshot.containerName);
       assertOnlyCanaryChange(snapshot.before, after, manifestMountPath, diagnostics);
     }
 
-    if (jobSnapshot.container.image !== images.AZYLGO_RUNTIME_IMAGE
-      || canonicalJson(jobSnapshot.container.command) !== canonicalJson(["/bin/sh"])
-      || canonicalJson(jobSnapshot.container.args) !== canonicalJson(["-c", "exit 64"])
-      || jobSnapshot.taskCount !== 1 || jobSnapshot.parallelism !== 1 || jobSnapshot.maxRetries !== 0
-      || jobSnapshot.serviceAccount !== `azylgo-ai-gate-a-evidence@${projectId}.iam.gserviceaccount.com`) {
-      fail("GATE_A_JOB_NOT_INERT");
-    }
     jobMutated = true;
     run("gcloud", ["--quiet", "run", "jobs", "update", jobName, "--project", projectId, "--region", region,
       "--tasks", "1", "--parallelism", "1", "--max-retries", "0",
@@ -835,12 +981,13 @@ async function main({ environment = process.env } = {}) {
       fail("GATE_A_JOB_RESTORE_MISMATCH");
     }
     jobMutated = false;
-    for (const snapshot of [...snapshots].reverse()) {
+    while (pendingServiceRestores.length > 0) {
+      const snapshot = pendingServiceRestores.at(-1);
       restoreService(snapshot, projectId, region);
       const restored = serviceSecurityShape(describeService(snapshot.serviceName, projectId, region), snapshot.containerName);
       assertServiceRestored(snapshot.before, restored);
+      pendingServiceRestores.pop();
     }
-    snapshots = [];
 
     const receipt = {
       schemaVersion: "azylgo.private-ai.gate-a-producer-receipt.v1", status: "verified",
@@ -884,7 +1031,7 @@ async function main({ environment = process.env } = {}) {
       try { updateJob("azylgo-private-ai-gate-a-evidence", jobSnapshot, projectId, region); }
       catch { /* The main path remains failed; no success receipt is emitted without verified restoration. */ }
     }
-    for (const snapshot of [...snapshots].reverse()) {
+    for (const snapshot of [...pendingServiceRestores].reverse()) {
       try { restoreService(snapshot, projectId, region); }
       catch { /* The main path remains failed; no success receipt is emitted without verified restoration. */ }
     }
