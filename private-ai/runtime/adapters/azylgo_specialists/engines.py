@@ -267,8 +267,13 @@ class TransformersMadladBackend:
     def translate(self, text: str, target_language: str) -> str:
         tagged = f"<2{target_language}> {text}"
         encoded = self.tokenizer(tagged, return_tensors="pt", truncation=False)
-        if int(encoded["input_ids"].shape[-1]) > self.maximum_input_tokens:
+        input_tokens = int(encoded["input_ids"].shape[-1])
+        if input_tokens > self.maximum_input_tokens:
             raise AdapterError("TRANSLATION_SOURCE_TOO_LONG")
+        # Keep malformed or low-confidence generations from consuming the full
+        # document-sized ceiling for a short source. MADLAD normally emits EOS,
+        # but the ceiling must remain proportional when it does not.
+        output_tokens = min(self.maximum_output_tokens, max(128, input_tokens * 2 + 32))
         encoded = {key: value.to("cpu") for key, value in encoded.items()}
         try:
             with self.torch.inference_mode():
@@ -276,8 +281,12 @@ class TransformersMadladBackend:
                     **encoded,
                     do_sample=False,
                     num_beams=1,
-                    max_new_tokens=self.maximum_output_tokens,
+                    max_new_tokens=output_tokens,
                 )
+            eos_token_id = self.tokenizer.eos_token_id
+            accepted_eos = {eos_token_id} if isinstance(eos_token_id, int) else set(eos_token_id or [])
+            if not accepted_eos or int(output[0][-1]) not in accepted_eos:
+                raise AdapterError("TRANSLATION_OUTPUT_TRUNCATED")
             return self.tokenizer.decode(output[0], skip_special_tokens=True).strip()
         except AdapterError:
             raise
@@ -322,7 +331,7 @@ class MadladTranslationEngine:
                 translated = self.backend.translate(source.text, target)
                 request.ensure_before_deadline()
             except AdapterError as error:
-                if error.code == "TRANSLATION_SOURCE_TOO_LONG":
+                if error.code in {"TRANSLATION_SOURCE_TOO_LONG", "TRANSLATION_OUTPUT_TRUNCATED"}:
                     unknowns.append(_unknown("translation", source, "ambiguous"))
                     continue
                 raise

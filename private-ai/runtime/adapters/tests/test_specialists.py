@@ -21,6 +21,7 @@ from azylgo_specialists.engines import (
     BgeRetrievalEngine,
     MadladTranslationEngine,
     PaddleOcrVlEngine,
+    TransformersMadladBackend,
     text_chunks,
 )
 from azylgo_specialists.errors import AdapterError
@@ -198,6 +199,93 @@ class ArtifactTests(unittest.TestCase):
 
 
 class GroundingTests(unittest.TestCase):
+    def test_translation_generation_budget_is_proportional_and_bounded(self) -> None:
+        class Tensor:
+            def __init__(self, token_count: int) -> None:
+                self.shape = (1, token_count)
+
+            def to(self, device: str) -> Tensor:
+                self.device = device
+                return self
+
+        class Tokenizer:
+            token_count = 1
+            eos_token_id = 2
+            unk_token_id = 0
+
+            def __call__(self, _text: str, **_kwargs: object) -> dict[str, Tensor]:
+                return {"input_ids": Tensor(self.token_count)}
+
+            def decode(self, _tokens: object, **_kwargs: object) -> str:
+                return "Tłumaczenie"
+
+            def convert_tokens_to_ids(self, _token: str) -> int:
+                return 3
+
+        class Model:
+            max_new_tokens = 0
+            emit_eos = True
+
+            def generate(self, **kwargs: object) -> list[list[int]]:
+                self.max_new_tokens = int(kwargs["max_new_tokens"])
+                generated = [0] + [1] * self.max_new_tokens
+                if self.emit_eos:
+                    generated[-1] = 2
+                return [generated]
+
+        class InferenceMode:
+            def __enter__(self) -> None:
+                return None
+
+            def __exit__(self, *_args: object) -> None:
+                return None
+
+        class Torch:
+            @staticmethod
+            def inference_mode() -> InferenceMode:
+                return InferenceMode()
+
+        tokenizer = Tokenizer()
+        model = Model()
+        backend = TransformersMadladBackend.__new__(TransformersMadladBackend)
+        backend.tokenizer = tokenizer
+        backend.model = model
+        backend.torch = Torch()
+        backend.maximum_input_tokens = 4096
+        backend.maximum_output_tokens = 4096
+
+        for input_tokens, expected_output_tokens in ((8, 128), (100, 232), (2032, 4096)):
+            with self.subTest(input_tokens=input_tokens):
+                tokenizer.token_count = input_tokens
+                self.assertEqual(backend.translate("source", "pl"), "Tłumaczenie")
+                self.assertEqual(model.max_new_tokens, expected_output_tokens)
+
+        backend.maximum_output_tokens = 64
+        tokenizer.token_count = 100
+        backend.translate("source", "pl")
+        self.assertEqual(model.max_new_tokens, 64)
+
+        tokenizer.token_count = 4097
+        with self.assertRaises(AdapterError) as raised:
+            backend.translate("source", "pl")
+        self.assertEqual(raised.exception.code, "TRANSLATION_SOURCE_TOO_LONG")
+
+        adapter_identity = identity("document-translation", "translate", "google/madlad400-3b-mt")
+        raw = text_request(adapter_identity)
+        raw["targetLanguage"] = "pl"
+        request = validate_inference_request(raw, adapter_identity)
+        tokenizer.token_count = 8
+        backend.maximum_output_tokens = 4096
+        model.emit_eos = False
+        truncated = MadladTranslationEngine(adapter_identity, backend).infer(request)
+        self.assertEqual(truncated["claims"], [])
+        self.assertEqual(truncated["unknowns"][0]["reasonCode"], "ambiguous")
+
+        model.emit_eos = True
+        completed = MadladTranslationEngine(adapter_identity, backend).infer(request)
+        self.assertEqual(completed["unknowns"], [])
+        self.assertEqual(completed["claims"][0]["value"]["text"], "Tłumaczenie")
+
     def test_translation_uses_full_utf16_span_and_never_hardcodes_locale_list(self) -> None:
         adapter_identity = identity("document-translation", "translate", "google/madlad400-3b-mt")
         raw = text_request(adapter_identity)
