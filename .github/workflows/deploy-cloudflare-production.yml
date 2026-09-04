@@ -135,7 +135,7 @@ jobs:
       AZYLGO_PII_KEY_ID: "life_to_law_2026_08"
       AZYLGO_PRODUCT_VERSION: "v1"
       AZYLGO_PACKAGE_VERSION: "1.0.0"
-      AZYLGO_SCHEMA_VERSION: "0026"
+      AZYLGO_SCHEMA_VERSION: "0039"
       AZYLGO_AUTH_EMAIL_SENDER: "no-reply@auth.azylgo.pl"
       AZYLGO_DEPLOY_START_DEADLINE_SECONDS: "3600"
 
@@ -662,6 +662,19 @@ jobs:
             "0024_life_to_law_idempotency.sql",
             "0025_intake_procedure_rollback_bridge.sql",
             "0026_private_ai_analysis_receipts.sql",
+            "0027_dossier_core_and_legacy_links.sql",
+            "0028_dossier_documents_and_provenance.sql",
+            "0029_dossier_processing_and_candidates.sql",
+            "0030_dossier_evidence_proceedings_and_deadlines.sql",
+            "0031_dossier_iam_grants_and_audit.sql",
+            "0032_dossier_reviews_and_collaboration.sql",
+            "0033_dossier_drafts_exports_and_submissions.sql",
+            "0034_dossier_privacy_retention_and_deletion.sql",
+            "0035_dossier_governance_and_operations.sql",
+            "0036_dossier_integrity_guards.sql",
+            "0037_dossier_admin_exports_and_delivery.sql",
+            "0038_dossier_document_assembly.sql",
+            "0039_dossier_grounded_drafting.sql",
           ];
           const outputPath = String(process.env.D1_PENDING_MIGRATIONS_PATH || "").trim();
           if (!outputPath) {
