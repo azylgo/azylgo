@@ -3,9 +3,9 @@
   "status": "authorized",
   "repository": "azylgo/azylgo",
   "ref": "refs/heads/main",
-  "sourceSha": "db9d86531e34773809ca01c3c5f02bc381bbb297",
-  "authorizedAt": "2026-09-04T07:03:30Z",
-  "expiresAt": "2026-09-06T07:03:30Z",
+  "sourceSha": "557753a0e8efde64275c066e6f0bd8c619e4e7b8",
+  "authorizedAt": "2026-09-04T09:50:35Z",
+  "expiresAt": "2026-09-06T09:50:35Z",
   "authorizer": {
     "githubLogin": "azylgo",
     "ownerIdentitySha256": "d156f9a5bb5c9a98f127efda0aad6df979a2a11658f43903ad101805b7960646",
