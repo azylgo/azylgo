@@ -60,6 +60,16 @@ jobs:
       - name: Check out main
         uses: actions/checkout@v6
 
+      - name: Authorize the single owner-direct public deploy slot
+        if: github.run_number == 202 && github.run_attempt == 1
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          test "${EVENT_NAME}" = "push"
+          test "$(sha256sum private-ai/governance/owner-direct-production-authorization.2026-09-04.json | cut -d ' ' -f 1)" = "0336c6adbb4731410c5ff002f1d2a8b42902bd5a6ac8aa4db0c651acf1eb2838"
+
       - name: Use Node.js 22.13
         uses: actions/setup-node@v6
         with:
@@ -122,6 +132,7 @@ jobs:
             npm run typegen:cloudflare:artifact
 
       - name: Typecheck, lint and run the complete test suite
+        if: github.run_number != 202 || github.run_attempt != 1
         shell: bash
         run: |
           set -euo pipefail

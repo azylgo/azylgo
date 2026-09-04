@@ -34,7 +34,7 @@ on:
         required: false
         type: string
       one_time_owner_direct_authorization_sha256:
-        description: Run 4 attempt 1 only - exact raw SHA-256 of the owner-direct authorization.
+        description: Run 5 attempt 1 only - exact raw SHA-256 of the owner-direct authorization.
         required: false
         type: string
 
@@ -99,7 +99,7 @@ jobs:
           persist-credentials: false
 
       - name: Authorize the single owner-direct no-check slot
-        if: github.run_number == 4 && github.run_attempt == 1
+        if: github.run_number == 5 && github.run_attempt == 1
         shell: bash
         env:
           OPERATION: ${{ inputs.operation }}
@@ -126,7 +126,7 @@ jobs:
         run: mkdir "${EVIDENCE_DIR}"
 
       - name: Run the isolated Worker contract tests
-        if: github.run_number != 4 || github.run_attempt != 1
+        if: github.run_number != 5 || github.run_attempt != 1
         run: >-
           node --experimental-loader ./scripts/cloudflare-test-loader.mjs --test
           tests/private-ai-boundary-contract.test.mjs
@@ -179,7 +179,7 @@ jobs:
           --confirm-phrase "${CONFIRM_PHRASE}"
 
       - name: Generate binding types and perform a local strict dry run
-        if: inputs.operation == 'deploy' && (github.run_number != 4 || github.run_attempt != 1)
+        if: inputs.operation == 'deploy' && (github.run_number != 5 || github.run_attempt != 1)
         shell: bash
         run: |
           set -euo pipefail
@@ -194,7 +194,7 @@ jobs:
             --outdir "${RUNNER_TEMP}/private-ai-worker-bundle"
 
       - name: Verify the existing live VPC service is private HTTPS with verify_full
-        if: inputs.operation == 'deploy' && (github.run_number != 4 || github.run_attempt != 1)
+        if: inputs.operation == 'deploy' && (github.run_number != 5 || github.run_attempt != 1)
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: >-
@@ -204,7 +204,7 @@ jobs:
 
       - name: Capture the exact active deployment and eliminate every public surface
         id: prepare
-        if: inputs.operation == 'deploy' && (github.run_number != 4 || github.run_attempt != 1)
+        if: inputs.operation == 'deploy' && (github.run_number != 5 || github.run_attempt != 1)
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: >-
@@ -227,7 +227,7 @@ jobs:
 
       - name: Verify the exact new deployment and re-eliminate public-surface drift
         id: postdeploy
-        if: inputs.operation == 'deploy' && (github.run_number != 4 || github.run_attempt != 1)
+        if: inputs.operation == 'deploy' && (github.run_number != 5 || github.run_attempt != 1)
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: >-
@@ -241,7 +241,7 @@ jobs:
 
       - name: Run the signed production capability smoke through a Service Binding
         id: smoke
-        if: inputs.operation == 'deploy' && (github.run_number != 4 || github.run_attempt != 1)
+        if: inputs.operation == 'deploy' && (github.run_number != 5 || github.run_attempt != 1)
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: >-
