@@ -4,6 +4,7 @@ import hashlib
 import importlib.util
 import json
 import os
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -105,6 +106,8 @@ class GpuSupervisorArtifactTests(unittest.TestCase):
 
     def _load_supervisor(self):
         path = Path(__file__).parents[2] / "gpu-supervisor" / "supervisor.py"
+        if str(path.parent) not in sys.path:
+            sys.path.insert(0, str(path.parent))
         specification = importlib.util.spec_from_file_location("azylgo_gpu_supervisor_test", path)
         self.assertIsNotNone(specification)
         self.assertIsNotNone(specification.loader)
@@ -141,6 +144,45 @@ class GpuSupervisorArtifactTests(unittest.TestCase):
         with mock.patch.dict(os.environ, {"AZYLGO_MANIFEST_PATH": str(self.manifest_path)}):
             with self.assertRaisesRegex(RuntimeError, "MODEL_ROLE_IDENTITY_INVALID"):
                 supervisor.model_artifact_identity("openai/gpt-oss-20b")
+
+    def test_vllm_child_receives_only_the_verified_local_encoding_base(self) -> None:
+        supervisor = self._load_supervisor()
+        instance = supervisor.ModelSupervisor()
+        process = mock.Mock()
+        process.poll.return_value = None
+        encoding_base = Path("/opt/azylgo/tiktoken-encodings")
+        identity = {
+            "revision": REVISION,
+            "artifactDigest": self.manifest["models"][0]["artifact"]["sha256"],
+            "runtimeVersion": "synthetic-vllm-runtime-v1",
+            "manifestDigest": "d" * 64,
+        }
+        with mock.patch.dict(os.environ, {
+            "TIKTOKEN_ENCODINGS_BASE": "https://untrusted.invalid/encodings",
+            "HTTPS_PROXY": "http://untrusted.invalid:8080",
+        }, clear=False), mock.patch.object(
+            supervisor,
+            "model_artifact_identity",
+            return_value=identity,
+        ), mock.patch.object(
+            supervisor,
+            "verified_harmony_encoding_base",
+            return_value=encoding_base,
+        ) as verify_vocab, mock.patch.object(
+            supervisor.subprocess,
+            "Popen",
+            return_value=process,
+        ) as popen, mock.patch.object(instance, "wait_until_ready"):
+            instance.ensure_model("openai/gpt-oss-20b", 1_000_000, "MODEL_STARTUP_TIMEOUT")
+
+        verify_vocab.assert_called_once_with()
+        environment = popen.call_args.kwargs["env"]
+        self.assertEqual(environment["TIKTOKEN_ENCODINGS_BASE"], str(encoding_base))
+        self.assertFalse(any(
+            name.upper() == "ALL_PROXY" or name.upper().endswith("_PROXY")
+            for name in environment
+        ))
+        self.assertEqual(environment["HF_HUB_OFFLINE"], "1")
 
 
 if __name__ == "__main__":

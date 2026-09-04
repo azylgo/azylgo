@@ -15,7 +15,10 @@ from unittest import mock
 ADAPTERS_PATH = Path(__file__).resolve().parents[1]
 if str(ADAPTERS_PATH) not in sys.path:
     sys.path.insert(0, str(ADAPTERS_PATH))
-SUPERVISOR_PATH = ADAPTERS_PATH.parent / "gpu-supervisor" / "supervisor.py"
+GPU_SUPERVISOR_PATH = ADAPTERS_PATH.parent / "gpu-supervisor"
+if str(GPU_SUPERVISOR_PATH) not in sys.path:
+    sys.path.insert(0, str(GPU_SUPERVISOR_PATH))
+SUPERVISOR_PATH = GPU_SUPERVISOR_PATH / "supervisor.py"
 SPEC = importlib.util.spec_from_file_location("azylgo_gpu_supervisor_under_test", SUPERVISOR_PATH)
 if SPEC is None or SPEC.loader is None:
     raise RuntimeError("GPU_SUPERVISOR_TEST_IMPORT_FAILED")

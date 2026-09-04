@@ -47,6 +47,8 @@ def main(arguments: list[str]) -> int:
         launcher.HARMONY_VOCAB_SIZE_BYTES = len(raw)
         launcher.HARMONY_VOCAB_SHA256 = raw_sha
         launcher.TIKTOKEN_ENCODINGS_DIRECTORY = destination
+        signed_encoding_base = root / "signed-encodings"
+        launcher.SIGNED_TIKTOKEN_ENCODINGS_DIRECTORY = signed_encoding_base
         transport = {
             "schemaVersion": launcher.HARMONY_VOCAB_TRANSPORT_SCHEMA,
             "name": launcher.HARMONY_VOCAB_NAME,
@@ -79,14 +81,29 @@ def main(arguments: list[str]) -> int:
         launcher._ORIGINAL_POPEN = fake_popen
         result = launcher.diagnostic_popen(
             [sys.executable, "-m", launcher.VLLM_MODULE, launcher.REQUEST_LOGGING_DISABLED_FLAG],
-            env={"EXISTING": "preserved"},
+            env={
+                "EXISTING": "preserved",
+                "TIKTOKEN_ENCODINGS_BASE": str(signed_encoding_base),
+            },
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
         )
         assert isinstance(result, launcher.DiagnosedProcess)
         assert captured["environment"]["EXISTING"] == "preserved"
-        assert captured["environment"]["TIKTOKEN_ENCODINGS_BASE"] == str(destination)
+        assert captured["environment"]["TIKTOKEN_ENCODINGS_BASE"] == str(signed_encoding_base)
         assert captured["stdout"] is None and captured["stderr"] is None
+
+        try:
+            launcher.diagnostic_popen(
+                [sys.executable, "-m", launcher.VLLM_MODULE, launcher.REQUEST_LOGGING_DISABLED_FLAG],
+                env={"TIKTOKEN_ENCODINGS_BASE": str(destination)},
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+        except RuntimeError as error:
+            assert str(error) == "VLLM_STARTUP_DIAGNOSTICS_TIKTOKEN_BASE_UNEXPECTED"
+        else:
+            raise AssertionError("unsigned tiktoken encoding base was accepted")
 
         gate_a_root = root / "gate-a"
         os.environ.pop("AZYLGO_GPU_PROOF_MANIFEST_PATH", None)

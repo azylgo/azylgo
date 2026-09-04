@@ -29,6 +29,7 @@ HARMONY_VOCAB_SIZE_BYTES = 3_613_922
 HARMONY_VOCAB_SHA256 = "446a9538cb6c348e3516120d7c08b09f57c36495e2acfffe59a5bf8b0cfb1a2d"
 HARMONY_VOCAB_TRANSPORT_SHA256 = "f0aa9360d18c71cedd7d63d2edbb507f6256e1a87701451a8fc93102a90e4f2f"
 TIKTOKEN_ENCODINGS_DIRECTORY = Path("/tmp/azylgo-tiktoken-encodings")
+SIGNED_TIKTOKEN_ENCODINGS_DIRECTORY = Path("/opt/azylgo/tiktoken-encodings")
 SUPERVISOR_PATH = Path("/opt/azylgo/gpu-supervisor.py")
 REQUEST_LOGGING_DISABLED_FLAG = "--disable-log-requests"
 VLLM_MODULE = "vllm.entrypoints.openai.api_server"
@@ -161,6 +162,8 @@ def diagnostic_popen(command: Any, *args: Any, **kwargs: Any) -> Any:
         environment = kwargs.get("env")
         if not isinstance(environment, dict):
             fail("VLLM_STARTUP_DIAGNOSTICS_ENVIRONMENT_UNEXPECTED")
+        if environment.get("TIKTOKEN_ENCODINGS_BASE") != str(SIGNED_TIKTOKEN_ENCODINGS_DIRECTORY):
+            fail("VLLM_STARTUP_DIAGNOSTICS_TIKTOKEN_BASE_UNEXPECTED")
         kwargs = dict(kwargs)
         kwargs["env"] = {
             **environment,
@@ -173,7 +176,6 @@ def diagnostic_popen(command: Any, *args: Any, **kwargs: Any) -> Any:
             "XDG_CACHE_HOME": "/tmp/.cache",
             "TORCHINDUCTOR_CACHE_DIR": "/tmp/torchinductor",
             "TRITON_CACHE_DIR": "/tmp/triton",
-            "TIKTOKEN_ENCODINGS_BASE": str(TIKTOKEN_ENCODINGS_DIRECTORY),
             "PYTHONUNBUFFERED": "1",
             "VLLM_LOGGING_LEVEL": "INFO",
         }

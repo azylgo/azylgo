@@ -36,6 +36,8 @@ class GpuSupervisorProofModeTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
         path = Path(__file__).parents[2] / "gpu-supervisor" / "one_shot_proof.py"
+        if str(path.parent) not in sys.path:
+            sys.path.insert(0, str(path.parent))
         specification = importlib.util.spec_from_file_location("azylgo_gpu_one_shot_proof_test", path)
         assert specification is not None and specification.loader is not None
         module = importlib.util.module_from_spec(specification)
@@ -161,6 +163,41 @@ class GpuSupervisorProofModeTests(unittest.TestCase):
         (self.artifact_path / "weights.safetensors").write_bytes(b"tampered")
         with self.assertRaisesRegex(self.proof.ProofFailure, "MODEL_ARTIFACT_DIGEST_MISMATCH"):
             self.proof.validate_disabled_candidate(configuration)
+
+    def test_vllm_child_uses_verified_offline_harmony_vocab_and_preserves_diagnostics_hook(self) -> None:
+        configuration = self.proof.load_configuration(self.environment)
+        encoding_base = Path("/opt/azylgo/tiktoken-encodings")
+        process = mock.Mock()
+        with mock.patch.dict(os.environ, {
+            "TIKTOKEN_ENCODINGS_BASE": "https://untrusted.invalid/encodings",
+            "HTTPS_PROXY": "http://untrusted.invalid:8080",
+        }, clear=False), mock.patch.object(
+            self.proof,
+            "verified_harmony_encoding_base",
+            return_value=encoding_base,
+        ) as verify_vocab, mock.patch.object(
+            self.proof.subprocess,
+            "Popen",
+            return_value=process,
+        ) as popen:
+            self.assertIs(self.proof.start_vllm(configuration), process)
+
+        verify_vocab.assert_called_once_with()
+        environment = popen.call_args.kwargs["env"]
+        self.assertEqual(environment["TIKTOKEN_ENCODINGS_BASE"], str(encoding_base))
+        self.assertFalse(any(
+            name.upper() == "ALL_PROXY" or name.upper().endswith("_PROXY")
+            for name in environment
+        ))
+        self.assertEqual(popen.call_args.kwargs["stdout"], self.proof.subprocess.DEVNULL)
+        self.assertEqual(popen.call_args.kwargs["stderr"], self.proof.subprocess.DEVNULL)
+
+        with mock.patch.object(
+            self.proof,
+            "verified_harmony_encoding_base",
+            side_effect=self.proof.HarmonyVocabError("HARMONY_VOCAB_DIGEST_MISMATCH"),
+        ), self.assertRaisesRegex(self.proof.ProofFailure, "HARMONY_VOCAB_DIGEST_MISMATCH"):
+            self.proof.start_vllm(configuration)
 
     def test_evidence_is_non_serving_and_upload_uses_generation_zero_precondition(self) -> None:
         configuration = self.proof.load_configuration(self.environment)

@@ -67,11 +67,19 @@ function versionProbe(name, reference, expected) {
   }
   if (["ocr", "translation", "retrieval", "specialist_runtime_base", "gpu_supervisor"].includes(name)) {
     const distributions = Object.keys(expected).filter((key) => !["python", "cuda"].includes(key));
+    const harmonyProbe = name === "gpu_supervisor" ? [
+      "import os",
+      "from harmony_vocab import verified_harmony_encoding_base",
+      "os.environ['TIKTOKEN_ENCODINGS_BASE']=str(verified_harmony_encoding_base())",
+      "from openai_harmony import HarmonyEncodingName,load_harmony_encoding",
+      "load_harmony_encoding(HarmonyEncodingName.HARMONY_GPT_OSS)",
+    ] : [];
     script = [
       "import importlib.metadata as m,json,platform",
       `names=${JSON.stringify(distributions)}`,
       "out={name:m.version(name) for name in names}",
       "out['python']=platform.python_version()" + (Object.hasOwn(expected, "cuda") ? ";import torch;out['cuda']=str(torch.version.cuda)" : ""),
+      ...harmonyProbe,
       "print(json.dumps(out,sort_keys=True,separators=(',',':')))",
     ].join(";");
     const output = run("docker", ["run", "--rm", "--network", "none", "--entrypoint", "python3", reference, "-c", script], {

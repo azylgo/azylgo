@@ -20,6 +20,7 @@ from typing import Any, Mapping
 
 from azylgo_specialists.artifact import canonical_json, verify_artifact_lock
 from azylgo_specialists.errors import AdapterError
+from harmony_vocab import verified_harmony_encoding_base
 
 
 def positive_integer(name: str, fallback: int, minimum: int, maximum: int) -> int:
@@ -366,6 +367,7 @@ class ModelSupervisor:
         started = time.monotonic()
         self.stop_model(deadline=deadline)
         identity = model_artifact_identity(model_id, self.runtime_contract)
+        tiktoken_encodings_base = verified_harmony_encoding_base()
         model_path = Path(MODELS[model_id]["path"])
         environment = dict(os.environ)
         for name in list(environment):
@@ -377,6 +379,7 @@ class ModelSupervisor:
             "VLLM_NO_USAGE_STATS": "1",
             "VLLM_LOGGING_LEVEL": "WARNING",
             "DO_NOT_TRACK": "1",
+            "TIKTOKEN_ENCODINGS_BASE": str(tiktoken_encodings_base),
         })
         config = MODELS[model_id]
         command = [

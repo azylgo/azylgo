@@ -94,6 +94,12 @@ test("private-AI image publication uses one exact managed regional Cloud Build p
   assert.match(publisher, /cloud-run-image-build-set\.v3/);
   assert.match(publisher, /builderExecution/);
   assert.match(publisher, /AZYLGO_CLOUD_BUILD_EXECUTION_PROFILE_SHA256/);
+  assert.match(publisher, /from harmony_vocab import verified_harmony_encoding_base/);
+  assert.match(publisher, /os\.environ\['TIKTOKEN_ENCODINGS_BASE'\]=str\(verified_harmony_encoding_base\(\)\)/);
+  assert.match(publisher, /from openai_harmony import HarmonyEncodingName,load_harmony_encoding/);
+  assert.match(publisher, /load_harmony_encoding\(HarmonyEncodingName\.HARMONY_GPT_OSS\)/);
+  assert.ok(publisher.indexOf("verified_harmony_encoding_base")
+    < publisher.indexOf("load_harmony_encoding(HarmonyEncodingName.HARMONY_GPT_OSS)"));
   assert.doesNotMatch(publisher, /runnerImageSha256/);
   assert.ok((entrypoint.match(/--if-generation-match=0/g) || []).length >= 1);
   assert.match(entrypoint, /extractContentFreeChildFailure\(result\.stderr\)/);

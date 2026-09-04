@@ -29,6 +29,7 @@ from typing import Any, Mapping
 
 from azylgo_specialists.artifact import canonical_json, verify_artifact_lock
 from azylgo_specialists.errors import AdapterError
+from harmony_vocab import HarmonyVocabError, verified_harmony_encoding_base
 
 
 MODEL_ID = "openai/gpt-oss-20b"
@@ -338,6 +339,10 @@ def remaining_seconds(deadline: float, code: str) -> float:
 
 
 def start_vllm(configuration: ProofConfiguration) -> subprocess.Popen[bytes]:
+    try:
+        tiktoken_encodings_base = verified_harmony_encoding_base()
+    except HarmonyVocabError as error:
+        raise ProofFailure(error.code) from error
     environment = dict(os.environ)
     for name in list(environment):
         upper = name.upper()
@@ -349,6 +354,7 @@ def start_vllm(configuration: ProofConfiguration) -> subprocess.Popen[bytes]:
         "VLLM_NO_USAGE_STATS": "1",
         "VLLM_LOGGING_LEVEL": "WARNING",
         "DO_NOT_TRACK": "1",
+        "TIKTOKEN_ENCODINGS_BASE": str(tiktoken_encodings_base),
     })
     command = [
         sys.executable,

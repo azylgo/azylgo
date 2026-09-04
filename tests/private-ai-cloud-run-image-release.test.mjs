@@ -757,7 +757,10 @@ test("Phase B mounts self-verifying vLLM startup diagnostics, consumes GPU evide
   assert.match(diagnosticsLauncher, /"HOME": "\/tmp"/);
   assert.match(diagnosticsLauncher, /"TORCHINDUCTOR_CACHE_DIR": "\/tmp\/torchinductor"/);
   assert.match(diagnosticsLauncher, /"TRITON_CACHE_DIR": "\/tmp\/triton"/);
-  assert.match(diagnosticsLauncher, /"TIKTOKEN_ENCODINGS_BASE": str\(TIKTOKEN_ENCODINGS_DIRECTORY\)/);
+  assert.match(diagnosticsLauncher, /SIGNED_TIKTOKEN_ENCODINGS_DIRECTORY = Path\("\/opt\/azylgo\/tiktoken-encodings"\)/);
+  assert.match(diagnosticsLauncher, /environment\.get\("TIKTOKEN_ENCODINGS_BASE"\) != str\(SIGNED_TIKTOKEN_ENCODINGS_DIRECTORY\)/);
+  assert.match(diagnosticsLauncher, /VLLM_STARTUP_DIAGNOSTICS_TIKTOKEN_BASE_UNEXPECTED/);
+  assert.doesNotMatch(diagnosticsLauncher, /"TIKTOKEN_ENCODINGS_BASE":/);
   assert.match(diagnosticsLauncher, /def prepare_harmony_vocab\(\) -> Path:/);
   assert.match(diagnosticsLauncher, /AZYLGO_GPU_PROOF_MANIFEST_PATH/);
   assert.match(diagnosticsLauncher, /AZYLGO_MANIFEST_PATH/);
@@ -876,7 +879,7 @@ test("Phase B materializes the exact OpenAI Harmony vocabulary before GPU mutati
   }), /HARMONY_VOCAB_DOWNLOAD_HTTP_302/);
 });
 
-test("vLLM launcher verifies, materializes, and injects the offline Harmony vocabulary", () => {
+test("vLLM launcher verifies transport evidence and preserves the signed offline Harmony vocabulary", () => {
   const python = process.env.AZYLGO_TEST_PYTHON || process.env.PYTHON
     || (process.platform === "win32" ? "python" : "python3");
   const result = spawnSync(python, [
