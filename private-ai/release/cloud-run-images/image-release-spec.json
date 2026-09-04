@@ -69,12 +69,13 @@
     "context": ".",
     "requirementsInput": "private-ai/release/cloud-run-images/specialist-runtime.requirements.in",
     "requirementsLock": "private-ai/release/cloud-run-images/specialist-runtime.requirements.lock",
-    "requirementsLockSha256": "45ec1bd952b555e09933077b10874617b0500e4b1a94fb8aa12f0137792a8245",
+    "requirementsLockSha256": "16ef672b0234146fc4c9c7d92425bc7b6d4815c71b688d34bd55e1bf57448032",
     "finalInstallNetwork": "none",
     "requiredDirectPackages": {
       "numpy": "2.3.5",
       "paddleocr": "3.7.0",
       "paddlepaddle": "3.3.1",
+      "paddlex": "3.7.2",
       "pillow": "12.3.0",
       "sentence-transformers": "6.0.1",
       "sentencepiece": "0.2.2",
@@ -178,7 +179,7 @@
       "dockerfile": "private-ai/runtime/specialist-adapter.Dockerfile",
       "context": "private-ai/runtime",
       "buildArgs": { "SPECIALIST_BASE_IMAGE": "buildOutputs.specialistRuntimeBase.digestReference" },
-      "runtimeVersions": { "python": "3.12.11", "numpy": "2.3.5", "paddleocr": "3.7.0", "paddlepaddle": "3.3.1", "pillow": "12.3.0" }
+      "runtimeVersions": { "python": "3.12.11", "numpy": "2.3.5", "paddleocr": "3.7.0", "paddlepaddle": "3.3.1", "paddlex": "3.7.2", "pillow": "12.3.0" }
     },
     "translation": {
       "target": "translation",
@@ -224,6 +225,7 @@
         "numpy": "2.3.5",
         "paddleocr": "3.7.0",
         "paddlepaddle": "3.3.1",
+        "paddlex": "3.7.2",
         "pillow": "12.3.0",
         "sentence-transformers": "6.0.1",
         "sentencepiece": "0.2.2",

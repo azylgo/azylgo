@@ -62,6 +62,33 @@ class OcrPipeline(Protocol):
     def predict(self, image: object, **kwargs: object) -> Iterable[object]: ...
 
 
+def create_local_paddle_ocr_vl(model_path: Path) -> OcrPipeline:
+    layout_path = model_path / "layout"
+    vl_path = model_path / "vl"
+    if not layout_path.is_dir() or not vl_path.is_dir():
+        raise AdapterError("OCR_COMPONENT_ARTIFACTS_MISSING", 503)
+    try:
+        from paddleocr import PaddleOCRVL
+    except ImportError as error:
+        raise AdapterError("OCR_RUNTIME_UNAVAILABLE", 503) from error
+    try:
+        return PaddleOCRVL(
+            pipeline_version="v1.6",
+            layout_detection_model_dir=str(layout_path),
+            vl_rec_model_dir=str(vl_path),
+            vl_rec_backend="native",
+            use_doc_orientation_classify=False,
+            use_doc_unwarping=False,
+            use_chart_recognition=False,
+            use_seal_recognition=False,
+            use_queues=False,
+            device="cpu",
+            enable_mkldnn=False,
+        )
+    except Exception as error:
+        raise AdapterError("OCR_MODEL_LOAD_FAILED", 503) from error
+
+
 def _json_result(value: object) -> dict[str, object]:
     result = getattr(value, "json", value)
     if callable(result):
@@ -105,30 +132,7 @@ class PaddleOcrVlEngine:
         self.identity = identity
         self.maximum_pixels = _integer("AZYLGO_OCR_MAX_PIXELS", 80_000_000, 1_000_000, 200_000_000)
         if pipeline is None:
-            layout_path = identity.model_path / "layout"
-            vl_path = identity.model_path / "vl"
-            if not layout_path.is_dir() or not vl_path.is_dir():
-                raise AdapterError("OCR_COMPONENT_ARTIFACTS_MISSING", 503)
-            try:
-                from paddleocr import PaddleOCRVL
-            except ImportError as error:
-                raise AdapterError("OCR_RUNTIME_UNAVAILABLE", 503) from error
-            try:
-                pipeline = PaddleOCRVL(
-                    pipeline_version="v1.6",
-                    layout_detection_model_dir=str(layout_path),
-                    vl_rec_model_dir=str(vl_path),
-                    vl_rec_backend="native",
-                    use_doc_orientation_classify=False,
-                    use_doc_unwarping=False,
-                    use_chart_recognition=False,
-                    use_seal_recognition=False,
-                    use_queues=False,
-                    device="cpu",
-                    enable_mkldnn=False,
-                )
-            except Exception as error:
-                raise AdapterError("OCR_MODEL_LOAD_FAILED", 503) from error
+            pipeline = create_local_paddle_ocr_vl(identity.model_path)
         self.pipeline = pipeline
 
     def ready(self) -> bool:

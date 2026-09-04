@@ -87,8 +87,11 @@ test("private-AI image toolchain is locked to independently verified bytes", asy
   assert.match(requirementsLock.toString("utf8"),
     /^torch==2\.13\.0\+cpu --hash=sha256:4ca4a9394b0c771238a4f73590fdbbc4debad85ed0fa63d026ae1b085da7d6e2$/m);
   assert.doesNotMatch(requirementsLock.toString("utf8"), /^(?:cuda-bindings|cuda-toolkit|nvidia-[^=]+|triton)==/m);
-  assert.equal(lock.specialistWheelLock.wheelCount, 89);
-  assert.equal(lock.specialistWheelLock.wheelBytes, 601888031);
+  assert.match(requirementsInput.toString("utf8"), /^paddlex\[ocr\]==3\.7\.2$/m);
+  assert.match(requirementsLock.toString("utf8"),
+    /^paddlex\[ocr\]==3\.7\.2 --hash=sha256:f1678bf650bbaccfd8f0d4e49d0ae631b4685c829fdae6e802ccd90d4fcb9a7f$/m);
+  assert.equal(lock.specialistWheelLock.wheelCount, 104);
+  assert.equal(lock.specialistWheelLock.wheelBytes, 609274088);
 
   for (const resolved of [
     "SPECIALIST_TRANSITIVE_WHEEL_LOCK_NOT_RECORDED",

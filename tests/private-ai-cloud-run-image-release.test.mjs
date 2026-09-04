@@ -248,7 +248,9 @@ test("release spec declares exactly nine deployable images and stays fail-closed
   assert.equal(spec.specialistRuntime.requirementsLock,
     "private-ai/release/cloud-run-images/specialist-runtime.requirements.lock");
   assert.match(spec.specialistRuntime.requirementsLockSha256, /^[a-f0-9]{64}$/);
+  assert.equal(spec.specialistRuntime.requiredDirectPackages.paddlex, "3.7.2");
   assert.equal(spec.specialistRuntime.requiredDirectPackages.torch, "2.13.0+cpu");
+  assert.equal(spec.images.ocr.runtimeVersions.paddlex, "3.7.2");
   assert.equal(spec.buildDependencies.specialist_runtime_base.runtimeVersions.torch, "2.13.0+cpu");
   assert.equal(spec.images.translation.runtimeVersions.torch, "2.13.0+cpu");
   assert.equal(spec.images.retrieval.runtimeVersions.torch, "2.13.0+cpu");
@@ -324,7 +326,7 @@ test("specialist image downloads exact CPU wheels and installs only an offline w
   assert.match(nativeStage, /libglib2\.0-0=2\.74\.6-2\+deb12u9/);
   assert.match(nativeStage, /libgomp1=12\.2\.0-14\+deb12u1/);
   assert.match(finalStage,
-    /RUN --network=none python -c "import cv2; from paddleocr import PaddleOCRVL"/);
+    /RUN --network=none python -c "from paddlex\.utils\.deps import require_extra; require_extra\('ocr'\); import cv2; from paddleocr import PaddleOCRVL"/);
 });
 
 test("offline plan binds ready Phase A and leaves Phase B blocked only on exact Phase-A evidence", async () => {

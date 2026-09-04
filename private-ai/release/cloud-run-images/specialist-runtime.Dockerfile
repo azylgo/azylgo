@@ -37,7 +37,7 @@ RUN --network=none python -m pip install \
     && rm -rf /wheelhouse /tmp/requirements.lock \
     && python -m pip check
 
-RUN --network=none python -c "import cv2; from paddleocr import PaddleOCRVL"
+RUN --network=none python -c "from paddlex.utils.deps import require_extra; require_extra('ocr'); import cv2; from paddleocr import PaddleOCRVL"
 
 RUN useradd --uid 10001 --user-group --no-create-home --shell /usr/sbin/nologin azylgo
 USER 10001:10001

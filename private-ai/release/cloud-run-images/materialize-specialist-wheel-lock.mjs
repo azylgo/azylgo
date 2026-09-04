@@ -46,11 +46,13 @@ function directPins(source) {
   for (const rawLine of source.split(/\r?\n/)) {
     const line = rawLine.trim();
     if (!line || line.startsWith("#")) continue;
-    const match = /^([A-Za-z0-9_.-]+)==([A-Za-z0-9_.+!]+)$/.exec(line);
+    const match = /^([A-Za-z0-9_.-]+)(?:\[([A-Za-z0-9_.-]+(?:,[A-Za-z0-9_.-]+)*)\])?==([A-Za-z0-9_.+!]+)$/.exec(line);
     if (!match) fail("DIRECT_REQUIREMENT_INVALID");
     const name = normalizeName(match[1]);
     if (pins.has(name)) fail("DIRECT_REQUIREMENT_DUPLICATE");
-    pins.set(name, match[2]);
+    const extras = match[2] ? match[2].split(",").map(normalizeName) : [];
+    if (new Set(extras).size !== extras.length) fail("DIRECT_REQUIREMENT_EXTRAS_DUPLICATE");
+    pins.set(name, { extras, version: match[3] });
   }
   if (pins.size === 0) fail("DIRECT_REQUIREMENTS_EMPTY");
   return pins;
@@ -74,7 +76,7 @@ export async function materializeWheelLock({ wheelhouse, input, output }) {
   }
   records.sort((left, right) => left.name.localeCompare(right.name));
   const pins = directPins(inputBytes.toString("utf8"));
-  for (const [name, version] of pins) {
+  for (const [name, { version }] of pins) {
     const record = records.find((candidate) => candidate.name === name);
     if (!record || record.version !== version) fail("DIRECT_PIN_NOT_RESOLVED:" + name);
   }
@@ -84,7 +86,11 @@ export async function materializeWheelLock({ wheelhouse, input, output }) {
     "# Wheel count: " + records.length,
     "# Every hash is the exact wheel selected by the reviewed cross-platform resolver.",
   ];
-  const body = records.map((record) => `${record.name}==${record.version} --hash=sha256:${record.sha256}`);
+  const body = records.map((record) => {
+    const extras = pins.get(record.name)?.extras || [];
+    const requirement = extras.length > 0 ? `${record.name}[${extras.join(",")}]` : record.name;
+    return `${requirement}==${record.version} --hash=sha256:${record.sha256}`;
+  });
   await writeFile(output, [...header, "", ...body, ""].join("\n"), { encoding: "utf8", flag: "wx" });
   return Object.freeze({
     schemaVersion: "azylgo.private-ai.specialist-wheel-lock.v1",

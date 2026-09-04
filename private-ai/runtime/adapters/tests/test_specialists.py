@@ -6,9 +6,11 @@ import http.client
 import io
 import json
 import stat
+import sys
 import tempfile
 import threading
 import time
+import types
 import unittest
 from dataclasses import replace
 from pathlib import Path
@@ -247,6 +249,67 @@ class GroundingTests(unittest.TestCase):
         request = validate_inference_request(text_request(adapter_identity), adapter_identity)
         output = validate_output(PaddleOcrVlEngine(adapter_identity, Pipeline()).infer(request), request)
         self.assertEqual(output["claims"][0]["certainty"], "observed")
+
+    def test_ocr_loads_exact_local_v16_pipeline_and_maps_constructor_failure(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            model_path = Path(directory)
+            (model_path / "layout").mkdir()
+            (model_path / "vl").mkdir()
+            adapter_identity = replace(
+                identity("ocr-layout", "ocr-layout", "PaddlePaddle/PaddleOCR-VL-1.6"),
+                model_path=model_path,
+            )
+            module = types.ModuleType("paddleocr")
+            observed: dict[str, object] = {}
+
+            class Pipeline:
+                def __init__(self, **kwargs: object) -> None:
+                    observed.update(kwargs)
+
+                def predict(self, image: object, **kwargs: object) -> list[object]:
+                    return []
+
+            module.PaddleOCRVL = Pipeline  # type: ignore[attr-defined]
+            previous = sys.modules.get("paddleocr")
+            sys.modules["paddleocr"] = module
+            try:
+                engine = PaddleOcrVlEngine(adapter_identity)
+            finally:
+                if previous is None:
+                    del sys.modules["paddleocr"]
+                else:
+                    sys.modules["paddleocr"] = previous
+            self.assertTrue(engine.ready())
+            self.assertEqual(observed, {
+                "pipeline_version": "v1.6",
+                "layout_detection_model_dir": str(model_path / "layout"),
+                "vl_rec_model_dir": str(model_path / "vl"),
+                "vl_rec_backend": "native",
+                "use_doc_orientation_classify": False,
+                "use_doc_unwarping": False,
+                "use_chart_recognition": False,
+                "use_seal_recognition": False,
+                "use_queues": False,
+                "device": "cpu",
+                "enable_mkldnn": False,
+            })
+
+            class BrokenPipeline:
+                def __init__(self, **_kwargs: object) -> None:
+                    raise RuntimeError("synthetic constructor failure")
+
+            module.PaddleOCRVL = BrokenPipeline  # type: ignore[attr-defined]
+            sys.modules["paddleocr"] = module
+            try:
+                with self.assertRaises(AdapterError) as raised:
+                    PaddleOcrVlEngine(adapter_identity)
+            finally:
+                if previous is None:
+                    del sys.modules["paddleocr"]
+                else:
+                    sys.modules["paddleocr"] = previous
+            self.assertEqual(raised.exception.code, "OCR_MODEL_LOAD_FAILED")
+            self.assertEqual(raised.exception.status, 503)
 
     def test_ocr_image_blocks_are_normalized_to_source_regions(self) -> None:
         from PIL import Image

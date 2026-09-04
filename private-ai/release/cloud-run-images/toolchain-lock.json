@@ -135,10 +135,10 @@
       ]
     },
     "requirementsInput": "private-ai/release/cloud-run-images/specialist-runtime.requirements.in",
-    "requirementsInputSha256": "d29dc0b7316d4e79680bca647c8e031881bd4b1bed54152ddba2d6c7640e6c40",
+    "requirementsInputSha256": "489b0622c305bad0365ea8e2ee0bfa9cbff2c392b36fe8efc345c6d9d097dd56",
     "requirementsLock": "private-ai/release/cloud-run-images/specialist-runtime.requirements.lock",
-    "requirementsLockSha256": "45ec1bd952b555e09933077b10874617b0500e4b1a94fb8aa12f0137792a8245",
-    "wheelCount": 89,
-    "wheelBytes": 601888031
+    "requirementsLockSha256": "16ef672b0234146fc4c9c7d92425bc7b6d4815c71b688d34bd55e1bf57448032",
+    "wheelCount": 104,
+    "wheelBytes": 609274088
   }
 }

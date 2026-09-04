@@ -11,7 +11,7 @@ test("specialist wheel lock binds every resolved wheel and every direct pin", as
   await mkdir(wheelhouse);
   const input = join(directory, "requirements.in");
   const output = join(directory, "requirements.lock");
-  await writeFile(input, "Example_Package==1.2.3\ndependency==4.5.6\n", "utf8");
+  await writeFile(input, "Example_Package[ocr,table]==1.2.3\ndependency==4.5.6\n", "utf8");
   await writeFile(join(wheelhouse, "example_package-1.2.3-py3-none-any.whl"), "wheel-a", "utf8");
   await writeFile(join(wheelhouse, "dependency-4.5.6-cp312-cp312-manylinux_2_28_x86_64.whl"), "wheel-b", "utf8");
   const result = await materializeWheelLock({ wheelhouse, input, output });
@@ -20,7 +20,7 @@ test("specialist wheel lock binds every resolved wheel and every direct pin", as
   assert.match(result.inputSha256, /^[a-f0-9]{64}$/);
   assert.match(result.lockSha256, /^[a-f0-9]{64}$/);
   assert.match(lock, /dependency==4\.5\.6 --hash=sha256:[a-f0-9]{64}/);
-  assert.match(lock, /example-package==1\.2\.3 --hash=sha256:[a-f0-9]{64}/);
+  assert.match(lock, /example-package\[ocr,table\]==1\.2\.3 --hash=sha256:[a-f0-9]{64}/);
   await assert.rejects(
     materializeWheelLock({ wheelhouse, input, output }),
     /EEXIST/,
