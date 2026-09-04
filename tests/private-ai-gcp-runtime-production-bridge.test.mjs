@@ -131,9 +131,11 @@ test("Phase B release-evidence reads are get-only on two immutable prefixes", as
 test("activation wrapper binds a saved plan, exact candidates, all authority revocations and post-apply state", async () => {
   const wrapper = await source("bootstrap-foundation.ps1");
   assert.match(wrapper, /azylgo-gcp-runtime-activation-plan/);
-  assert.match(wrapper, /provision_runtime_candidate=true/);
-  assert.match(wrapper, /provision_connector_candidate=true/);
+  assert.doesNotMatch(wrapper, /"-var=provision_(?:runtime|connector)_candidate=true"/);
   assert.match(wrapper, /activate_runtime=true/);
+  assert.match(wrapper, /\$candidateVariable = \$plan\.variables\.PSObject\.Properties\["provision_runtime_candidate"\]/);
+  assert.match(wrapper, /\$connectorVariable = \$plan\.variables\.PSObject\.Properties\["provision_connector_candidate"\]/);
+  assert.match(wrapper, /\$expectedActivation -and \(-not \$provisionRuntimeCandidate -or -not \$provisionConnectorCandidate\)/);
   assert.match(wrapper, /Get-TerraformPlanSummary[\s\S]*?ValidateSet\("Foundation", "CandidateRotation", "Activation"\)/);
   assert.match(wrapper, /function Test-ExactCandidateAuthorityRevocation/);
   const revocations = wrapper.match(/exactCandidateAuthorityRevocations = \[ordered\]@\{[\s\S]*?addresses = @\(([\s\S]*?)\n\s*\)/)?.[1] ?? "";
