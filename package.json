@@ -13,7 +13,7 @@
     "build:staff": "vite build --config vite.staff.config.ts",
     "check:cloudflare": "npm run build && npm run check:cloudflare:artifact",
     "check:cloudflare:artifact": "wrangler deploy --config dist/server/wrangler.json --dry-run --strict",
-    "check:cloudflare:staff": "npm run build:staff && wrangler deploy --config dist/staff/server/wrangler.json --dry-run --strict",
+    "check:cloudflare:staff": "npm run build:staff && node scripts/strip-legacy-env.mjs dist/staff/server/wrangler.json && wrangler deploy --config dist/staff/server/wrangler.json --dry-run --strict",
     "typegen:cloudflare": "npm run build && npm run typegen:cloudflare:artifact",
     "typegen:cloudflare:artifact": "wrangler types --config dist/server/wrangler.json --env-interface CloudflareEnv .wrangler/cloudflare-env.d.ts && wrangler types --config infra/cloudflare/staff.wrangler.jsonc --env-interface StaffCloudflareEnv --no-include-runtime .wrangler/staff-cloudflare-env.d.ts",
     "whoami:cloudflare": "wrangler whoami",
