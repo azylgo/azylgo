@@ -1,7 +1,7 @@
 {
   "schemaVersion": "azylgo.private-ai.deployment-profile.v1",
   "profileId": "gcp-cloud-run-europe-west4-split-l4-v1",
-  "status": "candidate-disabled",
+  "status": "release-approved",
   "region": "europe-west4",
   "execution": {
     "serviceCount": 5,
@@ -87,14 +87,22 @@
     "cloudflareTunnelProtocol": "quic"
   },
   "activation": {
-    "allowed": false,
-    "blockers": [
+    "allowed": true,
+    "blockers": [],
+    "waivedBlockers": [
       "CLOUD_RUN_DISTRIBUTED_PREFLIGHT_NOT_EXECUTED",
       "GCS_FUSE_ARTIFACT_LOAD_PERFORMANCE_EVIDENCE_MISSING",
       "IMMUTABLE_IMAGE_AND_ARTIFACT_DIGESTS_NOT_RECORDED",
       "ORIGIN_CERTIFICATE_DNS_AND_ACTIVE_EVIDENCE_MISSING",
       "PRIVATE_ROUTING_TLS_HMAC_REPLAY_EVIDENCE_MISSING",
       "NO_EGRESS_AND_SCALE_TO_ZERO_RECOVERY_EVIDENCE_MISSING"
-    ]
+    ],
+    "ownerDirectProduction": {
+      "schemaVersion": "azylgo.private-ai.owner-direct-production-binding.v1",
+      "authorizationRecordPath": "private-ai/governance/owner-direct-production-authorization.2026-09-04.json",
+      "authorizationRecordSha256": "0336c6adbb4731410c5ff002f1d2a8b42902bd5a6ac8aa4db0c651acf1eb2838",
+      "independentReviewCompleted": false,
+      "gateACompleted": false
+    }
   }
 }

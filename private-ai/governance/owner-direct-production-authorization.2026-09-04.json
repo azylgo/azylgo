@@ -1,0 +1,106 @@
+{
+  "schemaVersion": "azylgo.private-ai.owner-direct-production-authorization.v1",
+  "status": "authorized",
+  "repository": "azylgo/azylgo",
+  "ref": "refs/heads/main",
+  "sourceSha": "557753a0e8efde64275c066e6f0bd8c619e4e7b8",
+  "implementationSha": "33d0e8dac99e1b8a14855c79c1a417d8a35418e3",
+  "authorizedAt": "2026-09-04T13:04:38Z",
+  "expiresAt": "2026-09-06T09:50:35Z",
+  "authorizationSource": "explicit-owner-instruction-in-owner-controlled-codex-session-2026-09-04",
+  "authorizationSummary": "Deploy the current private AI directly to production without further test cycles because the service has no real users; repair known failures in production.",
+  "activationAllowedByThisRecordAlone": true,
+  "independentReviewCompleted": false,
+  "gateACompleted": false,
+  "promotionRequestPresent": false,
+  "stageProductionReceiptPresent": false,
+  "acceptedUnverifiedConditions": [
+    "APPLIED_TOPOLOGY_REVIEW_REQUIRED",
+    "INDEPENDENT_ACTIVATION_REVIEW_REQUIRED",
+    "NETWORK_POLICY_ENFORCEMENT_EVIDENCE_REQUIRED",
+    "RESET_SAFE_REPLAY_EVIDENCE_REQUIRED",
+    "R_BOUND_GATE_A_PRODUCER_RECEIPT_MISSING",
+    "TWELVE_REVIEWED_ACTIVATION_RECORDS_MISSING",
+    "PROMOTION_REQUEST_MISSING",
+    "STAGE_PRODUCTION_RECEIPT_MISSING",
+    "SYNTHETIC_TRANSLATION_PL_CARDINALITY_INVALID"
+  ],
+  "knownDefect": {
+    "workflowRun": "https://github.com/azylgo/azylgo/actions/runs/33873523213",
+    "cloudRunExecution": "azylgo-private-ai-gate-a-evidence-k456d",
+    "failureCode": "GATE_A_EVAL_CASE_FAILED:translation-pl-v1:TRANSLATION_CARDINALITY_INVALID",
+    "impact": "Document translation can return an unknown or an invalid result count and must be repaired after deployment.",
+    "realDossierDataUsed": false
+  },
+  "fixedSafetyConstraints": {
+    "jurisdiction": "eu",
+    "publicRuntimeInbound": false,
+    "runtimeEgress": "deny-default-private-vpc",
+    "externalHostedAiForDossierContent": false,
+    "runtimeMode": "inference-only",
+    "runtimeTrainingAllowed": false,
+    "maximumNvidiaL4Instances": 1,
+    "humanConfirmationRequiredForConsequentialOutput": true,
+    "rollbackFirstOnSecurityBoundaryFailure": true
+  },
+  "evidenceBindings": {
+    "licenseReview": {
+      "status": "verified-prior-chain",
+      "digest": "b6ec37373e8533cee237fba05e76214ee41ab14892c9072ef9c620ae077661e7",
+      "limitation": "Not independently re-reviewed for this direct production authorization."
+    },
+    "sbom": {
+      "status": "verified-prior-chain",
+      "digest": "b15becdc5524a66bb6bacc368eb400481f4131678f5e490253bab9fc953b59f1",
+      "limitation": "Bound to the immutable Phase-B image set."
+    },
+    "containerSignature": {
+      "status": "verified-prior-chain",
+      "digest": "6b2a64a007704d0da401a0935161c71b76385d33107925233782c4093e92c9a0",
+      "limitation": "Bound to the immutable Phase-B image set."
+    },
+    "syntheticEval": {
+      "status": "failed-and-explicitly-waived",
+      "workflowRun": "https://github.com/azylgo/azylgo/actions/runs/33873523213",
+      "failureCode": "GATE_A_EVAL_CASE_FAILED:translation-pl-v1:TRANSLATION_CARDINALITY_INVALID",
+      "realDossierDataUsed": false
+    },
+    "noEgressTest": {
+      "status": "prior-runtime-observation-not-reverified-in-direct-release",
+      "object": "gs://azylgo-private-ai-20260831-release-evidence-eu/runtime-evidence/557753a0e8efde64275c066e6f0bd8c619e4e7b8/evidence.json#1788518725701741",
+      "rawSha256": "8a0d06524dd32e0d782f392685e31cbf1f8aea729967d82d0da6ac112ff7771f",
+      "networkPolicyEnforcementClaimed": false
+    },
+    "recoveryExercise": {
+      "status": "prior-runtime-observation-not-reverified-in-direct-release",
+      "object": "gs://azylgo-private-ai-20260831-release-evidence-eu/runtime-evidence/557753a0e8efde64275c066e6f0bd8c619e4e7b8/evidence.json#1788518725701741",
+      "rawSha256": "8a0d06524dd32e0d782f392685e31cbf1f8aea729967d82d0da6ac112ff7771f"
+    },
+    "dpiaApproval": {
+      "status": "approved-with-mandatory-controls",
+      "repositoryPath": "private-ai/governance/dpia-and-operational-approval.2026-09-01.json",
+      "rawSha256": "4fce8151c54355ee226fa94cc9a3daaa1ea3dc924d719cf0a0e188f3720e2068"
+    },
+    "independentReview": {
+      "status": "waived-by-owner-direct-production-authorization",
+      "independentReviewCompleted": false,
+      "priorCompatibilityDigest": "e578aceee9d2bf212fadb9b04176f5bcdeb422484d2c61dd88a6bb5e31b18491"
+    },
+    "runtimeCompatibility": {
+      "status": "verified-runtime-evidence-with-known-translation-defect",
+      "phaseB": {
+        "object": "gs://azylgo-private-ai-20260831-release-evidence-eu/private-ai-release/phase-b/557753a0e8efde64275c066e6f0bd8c619e4e7b8/0b847c5849b06c941f6078df530a00a8b85d82bf69e56933a6bcef81a9920347/10e5953c86da6bd6e14254d76fa03dd27cb489f86dd5db9296744480f54c000f/phase-b-evidence.json#1788516621158156",
+        "rawSha256": "ad4ebd3ade2a1083816e74f3f49ae91b804b25d2f0cf482fc946c07b9653c46b"
+      },
+      "runtimeEvidence": {
+        "object": "gs://azylgo-private-ai-20260831-release-evidence-eu/runtime-evidence/557753a0e8efde64275c066e6f0bd8c619e4e7b8/evidence.json#1788518725701741",
+        "rawSha256": "8a0d06524dd32e0d782f392685e31cbf1f8aea729967d82d0da6ac112ff7771f"
+      },
+      "verificationReceipt": {
+        "object": "gs://azylgo-private-ai-20260831-runtime-manifest-eu/runtime-candidates/557753a0e8efde64275c066e6f0bd8c619e4e7b8/release-controller/verify-receipt/33864874677/1/21e679a8de42c8304a2701bc196926f70b357f99cc922f25572c1abba522532d/receipt.json#1788518914598093",
+        "rawSha256": "21e679a8de42c8304a2701bc196926f70b357f99cc922f25572c1abba522532d"
+      }
+    }
+  },
+  "rollbackInstruction": "Disable the private AI Service Binding first, then restore every Cloud Run service to isolated-evidence if a security boundary, sealed transport, or cost ceiling fails. Translation quality alone is an accepted live-repair defect for this authorization."
+}

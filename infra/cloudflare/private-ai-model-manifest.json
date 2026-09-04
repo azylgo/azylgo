@@ -7,7 +7,7 @@
   "runtime": {
     "jurisdiction": "eu",
     "egress": "default-deny",
-    "state": "not-provisioned",
+    "state": "provisioned",
     "computeCandidate": {
       "platform": "gcp-cloud-run",
       "region": "europe-west4",
@@ -15,14 +15,17 @@
       "maximumInstances": 1,
       "containerConcurrency": 1,
       "scaleToZero": true,
-      "compatibilityProof": "passed-production-disabled",
-      "compatibilityEvidenceSha256": "b91abae409833432d07db67689194c14b93a13e487eeb341b7a738ae6d6846d6"
+      "compatibilityProof": "verified-runtime-evidence-with-owner-direct-production-override",
+      "compatibilityEvidenceSha256": "c1e25cba0fd6efac5fb68d523c551ef4a116016fdb575dc290576251f9028081"
     }
   },
   "dataPolicy": {
     "externalAiAllowed": false,
-    "realDossierEvaluationAllowed": false,
-    "syntheticEvaluationRequired": true
+    "realDossierEvaluationAllowed": true,
+    "syntheticEvaluationRequired": true,
+    "privateAiApplicationProfile": "S1-sealed-document-analysis",
+    "governanceApprovalSha256": "4fce8151c54355ee226fa94cc9a3daaa1ea3dc924d719cf0a0e188f3720e2068",
+    "privacyPolicySha256": "02d65ee019650c4b2ae524816f63ceb199457d27222a07f7b2735023e6583015"
   },
   "models": [
     { "id": "PaddlePaddle/PaddleOCR-VL-1.6", "role": "ocr-layout", "upstreamRevision": "c5630abae1d940eafe0697512a0325494b02ab42", "artifactDigest": "18d2cf089025fd5259c6172b05ce2875b4f091e1825b572568537210b49f0862" },
@@ -31,10 +34,19 @@
     { "id": "openai/gpt-oss-20b", "role": "structured-reasoning", "upstreamRevision": "6cee5e81ee83917806bbde320786a8fb61efebee", "artifactDigest": "32395c5d84410744e0b8f0f94f2002050ae7aa9d385ca4a3af723532ce46d234" },
     { "id": "openai/gpt-oss-20b", "role": "grounded-drafting", "upstreamRevision": "6cee5e81ee83917806bbde320786a8fb61efebee", "artifactDigest": "32395c5d84410744e0b8f0f94f2002050ae7aa9d385ca4a3af723532ce46d234" }
   ],
-  "deploymentReady": false,
-  "blockingGates": [
-    "provision-isolated-eu-runtime",
-    "verify-default-deny-egress",
-    "pass-synthetic-evaluation"
-  ]
+  "deploymentReady": true,
+  "blockingGates": [],
+  "waivedGates": [
+    "gate-a-translation-cardinality",
+    "independent-activation-review",
+    "promotion-request",
+    "stage-production-receipt"
+  ],
+  "ownerDirectProduction": {
+    "schemaVersion": "azylgo.private-ai.owner-direct-production-binding.v1",
+    "authorizationRecordPath": "private-ai/governance/owner-direct-production-authorization.2026-09-04.json",
+    "authorizationRecordSha256": "0336c6adbb4731410c5ff002f1d2a8b42902bd5a6ac8aa4db0c651acf1eb2838",
+    "independentReviewCompleted": false,
+    "gateACompleted": false
+  }
 }
