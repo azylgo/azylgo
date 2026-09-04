@@ -216,6 +216,15 @@ function gitShowJson(repositoryRoot, sha, path) {
   }
 }
 
+function receiptProducerSha(receipt, { sourceSha, reviewSha, repositoryRoot, code }) {
+  const producerSha = receipt?.workflow?.workflowSha;
+  if (!GIT_SHA.test(producerSha || "")) fail(`${code}_SHA_INVALID`);
+  boundedCommand("git", ["cat-file", "-e", `${producerSha}^{commit}`], { cwd: repositoryRoot });
+  boundedCommand("git", ["merge-base", "--is-ancestor", sourceSha, producerSha], { cwd: repositoryRoot });
+  boundedCommand("git", ["merge-base", "--is-ancestor", producerSha, reviewSha], { cwd: repositoryRoot });
+  return producerSha;
+}
+
 async function fetchGithubJson(url, token, fetchImpl = globalThis.fetch) {
   if (!(url instanceof URL) || url.origin !== "https://api.github.com"
     || typeof token !== "string" || token.length < 20 || /[\u0000-\u0020\u007f-\u009f]/u.test(token)
@@ -920,8 +929,18 @@ export async function runReview({
     const verification = verificationRecord.value;
     const jobContract = jobRecord.value;
     const runtimeEvidence = runtimeRecord.value;
-    validateStageCandidateReceipt(stageReceipt, { sourceSha: inputs.sourceSha, receiptReference: inputs.stage });
-    validateVerificationReceipt(verification, { sourceSha: inputs.sourceSha, reference: inputs.verification });
+    const stageProducerSha = receiptProducerSha(stageReceipt, {
+      sourceSha: inputs.sourceSha, reviewSha, repositoryRoot, code: "REVIEW_STAGE_PRODUCER",
+    });
+    const verificationProducerSha = receiptProducerSha(verification, {
+      sourceSha: inputs.sourceSha, reviewSha, repositoryRoot, code: "REVIEW_VERIFICATION_PRODUCER",
+    });
+    validateStageCandidateReceipt(stageReceipt, {
+      sourceSha: inputs.sourceSha, producerSha: stageProducerSha, receiptReference: inputs.stage,
+    });
+    validateVerificationReceipt(verification, {
+      sourceSha: inputs.sourceSha, producerSha: verificationProducerSha, reference: inputs.verification,
+    });
     if (!sameReference(verification.stageCandidateReceipt, inputs.stage)
       || !sameReference(verification.jobContractReceipt, inputs.jobContract)
       || !sameReference(verification.runtimeEvidence, inputs.runtimeEvidence)) fail("REVIEW_RECEIPT_CHAIN_INVALID");
@@ -932,7 +951,14 @@ export async function runReview({
     });
 
     const runRecord = await records.download(verification.runEvidenceReceipt, "REVIEW_RUN_RECEIPT");
-    validateRunEvidenceReceipt(runRecord.value, { sourceSha: inputs.sourceSha, reference: verification.runEvidenceReceipt });
+    const runProducerSha = receiptProducerSha(runRecord.value, {
+      sourceSha: inputs.sourceSha, reviewSha, repositoryRoot, code: "REVIEW_RUN_PRODUCER",
+    });
+    boundedCommand("git", ["merge-base", "--is-ancestor", stageProducerSha, runProducerSha], { cwd: repositoryRoot });
+    boundedCommand("git", ["merge-base", "--is-ancestor", runProducerSha, verificationProducerSha], { cwd: repositoryRoot });
+    validateRunEvidenceReceipt(runRecord.value, {
+      sourceSha: inputs.sourceSha, producerSha: runProducerSha, reference: verification.runEvidenceReceipt,
+    });
     if (!sameReference(runRecord.value.stageCandidateReceipt, inputs.stage)
       || !sameReference(runRecord.value.jobContractReceipt, inputs.jobContract)
       || !sameReference(runRecord.value.evidence, inputs.runtimeEvidence)) fail("REVIEW_RUN_CHAIN_INVALID");

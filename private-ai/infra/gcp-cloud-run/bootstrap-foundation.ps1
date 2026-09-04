@@ -2240,6 +2240,38 @@ function Test-ExactRuntimeCandidateRotationUpdate {
           return $false
         }
       }
+      if ([string]$contract.kind -ceq "gpu") {
+        $gpuRuntimeEnvironment = [ordered]@{
+          HOME                    = "/tmp"
+          LOGNAME                 = "azylgo-runtime"
+          USER                    = "azylgo-runtime"
+          XDG_CACHE_HOME          = "/tmp/.cache"
+          TORCHINDUCTOR_CACHE_DIR = "/tmp/torchinductor"
+          TRITON_CACHE_DIR        = "/tmp/triton"
+        }
+        $newEnvironmentNames = [Collections.Generic.List[string]]::new()
+        foreach ($entry in $gpuRuntimeEnvironment.GetEnumerator()) {
+          $name = [string]$entry.Key
+          $value = [string]$entry.Value
+          $beforeMatches = @(@($beforeTarget.env) | Where-Object {
+            $_.PSObject.Properties["name"] -and $_.name -is [string] -and [string]$_.name -ceq $name
+          })
+          if (-not (Test-CloudRunScalarEnvValue $afterTarget $name $value)) {
+            return $false
+          }
+          if ($beforeMatches.Count -eq 0) {
+            $newEnvironmentNames.Add($name)
+          }
+          elseif ($beforeMatches.Count -ne 1 -or
+              -not (Test-CloudRunScalarEnvValue $beforeTarget $name $value)) {
+            return $false
+          }
+        }
+        if ($newEnvironmentNames.Count -gt 0 -and
+            -not (Remove-CloudRunEnvNames $afterTarget ([string[]]$newEnvironmentNames))) {
+          return $false
+        }
+      }
       $allowedEnv = [string[]]@($expectedAfter.Keys)
       if (-not (Remove-CloudRunEnvNames $beforeTarget $allowedEnv) -or
           -not (Remove-CloudRunEnvNames $afterTarget $allowedEnv)) { return $false }

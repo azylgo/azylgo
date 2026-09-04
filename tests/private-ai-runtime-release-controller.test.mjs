@@ -18,6 +18,7 @@ import {
   PROMOTION_REQUEST_SCHEMA,
   REVIEWED_EVIDENCE_CLAIMS,
   REVIEWED_EVIDENCE_CONTRACTS,
+  RUN_EVIDENCE_RECEIPT_SCHEMA,
   STAGE_CANDIDATE_RECEIPT_SCHEMA,
   STAGE_PRODUCTION_BUNDLE_SCHEMA,
   STAGE_PRODUCTION_RECEIPT_SCHEMA,
@@ -43,6 +44,7 @@ import {
   validateProductionPreflightArtifact,
   validateProductionPreflightExecution,
   validateRuntimePromotionSpec,
+  validateRunEvidenceReceipt,
   validateS0BaseCandidate,
   validatePhaseBGovernanceApproval,
   validateS1GovernanceRecord,
@@ -331,6 +333,10 @@ test("stage-candidate adds only exact isolatedEvidence and preserves the S0 base
   const producedLater = structuredClone(stageReceipt);
   producedLater.workflow = workflow(producerSha);
   assert.equal(validateStageCandidateReceipt(producedLater, { sourceSha, producerSha }), producedLater);
+  assert.throws(
+    () => validateStageCandidateReceipt(producedLater, { sourceSha }),
+    /WORKFLOW_SHA_INVALID/u,
+  );
   assert.throws(
     () => validateStageCandidateReceipt(producedLater, { sourceSha, producerSha: reviewSha }),
     /WORKFLOW_BINDING_INVALID/u,
@@ -938,15 +944,96 @@ test("R accepts the immutable old-S0 v1 verification receipt with its historical
     ],
     contentFree: true,
   };
-  assert.equal(validateVerificationReceipt(historical, { sourceSha }), historical);
+  assert.equal(validateVerificationReceipt(historical, { sourceSha, producerSha: sourceSha }), historical);
   const retroactivelyChanged = structuredClone(historical);
   retroactivelyChanged.remainingActivationRequirements.push(
     "TWELVE_REAL_REVIEWED_ACTIVATION_RECORDS_REQUIRED",
     "APPROVED_DPIA_AND_OPERATIONS_GATES_REQUIRED",
   );
   assert.throws(
-    () => validateVerificationReceipt(retroactivelyChanged, { sourceSha }),
+    () => validateVerificationReceipt(retroactivelyChanged, { sourceSha, producerSha: sourceSha }),
     /VERIFY_EVIDENCE_REMAINING_GATES_INVALID/u,
+  );
+});
+
+test("run and verification receipts require their explicit historical producer SHA", () => {
+  const runReceipt = {
+    schemaVersion: RUN_EVIDENCE_RECEIPT_SCHEMA,
+    status: "verified",
+    sourceSha,
+    activationAllowedByThisRecordAlone: false,
+    servingAllowed: false,
+    realDossierDataAllowed: false,
+    stageCandidateReceipt: ref(`runtime-candidates/${sourceSha}/stage.json`, "stage"),
+    jobContractReceipt: ref(`runtime-candidates/${sourceSha}/job.json`, "job"),
+    executionIntent: ref(`runtime-candidates/${sourceSha}/intent.json`, "intent"),
+    launchDescriptor: ref(`runtime-candidates/${sourceSha}/launch.json`, "launch"),
+    execution: {
+      resourceType: "cloud-run-job",
+      executionNameSha256: digest("execution"),
+      terminalSuccess: true,
+      taskCount: 1,
+      retryCount: 0,
+    },
+    evidence: ref(`runtime-evidence/${sourceSha}/evidence.json`, "evidence"),
+    workflow: workflow(producerSha),
+    mutations: {
+      jobExecutionsStarted: 1,
+      executionOverridesUsed: false,
+      automaticRetries: 0,
+      receiptCreateOnly: true,
+      receiptReadbackVerified: true,
+    },
+    contentFree: true,
+  };
+  assert.equal(validateRunEvidenceReceipt(runReceipt, { sourceSha, producerSha }), runReceipt);
+  assert.throws(() => validateRunEvidenceReceipt(runReceipt, { sourceSha }), /WORKFLOW_SHA_INVALID/u);
+  assert.throws(
+    () => validateRunEvidenceReceipt(runReceipt, { sourceSha, producerSha: reviewSha }),
+    /WORKFLOW_BINDING_INVALID/u,
+  );
+
+  const verification = {
+    schemaVersion: VERIFY_EVIDENCE_RECEIPT_SCHEMA,
+    status: "verified",
+    sourceSha,
+    activationAllowedByThisRecordAlone: false,
+    servingAllowed: false,
+    realDossierDataAllowed: false,
+    runEvidenceReceipt: ref(`runtime-candidates/${sourceSha}/run.json`, "run"),
+    stageCandidateReceipt: runReceipt.stageCandidateReceipt,
+    jobContractReceipt: runReceipt.jobContractReceipt,
+    runtimeEvidence: runReceipt.evidence,
+    verifiedBindings: {
+      source: true,
+      phaseB: true,
+      candidateManifest: true,
+      candidateProfile: true,
+      launchDescriptor: true,
+      jobPolicy: true,
+      executionTerminalSuccess: true,
+      outputGeneration: true,
+      outputRawSha256: true,
+    },
+    workflow: workflow(producerSha),
+    mutations: {
+      nonReceiptCloudMutationsPerformed: false,
+      receiptCreateOnly: true,
+      receiptReadbackVerified: true,
+    },
+    remainingActivationRequirements: [
+      "APPLIED_TOPOLOGY_REVIEW_REQUIRED",
+      "INDEPENDENT_ACTIVATION_REVIEW_REQUIRED",
+      "NETWORK_POLICY_ENFORCEMENT_EVIDENCE_REQUIRED",
+      "RESET_SAFE_REPLAY_EVIDENCE_REQUIRED",
+    ],
+    contentFree: true,
+  };
+  assert.equal(validateVerificationReceipt(verification, { sourceSha, producerSha }), verification);
+  assert.throws(() => validateVerificationReceipt(verification, { sourceSha }), /WORKFLOW_SHA_INVALID/u);
+  assert.throws(
+    () => validateVerificationReceipt(verification, { sourceSha, producerSha: reviewSha }),
+    /WORKFLOW_BINDING_INVALID/u,
   );
 });
 

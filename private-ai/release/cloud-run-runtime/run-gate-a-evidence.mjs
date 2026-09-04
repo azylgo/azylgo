@@ -545,7 +545,17 @@ async function main({ environment = process.env } = {}) {
       { code: "GATE_A_REVIEW_ANCESTRY_INVALID" });
     const producerRef = { object: args["phase-b-producer-object"], sha256: args["phase-b-producer-sha256"] };
     const stageRef = { object: args["stage-object"], sha256: args["stage-sha256"] };
-    validateStageCandidateReceipt(stageRecord.value, { sourceSha, receiptReference: stageRef });
+    const stageProducerSha = stageRecord.value?.workflow?.workflowSha;
+    if (!GIT_SHA.test(stageProducerSha || "")) fail("GATE_A_STAGE_PRODUCER_INVALID");
+    run("git", ["merge-base", "--is-ancestor", sourceSha, stageProducerSha],
+      { code: "GATE_A_STAGE_PRODUCER_SOURCE_ANCESTRY_INVALID" });
+    run("git", ["merge-base", "--is-ancestor", stageProducerSha, workflow.workflowSha],
+      { code: "GATE_A_STAGE_PRODUCER_REVIEW_ANCESTRY_INVALID" });
+    validateStageCandidateReceipt(stageRecord.value, {
+      sourceSha,
+      producerSha: stageProducerSha,
+      receiptReference: stageRef,
+    });
     const buildSetRef = producerRecord.value.phaseA?.buildSet;
     const phaseARef = producerRecord.value.phaseA?.evidenceIndex;
     const phaseBRef = producerRecord.value.phaseB?.evidence;

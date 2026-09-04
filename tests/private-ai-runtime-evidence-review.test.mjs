@@ -282,5 +282,16 @@ test("review workflow is main-only, protected, read-only in GitHub, and uses the
   assert.match(implementationText, /actions\/runs\/\$\{workflow\.runId\}.*approvals/su);
   assert.match(implementationText, /new GcsRecords\(options\)/u);
   assert.match(implementationText, /records\.uploadBytes\(measurement\.bytes/u);
+  assert.match(implementationText, /producerSha: stageProducerSha/u);
+  assert.match(implementationText, /producerSha: runProducerSha/u);
+  assert.match(implementationText, /producerSha: verificationProducerSha/u);
+  assert.match(implementationText,
+    /\["merge-base", "--is-ancestor", sourceSha, producerSha\]/u);
+  assert.match(implementationText,
+    /\["merge-base", "--is-ancestor", producerSha, reviewSha\]/u);
+  assert.match(implementationText,
+    /\["merge-base", "--is-ancestor", stageProducerSha, runProducerSha\]/u);
+  assert.match(implementationText,
+    /\["merge-base", "--is-ancestor", runProducerSha, verificationProducerSha\]/u);
   assert.doesNotMatch(implementationText, /gcloud["']?,\s*\[["']storage["'],\s*["']cp["'].*--if-generation-match/su);
 });

@@ -436,4 +436,9 @@ test("Gate-A bootstrap and review bind the recovery worker to exact R bytes", as
   assert.match(worker, /gate-a-recovery-generation-transcript\.v1/u);
   assert.match(worker, /terminate = \(\) => process\.kill\(process\.pid, "SIGKILL"\)/u);
   assert.match(reviewer, /sourceReference\.sha256 !== rawSha256\(sourceBytes\[sourcePath\]\)/u);
+  assert.match(producer, /producerSha: stageProducerSha/u);
+  assert.match(producer,
+    /\["merge-base", "--is-ancestor", sourceSha, stageProducerSha\]/u);
+  assert.match(producer,
+    /\["merge-base", "--is-ancestor", stageProducerSha, workflow\.workflowSha\]/u);
 });

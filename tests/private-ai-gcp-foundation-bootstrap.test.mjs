@@ -442,6 +442,14 @@ test("candidate rotation accepts only the exact isolated runtime, connector and 
     ocr: "staging/models/ocr", translation: "staging/models/translation",
     retrieval: "staging/models/retrieval", gpu: "staging/models/gpu",
   };
+  const gpuRuntimeEnvironment = {
+    HOME: "/tmp",
+    LOGNAME: "azylgo-runtime",
+    USER: "azylgo-runtime",
+    XDG_CACHE_HOME: "/tmp/.cache",
+    TORCHINDUCTOR_CACHE_DIR: "/tmp/torchinductor",
+    TRITON_CACHE_DIR: "/tmp/triton",
+  };
   const manifestPath = `runtime-candidates/${toSha}/${d("c")}/model-manifest.json`;
   const profilePath = `runtime-candidates/${toSha}/${d("d")}/profile.release.json`;
   const phaseBObject = `gs://${releaseBucket}/private-ai-release/phase-b/${toSha}/proof.json#7`;
@@ -471,6 +479,9 @@ test("candidate rotation accepts only the exact isolated runtime, connector and 
       { name: spec.artifactEnv, value: `/artifacts/${artifactPaths[spec.artifactKey]}` },
       { name: "UNCHANGED", value: "yes" },
     ];
+    if (after && address.includes(".gpu[0]")) {
+      target.env.push(...Object.entries(gpuRuntimeEnvironment).map(([name, value]) => ({ name, value })));
+    }
     return { template: [{ service_account: `runtime@${projectId}.iam.gserviceaccount.com`, containers }] };
   };
   const jobRoot = (sourceSha, after = false) => {
@@ -651,6 +662,15 @@ test("candidate rotation accepts only the exact isolated runtime, connector and 
   variants.unsafeIamUnknown = clone(basePlan);
   variants.unsafeIamUnknown.resource_changes.find((item) => item.address.includes("runtime_evidence_output_writer"))
     .change.after_unknown.member = true;
+  variants.gpuRuntimeEnvironmentAlreadyPresent = clone(basePlan);
+  variants.gpuRuntimeEnvironmentAlreadyPresent.resource_changes.find((item) => item.address.includes(".gpu[0]"))
+    .change.before.template[0].containers.find((item) => item.name === "gpu-supervisor").env.push(
+      ...Object.entries(gpuRuntimeEnvironment).map(([name, value]) => ({ name, value })),
+    );
+  variants.invalidGpuRuntimeEnvironment = clone(basePlan);
+  variants.invalidGpuRuntimeEnvironment.resource_changes.find((item) => item.address.includes(".gpu[0]"))
+    .change.after.template[0].containers.find((item) => item.name === "gpu-supervisor")
+    .env.find((item) => item.name === "HOME").value = "/root";
   const activationAddress = runtimeAddresses[0];
   const activationBefore = serviceRoot(activationAddress, toSha, true);
   const activationAfter = clone(activationBefore);
@@ -740,6 +760,8 @@ if ([int64]$base.changes.runtimeCandidateRotated -ne 6 -or
     [int64]$base.changes.sourceBoundIamRotation -ne 11) { throw "ASSERT:base-counts" }
 $optional = Run-Summary "optional"
 if ([int64]$optional.changes.sourceBoundIamRotation -ne 12) { throw "ASSERT:optional-count" }
+$alreadyPresent = Run-Summary "gpuRuntimeEnvironmentAlreadyPresent"
+if ([int64]$alreadyPresent.changes.runtimeCandidateRotated -ne 6) { throw "ASSERT:gpu-runtime-environment-existing" }
 Assert-Code "connectorUpdate" "FOUNDATION_ROTATION_TERRAFORM_PLAN_UNEXPECTED_CHANGE"
 Assert-Code "missingRuntime" "FOUNDATION_ROTATION_RUNTIME_TRANSITION_INCOMPLETE"
 Assert-Code "productionStage" "FOUNDATION_ROTATION_TERRAFORM_PLAN_UNEXPECTED_CHANGE"
@@ -753,6 +775,7 @@ Assert-Code "cpuChange" "FOUNDATION_ROTATION_TERRAFORM_PLAN_UNEXPECTED_CHANGE"
 Assert-Code "unsafeUnknown" "FOUNDATION_ROTATION_TERRAFORM_PLAN_UNEXPECTED_CHANGE"
 Assert-Code "invalidReplacePath" "FOUNDATION_ROTATION_TERRAFORM_PLAN_UNEXPECTED_CHANGE"
 Assert-Code "unsafeIamUnknown" "FOUNDATION_ROTATION_TERRAFORM_PLAN_UNEXPECTED_CHANGE"
+Assert-Code "invalidGpuRuntimeEnvironment" "FOUNDATION_ROTATION_TERRAFORM_PLAN_UNEXPECTED_CHANGE"
 $activation = [IO.File]::ReadAllText((Join-Path $Root "activation-review.json")) | ConvertFrom-Json -Depth 100
 if (-not (Test-ExactRuntimeActivationUpdate -Resource $activation.resource -Actions ([object[]]@($activation.resource.change.actions)) -RuntimeImageSourceSha "${toSha}" -Plan $activation.plan)) { throw "ASSERT:valid-activation-rejected" }
 $reviewEnv = @($activation.resource.change.after.template[0].containers[2].env | Where-Object { [string]$_.name -ceq "AZYLGO_RUNTIME_REVIEW_SHA" })[0]

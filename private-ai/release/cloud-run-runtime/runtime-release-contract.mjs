@@ -1161,7 +1161,7 @@ function validateStageCandidateObject(value, canonicalDigest, expectedPath, code
 
 export function validateStageCandidateReceipt(value, {
   sourceSha,
-  producerSha = sourceSha,
+  producerSha,
   receiptReference = undefined,
 } = {}) {
   requireExactKeys(value, [
@@ -1480,7 +1480,7 @@ export function validateRuntimeEvidence({
 
 export function validateRunEvidenceReceipt(value, {
   sourceSha,
-  producerSha = sourceSha,
+  producerSha,
   reference = undefined,
 }) {
   requireExactKeys(value, [
@@ -1519,7 +1519,7 @@ export function validateRunEvidenceReceipt(value, {
 
 export function validateVerificationReceipt(value, {
   sourceSha,
-  producerSha = sourceSha,
+  producerSha,
   reference = undefined,
 }) {
   requireExactKeys(value, [
