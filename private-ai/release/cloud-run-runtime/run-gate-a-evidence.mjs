@@ -11,6 +11,7 @@ import { createPinnedSvgRenderer } from "../../evals/src/fixture-renderer.mjs";
 import { materializeCases, validateCorpus, validateLanguageRegistry } from "../../evals/src/harness.mjs";
 import { canonicalJson, sha256Hex } from "../../runtime/src/canonical.mjs";
 import { validateReleaseSpec } from "../cloud-run-images/validate-image-release-spec.mjs";
+import { uploadGcsBytesCreateOnlyOrVerify } from "../gcs-create-only.mjs";
 import {
   PHASE_B_EXECUTOR,
   PHASE_B_WORKFLOW,
@@ -162,24 +163,21 @@ function downloadedRecord(downloaded, ref) {
 }
 
 async function uploadFileCreateOnlyOrVerify(path, object) {
-  if (!/^gs:\/\/[a-z0-9][a-z0-9._-]+\/[A-Za-z0-9._/-]+$/.test(object || "") || object.includes("//", 5)) {
+  if (!/^gs:\/\/[a-z0-9][a-z0-9._-]+\/[A-Za-z0-9._/-]+\.json$/.test(object || "") || object.includes("//", 5)) {
     fail("GATE_A_TOOLING_OBJECT_INVALID");
   }
   const bytes = await readFile(path);
-  const created = run("gcloud", ["--quiet", "storage", "cp", path, object, "--if-generation-match=0"], {
-    code: "GATE_A_TOOLING_UPLOAD_FAILED", allowFailure: true,
-  });
-  if (created.status !== 0 && !/(412|conditionNotMet|precondition)/i.test(created.stderr)) {
-    fail("GATE_A_TOOLING_UPLOAD_FAILED");
-  }
-  const detail = JSON.parse(run("gcloud", ["--quiet", "storage", "objects", "describe", object, "--format=json"],
-    { code: "GATE_A_TOOLING_DESCRIBE_FAILED" }).stdout);
-  if (!/^[1-9][0-9]*$/.test(String(detail.generation || "")) || String(detail.size) !== String(bytes.length)) {
-    fail("GATE_A_TOOLING_METADATA_INVALID");
+  let uploaded;
+  try {
+    uploaded = await uploadGcsBytesCreateOnlyOrVerify({ bytes, object });
+  } catch (error) {
+    const reason = typeof error?.code === "string" && /^GCS_CREATE_ONLY_[A-Z0-9_]+$/u.test(error.code)
+      ? error.code : "GCS_CREATE_ONLY_FAILED";
+    fail(`GATE_A_TOOLING_UPLOAD_FAILED:${reason}`);
   }
   const readbackPath = `${path}.readback`;
-  await downloadBytesExact(`${object}#${detail.generation}`, rawSha256(bytes), readbackPath);
-  return Object.freeze({ object: `${object}#${detail.generation}`, sha256: rawSha256(bytes) });
+  await downloadBytesExact(uploaded.object, rawSha256(bytes), readbackPath);
+  return Object.freeze({ object: uploaded.object, sha256: rawSha256(bytes) });
 }
 
 function serviceTemplate(description) {
@@ -891,13 +889,13 @@ async function main({ environment = process.env } = {}) {
       const checkedOutBytes = await readFile(sourcePath);
       const committedBytes = gitBytes(workflow.workflowSha, relativePath);
       if (!checkedOutBytes.equals(committedBytes)) fail(`GATE_A_SOURCE_NOT_EXACT_R:${relativePath}`);
-      sourceReferences[relativePath] = await uploadFileCreateOnlyOrVerify(sourcePath, `${bucketRoot}/${relativePath}`);
+      sourceReferences[relativePath] = await uploadFileCreateOnlyOrVerify(sourcePath, `${bucketRoot}/${relativePath}.json`);
     }
     const bootstrapPath = resolve(REPOSITORY_ROOT, BOOTSTRAP_FILE);
     if (!(await readFile(bootstrapPath)).equals(gitBytes(workflow.workflowSha, BOOTSTRAP_FILE))) {
       fail("GATE_A_BOOTSTRAP_NOT_EXACT_R");
     }
-    const bootstrapReference = await uploadFileCreateOnlyOrVerify(bootstrapPath, `${bucketRoot}/${BOOTSTRAP_FILE}`);
+    const bootstrapReference = await uploadFileCreateOnlyOrVerify(bootstrapPath, `${bucketRoot}/${BOOTSTRAP_FILE}.json`);
     const descriptor = {
       schemaVersion: "azylgo.private-ai.gate-a-bootstrap.v1",
       root: "/tmp/azylgo-gate-a",

@@ -878,7 +878,7 @@ export function validateGateAProducerReceipt(value, {
     if (!exactKeys(sourceReference, ["object", "sha256"])
       || sourceReference.sha256 !== rawSha256(sourceBytes[sourcePath])) fail("GATE_A_SOURCE_DIGEST_INVALID");
     const sourceObject = parseQualifiedGcsObject(sourceReference.object, "GATE_A_SOURCE_OBJECT_INVALID");
-    if (sourceObject.bucket !== MANIFEST_BUCKET || sourceObject.name !== `${expectedPrefix}/${sourcePath}`) {
+    if (sourceObject.bucket !== MANIFEST_BUCKET || sourceObject.name !== `${expectedPrefix}/${sourcePath}.json`) {
       fail("GATE_A_SOURCE_OBJECT_PATH_INVALID");
     }
   }
@@ -886,7 +886,7 @@ export function validateGateAProducerReceipt(value, {
   if (parsed.bucket !== MANIFEST_BUCKET
     || parsed.name !== `${expectedPrefix}/${receiptReference.sha256}/gate-a-producer-receipt.json`
     || bootstrapObject.bucket !== MANIFEST_BUCKET
-    || bootstrapObject.name !== `${expectedPrefix}/private-ai/evals/gate-a-bootstrap.mjs`
+    || bootstrapObject.name !== `${expectedPrefix}/private-ai/evals/gate-a-bootstrap.mjs.json`
     || receiptReference.sha256 !== rawSha256(canonicalBytes(value))) fail("GATE_A_PRODUCER_REFERENCE_INVALID");
   return value;
 }

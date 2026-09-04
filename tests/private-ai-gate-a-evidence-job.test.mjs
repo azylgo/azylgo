@@ -345,3 +345,20 @@ test("Gate-A validates the inert Job first and restores floating latest traffic"
   assert.match(producer, /"--to-latest"/);
   assert.doesNotMatch(producer, /--to-revisions=/);
 });
+
+test("Gate-A tooling uses the shared HTTP create-only uploader and exact generation readback", async () => {
+  const [producer, reviewer] = await Promise.all([
+    readFile(new URL("../private-ai/release/cloud-run-runtime/run-gate-a-evidence.mjs", import.meta.url), "utf8"),
+    readFile(new URL("../private-ai/release/cloud-run-runtime/runtime-evidence-review.mjs", import.meta.url), "utf8"),
+  ]);
+  const uploader = producer.slice(producer.indexOf("async function uploadFileCreateOnlyOrVerify"),
+    producer.indexOf("function serviceTemplate"));
+  assert.match(producer, /import \{ uploadGcsBytesCreateOnlyOrVerify \} from "\.\.\/gcs-create-only\.mjs"/u);
+  assert.match(uploader, /uploadGcsBytesCreateOnlyOrVerify\(\{ bytes, object \}\)/u);
+  assert.match(uploader, /downloadBytesExact\(uploaded\.object, rawSha256\(bytes\), readbackPath\)/u);
+  assert.doesNotMatch(uploader, /gcloud|--if-generation-match/u);
+  assert.match(producer, /`\$\{bucketRoot\}\/\$\{relativePath\}\.json`/u);
+  assert.match(producer, /`\$\{bucketRoot\}\/\$\{BOOTSTRAP_FILE\}\.json`/u);
+  assert.match(reviewer, /`\$\{expectedPrefix\}\/\$\{sourcePath\}\.json`/u);
+  assert.match(reviewer, /gate-a-bootstrap\.mjs\.json/u);
+});
