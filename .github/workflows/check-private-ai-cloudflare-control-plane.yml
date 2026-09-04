@@ -1,0 +1,94 @@
+name: Check private AI Cloudflare control plane
+
+on:
+  workflow_dispatch:
+    inputs:
+      origin_ipv4:
+        description: Exact RFC1918 private origin IPv4 from the activated GCP runtime output
+        required: true
+        type: string
+      credential:
+        description: Existing production Cloudflare credential with read authority
+        required: true
+        default: deploy
+        type: choice
+        options:
+          - deploy
+          - legacy
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cloudflare-private-ai-control-plane-check
+  cancel-in-progress: false
+
+jobs:
+  check:
+    name: GET-only private AI control-plane check
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment:
+      name: production
+    env:
+      CLOUDFLARE_ACCOUNT_ID: "1838cabc3da8f0c0a3cc1df697d60ec3"
+      CLOUDFLARE_API_TOKEN: ${{ inputs.credential == 'legacy' && secrets.CLOUDFLARE_API_TOKEN || secrets.CLOUDFLARE_DEPLOY_TOKEN }}
+      AZYLGO_SECRETS_STORE_ID: ${{ vars.AZYLGO_SECRETS_STORE_ID }}
+      AZYLGO_PRIVATE_AI_TUNNEL_HMAC_VALUE: ${{ secrets.AZYLGO_PRIVATE_AI_TUNNEL_HMAC_VALUE }}
+
+    steps:
+      - name: Reject non-main checks
+        if: github.ref != 'refs/heads/main'
+        shell: bash
+        run: |
+          echo "Private AI Cloudflare checks must run from refs/heads/main." >&2
+          exit 1
+
+      - name: Check out the exact trusted source
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ github.sha }}
+
+      - name: Use Node.js 22.13
+        uses: actions/setup-node@v6
+        with:
+          node-version: 22.13.0
+
+      - name: Run one bounded GET-only control-plane check
+        shell: bash
+        env:
+          ORIGIN_IPV4: ${{ inputs.origin_ipv4 }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${AZYLGO_PRIVATE_AI_TUNNEL_HMAC_VALUE:-}" ]]; then
+            echo "The protected AZYLGO_PRIVATE_AI_TUNNEL_HMAC_VALUE secret is required by the current checker." >&2
+            exit 1
+          fi
+          evidence_dir="${RUNNER_TEMP}/azylgo-private-ai-cloudflare-control-plane"
+          mkdir -p "${evidence_dir}"
+          node scripts/manage-private-ai-cloudflare-control-plane.mjs check \
+            --origin-ipv4 "${ORIGIN_IPV4}" \
+            --evidence-out "${evidence_dir}/check.json"
+
+      - name: Assemble immutable non-secret release outputs
+        shell: bash
+        run: |
+          set -euo pipefail
+          evidence_dir="${RUNNER_TEMP}/azylgo-private-ai-cloudflare-control-plane"
+          node scripts/manage-cloudflare-production-bootstrap-artifacts.mjs private-ai \
+            --source-sha "${GITHUB_SHA}" \
+            --repository "${GITHUB_REPOSITORY}" \
+            --ref "${GITHUB_REF}" \
+            --run-id "${GITHUB_RUN_ID}" \
+            --run-attempt "${GITHUB_RUN_ATTEMPT}" \
+            --control-plane "${evidence_dir}/check.json" \
+            --render-outputs "${evidence_dir}/render-outputs.json" \
+            --out "${evidence_dir}/release-bootstrap.json"
+
+      - name: Upload write-once non-secret check evidence
+        uses: actions/upload-artifact@v4
+        with:
+          name: cloudflare-private-ai-control-plane-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/azylgo-private-ai-cloudflare-control-plane/
+          if-no-files-found: error
+          retention-days: 30

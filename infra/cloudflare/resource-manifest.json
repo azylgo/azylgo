@@ -14,7 +14,7 @@
     { "name": "azylgo-maintenance-eu", "public": false, "data": "opaque-only" },
     { "name": "azylgo-notifications-eu", "public": false, "data": "resolved-at-delivery" },
     { "name": "azylgo-audit-eu", "public": false, "data": "metadata-only" },
-    { "name": "azylgo-private-ai-eu", "public": false, "data": "sealed-content-gateway", "state": "pending-attestation", "mode": "inference-only", "trainingAllowed": false }
+    { "name": "azylgo-private-ai-eu", "public": false, "data": "sealed-content-gateway", "state": "pending-attestation", "mode": "inference-only", "trainingAllowed": false, "authority": "external-prerequisite" }
   ],
   "r2": [
     { "name": "azylgo-documents", "jurisdiction": "eu", "publicAccess": false, "authority": "existing-originals-bucket" },

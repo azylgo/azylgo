@@ -1,0 +1,26 @@
+{
+  "schemaVersion": "azylgo.cloudflare.full-release-external-prerequisites.v1",
+  "authority": "existing-private-ai-prerequisites",
+  "sourceSpec": "private-ai-prerequisites.release.json",
+  "sourceWorkflow": ".github/workflows/bootstrap-private-ai-cloudflare-prerequisites.yml",
+  "trackedGcpDnsAuthorization": {
+    "sourcePath": "private-ai/infra/gcp-cloud-run/cloudflare-dns-authorization.json",
+    "sourceSha256": "544fd662f12263b3391e61ceadf3998848c17c59142c2d26b80d9a446101f901",
+    "schemaVersion": "azylgo.gcp.cloudflare-dns-authorization.v1"
+  },
+  "requiredState": "exact-existing",
+  "readOnly": true,
+  "resources": [
+    "secrets-store-and-three-worker-hmac-secrets",
+    "derivatives-r2-eu-and-multipart-lifecycle",
+    "certificate-manager-validation-cname"
+  ],
+  "forbiddenActions": [
+    "create-secret",
+    "rotate-secret",
+    "write-r2-lifecycle",
+    "create-or-delete-r2-bucket",
+    "create-update-or-delete-dns-record",
+    "mutate-private-ai-control-plane"
+  ]
+}

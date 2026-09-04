@@ -1,0 +1,421 @@
+name: Bootstrap Cloudflare full control plane
+
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: Read-only plan/preflight/check, D1 drill, digest-confirmed provision, or journal-confirmed rollback
+        required: true
+        default: preflight
+        type: choice
+        options:
+          - plan
+          - preflight
+          - check
+          - drill
+          - provision
+          - rollback
+      credential:
+        description: Existing production Cloudflare credential to use
+        required: true
+        default: deploy
+        type: choice
+        options:
+          - deploy
+          - legacy
+      confirmation_digest:
+        description: Exact plan digest for drill/provision, or journal digest for rollback
+        required: false
+        type: string
+      rollback_journal_run_id:
+        description: Bootstrap run ID containing the exact journal; required only for rollback
+        required: false
+        type: string
+      rollback_journal_run_attempt:
+        description: Bootstrap run attempt containing the exact journal; required only for rollback
+        required: false
+        type: string
+      d1_drill_run_id:
+        description: Prior bootstrap run containing one successful temporary D1 restore drill; required for check
+        required: false
+        type: string
+      d1_drill_run_attempt:
+        description: Exact prior bootstrap run attempt containing the successful D1 restore drill; required for check
+        required: false
+        type: string
+
+permissions:
+  actions: read
+  contents: read
+
+concurrency:
+  group: cloudflare-full-control-plane-bootstrap
+  cancel-in-progress: false
+
+jobs:
+  bootstrap:
+    name: ${{ inputs.action }} exact Cloudflare control plane
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment:
+      name: production
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ inputs.credential == 'legacy' && secrets.CLOUDFLARE_API_TOKEN || secrets.CLOUDFLARE_DEPLOY_TOKEN }}
+      AZYLGO_CORE_D1_ID: ${{ vars.AZYLGO_CORE_D1_ID }}
+      AZYLGO_SECRETS_STORE_ID: ${{ vars.AZYLGO_SECRETS_STORE_ID }}
+      AZYLGO_STAFF_ACCESS_EMAIL: ${{ secrets.AZYLGO_STAFF_ACCESS_EMAIL }}
+
+    steps:
+      - name: Reject non-main control-plane actions
+        if: github.ref != 'refs/heads/main'
+        shell: bash
+        run: |
+          echo "Cloudflare full control-plane actions must run from refs/heads/main." >&2
+          exit 1
+
+      - name: Check out trusted main
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ github.sha }}
+
+      - name: Use Node.js 22.13
+        uses: actions/setup-node@v6
+        with:
+          node-version: 22.13.0
+
+      - name: Require the exact tracked GCP DNS-authorization contract
+        id: gcp
+        shell: bash
+        run: |
+          set -euo pipefail
+          contract="private-ai/infra/gcp-cloud-run/cloudflare-dns-authorization.json"
+          if [[ ! -f "${contract}" || -L "${contract}" ]]; then
+            echo "The tracked GCP DNS authorization must be one regular file." >&2
+            exit 1
+          fi
+          tracked="$(git ls-files --error-unmatch -- "${contract}")"
+          if [[ "${tracked}" != "${contract}" ]] || ! git diff --quiet -- "${contract}"; then
+            echo "The GCP DNS authorization must come unchanged from the checked-out main commit." >&2
+            exit 1
+          fi
+          expected_digest="$(jq -er '.certificateDnsAuthorization.sourceSha256 | select(test("^[a-f0-9]{64}$"))' infra/cloudflare/full-control-plane.release.json)"
+          actual_digest="$(sha256sum "${contract}" | cut -d ' ' -f 1)"
+          schema="$(jq -er '.schemaVersion' "${contract}")"
+          if [[ "${actual_digest}" != "${expected_digest}" || "${schema}" != "azylgo.gcp.cloudflare-dns-authorization.v1" ]]; then
+            echo "The tracked GCP DNS authorization digest or schema is not the reviewed contract." >&2
+            exit 1
+          fi
+          printf 'contract=%s\n' "${contract}" >> "${GITHUB_OUTPUT}"
+          printf 'sha256=%s\n' "${actual_digest}" >> "${GITHUB_OUTPUT}"
+
+      - name: Validate exact historical D1 drill selector
+        if: inputs.action == 'check'
+        shell: bash
+        env:
+          D1_DRILL_RUN_ID: ${{ inputs.d1_drill_run_id }}
+          D1_DRILL_RUN_ATTEMPT: ${{ inputs.d1_drill_run_attempt }}
+        run: |
+          set -euo pipefail
+          if [[ ! "${D1_DRILL_RUN_ID}" =~ ^[1-9][0-9]{0,19}$ || ! "${D1_DRILL_RUN_ATTEMPT}" =~ ^[1-9][0-9]{0,5}$ ]]; then
+            echo "A release check requires one exact historical D1 drill run ID and attempt." >&2
+            exit 1
+          fi
+
+      - name: Verify exact historical D1 run provenance
+        if: inputs.action == 'check'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          D1_DRILL_RUN_ID: ${{ inputs.d1_drill_run_id }}
+          D1_DRILL_RUN_ATTEMPT: ${{ inputs.d1_drill_run_attempt }}
+        run: |
+          set -euo pipefail
+          metadata="$(gh api --method GET "repos/${GITHUB_REPOSITORY}/actions/runs/${D1_DRILL_RUN_ID}")"
+          jq -e \
+            --arg repository "${GITHUB_REPOSITORY}" \
+            --arg headSha "${GITHUB_SHA}" \
+            --argjson runId "${D1_DRILL_RUN_ID}" \
+            --argjson runAttempt "${D1_DRILL_RUN_ATTEMPT}" \
+            '.id == $runId
+             and .run_attempt == $runAttempt
+             and .repository.full_name == $repository
+             and .path == ".github/workflows/bootstrap-cloudflare-full-release-prerequisites.yml"
+             and .event == "workflow_dispatch"
+             and .head_branch == "main"
+             and .head_sha == $headSha
+             and .status == "completed"
+             and .conclusion == "success"' <<<"${metadata}" >/dev/null || {
+              echo "The selected D1 drill run is not the exact successful same-commit bootstrap run." >&2
+              exit 1
+            }
+
+      - name: Download exact historical D1 restore-drill artifact
+        if: inputs.action == 'check'
+        uses: actions/download-artifact@v4
+        with:
+          name: cloudflare-full-control-plane-${{ inputs.d1_drill_run_id }}-${{ inputs.d1_drill_run_attempt }}
+          path: ${{ runner.temp }}/azylgo-cloudflare-d1-drill
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+          run-id: ${{ inputs.d1_drill_run_id }}
+
+      - name: Require one exact successful D1 drill source
+        if: inputs.action == 'check'
+        id: d1_history
+        shell: bash
+        run: |
+          set -euo pipefail
+          root="${RUNNER_TEMP}/azylgo-cloudflare-d1-drill"
+          standalone="${root}/d1-restore-drill.json"
+          provision="${root}/provision.json"
+          matches=0
+          selected=""
+          if [[ -f "${standalone}" && ! -L "${standalone}" ]]; then
+            matches=$((matches + 1))
+            selected="${standalone}"
+          fi
+          if [[ -f "${provision}" && ! -L "${provision}" ]]; then
+            matches=$((matches + 1))
+            selected="${provision}"
+          fi
+          if (( matches != 1 )); then
+            echo "The selected artifact must expose exactly one regular successful D1 drill source." >&2
+            exit 1
+          fi
+          printf 'evidence=%s\n' "${selected}" >> "${GITHUB_OUTPUT}"
+
+      - name: Validate exact prior rollback journal selector
+        if: inputs.action == 'rollback'
+        shell: bash
+        env:
+          JOURNAL_RUN_ID: ${{ inputs.rollback_journal_run_id }}
+          JOURNAL_RUN_ATTEMPT: ${{ inputs.rollback_journal_run_attempt }}
+        run: |
+          set -euo pipefail
+          if [[ ! "${JOURNAL_RUN_ID}" =~ ^[1-9][0-9]{0,19}$ || ! "${JOURNAL_RUN_ATTEMPT}" =~ ^[1-9][0-9]{0,5}$ ]]; then
+            echo "Rollback requires one exact prior bootstrap run ID and attempt." >&2
+            exit 1
+          fi
+
+      - name: Verify exact prior rollback run provenance
+        if: inputs.action == 'rollback'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          JOURNAL_RUN_ID: ${{ inputs.rollback_journal_run_id }}
+          JOURNAL_RUN_ATTEMPT: ${{ inputs.rollback_journal_run_attempt }}
+        run: |
+          set -euo pipefail
+          metadata="$(gh api --method GET "repos/${GITHUB_REPOSITORY}/actions/runs/${JOURNAL_RUN_ID}")"
+          jq -e \
+            --arg repository "${GITHUB_REPOSITORY}" \
+            --arg headSha "${GITHUB_SHA}" \
+            --argjson runId "${JOURNAL_RUN_ID}" \
+            --argjson runAttempt "${JOURNAL_RUN_ATTEMPT}" \
+            '.id == $runId
+             and .run_attempt == $runAttempt
+             and .repository.full_name == $repository
+             and .path == ".github/workflows/bootstrap-cloudflare-full-release-prerequisites.yml"
+             and .event == "workflow_dispatch"
+             and .head_branch == "main"
+             and .head_sha == $headSha
+             and .status == "completed"
+             and (.conclusion == "success" or .conclusion == "failure")' <<<"${metadata}" >/dev/null || {
+              echo "The selected rollback journal is not from an exact terminal same-commit bootstrap run." >&2
+              exit 1
+            }
+
+      - name: Download exact prior rollback journal
+        if: inputs.action == 'rollback'
+        uses: actions/download-artifact@v4
+        with:
+          name: cloudflare-full-control-plane-${{ inputs.rollback_journal_run_id }}-${{ inputs.rollback_journal_run_attempt }}
+          path: ${{ runner.temp }}/azylgo-cloudflare-prior
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+          run-id: ${{ inputs.rollback_journal_run_id }}
+
+      - name: Validate rollback journal input
+        if: inputs.action == 'rollback'
+        shell: bash
+        env:
+          JOURNAL_RUN_ID: ${{ inputs.rollback_journal_run_id }}
+          JOURNAL_RUN_ATTEMPT: ${{ inputs.rollback_journal_run_attempt }}
+        run: |
+          set -euo pipefail
+          journal="${RUNNER_TEMP}/azylgo-cloudflare-prior/rollback-journal.json"
+          if [[ ! "${JOURNAL_RUN_ID}" =~ ^[1-9][0-9]{0,19}$ || ! "${JOURNAL_RUN_ATTEMPT}" =~ ^[1-9][0-9]{0,5}$ || ! -f "${journal}" || -L "${journal}" ]]; then
+            echo "Rollback requires one exact prior bootstrap journal artifact." >&2
+            exit 1
+          fi
+
+      - name: Build deterministic non-secret plan
+        id: plan
+        shell: bash
+        env:
+          GCP_DNS_AUTHORIZATION: ${{ steps.gcp.outputs.contract }}
+        run: |
+          set -euo pipefail
+          evidence_dir="${RUNNER_TEMP}/azylgo-cloudflare-control-plane"
+          mkdir -p "${evidence_dir}"
+          node scripts/manage-cloudflare-full-control-plane.mjs plan \
+            --gcp-dns-authorization "${GCP_DNS_AUTHORIZATION}" \
+            --evidence-out "${evidence_dir}/plan.json"
+          plan_digest="$(jq -r '.planDigest' "${evidence_dir}/plan.json")"
+          if [[ ! "${plan_digest}" =~ ^[a-f0-9]{64}$ ]]; then
+            echo "Cloudflare full control-plane plan digest is invalid." >&2
+            exit 1
+          fi
+          printf 'plan_digest=%s\n' "${plan_digest}" >> "${GITHUB_OUTPUT}"
+          printf '### Cloudflare full control-plane plan\n\n- Action: `%s`\n- Plan digest: `%s`\n- Tracked GCP DNS contract SHA-256: `%s`\n- Mutations in plan step: `false`\n' \
+            "${{ inputs.action }}" "${plan_digest}" "${{ steps.gcp.outputs.sha256 }}" >> "${GITHUB_STEP_SUMMARY}"
+
+      - name: Validate the exact historical D1 restore drill against this plan
+        if: inputs.action == 'check'
+        shell: bash
+        env:
+          D1_DRILL_EVIDENCE: ${{ steps.d1_history.outputs.evidence }}
+          PLAN_DIGEST: ${{ steps.plan.outputs.plan_digest }}
+        run: |
+          set -euo pipefail
+          evidence_dir="${RUNNER_TEMP}/azylgo-cloudflare-control-plane"
+          node scripts/assemble-cloudflare-full-release-attestation.mjs verify-d1-drill \
+            --d1-drill "${D1_DRILL_EVIDENCE}" \
+            --plan-digest "${PLAN_DIGEST}" \
+            --out "${evidence_dir}/d1-restore-drill-validation.json"
+
+      - name: Require exact plan confirmation before mutation
+        if: inputs.action == 'provision' || inputs.action == 'drill'
+        shell: bash
+        env:
+          CONFIRMATION_DIGEST: ${{ inputs.confirmation_digest }}
+          PLAN_DIGEST: ${{ steps.plan.outputs.plan_digest }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${CONFIRMATION_DIGEST}" || "${CONFIRMATION_DIGEST}" != "${PLAN_DIGEST}" ]]; then
+            echo "Mutation requires the exact digest from a reviewed plan/preflight artifact." >&2
+            exit 1
+          fi
+
+      - name: Require exact journal confirmation before rollback
+        if: inputs.action == 'rollback'
+        shell: bash
+        env:
+          CONFIRMATION_DIGEST: ${{ inputs.confirmation_digest }}
+        run: |
+          set -euo pipefail
+          journal="${RUNNER_TEMP}/azylgo-cloudflare-prior/rollback-journal.json"
+          journal_digest="$(jq -r '.journalDigest' "${journal}")"
+          if [[ ! "${journal_digest}" =~ ^[a-f0-9]{64}$ || "${CONFIRMATION_DIGEST}" != "${journal_digest}" ]]; then
+            echo "Rollback requires the exact digest from the selected write-once journal artifact." >&2
+            exit 1
+          fi
+
+      - name: Run selected bounded action
+        if: inputs.action != 'plan'
+        shell: bash
+        env:
+          ACTION: ${{ inputs.action }}
+          CONFIRMATION_DIGEST: ${{ inputs.confirmation_digest }}
+          GCP_DNS_AUTHORIZATION: ${{ steps.gcp.outputs.contract }}
+        run: |
+          set -euo pipefail
+          evidence_dir="${RUNNER_TEMP}/azylgo-cloudflare-control-plane"
+          run_id="${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          case "${ACTION}" in
+            preflight|check)
+              node scripts/manage-cloudflare-full-control-plane.mjs "${ACTION}" \
+                --gcp-dns-authorization "${GCP_DNS_AUTHORIZATION}" \
+                --evidence-out "${evidence_dir}/${ACTION}.json"
+              ;;
+            drill)
+              node scripts/manage-cloudflare-full-control-plane.mjs drill \
+                --gcp-dns-authorization "${GCP_DNS_AUTHORIZATION}" \
+                --confirm "${CONFIRMATION_DIGEST}" \
+                --run-id "${run_id}" \
+                --evidence-out "${evidence_dir}/d1-restore-drill.json"
+              ;;
+            provision)
+              node scripts/manage-cloudflare-full-control-plane.mjs provision \
+                --gcp-dns-authorization "${GCP_DNS_AUTHORIZATION}" \
+                --confirm "${CONFIRMATION_DIGEST}" \
+                --run-id "${run_id}" \
+                --evidence-out "${evidence_dir}/provision.json" \
+                --journal-out "${evidence_dir}/rollback-journal.json"
+              ;;
+            rollback)
+              node scripts/manage-cloudflare-full-control-plane.mjs rollback \
+                --gcp-dns-authorization "${GCP_DNS_AUTHORIZATION}" \
+                --confirm "${CONFIRMATION_DIGEST}" \
+                --journal "${RUNNER_TEMP}/azylgo-cloudflare-prior/rollback-journal.json" \
+                --evidence-out "${evidence_dir}/rollback.json"
+              ;;
+            *)
+              echo "Unsupported Cloudflare full control-plane action." >&2
+              exit 1
+              ;;
+          esac
+
+      - name: Expose non-secret render outputs
+        if: inputs.action == 'check' || inputs.action == 'provision'
+        shell: bash
+        env:
+          ACTION: ${{ inputs.action }}
+        run: |
+          set -euo pipefail
+          evidence="${RUNNER_TEMP}/azylgo-cloudflare-control-plane/${ACTION}.json"
+          render_outputs="${RUNNER_TEMP}/azylgo-cloudflare-control-plane/render-outputs.json"
+          node scripts/assemble-cloudflare-full-release-attestation.mjs render-outputs \
+            --control-plane "${evidence}" \
+            --out "${render_outputs}"
+          core_d1_id="$(jq -r '.outputs.AZYLGO_CORE_D1_ID' "${render_outputs}")"
+          d1_id="$(jq -r '.outputs.AZYLGO_AUDIT_D1_ID' "${render_outputs}")"
+          secrets_store_id="$(jq -r '.outputs.AZYLGO_SECRETS_STORE_ID' "${render_outputs}")"
+          access_aud="$(jq -r '.outputs.AZYLGO_ACCESS_APPLICATION_AUD' "${render_outputs}")"
+          team_domain="$(jq -r '.outputs.AZYLGO_ACCESS_TEAM_DOMAIN' "${render_outputs}")"
+          if [[ ! "${core_d1_id}" =~ ^[A-Za-z0-9_-]{8,64}$ && ! "${core_d1_id}" =~ ^[a-f0-9-]{36}$ ]]; then
+            echo "Core D1 output is invalid." >&2
+            exit 1
+          fi
+          if [[ ! "${d1_id}" =~ ^[A-Za-z0-9_-]{8,64}$ && ! "${d1_id}" =~ ^[a-f0-9-]{36}$ ]]; then
+            echo "Audit D1 output is invalid." >&2
+            exit 1
+          fi
+          if [[ ! "${secrets_store_id}" =~ ^[A-Za-z0-9_-]{8,128}$ ]]; then
+            echo "Secrets Store output is invalid." >&2
+            exit 1
+          fi
+          if [[ ! "${access_aud}" =~ ^[A-Za-z0-9_-]{20,128}$ || ! "${team_domain}" =~ ^[a-z0-9-]+\.cloudflareaccess\.com$ ]]; then
+            echo "Access outputs are invalid." >&2
+            exit 1
+          fi
+          printf '### Non-secret render outputs\n\n- Core D1 ID: `%s`\n- Audit D1 ID: `%s`\n- Secrets Store ID: `%s`\n- Access AUD: `%s`\n- Access team domain: `%s`\n' \
+            "${core_d1_id}" "${d1_id}" "${secrets_store_id}" "${access_aud}" "${team_domain}" >> "${GITHUB_STEP_SUMMARY}"
+
+      - name: Assemble immutable release-bootstrap provenance
+        if: inputs.action == 'check'
+        shell: bash
+        env:
+          D1_DRILL_EVIDENCE: ${{ steps.d1_history.outputs.evidence }}
+        run: |
+          set -euo pipefail
+          evidence_dir="${RUNNER_TEMP}/azylgo-cloudflare-control-plane"
+          node scripts/manage-cloudflare-production-bootstrap-artifacts.mjs full \
+            --source-sha "${GITHUB_SHA}" \
+            --repository "${GITHUB_REPOSITORY}" \
+            --ref "${GITHUB_REF}" \
+            --run-id "${GITHUB_RUN_ID}" \
+            --run-attempt "${GITHUB_RUN_ATTEMPT}" \
+            --control-plane "${evidence_dir}/check.json" \
+            --d1-drill "${D1_DRILL_EVIDENCE}" \
+            --render-outputs "${evidence_dir}/render-outputs.json" \
+            --out "${evidence_dir}/release-bootstrap.json"
+
+      - name: Upload write-once non-secret evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: cloudflare-full-control-plane-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/azylgo-cloudflare-control-plane/
+          if-no-files-found: error
+          retention-days: 30

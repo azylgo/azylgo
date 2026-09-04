@@ -1,0 +1,141 @@
+{
+  "schemaVersion": "azylgo.cloudflare.full-control-plane.v1",
+  "apiRoot": "https://api.cloudflare.com/client/v4",
+  "accountId": "1838cabc3da8f0c0a3cc1df697d60ec3",
+  "zoneName": "azylgo.pl",
+  "resourceManifest": "resource-manifest.json",
+  "releasePrerequisites": "full-release-prerequisites.release.json",
+  "applicationD1": {
+    "name": "azylgo-portal",
+    "jurisdiction": "eu",
+    "readReplication": "disabled",
+    "idEnvironment": "AZYLGO_CORE_D1_ID",
+    "schemaVersion": "0039",
+    "reviewedMigrations": [
+      "0027_dossier_core_and_legacy_links.sql",
+      "0028_dossier_documents_and_provenance.sql",
+      "0029_dossier_processing_and_candidates.sql",
+      "0030_dossier_evidence_proceedings_and_deadlines.sql",
+      "0031_dossier_iam_grants_and_audit.sql",
+      "0032_dossier_reviews_and_collaboration.sql",
+      "0033_dossier_drafts_exports_and_submissions.sql",
+      "0034_dossier_privacy_retention_and_deletion.sql",
+      "0035_dossier_governance_and_operations.sql",
+      "0036_dossier_integrity_guards.sql",
+      "0037_dossier_admin_exports_and_delivery.sql",
+      "0038_dossier_document_assembly.sql",
+      "0039_dossier_grounded_drafting.sql"
+    ],
+    "authority": "existing-core-database"
+  },
+  "d1": {
+    "name": "azylgo-audit-eu",
+    "jurisdiction": "eu",
+    "readReplication": "disabled"
+  },
+  "r2": [
+    {
+      "name": "azylgo-derivatives-eu",
+      "jurisdiction": "eu",
+      "publicAccess": false,
+      "lifecycleAuthority": "private-ai-prerequisites.release.json",
+      "lifecycleRule": {
+        "id": "abort-incomplete-multipart-after-24-hours",
+        "enabled": true,
+        "conditions": { "prefix": "" },
+        "abortMultipartUploadsTransition": {
+          "condition": { "type": "Age", "maxAge": 86400 }
+        }
+      }
+    },
+    {
+      "name": "azylgo-exports-eu",
+      "jurisdiction": "eu",
+      "publicAccess": false
+    },
+    {
+      "name": "azylgo-audit-archive-eu",
+      "jurisdiction": "eu",
+      "publicAccess": false,
+      "objectLockRule": {
+        "id": "retain-all-audit-objects-indefinitely",
+        "enabled": true,
+        "prefix": "",
+        "condition": { "type": "Indefinite" }
+      }
+    }
+  ],
+  "queuesAuthority": "resource-manifest.json#queues",
+  "access": {
+    "application": {
+      "name": "AzylGo staff",
+      "domain": "staff.azylgo.pl",
+      "type": "self_hosted",
+      "sessionDuration": "8h",
+      "appLauncherVisible": false,
+      "allowAuthenticateViaWarp": false,
+      "autoRedirectToIdentity": true
+    },
+    "identityProvider": {
+      "type": "onetimepin",
+      "requireExactlyOne": true
+    },
+    "policy": {
+      "name": "Allow exact AzylGo staff identity",
+      "decision": "allow",
+      "precedence": 1,
+      "protectedIdentityEnvironment": "AZYLGO_STAFF_ACCESS_EMAIL",
+      "includeRule": "exact-email-only",
+      "exclude": [],
+      "require": []
+    },
+    "forbiddenRules": [
+      "everyone",
+      "email_domain",
+      "email_list",
+      "any_valid_service_token",
+      "bypass",
+      "non_identity"
+    ]
+  },
+  "certificateDnsAuthorization": {
+    "authority": "private-ai-prerequisites.release.json",
+    "sourcePath": "private-ai/infra/gcp-cloud-run/cloudflare-dns-authorization.json",
+    "sourceSha256": "544fd662f12263b3391e61ceadf3998848c17c59142c2d26b80d9a446101f901",
+    "inputSchemaVersion": "azylgo.gcp.cloudflare-dns-authorization.v1",
+    "projectId": "azylgo-private-ai-20260831",
+    "region": "europe-west4",
+    "certificateHostname": "private-ai-origin.azylgo.pl",
+    "recordType": "CNAME",
+    "ttl": 1,
+    "proxied": false,
+    "validationOnly": true,
+    "publicOriginRouteCreated": false
+  },
+  "d1RestoreDrill": {
+    "temporaryDatabasePrefix": "azylgo-audit-restore-drill",
+    "jurisdiction": "eu",
+    "sentinelTable": "azylgo_restore_drill_sentinel",
+    "sentinelKey": "baseline",
+    "mutatedValue": "mutated",
+    "restoredValue": "original",
+    "productionDatabaseRestoreAllowed": false,
+    "cleanupRequired": true
+  },
+  "evidence": {
+    "rawProviderPayloads": false,
+    "secretValues": false,
+    "protectedIdentityPlaintext": false,
+    "writeOnce": true
+  },
+  "excludedAuthorities": [
+    "existing-core-d1-schema-and-migrations",
+    "existing-originals-bucket",
+    "intake-pii-key-rotation",
+    "private-ai-prerequisite-secrets-lifecycle-and-dns",
+    "private-ai-tunnel-and-vpc-service",
+    "worker-deployment",
+    "worker-queue-consumer-and-producer-bindings",
+    "email-sender"
+  ]
+}

@@ -1,0 +1,1009 @@
+name: Owner break-glass full-cabinet production deploy
+
+# Manual, exceptional path for the owner to deploy the seven auxiliary/staff
+# Cloudflare Workers (audit, processing, export, deletion, maintenance,
+# notifications, staff) plus the public apex Worker for schema 0039, when the
+# regular `deploy-cloudflare-production.yml` path cannot be used. It skips
+# the full unit/lint/E2E gates but keeps every production safety invariant:
+# exact-SHA main checkout, live control-plane and private-ai preflight, a
+# fail-closed D1 migration gate, ordered deploy/rollback, and post-deploy
+# verification. It is workflow_dispatch-only and requires an exact owner
+# confirmation phrase and the exact candidate SHA as separate inputs.
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirmation:
+        description: >-
+          Must exactly equal: I AM THE AZYLGO OWNER. DEPLOY THE FULL-CABINET
+          BREAK-GLASS RELEASE FOR SCHEMA 0039.
+        required: true
+        type: string
+      candidate_sha:
+        description: Exact full 40-character commit SHA on refs/heads/main to deploy
+        required: true
+        type: string
+      d1_drill_run_id:
+        description: Prior control-plane bootstrap run containing one successful D1 restore drill
+        required: true
+        type: string
+      d1_drill_run_attempt:
+        description: Exact prior control-plane bootstrap run attempt containing the successful D1 restore drill
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+  statuses: write
+
+concurrency:
+  group: cloudflare-production
+  cancel-in-progress: false
+
+jobs:
+  break_glass_deploy:
+    name: Owner break-glass deploy of the full production cabinet
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    environment:
+      name: production
+      url: https://azylgo.pl
+    env:
+      CI: "true"
+      WORKERS_CI: "1"
+      CLOUDFLARE_ACCOUNT_ID: "1838cabc3da8f0c0a3cc1df697d60ec3"
+      CLOUDFLARE_D1_DATABASE_ID: "8461e55b-993f-4800-b973-d34a3bf7979e"
+      CLOUDFLARE_D1_DATABASE_NAME: "azylgo-portal"
+      CLOUDFLARE_R2_BUCKET_NAME: "azylgo-documents"
+      CLOUDFLARE_WORKER_NAME: "azylgo"
+      AZYLGO_PRODUCTION_HOSTNAMES: "azylgo.pl"
+      AZYLGO_PII_KEY_ID: "life_to_law_2026_08"
+      AZYLGO_PRODUCT_VERSION: "v1"
+      AZYLGO_PACKAGE_VERSION: "1.0.0"
+      AZYLGO_SCHEMA_VERSION: "0039"
+      AZYLGO_BUILD_SHA: ${{ inputs.candidate_sha }}
+      AZYLGO_CORE_D1_ID: ${{ vars.AZYLGO_CORE_D1_ID }}
+      AZYLGO_AUTH_EMAIL_SENDER: "no-reply@auth.azylgo.pl"
+      AZYLGO_SECRETS_STORE_ID: ${{ vars.AZYLGO_SECRETS_STORE_ID }}
+      AZYLGO_STAFF_ACCESS_EMAIL: ${{ secrets.AZYLGO_STAFF_ACCESS_EMAIL }}
+      AZYLGO_PRIVATE_AI_VPC_SERVICE_ID: ${{ vars.AZYLGO_PRIVATE_AI_VPC_SERVICE_ID }}
+
+    steps:
+      - name: Require the exact owner break-glass confirmation phrase
+        shell: bash
+        env:
+          CONFIRMATION: ${{ inputs.confirmation }}
+        run: |
+          set -euo pipefail
+          expected="I AM THE AZYLGO OWNER. DEPLOY THE FULL-CABINET BREAK-GLASS RELEASE FOR SCHEMA 0039."
+          if [[ "${CONFIRMATION}" != "${expected}" ]]; then
+            echo "::error::The owner break-glass confirmation phrase does not match exactly."
+            exit 1
+          fi
+
+      - name: Require an exact candidate SHA on refs/heads/main
+        shell: bash
+        env:
+          CANDIDATE_SHA: ${{ inputs.candidate_sha }}
+          WORKFLOW_SHA: ${{ github.sha }}
+          EVENT_NAME: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+        run: |
+          set -euo pipefail
+          if [[ "${EVENT_NAME}" != "workflow_dispatch" ]]; then
+            echo "::error::This release path is workflow_dispatch-only." >&2
+            exit 1
+          fi
+          if [[ "${REF}" != "refs/heads/main" ]]; then
+            echo "::error::The break-glass release must be dispatched against refs/heads/main." >&2
+            exit 1
+          fi
+          if [[ ! "${CANDIDATE_SHA}" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::candidate_sha must be one exact lowercase 40-character commit SHA." >&2
+            exit 1
+          fi
+          if [[ "${CANDIDATE_SHA}" != "${WORKFLOW_SHA}" ]]; then
+            echo "::error::candidate_sha must exactly equal the current main workflow SHA (${WORKFLOW_SHA})." >&2
+            exit 1
+          fi
+
+      - name: Check out exactly the candidate SHA from main
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.candidate_sha }}
+          fetch-depth: 1
+
+      - name: Verify the checkout resolved to the exact candidate SHA
+        shell: bash
+        env:
+          CANDIDATE_SHA: ${{ inputs.candidate_sha }}
+        run: |
+          set -euo pipefail
+          resolved="$(git rev-parse HEAD)"
+          if [[ "${resolved}" != "${CANDIDATE_SHA}" ]]; then
+            echo "::error::Checked-out HEAD (${resolved}) does not exactly match candidate_sha." >&2
+            exit 1
+          fi
+
+      - name: Use Node.js 22.13
+        uses: actions/setup-node@v6
+        with:
+          node-version: 22.13.0
+
+      - name: Initialize release evidence
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ ! "${AZYLGO_CORE_D1_ID}" =~ ^[a-f0-9-]{32,64}$ ]]; then
+            echo "::error::AZYLGO_CORE_D1_ID is missing or invalid." >&2
+            exit 1
+          fi
+          if [[ "${AZYLGO_CORE_D1_ID,,}" != "${CLOUDFLARE_D1_DATABASE_ID,,}" ]]; then
+            echo "::error::The control-plane core D1 identity does not match the migration database identity." >&2
+            exit 1
+          fi
+          mkdir -p "${RUNNER_TEMP}/azylgo-break-glass-evidence"
+
+      - name: Install locked dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Probe capabilities and select the scoped Cloudflare credential bundle
+        timeout-minutes: 10
+        env:
+          PRIMARY_TOKEN: ${{ secrets.CLOUDFLARE_DEPLOY_TOKEN }}
+          LEGACY_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          ZONE_SECURITY_TOKEN: ${{ secrets.CLOUDFLARE_ZONE_SECURITY_API_TOKEN }}
+          EMAIL_SENDING_API_EMAIL: ${{ secrets.CLOUDFLARE_EMAIL_SENDING_API_EMAIL }}
+          EMAIL_SENDING_GLOBAL_API_KEY: ${{ secrets.CLOUDFLARE_EMAIL_SENDING_GLOBAL_API_KEY }}
+        run: node scripts/select-cloudflare-deploy-credential.mjs
+
+      - name: Build public and staff production artifacts
+        shell: bash
+        run: |
+          set -euo pipefail
+          chmod +x scripts/*.sh
+          node scripts/select-cloudflare-deploy-credential.mjs run none -- \
+            npm run build
+          node scripts/select-cloudflare-deploy-credential.mjs run none -- \
+            npm run build:staff
+
+      # --- Full-control-plane and placeholder-free config preflight -----------
+
+      - name: Require the tracked GCP DNS-authorization contract
+        id: gcp
+        shell: bash
+        run: |
+          set -euo pipefail
+          contract="${GITHUB_WORKSPACE}/private-ai/infra/gcp-cloud-run/cloudflare-dns-authorization.json"
+          if [[ ! -f "${contract}" || -L "${contract}" ]]; then
+            echo "::error::The tracked GCP DNS-authorization contract is missing or is not a regular file." >&2
+            exit 1
+          fi
+          printf 'contract=%s\n' "${contract}" >> "${GITHUB_OUTPUT}"
+
+      - name: Validate the exact historical D1 drill selector
+        shell: bash
+        env:
+          D1_DRILL_RUN_ID: ${{ inputs.d1_drill_run_id }}
+          D1_DRILL_RUN_ATTEMPT: ${{ inputs.d1_drill_run_attempt }}
+        run: |
+          set -euo pipefail
+          if [[ ! "${D1_DRILL_RUN_ID}" =~ ^[1-9][0-9]{0,19}$ || ! "${D1_DRILL_RUN_ATTEMPT}" =~ ^[1-9][0-9]{0,5}$ ]]; then
+            echo "::error::The break-glass deploy requires one exact historical D1 drill run ID and attempt." >&2
+            exit 1
+          fi
+
+      - name: Download exact historical D1 restore-drill artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: cloudflare-full-control-plane-${{ inputs.d1_drill_run_id }}-${{ inputs.d1_drill_run_attempt }}
+          path: ${{ runner.temp }}/azylgo-cloudflare-d1-drill
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+          run-id: ${{ inputs.d1_drill_run_id }}
+
+      - name: Require one exact successful D1 drill source
+        id: d1_history
+        shell: bash
+        run: |
+          set -euo pipefail
+          root="${RUNNER_TEMP}/azylgo-cloudflare-d1-drill"
+          standalone="${root}/d1-restore-drill.json"
+          provision="${root}/provision.json"
+          matches=0
+          selected=""
+          if [[ -f "${standalone}" && ! -L "${standalone}" ]]; then
+            matches=$((matches + 1))
+            selected="${standalone}"
+          fi
+          if [[ -f "${provision}" && ! -L "${provision}" ]]; then
+            matches=$((matches + 1))
+            selected="${provision}"
+          fi
+          if (( matches != 1 )); then
+            echo "::error::The selected artifact must expose exactly one regular successful D1 drill source." >&2
+            exit 1
+          fi
+          printf 'evidence=%s\n' "${selected}" >> "${GITHUB_OUTPUT}"
+
+      - name: Require a live-verified, exact full control plane
+        id: control_plane
+        timeout-minutes: 10
+        shell: bash
+        env:
+          GCP_DNS_AUTHORIZATION: ${{ steps.gcp.outputs.contract }}
+        run: |
+          set -euo pipefail
+          evidence_dir="${RUNNER_TEMP}/azylgo-break-glass-evidence"
+          node scripts/select-cloudflare-deploy-credential.mjs run deploy -- \
+            node scripts/manage-cloudflare-full-control-plane.mjs check \
+              --gcp-dns-authorization "${GCP_DNS_AUTHORIZATION}" \
+              --evidence-out "${evidence_dir}/control-plane-check.json"
+          result="$(jq -r '.result' "${evidence_dir}/control-plane-check.json")"
+          if [[ "${result}" != "pass" ]]; then
+            echo "::error::The live Cloudflare full control plane is not exact and active." >&2
+            exit 1
+          fi
+
+      - name: Render non-secret control-plane outputs
+        id: render_outputs
+        timeout-minutes: 5
+        shell: bash
+        run: |
+          set -euo pipefail
+          evidence_dir="${RUNNER_TEMP}/azylgo-break-glass-evidence"
+          node scripts/assemble-cloudflare-full-release-attestation.mjs render-outputs \
+            --control-plane "${evidence_dir}/control-plane-check.json" \
+            --out "${evidence_dir}/render-outputs.json"
+          d1_core="$(jq -r '.outputs.AZYLGO_CORE_D1_ID' "${evidence_dir}/render-outputs.json")"
+          d1_audit="$(jq -r '.outputs.AZYLGO_AUDIT_D1_ID' "${evidence_dir}/render-outputs.json")"
+          access_aud="$(jq -r '.outputs.AZYLGO_ACCESS_APPLICATION_AUD' "${evidence_dir}/render-outputs.json")"
+          team_domain="$(jq -r '.outputs.AZYLGO_ACCESS_TEAM_DOMAIN' "${evidence_dir}/render-outputs.json")"
+          if [[ ! "${d1_core}" =~ ^[A-Za-z0-9_-]{8,64}$ && ! "${d1_core}" =~ ^[a-f0-9-]{36}$ ]]; then
+            echo "::error::Rendered core D1 output is invalid." >&2
+            exit 1
+          fi
+          if [[ ! "${d1_audit}" =~ ^[A-Za-z0-9_-]{8,64}$ && ! "${d1_audit}" =~ ^[a-f0-9-]{36}$ ]]; then
+            echo "::error::Rendered audit D1 output is invalid." >&2
+            exit 1
+          fi
+          if [[ ! "${access_aud}" =~ ^[A-Za-z0-9_-]{20,128}$ || ! "${team_domain}" =~ ^[a-z0-9-]+\.cloudflareaccess\.com$ ]]; then
+            echo "::error::Rendered Access outputs are invalid." >&2
+            exit 1
+          fi
+          {
+            printf 'core_d1_id=%s\n' "${d1_core}"
+            printf 'audit_d1_id=%s\n' "${d1_audit}"
+            printf 'access_aud=%s\n' "${access_aud}"
+            printf 'team_domain=%s\n' "${team_domain}"
+          } >> "${GITHUB_OUTPUT}"
+
+      - name: Render placeholder-free full-cabinet Worker configs
+        timeout-minutes: 5
+        shell: bash
+        env:
+          AZYLGO_ACCESS_TEAM_DOMAIN: ${{ steps.render_outputs.outputs.team_domain }}
+          AZYLGO_ACCESS_APPLICATION_AUD: ${{ steps.render_outputs.outputs.access_aud }}
+          AZYLGO_CORE_D1_ID: ${{ steps.render_outputs.outputs.core_d1_id }}
+          AZYLGO_AUDIT_D1_ID: ${{ steps.render_outputs.outputs.audit_d1_id }}
+        run: |
+          set -euo pipefail
+          config_dir="${GITHUB_WORKSPACE}/.azylgo-rendered/cloudflare"
+          node scripts/select-cloudflare-deploy-credential.mjs run none -- \
+            node scripts/prepare-cloudflare-full-release.mjs \
+              --out "${config_dir}" \
+              --evidence-out "${RUNNER_TEMP}/azylgo-break-glass-evidence/rendered-bindings.json"
+          printf 'AZYLGO_FULL_RELEASE_CONFIG_DIR=%s\n' "${config_dir}" >> "${GITHUB_ENV}"
+
+      - name: Strict dry run of all seven rendered cabinet Workers
+        timeout-minutes: 15
+        shell: bash
+        run: |
+          set -euo pipefail
+          for config in \
+            audit.wrangler.jsonc \
+            processing.wrangler.jsonc \
+            export.wrangler.jsonc \
+            deletion.wrangler.jsonc \
+            maintenance.wrangler.jsonc \
+            notifications.wrangler.jsonc \
+            staff.wrangler.jsonc
+          do
+            node scripts/select-cloudflare-deploy-credential.mjs run none -- \
+              npx --no-install wrangler deploy \
+                --config "${AZYLGO_FULL_RELEASE_CONFIG_DIR}/${config}" \
+                --dry-run \
+                --strict
+          done
+
+      # --- External private-ai prerequisite: verify, never redeploy -----------
+
+      - name: Require the exact-candidate private-ai Worker to already be ready
+        timeout-minutes: 20
+        shell: bash
+        env:
+          CANDIDATE_SHA: ${{ inputs.candidate_sha }}
+        run: |
+          set -euo pipefail
+          evidence_dir="${RUNNER_TEMP}/azylgo-break-glass-evidence"
+          node scripts/select-cloudflare-deploy-credential.mjs run deploy -- \
+            node scripts/verify-private-ai-main-readiness.mjs \
+              --wrangler-path node_modules/wrangler/bin/wrangler.js \
+              --temp-dir "${RUNNER_TEMP}/private-ai-main-readiness-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" \
+              --expected-source-sha "${CANDIDATE_SHA}" \
+              --timeout-ms 900000 \
+              --output "${evidence_dir}/private-ai-main-readiness.json"
+
+      - name: Preflight Cloudflare Email Sending without changing Proton root mail
+        timeout-minutes: 5
+        shell: bash
+        run: |
+          set -euo pipefail
+          node scripts/select-cloudflare-deploy-credential.mjs run email-sending -- \
+            node scripts/ensure-cloudflare-email-sending.mjs \
+            | tee "${RUNNER_TEMP}/azylgo-break-glass-evidence/email-sending-preflight.json"
+
+      - name: Assemble and validate the release-bound control-plane attestation
+        timeout-minutes: 5
+        shell: bash
+        env:
+          D1_DRILL_EVIDENCE: ${{ steps.d1_history.outputs.evidence }}
+        run: |
+          set -euo pipefail
+          evidence_dir="${RUNNER_TEMP}/azylgo-break-glass-evidence"
+          checked_at="$(date -u +'%Y-%m-%dT%H:%M:%S.000Z')"
+          node scripts/assemble-cloudflare-full-release-attestation.mjs attest \
+            --release "${AZYLGO_BUILD_SHA}" \
+            --checked-at "${checked_at}" \
+            --control-plane "${evidence_dir}/control-plane-check.json" \
+            --d1-drill "${D1_DRILL_EVIDENCE}" \
+            --email-verification "${evidence_dir}/email-sending-preflight.json" \
+            --rendered-bindings "${evidence_dir}/rendered-bindings.json" \
+            --out "${evidence_dir}/full-release-attestation.json"
+          node scripts/verify-cloudflare-data-boundary-full-release.mjs \
+            --evidence "${evidence_dir}/full-release-attestation.json" \
+            --expected-release "${AZYLGO_BUILD_SHA}"
+
+      # --- D1 migration gate (schema 0039, cabinet + apex share azylgo-portal) -
+
+      - name: Capture D1 Time Travel bookmark and pending migrations
+        id: d1_preflight
+        timeout-minutes: 5
+        shell: bash
+        run: |
+          set -euo pipefail
+          evidence_dir="${RUNNER_TEMP}/azylgo-break-glass-evidence"
+          cat > "${GITHUB_WORKSPACE}/.azylgo-migrations-runner.wrangler.json" <<'JSON'
+          {
+            "name": "azylgo-break-glass-migrations-runner",
+            "compatibility_date": "2026-08-01",
+            "d1_databases": [
+              {
+                "binding": "DB",
+                "database_name": "azylgo-portal",
+                "database_id": "8461e55b-993f-4800-b973-d34a3bf7979e",
+                "migrations_dir": "drizzle",
+                "migrations_table": "d1_migrations"
+              }
+            ]
+          }
+          JSON
+          node scripts/select-cloudflare-deploy-credential.mjs run deploy -- \
+            npx --no-install wrangler d1 time-travel info \
+              "${CLOUDFLARE_D1_DATABASE_NAME}" \
+              --config "${GITHUB_WORKSPACE}/.azylgo-migrations-runner.wrangler.json" \
+            --json > "${evidence_dir}/d1-time-travel-before.json"
+          node scripts/select-cloudflare-deploy-credential.mjs run deploy -- \
+            npx --no-install wrangler d1 migrations list \
+              "${CLOUDFLARE_D1_DATABASE_NAME}" \
+              --remote \
+              --config "${GITHUB_WORKSPACE}/.azylgo-migrations-runner.wrangler.json" \
+            > "${evidence_dir}/d1-pending-migrations-before.txt"
+          D1_PENDING_MIGRATIONS_PATH="${evidence_dir}/d1-pending-migrations-before.txt" \
+            node scripts/select-cloudflare-deploy-credential.mjs run none -- \
+              node --input-type=module <<'NODE'
+          import { readFile } from "node:fs/promises";
+
+          // The break-glass cabinet only ever needs to catch the core database up to
+          // the exact dossier-grounded-drafting suffix; anything before 0027 must
+          // already be applied by a prior regular production release.
+          const approvedMigrationSequence = [
+            "0027_dossier_core_and_legacy_links.sql",
+            "0028_dossier_documents_and_provenance.sql",
+            "0029_dossier_processing_and_candidates.sql",
+            "0030_dossier_evidence_proceedings_and_deadlines.sql",
+            "0031_dossier_iam_grants_and_audit.sql",
+            "0032_dossier_reviews_and_collaboration.sql",
+            "0033_dossier_drafts_exports_and_submissions.sql",
+            "0034_dossier_privacy_retention_and_deletion.sql",
+            "0035_dossier_governance_and_operations.sql",
+            "0036_dossier_integrity_guards.sql",
+            "0037_dossier_admin_exports_and_delivery.sql",
+            "0038_dossier_document_assembly.sql",
+            "0039_dossier_grounded_drafting.sql",
+          ];
+          const outputPath = String(process.env.D1_PENDING_MIGRATIONS_PATH || "").trim();
+          if (!outputPath) {
+            throw new Error("The pending D1 migration evidence path is missing.");
+          }
+
+          const rawOutput = await readFile(outputPath, "utf8");
+          const output = rawOutput
+            .replace(/\u001B\[[0-?]*[ -\/]*[@-~]/g, "")
+            .replace(/\r\n?/g, "\n");
+          const lines = output.split("\n").map((line) => line.trimEnd());
+          const emptyMarkers = lines.filter(
+            (line) => line.trim() === "✅ No migrations to apply!",
+          );
+          const listMarkers = lines.filter(
+            (line) => line.trim() === "Migrations to be applied:",
+          );
+          let pendingMigrations;
+
+          if (emptyMarkers.length === 1 && listMarkers.length === 0) {
+            pendingMigrations = [];
+          } else if (emptyMarkers.length === 0 && listMarkers.length === 1) {
+            const tableRows = lines
+              .slice(lines.findIndex((line) => line.trim() === "Migrations to be applied:") + 1)
+              .map((line) => line.trim())
+              .filter((line) => (
+                (line.startsWith("│") && line.endsWith("│"))
+                || (line.startsWith("|") && line.endsWith("|"))
+              ))
+              .map((line) => line.slice(1, -1).trim());
+            if (tableRows[0] !== "Name" || tableRows.length < 2) {
+              throw new Error("Unable to parse the pending D1 migration list safely.");
+            }
+            pendingMigrations = tableRows.slice(1);
+            if (pendingMigrations.some((name) => (
+              !/^[A-Za-z0-9][A-Za-z0-9._-]*\.sql$/.test(name)
+              || name.includes("│")
+              || name.includes("|")
+            ))) {
+              throw new Error("Unable to parse the pending D1 migration list safely.");
+            }
+          } else {
+            throw new Error("Unable to parse the pending D1 migration list safely.");
+          }
+
+          const suffixOffset = approvedMigrationSequence.length - pendingMigrations.length;
+          const isApprovedSuffix = suffixOffset >= 0 && pendingMigrations.every(
+            (name, index) => name === approvedMigrationSequence[suffixOffset + index],
+          );
+          if (!isApprovedSuffix) {
+            throw new Error("Pending D1 migrations are not the approved break-glass 0027-0039 suffix.");
+          }
+          console.log(JSON.stringify({
+            pendingMigrationGate: "approved",
+            pendingMigrationCount: pendingMigrations.length,
+          }));
+          NODE
+          node scripts/select-cloudflare-deploy-credential.mjs run none -- \
+            node --input-type=module <<'NODE'
+          import { appendFile, readFile } from "node:fs/promises";
+
+          const path = process.env.RUNNER_TEMP
+            + "/azylgo-break-glass-evidence/d1-time-travel-before.json";
+          const info = JSON.parse(await readFile(path, "utf8"));
+          const bookmark = String(info?.bookmark || "").trim();
+          if (!/^[A-Za-z0-9_-]{8,256}$/.test(bookmark)) {
+            throw new Error("D1 Time Travel did not return a valid pre-migration bookmark.");
+          }
+          await appendFile(process.env.GITHUB_OUTPUT, "bookmark=" + bookmark + "\n", "utf8");
+          await appendFile(
+            process.env.GITHUB_STEP_SUMMARY,
+            "D1 pre-migration Time Travel bookmark captured for the break-glass cabinet. "
+              + "Automatic D1 restore is forbidden; use reviewed forward repair or manual recovery.\n",
+            "utf8",
+          );
+          NODE
+
+      # --- Capture rollback baselines before any mutation ---------------------
+
+      - name: Capture the apex active Worker version for rollback
+        id: apex_previous_deployment
+        timeout-minutes: 5
+        shell: bash
+        run: |
+          set -euo pipefail
+          evidence_dir="${RUNNER_TEMP}/azylgo-break-glass-evidence"
+          node scripts/select-cloudflare-deploy-credential.mjs run deploy -- \
+            npx --no-install wrangler deployments status \
+              --name "${CLOUDFLARE_WORKER_NAME}" \
+              --config wrangler.jsonc \
+            --json > "${evidence_dir}/apex-worker-before.json"
+          node scripts/select-cloudflare-deploy-credential.mjs run none -- \
+            node scripts/cloudflare-active-deployment.mjs capture \
+              "${evidence_dir}/apex-worker-before.json"
+
+      - name: Capture the seven-worker cabinet rollback baselines
+        timeout-minutes: 5
+        env:
+          AZYLGO_FULL_RELEASE_EVIDENCE_DIR: ${{ runner.temp }}/azylgo-break-glass-evidence
+        run: |
+          node scripts/select-cloudflare-deploy-credential.mjs run deploy -- \
+            node scripts/cloudflare-full-worker-release.mjs capture
+
+      # --- Apply migrations once, before any Worker mutation ------------------
+
+      - name: Apply the approved D1 migrations exactly once
+        id: migrations
+        timeout-minutes: 5
+        shell: bash
+        run: |
+          set -euo pipefail
+          node scripts/select-cloudflare-deploy-credential.mjs run deploy -- \
+            npx --no-install wrangler d1 migrations apply \
+              "${CLOUDFLARE_D1_DATABASE_NAME}" \
+              --remote \
+              --config "${GITHUB_WORKSPACE}/.azylgo-migrations-runner.wrangler.json" \
+            | tee "${RUNNER_TEMP}/azylgo-break-glass-evidence/d1-migrations-apply.txt"
+
+      # --- Deploy the seven-worker cabinet in exact dependency order ----------
+
+      - name: Deploy audit, processing, export, deletion, maintenance, notifications, staff
+        id: cabinet_deploy
+        timeout-minutes: 20
+        env:
+          AZYLGO_FULL_RELEASE_EVIDENCE_DIR: ${{ runner.temp }}/azylgo-break-glass-evidence
+        run: |
+          printf '%s\n' 'attempted=true' >> "${GITHUB_OUTPUT}"
+          node scripts/select-cloudflare-deploy-credential.mjs run deploy -- \
+            node scripts/cloudflare-full-worker-release.mjs deploy
+
+      # --- Deploy the public apex Worker last ---------------------------------
+
+      - name: Prepare exact apex production bindings
+        timeout-minutes: 5
+        shell: bash
+        run: |
+          set -euo pipefail
+          node scripts/select-cloudflare-deploy-credential.mjs run deploy -- \
+            node --input-type=module <<'NODE'
+          import { readFile, writeFile } from "node:fs/promises";
+
+          const configPath = "dist/server/wrangler.json";
+          const config = JSON.parse(await readFile(configPath, "utf8"));
+          const databaseId = String(process.env.CLOUDFLARE_D1_DATABASE_ID || "").trim();
+          const buildSha = String(process.env.GITHUB_SHA || "").trim().toLowerCase();
+          const accountId = String(process.env.CLOUDFLARE_ACCOUNT_ID || "").trim();
+          const workerName = String(process.env.CLOUDFLARE_WORKER_NAME || "").trim();
+          const token = String(process.env.CLOUDFLARE_API_TOKEN || "").trim();
+          const authEmailSender = String(process.env.AZYLGO_AUTH_EMAIL_SENDER || "").trim();
+          const piiCurrentKeyId = String(process.env.AZYLGO_PII_KEY_ID || "").trim();
+          if (!/^[a-f0-9-]{32,64}$/i.test(databaseId)) {
+            throw new Error("Production D1 ID is invalid.");
+          }
+          if (!/^[a-f0-9]{40}$/.test(buildSha)) {
+            throw new Error("GITHUB_SHA is invalid.");
+          }
+          if (authEmailSender !== "no-reply@auth.azylgo.pl") {
+            throw new Error("The v1 auth e-mail sender is invalid.");
+          }
+          if (!/^[A-Za-z0-9_-]{1,32}$/.test(piiCurrentKeyId)) {
+            throw new Error("The current production PII key ID is invalid.");
+          }
+
+          const settingsUrl = "https://api.cloudflare.com/client/v4/accounts/"
+            + encodeURIComponent(accountId)
+            + "/workers/scripts/"
+            + encodeURIComponent(workerName)
+            + "/settings";
+          const settingsResponse = await fetch(settingsUrl, {
+            headers: { authorization: "Bearer " + token, accept: "application/json" },
+            signal: AbortSignal.timeout(60_000),
+          });
+          const settings = await settingsResponse.json();
+          if (!settingsResponse.ok || settings.success === false) {
+            throw new Error("Unable to read the existing production PII binding.");
+          }
+          const existingBindings = Array.isArray(settings?.result?.bindings)
+            ? settings.result.bindings
+            : [];
+          const namedBindings = (name) => existingBindings.filter((binding) => binding?.name === name);
+          const piiBindings = namedBindings("INTAKE_PII_KEY_CURRENT");
+          if (piiBindings.length !== 1 || piiBindings[0]?.type !== "secrets_store_secret") {
+            throw new Error("Production must already have exactly one Secrets Store PII binding.");
+          }
+          const piiStoreId = String(piiBindings[0]?.store_id || "").trim();
+          const piiSecretName = String(piiBindings[0]?.secret_name || "").trim();
+          if (
+            !/^[A-Za-z0-9_-]{1,128}$/.test(piiStoreId)
+            || !/^[^\s\u0000-\u001F\u007F]{1,128}$/.test(piiSecretName)
+          ) {
+            throw new Error("The existing production PII binding reference is invalid.");
+          }
+          const currentKeyIdBindings = namedBindings("INTAKE_PII_KEY_ID");
+          if (
+            currentKeyIdBindings.length !== 1
+            || currentKeyIdBindings[0]?.type !== "plain_text"
+            || String(currentKeyIdBindings[0]?.text || "").trim() !== piiCurrentKeyId
+          ) {
+            throw new Error("The deployed current PII key ID does not match the protected release value.");
+          }
+
+          const previousKeyBindings = namedBindings("INTAKE_PII_KEY_PREVIOUS");
+          const previousKeyIdBindings = namedBindings("INTAKE_PII_PREVIOUS_KEY_ID");
+          if (previousKeyBindings.length > 1 || previousKeyIdBindings.length > 1) {
+            throw new Error("Production has duplicate previous PII key rotation bindings.");
+          }
+          if (Boolean(previousKeyBindings.length) !== Boolean(previousKeyIdBindings.length)) {
+            throw new Error("Previous PII key binding and key ID must already exist as one atomic pair.");
+          }
+          let previousPii;
+          if (previousKeyBindings.length === 1) {
+            const previousKey = previousKeyBindings[0];
+            const previousKeyId = previousKeyIdBindings[0];
+            const previousStoreId = String(previousKey?.store_id || "").trim();
+            const previousSecretName = String(previousKey?.secret_name || "").trim();
+            const previousId = String(previousKeyId?.text || "").trim();
+            if (
+              previousKey?.type !== "secrets_store_secret"
+              || previousKeyId?.type !== "plain_text"
+              || !/^[A-Za-z0-9_-]{1,128}$/.test(previousStoreId)
+              || !/^[^\s\u0000-\u001F\u007F]{1,128}$/.test(previousSecretName)
+              || !/^[A-Za-z0-9_-]{1,32}$/.test(previousId)
+              || previousId === piiCurrentKeyId
+              || (previousStoreId === piiStoreId && previousSecretName === piiSecretName)
+            ) {
+              throw new Error("The existing previous PII key rotation pair is invalid.");
+            }
+            previousPii = {
+              storeId: previousStoreId,
+              secretName: previousSecretName,
+              keyId: previousId,
+            };
+          }
+
+          config.workers_dev = false;
+          config.preview_urls = false;
+          config.routes = [{ pattern: "azylgo.pl", custom_domain: true }];
+          config.vars = {
+            AZYLGO_V118_ENABLED: "true",
+            AZYLGO_LIFE_TO_LAW_ENABLED: "true",
+            AZYLGO_INTAKE_R1_ENABLED: "true",
+            AZYLGO_ADMIN_UI_ENABLED: "false",
+            AZYLGO_REVIEW_UI_ENABLED: "false",
+            AZYLGO_POST_REVIEW_UNLOCK_ENABLED: "false",
+            AZYLGO_DOCUMENT_UPLOAD_MODE: "worker_proxy",
+            AZYLGO_BUILD_SHA: buildSha,
+            INTAKE_PII_KEY_ID: piiCurrentKeyId,
+          };
+          if (previousPii) {
+            config.vars.INTAKE_PII_PREVIOUS_KEY_ID = previousPii.keyId;
+          }
+          for (const key of [
+            "ai",
+            "analytics_engine_datasets",
+            "browser",
+            "containers",
+            "dispatch_namespaces",
+            "durable_objects",
+            "hyperdrive",
+            "queues",
+            "secrets",
+            "send_email",
+            "services",
+            "vectorize",
+            "workflows",
+          ]) {
+            delete config[key];
+          }
+          config.triggers = { crons: ["17 * * * *", "*/5 * * * *"] };
+          config.assets = { directory: "../client", binding: "ASSETS" };
+          config.images = { binding: "IMAGES" };
+          config.services = [{
+            binding: "PRIVATE_AI_SERVICE",
+            service: "azylgo-private-ai-eu",
+          }];
+          config.workflows = [{
+            name: "azylgo-private-ai-document-analysis",
+            binding: "PRIVATE_AI_DOCUMENT_ANALYSIS",
+            class_name: "PrivateAiDocumentAnalysisWorkflow",
+          }];
+          config.d1_databases = [{
+            binding: "DB",
+            database_name: process.env.CLOUDFLARE_D1_DATABASE_NAME,
+            database_id: databaseId,
+            migrations_dir: "../drizzle",
+            migrations_table: "d1_migrations",
+          }];
+          config.r2_buckets = [{
+            binding: "BUCKET",
+            bucket_name: process.env.CLOUDFLARE_R2_BUCKET_NAME,
+            jurisdiction: "eu",
+          }];
+          config.secrets_store_secrets = [{
+            binding: "INTAKE_PII_KEY_CURRENT",
+            store_id: piiStoreId,
+            secret_name: piiSecretName,
+          }];
+          if (previousPii) {
+            config.secrets_store_secrets.push({
+              binding: "INTAKE_PII_KEY_PREVIOUS",
+              store_id: previousPii.storeId,
+              secret_name: previousPii.secretName,
+            });
+          }
+          config.send_email = [{
+            name: "AUTH_EMAIL",
+            allowed_sender_addresses: [authEmailSender],
+          }];
+          await writeFile(configPath, JSON.stringify(config, null, 2) + "\n", "utf8");
+          NODE
+          node scripts/select-cloudflare-deploy-credential.mjs run none -- \
+            node scripts/verify-life-to-law-production-baseline.mjs --config dist/server/wrangler.json
+
+      - name: Prepare the route-free apex Worker upload config
+        timeout-minutes: 5
+        shell: bash
+        run: |
+          set -euo pipefail
+          node scripts/select-cloudflare-deploy-credential.mjs run none -- \
+            node scripts/prepare-cloudflare-route-free-config.mjs \
+              dist/server/wrangler.json \
+              dist/server/wrangler-deploy.json \
+            | tee "${RUNNER_TEMP}/azylgo-break-glass-evidence/route-free-worker-config.json"
+
+      - name: Audit apex Worker secrets and require the Google OAuth pair
+        timeout-minutes: 5
+        shell: bash
+        run: |
+          set -euo pipefail
+          node scripts/select-cloudflare-deploy-credential.mjs run deploy -- \
+            node scripts/ensure-cloudflare-worker-secrets.mjs audit
+
+      - name: Verify strict Wrangler apex production dry run
+        timeout-minutes: 5
+        run: >-
+          node scripts/select-cloudflare-deploy-credential.mjs run deploy --
+          npx --no-install wrangler deploy --config dist/server/wrangler-deploy.json --dry-run --strict
+
+      - name: Deploy the apex public Worker
+        id: apex_deploy
+        timeout-minutes: 10
+        shell: bash
+        env:
+          AZYLGO_PREVIOUS_WORKER_VERSION_ID: ${{ steps.apex_previous_deployment.outputs.version_id }}
+        run: |
+          set -euo pipefail
+          secrets_file="${RUNNER_TEMP}/azylgo-break-glass-private/worker-secrets.json"
+          mkdir -p "${RUNNER_TEMP}/azylgo-break-glass-private"
+          evidence_dir="${RUNNER_TEMP}/azylgo-break-glass-evidence"
+          trap 'rm -f -- "${secrets_file}"' EXIT
+          node scripts/select-cloudflare-deploy-credential.mjs run deploy -- \
+            node scripts/ensure-cloudflare-worker-secrets.mjs prepare
+          node scripts/select-cloudflare-deploy-credential.mjs run deploy -- \
+            npx --no-install wrangler deployments status \
+              --name "${CLOUDFLARE_WORKER_NAME}" \
+              --config dist/server/wrangler.json \
+              --json > "${evidence_dir}/apex-worker-before-deploy.json"
+          node scripts/select-cloudflare-deploy-credential.mjs run none -- \
+            node scripts/cloudflare-active-deployment.mjs assert \
+              "${evidence_dir}/apex-worker-before-deploy.json" \
+              "${AZYLGO_PREVIOUS_WORKER_VERSION_ID}" \
+            | tee "${evidence_dir}/apex-worker-before-deploy-assertion.json"
+          printf '%s\n' 'attempted=true' >> "${GITHUB_OUTPUT}"
+          node scripts/select-cloudflare-deploy-credential.mjs run deploy -- \
+            npx --no-install wrangler deploy \
+              --config dist/server/wrangler-deploy.json \
+              --secrets-file "${secrets_file}" \
+              --tag "${AZYLGO_PRODUCT_VERSION}" \
+              --message "AzylGo ${AZYLGO_PRODUCT_VERSION} package ${AZYLGO_PACKAGE_VERSION} schema ${AZYLGO_SCHEMA_VERSION} ${GITHUB_SHA}" \
+            | tee "${evidence_dir}/apex-worker-deploy.txt"
+
+      - name: Confirm atomically deployed apex Worker secrets
+        timeout-minutes: 10
+        shell: bash
+        run: |
+          set -euo pipefail
+          node scripts/select-cloudflare-deploy-credential.mjs run deploy -- \
+            node scripts/ensure-cloudflare-worker-secrets.mjs confirm
+
+      # --- Post-deploy verification -------------------------------------------
+
+      - name: Verify one active Worker version at 100% for the full cabinet and apex
+        id: version_verify
+        timeout-minutes: 10
+        shell: bash
+        run: |
+          set -euo pipefail
+          node scripts/select-cloudflare-deploy-credential.mjs run deploy -- \
+            node --input-type=module <<'NODE'
+          import { readFile } from "node:fs/promises";
+          import path from "node:path";
+          import { parseActiveWorkerVersion, runWranglerCommand } from "./scripts/cloudflare-active-deployment.mjs";
+          import { FULL_WORKER_ORDER } from "./scripts/cloudflare-full-worker-release.mjs";
+
+          const configDir = process.env.AZYLGO_FULL_RELEASE_CONFIG_DIR;
+          const checks = [];
+          for (const file of FULL_WORKER_ORDER) {
+            const configPath = path.join(configDir, file);
+            const config = JSON.parse(await readFile(configPath, "utf8"));
+            const status = JSON.parse(await runWranglerCommand([
+              "deployments", "status", "--name", config.name, "--config", configPath, "--json",
+            ]));
+            const active = parseActiveWorkerVersion(status);
+            checks.push({ worker: config.name, versionId: active.versionId, percentage: active.percentage });
+          }
+          const apexStatus = JSON.parse(await runWranglerCommand([
+            "deployments", "status",
+            "--name", process.env.CLOUDFLARE_WORKER_NAME,
+            "--config", "dist/server/wrangler-deploy.json",
+            "--json",
+          ]));
+          const apexActive = parseActiveWorkerVersion(apexStatus);
+          checks.push({
+            worker: process.env.CLOUDFLARE_WORKER_NAME,
+            versionId: apexActive.versionId,
+            percentage: apexActive.percentage,
+          });
+          console.log(JSON.stringify({ result: "pass", workers: checks }));
+          NODE
+
+      - name: Verify apex /healthz reports the exact candidate SHA
+        timeout-minutes: 10
+        shell: bash
+        env:
+          CANDIDATE_SHA: ${{ inputs.candidate_sha }}
+        run: |
+          set -euo pipefail
+          node scripts/select-cloudflare-deploy-credential.mjs run none -- \
+            node --input-type=module <<'NODE'
+          const expected = process.env.CANDIDATE_SHA;
+          for (let attempt = 0; attempt < 12; attempt += 1) {
+            try {
+              const response = await fetch("https://azylgo.pl/healthz", {
+                cache: "no-store",
+                redirect: "error",
+                signal: AbortSignal.timeout(10_000),
+              });
+              const payload = await response.json();
+              if (response.status === 200 && payload?.release === "v1" && payload?.buildSha === expected) {
+                console.log(JSON.stringify({ result: "active", release: payload.release, buildSha: payload.buildSha }));
+                process.exit(0);
+              }
+            } catch {}
+            await new Promise((resolve) => setTimeout(resolve, 5_000));
+          }
+          throw new Error("The break-glass apex build identity did not become active.");
+          NODE
+
+      - name: Verify the live Cloudflare data boundary for the exact release
+        timeout-minutes: 15
+        shell: bash
+        run: |
+          set -euo pipefail
+          evidence_dir="${RUNNER_TEMP}/azylgo-break-glass-evidence"
+          node scripts/select-cloudflare-deploy-credential.mjs run deploy -- \
+            node scripts/verify-cloudflare-data-boundary-full-release.mjs \
+              --evidence "${evidence_dir}/full-release-attestation.json" \
+              --expected-release "${AZYLGO_BUILD_SHA}" \
+              --live \
+              --manifest infra/cloudflare/resource-manifest.json \
+              --config-dir "${AZYLGO_FULL_RELEASE_CONFIG_DIR}" \
+              --apex-config dist/server/wrangler-deploy.json \
+            | tee "${evidence_dir}/live-data-boundary.json"
+
+      - name: Arm the maintenance scheduler through the internal service binding
+        timeout-minutes: 5
+        shell: bash
+        run: |
+          set -euo pipefail
+          evidence_dir="${RUNNER_TEMP}/azylgo-break-glass-evidence"
+          node scripts/select-cloudflare-deploy-credential.mjs run deploy -- \
+            node scripts/arm-maintenance-scheduler.mjs \
+              --wrangler-path node_modules/wrangler/bin/wrangler.js \
+              --temp-dir "${RUNNER_TEMP}/maintenance-arm-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" \
+              --output "${evidence_dir}/maintenance-arm.json"
+
+      # --- Rollback in exact reverse deploy order on any post-mutation failure -
+
+      - name: Roll back the apex public Worker after a post-mutation failure
+        id: apex_rollback
+        if: ${{ (failure() || cancelled()) && steps.apex_deploy.outputs.attempted == 'true' && steps.apex_previous_deployment.outputs.version_id != '' }}
+        timeout-minutes: 10
+        shell: bash
+        env:
+          AZYLGO_PREVIOUS_WORKER_VERSION_ID: ${{ steps.apex_previous_deployment.outputs.version_id }}
+        run: |
+          set -euo pipefail
+          evidence_dir="${RUNNER_TEMP}/azylgo-break-glass-evidence"
+          node scripts/select-cloudflare-deploy-credential.mjs run deploy -- \
+            node scripts/cloudflare-active-deployment.mjs restore \
+              "${AZYLGO_PREVIOUS_WORKER_VERSION_ID}" \
+            | tee "${evidence_dir}/apex-worker-rollback-restoration.json"
+
+      - name: Roll back the seven-worker cabinet in exact reverse order
+        id: cabinet_rollback
+        if: ${{ always() && (failure() || cancelled()) && steps.cabinet_deploy.outputs.attempted == 'true' }}
+        timeout-minutes: 20
+        env:
+          AZYLGO_FULL_RELEASE_EVIDENCE_DIR: ${{ runner.temp }}/azylgo-break-glass-evidence
+        run: |
+          node scripts/select-cloudflare-deploy-credential.mjs run deploy -- \
+            node scripts/cloudflare-full-worker-release.mjs rollback
+
+      - name: Record that automatic D1 restore is forbidden after rollback
+        if: ${{ always() && (steps.apex_rollback.outcome == 'success' || steps.cabinet_rollback.outcome == 'success') }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          {
+            echo "### Break-glass rollback"
+            echo
+            echo "Worker code was rolled back in exact reverse deploy order (apex, then staff, notifications, maintenance, deletion, export, processing, audit)."
+            echo "D1 was not automatically restored from the captured Time Travel bookmark. Any D1 forward repair or manual recovery requires a separate reviewed action."
+          } >> "${GITHUB_STEP_SUMMARY}"
+
+      # --- Cleanup and evidence ------------------------------------------------
+
+      - name: Scrub the scoped Cloudflare credential bundle
+        if: always()
+        timeout-minutes: 5
+        shell: bash
+        run: |
+          set -euo pipefail
+          rm -f -- "${RUNNER_TEMP}/azylgo-break-glass-private/worker-secrets.json"
+          printf '%s\n' \
+            'CLOUDFLARE_DEPLOY_API_TOKEN=' \
+            'CLOUDFLARE_EMAIL_SENDING_API_TOKEN=' \
+            'CLOUDFLARE_EMAIL_SENDING_API_EMAIL=' \
+            'CLOUDFLARE_EMAIL_SENDING_GLOBAL_API_KEY=' \
+            'CLOUDFLARE_ZONE_API_TOKEN=' \
+            'CLOUDFLARE_ZONE_ID=' \
+            >> "${GITHUB_ENV}"
+          unset \
+            CLOUDFLARE_DEPLOY_API_TOKEN \
+            CLOUDFLARE_EMAIL_SENDING_API_TOKEN \
+            CLOUDFLARE_EMAIL_SENDING_API_EMAIL \
+            CLOUDFLARE_EMAIL_SENDING_GLOBAL_API_KEY \
+            CLOUDFLARE_ZONE_API_TOKEN \
+            CLOUDFLARE_ZONE_ID
+
+      - name: Upload break-glass release evidence
+        if: always()
+        timeout-minutes: 10
+        uses: actions/upload-artifact@v4
+        with:
+          name: azylgo-v1-full-cabinet-break-glass-${{ github.run_id }}
+          path: ${{ runner.temp }}/azylgo-break-glass-evidence
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Publish break-glass deployment result
+        if: always()
+        timeout-minutes: 10
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          JOB_STATUS: ${{ job.status }}
+          CANDIDATE_SHA: ${{ inputs.candidate_sha }}
+        run: |
+          set -euo pipefail
+          if [[ ! "${CANDIDATE_SHA}" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "Skipping commit status publication because candidate_sha is invalid." >&2
+            exit 0
+          fi
+          if [[ "${JOB_STATUS}" == "success" ]]; then
+            state="success"
+            description="AzylGo full-cabinet owner break-glass deploy verified"
+          else
+            state="failure"
+            description="AzylGo full-cabinet owner break-glass deploy failed"
+          fi
+          payload="$(jq -cn \
+            --arg state "${state}" \
+            --arg context "azylgo/full-cabinet-break-glass" \
+            --arg description "${description}" \
+            --arg target_url "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}" \
+            '{state:$state,context:$context,description:$description,target_url:$target_url}')"
+          curl --silent --show-error --fail-with-body \
+            --request POST \
+            --header "Accept: application/vnd.github+json" \
+            --header "Authorization: Bearer ${GH_TOKEN}" \
+            --header "X-GitHub-Api-Version: 2022-11-28" \
+            --header "Content-Type: application/json" \
+            --data "${payload}" \
+            "${GITHUB_API_URL}/repos/${GITHUB_REPOSITORY}/statuses/${CANDIDATE_SHA}" >/dev/null
