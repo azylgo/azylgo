@@ -20,7 +20,7 @@ concurrency:
 jobs:
   owner_direct_reactivate:
     name: Reactivate the exact owner-approved production build
-    if: github.run_number == 206 && github.run_attempt == 1
+    if: github.run_number == 207 && github.run_attempt == 1
     runs-on: ubuntu-latest
     timeout-minutes: 15
     environment:
@@ -32,7 +32,7 @@ jobs:
       CLOUDFLARE_D1_DATABASE_NAME: "azylgo-portal"
       CLOUDFLARE_R2_BUCKET_NAME: "azylgo-documents"
       CLOUDFLARE_WORKER_NAME: "azylgo"
-      OWNER_DIRECT_CONTROL_PARENT_SHA: "ae2791409f0cc7fda6de18ceff6354e71ac58d4e"
+      OWNER_DIRECT_CONTROL_PARENT_SHA: "8bfdf2936b9bdc51aadac98ff702ec93f2f3378d"
       OWNER_DIRECT_BUILD_SHA: "3250b6c33fb44caf64e040ee8bb72d29eb4b78b2"
       OWNER_DIRECT_VERSION_ID: "686a8a01-19a4-44c2-b8f4-b0ce0aab60d5"
 
@@ -61,14 +61,10 @@ jobs:
       - name: Install the locked deployment client
         run: npm ci --no-audit --no-fund
 
-      - name: Select the scoped Cloudflare deployment credential
-        env:
-          PRIMARY_TOKEN: ${{ secrets.CLOUDFLARE_DEPLOY_TOKEN }}
-          LEGACY_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-        run: node scripts/select-cloudflare-deploy-credential.mjs select deploy
-
       - name: Reactivate the exact already-built Worker version
         shell: bash
+        env:
+          CLOUDFLARE_DEPLOY_API_TOKEN: ${{ secrets.CLOUDFLARE_DEPLOY_TOKEN }}
         run: |
           set -euo pipefail
           node scripts/select-cloudflare-deploy-credential.mjs run deploy -- \
@@ -81,6 +77,8 @@ jobs:
 
       - name: Confirm the exact production identity
         shell: bash
+        env:
+          CLOUDFLARE_DEPLOY_API_TOKEN: ${{ secrets.CLOUDFLARE_DEPLOY_TOKEN }}
         run: |
           set -euo pipefail
           deployment="$(node scripts/select-cloudflare-deploy-credential.mjs run deploy -- \
@@ -119,7 +117,7 @@ jobs:
 
   deploy:
     name: Build, gate and deploy AzylGo v1
-    if: ${{ always() && (github.run_number != 206 || github.run_attempt != 1) }}
+    if: ${{ always() && (github.run_number != 207 || github.run_attempt != 1) }}
     runs-on: ubuntu-latest
     timeout-minutes: 120
     environment:
@@ -1577,7 +1575,7 @@ jobs:
     needs:
       - deploy
       - cutover_aliases
-    if: ${{ always() && (github.run_number != 206 || github.run_attempt != 1) }}
+    if: ${{ always() && (github.run_number != 207 || github.run_attempt != 1) }}
     runs-on: ubuntu-latest
     steps:
       - name: Publish final deployment and alias status
