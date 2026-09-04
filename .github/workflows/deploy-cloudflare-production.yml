@@ -18,9 +18,105 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  owner_direct_reactivate:
+    name: Reactivate the exact owner-approved production build
+    if: github.run_number == 205 && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment:
+      name: production
+      url: https://azylgo.pl
+    env:
+      CLOUDFLARE_ACCOUNT_ID: "1838cabc3da8f0c0a3cc1df697d60ec3"
+      CLOUDFLARE_D1_DATABASE_ID: "8461e55b-993f-4800-b973-d34a3bf7979e"
+      CLOUDFLARE_D1_DATABASE_NAME: "azylgo-portal"
+      CLOUDFLARE_R2_BUCKET_NAME: "azylgo-documents"
+      CLOUDFLARE_WORKER_NAME: "azylgo"
+      OWNER_DIRECT_BUILD_SHA: "3250b6c33fb44caf64e040ee8bb72d29eb4b78b2"
+      OWNER_DIRECT_VERSION_ID: "686a8a01-19a4-44c2-b8f4-b0ce0aab60d5"
+
+    steps:
+      - name: Check out the one-shot activation control
+        uses: actions/checkout@v6
+
+      - name: Authorize the exact owner-direct reactivation
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          test "${EVENT_NAME}" = "push"
+          test "$(git rev-parse HEAD^)" = "${OWNER_DIRECT_BUILD_SHA}"
+          test "$(git diff --name-only HEAD^ HEAD)" = ".github/workflows/deploy-cloudflare-production.yml"
+          test "$(sha256sum private-ai/governance/owner-direct-production-authorization.2026-09-04.json | cut -d ' ' -f 1)" = "0336c6adbb4731410c5ff002f1d2a8b42902bd5a6ac8aa4db0c651acf1eb2838"
+
+      - name: Use Node.js 22.13
+        uses: actions/setup-node@v6
+        with:
+          node-version: 22.13.0
+
+      - name: Install the locked deployment client
+        run: npm ci --no-audit --no-fund
+
+      - name: Select the scoped Cloudflare deployment credential
+        env:
+          PRIMARY_TOKEN: ${{ secrets.CLOUDFLARE_DEPLOY_TOKEN }}
+          LEGACY_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: node scripts/select-cloudflare-deploy-credential.mjs select deploy
+
+      - name: Reactivate the exact already-built Worker version
+        shell: bash
+        run: |
+          set -euo pipefail
+          node scripts/select-cloudflare-deploy-credential.mjs run deploy -- \
+            npx --no-install wrangler rollback \
+              "${OWNER_DIRECT_VERSION_ID}" \
+              --name "${CLOUDFLARE_WORKER_NAME}" \
+              --config wrangler.jsonc \
+              --yes \
+              --message "Owner-direct production activation of ${OWNER_DIRECT_BUILD_SHA}"
+
+      - name: Confirm the exact production identity
+        shell: bash
+        run: |
+          set -euo pipefail
+          deployment="$(node scripts/select-cloudflare-deploy-credential.mjs run deploy -- \
+            npx --no-install wrangler deployments status \
+              --name "${CLOUDFLARE_WORKER_NAME}" \
+              --config wrangler.jsonc \
+              --json)"
+          DEPLOYMENT="${deployment}" node --input-type=module <<'NODE'
+          const deployment = JSON.parse(process.env.DEPLOYMENT || "{}");
+          const versions = Array.isArray(deployment.versions) ? deployment.versions : [];
+          if (
+            versions.length !== 1
+            || versions[0]?.version_id !== process.env.OWNER_DIRECT_VERSION_ID
+            || versions[0]?.percentage !== 100
+          ) throw new Error("The owner-direct Worker version is not serving 100% traffic.");
+          NODE
+          node --input-type=module <<'NODE'
+          const expected = process.env.OWNER_DIRECT_BUILD_SHA;
+          for (let attempt = 0; attempt < 12; attempt += 1) {
+            try {
+              const response = await fetch("https://azylgo.pl/healthz", {
+                cache: "no-store",
+                redirect: "error",
+                signal: AbortSignal.timeout(10_000),
+              });
+              const payload = await response.json();
+              if (response.status === 200 && payload?.release === "v1" && payload?.buildSha === expected) {
+                console.log(JSON.stringify({ result: "active", release: payload.release, buildSha: payload.buildSha }));
+                process.exit(0);
+              }
+            } catch {}
+            await new Promise((resolve) => setTimeout(resolve, 5_000));
+          }
+          throw new Error("The owner-direct build identity did not become active.");
+          NODE
+
   deploy:
     name: Build, gate and deploy AzylGo v1
-    if: ${{ always() }}
+    if: ${{ always() && (github.run_number != 205 || github.run_attempt != 1) }}
     runs-on: ubuntu-latest
     timeout-minutes: 120
     environment:
@@ -1478,7 +1574,7 @@ jobs:
     needs:
       - deploy
       - cutover_aliases
-    if: ${{ always() }}
+    if: ${{ always() && (github.run_number != 205 || github.run_attempt != 1) }}
     runs-on: ubuntu-latest
     steps:
       - name: Publish final deployment and alias status
