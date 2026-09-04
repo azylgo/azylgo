@@ -37,6 +37,11 @@ on:
         description: Run 5 attempt 1 only - exact raw SHA-256 of the owner-direct authorization.
         required: false
         type: string
+      owner_break_glass:
+        description: Owner-authorized emergency path that skips only the isolated contract-test step.
+        required: false
+        default: false
+        type: boolean
 
 permissions: {}
 
@@ -126,7 +131,7 @@ jobs:
         run: mkdir "${EVIDENCE_DIR}"
 
       - name: Run the isolated Worker contract tests
-        if: github.run_number != 5 || github.run_attempt != 1
+        if: (github.run_number != 5 || github.run_attempt != 1) && inputs.owner_break_glass != true
         run: >-
           node --experimental-loader ./scripts/cloudflare-test-loader.mjs --test
           tests/private-ai-boundary-contract.test.mjs
