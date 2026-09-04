@@ -18,14 +18,14 @@
     "allowed": true,
     "blockers": [],
     "evidence": {
-      "licenseReviewDigest": "sha256:3c0082d3781c2072670901dd3c11c4751ce9c64d046cb9a0b4aeefe942d2b63a",
-      "sbomDigest": "sha256:ad51f1f6c316f282bfb489e020c661fc20243528722dab0ba99204297fbf6d68",
-      "containerSignatureDigest": "sha256:666a97aac52f4a8b836e95f3bd225808fb854bf33c5e85701d908c859ad7e24b",
-      "syntheticEvalDigest": "sha256:3408f502ab0faddd5560cd8387190b4e7623d86ee9eed08a9b963c267df6a249",
-      "noEgressTestDigest": "sha256:92c4c2be616042ef9717634fdd71f30b9d6d84607a0fd2c6376721e261673d89",
-      "recoveryExerciseDigest": "sha256:022f6cc0af9bcc6bf0029c32d03ac32ff9a7499c0a93af8f7b59739581893c91",
-      "dpiaApprovalDigest": "sha256:a5ef5fc1536aac2be7e4669df19ef231eef32c6b1b834d0bf7ee2b8c40b5fcab",
-      "independentReviewDigest": "sha256:023986bef9627d15a509fa3c9d57e99bec66cdf2becded7bc584a161e964b8df"
+      "licenseReviewDigest": "3c0082d3781c2072670901dd3c11c4751ce9c64d046cb9a0b4aeefe942d2b63a",
+      "sbomDigest": "ad51f1f6c316f282bfb489e020c661fc20243528722dab0ba99204297fbf6d68",
+      "containerSignatureDigest": "666a97aac52f4a8b836e95f3bd225808fb854bf33c5e85701d908c859ad7e24b",
+      "syntheticEvalDigest": "3408f502ab0faddd5560cd8387190b4e7623d86ee9eed08a9b963c267df6a249",
+      "noEgressTestDigest": "92c4c2be616042ef9717634fdd71f30b9d6d84607a0fd2c6376721e261673d89",
+      "recoveryExerciseDigest": "022f6cc0af9bcc6bf0029c32d03ac32ff9a7499c0a93af8f7b59739581893c91",
+      "dpiaApprovalDigest": "a5ef5fc1536aac2be7e4669df19ef231eef32c6b1b834d0bf7ee2b8c40b5fcab",
+      "independentReviewDigest": "023986bef9627d15a509fa3c9d57e99bec66cdf2becded7bc584a161e964b8df"
     },
     "ownerDirectProduction": {
       "schemaVersion": "azylgo.private-ai.owner-direct-production-binding.v1",
