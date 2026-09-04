@@ -1,0 +1,40 @@
+.state {
+  padding: clamp(1.25rem, 4vw, 2.5rem);
+  display: grid;
+  justify-items: start;
+  gap: .65rem;
+  border: 1px solid color-mix(in srgb, var(--azyl-ink, #132d36) 14%, transparent);
+  border-radius: 1.1rem;
+  background: color-mix(in srgb, var(--human-paper, #f7f3ea) 82%, white);
+}
+
+.state h2,
+.state p {
+  margin: 0;
+}
+
+.state p {
+  max-inline-size: 65ch;
+  line-height: 1.55;
+}
+
+.failure {
+  border-color: color-mix(in srgb, var(--warning-amber, #e9a23b) 45%, transparent);
+}
+
+.reference {
+  font-size: .82rem;
+  overflow-wrap: anywhere;
+}
+
+.retry {
+  min-block-size: 2.75rem;
+  padding: .65rem 1rem;
+  border: 0;
+  border-radius: .7rem;
+  background: var(--route-blue, #3478f6);
+  color: white;
+  font: inherit;
+  font-weight: 750;
+  cursor: pointer;
+}

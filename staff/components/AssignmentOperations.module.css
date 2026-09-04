@@ -1,0 +1,112 @@
+.panel {
+  padding: clamp(1rem, 3vw, 1.5rem);
+  display: grid;
+  gap: 1rem;
+  border: 1px solid color-mix(in srgb, var(--route-blue, #3478f6) 30%, var(--border, #ccd8dc));
+  border-radius: 1rem;
+  background: color-mix(in srgb, var(--route-blue, #3478f6) 4%, var(--white, #fff));
+}
+
+.panel h2 {
+  margin: 0;
+}
+
+.form {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr)) auto;
+  align-items: end;
+  gap: .7rem;
+}
+
+.form label {
+  min-inline-size: 0;
+  display: grid;
+  gap: .35rem;
+  font-size: .78rem;
+  font-weight: 750;
+}
+
+.form input,
+.form select,
+.form button,
+.controls button {
+  min-block-size: 2.75rem;
+  max-inline-size: 100%;
+  padding: .55rem .75rem;
+  border: 1px solid var(--border, #ccd8dc);
+  border-radius: .65rem;
+  background: var(--white, #fff);
+  color: var(--azyl-ink, #132d36);
+  font: inherit;
+}
+
+.form button,
+.controls button {
+  border-color: color-mix(in srgb, var(--route-blue, #3478f6) 50%, transparent);
+  background: var(--route-blue, #3478f6);
+  color: var(--white, #fff);
+  cursor: pointer;
+  font-weight: 800;
+}
+
+.list {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: grid;
+  gap: .7rem;
+}
+
+.card {
+  padding: .85rem;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  border: 1px solid var(--border, #ccd8dc);
+  border-radius: .75rem;
+  background: var(--white, #fff);
+}
+
+.card > div:first-child {
+  min-inline-size: 0;
+  display: grid;
+  gap: .25rem;
+  overflow-wrap: anywhere;
+}
+
+.controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .5rem;
+}
+
+.controls button[data-kind="danger"] {
+  border-color: color-mix(in srgb, var(--danger-red, #9c2f2f) 55%, transparent);
+  background: color-mix(in srgb, var(--danger-red, #9c2f2f) 12%, white);
+  color: var(--danger-red, #7b2020);
+}
+
+.form button:disabled,
+.form input:disabled,
+.form select:disabled,
+.controls button:disabled {
+  cursor: not-allowed;
+  opacity: .55;
+}
+
+@media (max-width: 52rem) {
+  .form {
+    grid-template-columns: 1fr;
+  }
+
+  .card {
+    align-items: stretch;
+    display: grid;
+  }
+
+  .form button,
+  .controls button {
+    inline-size: 100%;
+  }
+}

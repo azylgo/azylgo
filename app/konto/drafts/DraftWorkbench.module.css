@@ -1,0 +1,223 @@
+.page {
+  inline-size: min(100%, 70rem);
+  margin-inline: auto;
+  display: grid;
+  gap: 1.5rem;
+}
+
+.intro {
+  padding-block-end: 1.5rem;
+  border-block-end: 1px solid color-mix(in srgb, var(--azyl-ink, #132d36) 16%, transparent);
+}
+
+.intro p,
+.intro h1,
+.intro div {
+  margin: 0;
+}
+
+.intro > p {
+  color: var(--route-blue, #3478f6);
+  font-size: .78rem;
+  font-weight: 850;
+  letter-spacing: .11em;
+  text-transform: uppercase;
+}
+
+.intro h1 {
+  max-inline-size: 24ch;
+  margin-block-start: .55rem;
+  font-size: clamp(2rem, 6vw, 4rem);
+  line-height: 1;
+  letter-spacing: -.04em;
+  overflow-wrap: anywhere;
+}
+
+.intro div {
+  max-inline-size: 66ch;
+  margin-block-start: 1rem;
+  line-height: 1.65;
+}
+
+.notice,
+.notSubmitted,
+.processing,
+.failure,
+.specificError {
+  margin: 0;
+  padding: 1rem 1.1rem;
+  border: 1px solid color-mix(in srgb, var(--route-blue, #3478f6) 24%, transparent);
+  border-radius: .85rem;
+  background: color-mix(in srgb, var(--route-blue, #3478f6) 7%, white);
+  line-height: 1.55;
+}
+
+.notSubmitted,
+.failure,
+.specificError {
+  border-color: color-mix(in srgb, #b06b00 34%, transparent);
+  background: color-mix(in srgb, #f6b94b 12%, white);
+}
+
+.processing h2,
+.processing p,
+.failure h2,
+.failure p {
+  margin: 0;
+}
+
+.processing p,
+.failure p {
+  margin-block-start: .5rem;
+}
+
+.createCard {
+  display: grid;
+  gap: .8rem;
+  padding: 1.25rem;
+  border: 1px solid color-mix(in srgb, var(--azyl-ink, #132d36) 16%, transparent);
+  border-radius: 1rem;
+  background: white;
+}
+
+.createCard label {
+  font-weight: 800;
+}
+
+.createCard select {
+  min-block-size: 3rem;
+  padding-inline: .85rem;
+  border: 1px solid color-mix(in srgb, var(--azyl-ink, #132d36) 34%, transparent);
+  border-radius: .7rem;
+  background: white;
+  color: inherit;
+  font: inherit;
+}
+
+.createCard button,
+.actionBar button {
+  min-block-size: 2.85rem;
+  padding: .7rem 1.15rem;
+  border: 1px solid var(--route-blue, #3478f6);
+  border-radius: .7rem;
+  background: var(--route-blue, #3478f6);
+  color: white;
+  font: inherit;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.createCard button {
+  justify-self: end;
+}
+
+.createCard button:disabled,
+.actionBar button:disabled {
+  cursor: wait;
+  opacity: .58;
+}
+
+.createCard select:focus-visible,
+.createCard button:focus-visible,
+.actionBar button:focus-visible,
+.sources a:focus-visible {
+  outline: 3px solid color-mix(in srgb, var(--route-blue, #3478f6) 28%, transparent);
+  outline-offset: 2px;
+}
+
+.draftBody {
+  padding: clamp(1.15rem, 4vw, 2.5rem);
+  border: 1px solid color-mix(in srgb, var(--azyl-ink, #132d36) 18%, transparent);
+  border-radius: .7rem;
+  background: var(--human-paper, #f7f3ea);
+  box-shadow: 0 .8rem 2rem color-mix(in srgb, var(--azyl-ink, #132d36) 8%, transparent);
+}
+
+.draftBody h2,
+.sources h2 {
+  margin-block: 0 1rem;
+}
+
+.draftBody p {
+  max-inline-size: 75ch;
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  line-height: 1.75;
+}
+
+.draftBody p + p {
+  margin-block-start: 1rem;
+}
+
+.sources ol {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: .8rem;
+}
+
+.sources li {
+  padding: 1rem;
+  border: 1px solid color-mix(in srgb, var(--azyl-ink, #132d36) 14%, transparent);
+  border-radius: .85rem;
+  background: white;
+}
+
+.sources h3,
+.sources p,
+.sources blockquote {
+  margin: 0;
+}
+
+.sources blockquote {
+  margin-block-start: .6rem;
+  padding-inline-start: .85rem;
+  border-inline-start: .25rem solid color-mix(in srgb, var(--route-blue, #3478f6) 45%, transparent);
+  line-height: 1.55;
+}
+
+.sources p {
+  margin-block-start: .6rem;
+  line-height: 1.5;
+}
+
+.sources a {
+  color: var(--route-blue, #3478f6);
+  font-weight: 750;
+}
+
+.actionBar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: .75rem;
+}
+
+.reviewStatus {
+  margin: 0;
+  padding: .7rem 1rem;
+  border-radius: 999px;
+  background: color-mix(in srgb, #20835b 12%, white);
+  color: #14563f;
+  font-weight: 750;
+}
+
+@media (max-width: 34rem) {
+  .createCard button,
+  .actionBar button {
+    inline-size: 100%;
+  }
+
+  .actionBar {
+    display: grid;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .page * {
+    scroll-behavior: auto;
+  }
+}

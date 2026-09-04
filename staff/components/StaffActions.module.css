@@ -1,0 +1,143 @@
+.panel {
+  padding: clamp(1rem, 3vw, 1.5rem);
+  display: grid;
+  gap: 1rem;
+  border: 1px solid color-mix(in srgb, var(--route-blue) 32%, var(--border));
+  border-radius: 1rem;
+  background: color-mix(in srgb, var(--route-blue) 5%, var(--white));
+}
+
+.panel h2,
+.panel h3,
+.panel p {
+  margin: 0;
+}
+
+.intro {
+  max-inline-size: 68ch;
+  line-height: 1.55;
+}
+
+.list {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: grid;
+  gap: .75rem;
+}
+
+.card {
+  min-inline-size: 0;
+  padding: 1rem;
+  display: grid;
+  gap: .8rem;
+  border: 1px solid var(--border);
+  border-radius: .85rem;
+  background: var(--white);
+}
+
+.cardHeader {
+  display: flex;
+  align-items: start;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.cardHeader h3,
+.identifier {
+  overflow-wrap: anywhere;
+}
+
+.identifier {
+  color: color-mix(in srgb, var(--azyl-ink) 65%, transparent);
+  font-size: .78rem;
+}
+
+.controls,
+.form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: .65rem;
+}
+
+.field {
+  min-inline-size: min(100%, 12rem);
+  display: grid;
+  gap: .35rem;
+  font-size: .78rem;
+  font-weight: 750;
+}
+
+.field select,
+.field input {
+  min-block-size: 2.75rem;
+  max-inline-size: 100%;
+  padding: .55rem .7rem;
+  border: 1px solid var(--border);
+  border-radius: .65rem;
+  background: var(--white);
+  color: var(--azyl-ink);
+  font: inherit;
+}
+
+.button {
+  min-block-size: 2.75rem;
+  padding: .6rem .9rem;
+  border: 1px solid color-mix(in srgb, var(--route-blue) 48%, transparent);
+  border-radius: .65rem;
+  background: var(--route-blue);
+  color: var(--white);
+  cursor: pointer;
+  font-weight: 800;
+}
+
+.buttonSecondary {
+  background: var(--white);
+  color: var(--route-blue);
+}
+
+.buttonDanger {
+  border-color: color-mix(in srgb, var(--danger-red, #9c2f2f) 55%, transparent);
+  background: color-mix(in srgb, var(--danger-red, #9c2f2f) 12%, white);
+  color: var(--danger-red, #7b2020);
+}
+
+.button:disabled,
+.field select:disabled,
+.field input:disabled {
+  cursor: not-allowed;
+  opacity: .55;
+}
+
+.notice {
+  padding: .8rem 1rem;
+  border-radius: .75rem;
+  background: color-mix(in srgb, var(--safe-mint) 26%, white);
+  line-height: 1.5;
+}
+
+.notice[data-kind="error"] {
+  background: color-mix(in srgb, var(--warning-amber) 24%, white);
+}
+
+@media (max-width: 36rem) {
+  .cardHeader,
+  .controls,
+  .form {
+    display: grid;
+  }
+
+  .button,
+  .field,
+  .field select,
+  .field input {
+    inline-size: 100%;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .button {
+    scroll-behavior: auto;
+  }
+}

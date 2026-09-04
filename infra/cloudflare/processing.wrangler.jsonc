@@ -1,0 +1,79 @@
+{
+  "$schema": "../../node_modules/wrangler/config-schema.json",
+  "name": "azylgo-processing-eu",
+  "main": "../../worker/dossier-processing-entry.ts",
+  "compatibility_date": "2026-08-31",
+  "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": false,
+  "preview_urls": false,
+  "vars": {
+    "INTAKE_PROCESSOR_VERSION": "intake-r1",
+    "DOSSIER_PROCESSOR_RELEASE": "dossier-processing-v1"
+  },
+  "triggers": { "crons": ["*/5 * * * *"] },
+  "d1_databases": [
+    { "binding": "DB", "database_name": "azylgo-portal", "database_id": "__CORE_D1_ID__", "remote": true }
+  ],
+  "r2_buckets": [
+    { "binding": "BUCKET", "bucket_name": "azylgo-documents", "jurisdiction": "eu", "remote": true },
+    { "binding": "DERIVATIVES", "bucket_name": "azylgo-derivatives-eu", "jurisdiction": "eu", "remote": true }
+  ],
+  "images": { "binding": "IMAGES" },
+  "containers": [
+    {
+      "name": "azylgo-intake-processor",
+      "class_name": "IntakeProcessorContainer",
+      "image": "../../containers/intake-processing/Dockerfile",
+      "image_build_context": "../../containers/intake-processing",
+      "instance_type": "standard-3",
+      "max_instances": 10,
+      "scheduling_policy": "regional",
+      "ssh": { "enabled": false },
+      "constraints": { "jurisdiction": "eu", "regions": ["EEUR", "WEUR"] },
+      "rollout_step_percentage": 25,
+      "rollout_kind": "full_auto"
+    }
+  ],
+  "durable_objects": {
+    "bindings": [{ "name": "INTAKE_PROCESSOR", "class_name": "IntakeProcessorContainer" }]
+  },
+  "migrations": [
+    { "tag": "processing-container-v1", "new_sqlite_classes": ["IntakeProcessorContainer"] }
+  ],
+  "workflows": [
+    { "binding": "DOCUMENT_PROCESSING_WORKFLOW", "name": "azylgo-document-processing-eu", "class_name": "DocumentProcessingWorkflow" }
+  ],
+  "services": [
+    { "binding": "PRIVATE_AI_SERVICE", "service": "azylgo-private-ai-eu" }
+  ],
+  "queues": {
+    "producers": [
+      { "binding": "DOCUMENT_PROCESSING_QUEUE", "queue": "azylgo-document-processing-eu" }
+    ],
+    "consumers": [
+      {
+        "queue": "azylgo-document-processing-eu",
+        "type": "worker",
+        "max_batch_size": 5,
+        "max_batch_timeout": 5,
+        "max_retries": 5,
+        "dead_letter_queue": "azylgo-document-processing-dlq-eu",
+        "max_concurrency": 5,
+        "visibility_timeout_ms": 900000,
+        "retry_delay": 30
+      }
+    ]
+  },
+  "secrets_store_secrets": [
+    { "binding": "INTAKE_PII_KEY", "store_id": "__SECRETS_STORE_ID__", "secret_name": "azylgo-intake-pii-current" },
+    { "binding": "NORMALIZED_PDF_CALLBACK_HMAC", "store_id": "__SECRETS_STORE_ID__", "secret_name": "azylgo-normalized-pdf-callback-hmac" }
+  ],
+  "analytics_engine_datasets": [
+    { "binding": "PROCESSING_METRICS", "dataset": "azylgo_safe_operations" }
+  ],
+  "observability": {
+    "enabled": true,
+    "logs": { "enabled": true, "head_sampling_rate": 1, "invocation_logs": true },
+    "traces": { "enabled": true, "head_sampling_rate": 0.01 }
+  }
+}

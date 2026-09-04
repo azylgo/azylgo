@@ -1,6 +1,7 @@
 /** Cloudflare Worker entry point for the vinext-starter template. */
 import { handleImageOptimization, DEFAULT_DEVICE_SIZES, DEFAULT_IMAGE_SIZES } from "vinext/server/image-optimization";
 import handler from "vinext/server/app-router-entry";
+import { isRetiredPublicSurfacePath } from "../lib/public-route-boundary";
 import { AZYLGO_RELEASE } from "../lib/release";
 import { reconcileStaleReleaseSmoke } from "../lib/release-smoke-reconciler";
 import { reconcileExpiredV118Uploads } from "../db/v118-cleanup";
@@ -169,6 +170,24 @@ function healthResponse(request: Request, env: Env) {
   });
 }
 
+/**
+ * Internal operations and reviewer tools are served only by the Access-protected
+ * staff Worker. Rejecting these apex paths before the App Router runs stops the
+ * public cabinet catch-all from revealing them through an auth redirect.
+ */
+function retiredSurfaceNotFound(request: Request, env: Env) {
+  return withSecurityHeaders(request, new Response(
+    request.method === "HEAD" ? null : "Not found",
+    {
+      status: 404,
+      headers: {
+        "cache-control": "private, no-store, max-age=0",
+        "content-type": "text/plain; charset=utf-8",
+      },
+    },
+  ), env);
+}
+
 const worker = {
   async email(message: ForwardableEmailMessage, env: Env): Promise<void> {
     await handleReleaseSmokeEmail(message, env);
@@ -233,6 +252,10 @@ const worker = {
     const url = new URL(request.url);
     const canonicalRedirect = canonicalPublicHostRedirect(url);
     if (canonicalRedirect) return canonicalRedirect;
+
+    if (isRetiredPublicSurfacePath(url.pathname)) {
+      return retiredSurfaceNotFound(request, env);
+    }
 
     if (url.pathname === "/healthz" && (request.method === "GET" || request.method === "HEAD")) {
       return withSecurityHeaders(request, healthResponse(request, env), env);

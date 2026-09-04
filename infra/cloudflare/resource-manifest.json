@@ -1,0 +1,59 @@
+{
+  "schemaVersion": 1,
+  "dataBoundary": "eu",
+  "origins": {
+    "public": "azylgo.pl",
+    "staff": "staff.azylgo.pl",
+    "staffAccessRequired": true
+  },
+  "workers": [
+    { "name": "azylgo-staff", "public": true, "access": "cloudflare-access-and-worker-jwt" },
+    { "name": "azylgo-processing-eu", "public": false, "data": "restricted" },
+    { "name": "azylgo-exports-eu", "public": false, "data": "restricted" },
+    { "name": "azylgo-deletions-eu", "public": false, "data": "restricted", "state": "active" },
+    { "name": "azylgo-maintenance-eu", "public": false, "data": "opaque-only" },
+    { "name": "azylgo-notifications-eu", "public": false, "data": "resolved-at-delivery" },
+    { "name": "azylgo-audit-eu", "public": false, "data": "metadata-only" },
+    { "name": "azylgo-private-ai-eu", "public": false, "data": "sealed-content-gateway", "state": "pending-attestation", "mode": "inference-only", "trainingAllowed": false }
+  ],
+  "r2": [
+    { "name": "azylgo-documents", "jurisdiction": "eu", "publicAccess": false, "authority": "existing-originals-bucket" },
+    { "name": "azylgo-derivatives-eu", "jurisdiction": "eu", "publicAccess": false, "abortIncompleteMultipartUploadsAfterSeconds": 86400 },
+    { "name": "azylgo-exports-eu", "jurisdiction": "eu", "publicAccess": false },
+    { "name": "azylgo-audit-archive-eu", "jurisdiction": "eu", "publicAccess": false, "objectLock": true }
+  ],
+  "queues": [
+    { "name": "azylgo-document-processing-eu", "payload": "opaque-job-id", "dlq": "azylgo-document-processing-dlq-eu" },
+    { "name": "azylgo-dossier-exports-eu", "payload": "opaque-export-id", "dlq": "azylgo-dossier-exports-dlq-eu" },
+    { "name": "azylgo-dossier-deletions-eu", "payload": "opaque-job-id", "dlq": "azylgo-dossier-deletions-dlq-eu" },
+    { "name": "azylgo-notifications-eu", "payload": "opaque-job-id", "dlq": "azylgo-notifications-dlq-eu" }
+  ],
+  "externalAi": {
+    "dossierContentAllowed": false,
+    "bindingsAllowedOnContentWorkers": false
+  },
+  "privateAi": {
+    "runtimeEgress": "default-deny",
+    "runtimeTransport": "workers-vpc-private-tunnel-hmac",
+    "dossierPayload": "sealed-only",
+    "modelRevisionAndDigestRequired": true,
+    "challengerPromotion": "synthetic-eval-only",
+    "realDossierEvalAllowed": false
+  },
+  "internalServiceAuth": {
+    "notificationResolver": "service-binding-plus-hmac",
+    "secretName": "azylgo-internal-notification-hmac",
+    "publicHostnameRejected": true
+  },
+  "requiredControlPlaneGates": [
+    "cloudflare-access-policy-staff",
+    "r2-public-access-disabled",
+    "r2-eu-jurisdiction-evidence",
+    "r2-derivatives-incomplete-multipart-abort-lifecycle",
+    "audit-archive-object-lock",
+    "email-sender-verified",
+    "queue-and-dlq-created",
+    "d1-backup-and-restore-drill",
+    "worker-service-bindings-resolved"
+  ]
+}

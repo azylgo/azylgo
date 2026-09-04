@@ -1,0 +1,223 @@
+.page {
+  inline-size: min(100%, 72rem);
+  margin-inline: auto;
+  display: grid;
+  gap: 1.5rem;
+}
+
+.intro {
+  padding-block-end: 1.5rem;
+  border-block-end: 1px solid color-mix(in srgb, var(--azyl-ink) 16%, transparent);
+}
+
+.intro h1,
+.intro p {
+  margin: 0;
+}
+
+.intro h1 {
+  max-inline-size: 22ch;
+  font-size: clamp(2rem, 6vw, 4.2rem);
+  letter-spacing: -.04em;
+  line-height: 1;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+}
+
+.eyebrow {
+  margin-block-end: .65rem !important;
+  color: var(--route-blue);
+  font-size: .78rem;
+  font-weight: 850;
+  letter-spacing: .11em;
+  text-transform: uppercase;
+}
+
+.lead {
+  max-inline-size: 68ch;
+  margin-block-start: 1rem !important;
+  color: color-mix(in srgb, var(--azyl-ink) 78%, transparent);
+  line-height: 1.65;
+}
+
+.state,
+.readOnly {
+  padding: clamp(1.25rem, 4vw, 2rem);
+  display: grid;
+  justify-items: start;
+  gap: .65rem;
+  border: 1px solid color-mix(in srgb, var(--warning-amber) 45%, transparent);
+  border-radius: 1.1rem;
+  background: color-mix(in srgb, var(--human-paper) 82%, white);
+}
+
+.state h2,
+.state p,
+.readOnly h2,
+.readOnly p {
+  margin: 0;
+}
+
+.state p,
+.readOnly p {
+  max-inline-size: 68ch;
+  line-height: 1.55;
+}
+
+.state button {
+  min-block-size: 2.75rem;
+  padding: .65rem 1rem;
+  border: 0;
+  border-radius: .7rem;
+  background: var(--route-blue);
+  color: var(--white);
+  cursor: pointer;
+  font-weight: 750;
+}
+
+.reference {
+  font-size: .82rem;
+  overflow-wrap: anywhere;
+}
+
+.loaded {
+  display: grid;
+  gap: 1.5rem;
+}
+
+.metrics {
+  margin: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+  gap: .75rem;
+}
+
+.metrics > div {
+  min-block-size: 8rem;
+  padding: 1rem;
+  display: grid;
+  align-content: space-between;
+  gap: 1rem;
+  border: 1px solid var(--border);
+  border-radius: 1rem;
+  background: var(--white);
+}
+
+.metrics dt {
+  color: color-mix(in srgb, var(--azyl-ink) 72%, transparent);
+  font-size: .85rem;
+  font-weight: 700;
+}
+
+.metrics dd {
+  margin: 0;
+  font-size: clamp(1.35rem, 4vw, 2.2rem);
+  font-weight: 850;
+  overflow-wrap: anywhere;
+}
+
+.section {
+  display: grid;
+  gap: .85rem;
+}
+
+.sectionHeading {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.sectionHeading h2 {
+  margin: 0;
+  font-size: 1.35rem;
+}
+
+.sectionHeading span {
+  font-size: .8rem;
+  font-weight: 750;
+}
+
+.items {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: grid;
+  gap: .75rem;
+}
+
+.item {
+  padding: 1rem;
+  display: grid;
+  gap: .9rem;
+  border: 1px solid var(--border);
+  border-radius: 1rem;
+  background: var(--white);
+}
+
+.item h3 {
+  margin: 0;
+  font-size: 1rem;
+  overflow-wrap: anywhere;
+}
+
+.item dl {
+  margin: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+  gap: .7rem;
+}
+
+.item dl > div {
+  min-inline-size: 0;
+  display: grid;
+  align-content: start;
+  gap: .15rem;
+}
+
+.item dt {
+  color: color-mix(in srgb, var(--azyl-ink) 65%, transparent);
+  font-size: .75rem;
+  font-weight: 700;
+}
+
+.item dd {
+  margin: 0;
+  font-size: .88rem;
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+
+.statusField dd {
+  justify-self: start;
+  padding: .25rem .5rem;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--safe-mint) 24%, white);
+}
+
+.sectionEmpty {
+  margin: 0;
+  padding: 1rem;
+  border: 1px solid var(--border);
+  border-radius: 1rem;
+  background: var(--white);
+}
+
+.readOnly {
+  border-color: var(--border);
+  background: color-mix(in srgb, var(--soft) 65%, white);
+}
+
+.readOnly h2 {
+  font-size: 1rem;
+}
+
+@media (max-width: 30rem) {
+  .sectionHeading {
+    display: grid;
+  }
+
+  .item dl {
+    grid-template-columns: 1fr;
+  }
+}

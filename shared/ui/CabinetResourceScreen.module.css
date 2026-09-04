@@ -1,0 +1,236 @@
+.page {
+  inline-size: min(100%, 70rem);
+  margin-inline: auto;
+  display: grid;
+  gap: 1.5rem;
+}
+
+.intro {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 1.5rem;
+  padding-block-end: 1.5rem;
+  border-block-end: 1px solid color-mix(in srgb, var(--azyl-ink, #132d36) 16%, transparent);
+}
+
+.intro h1,
+.intro p {
+  margin: 0;
+}
+
+.intro h1 {
+  max-inline-size: 18ch;
+  font-size: clamp(2rem, 6vw, 4.4rem);
+  line-height: .98;
+  letter-spacing: -.04em;
+  text-wrap: balance;
+}
+
+.eyebrow {
+  margin-block-end: .65rem !important;
+  color: var(--route-blue, #3478f6);
+  font-size: .78rem;
+  font-weight: 850;
+  letter-spacing: .11em;
+  text-transform: uppercase;
+}
+
+.lead {
+  max-inline-size: 66ch;
+  margin-block-start: 1rem !important;
+  line-height: 1.65;
+  color: color-mix(in srgb, var(--azyl-ink, #132d36) 78%, transparent);
+}
+
+.primary,
+.commandBar button {
+  min-block-size: 2.9rem;
+  padding: .7rem 1rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 1rem;
+  border: 0;
+  border-radius: .75rem;
+  background: var(--route-blue, #3478f6);
+  color: white;
+  text-decoration: none;
+  font: inherit;
+  font-weight: 780;
+  cursor: pointer;
+}
+
+.count {
+  margin: 0 0 .75rem;
+  font-size: .82rem;
+  font-weight: 750;
+}
+
+.cards {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 19rem), 1fr));
+  gap: 1rem;
+}
+
+.card,
+.detail,
+.statusPanel,
+.countGrid > div {
+  border: 1px solid color-mix(in srgb, var(--azyl-ink, #132d36) 14%, transparent);
+  border-radius: 1rem;
+  background: color-mix(in srgb, var(--human-paper, #f7f3ea) 76%, white);
+}
+
+.card {
+  min-block-size: 11rem;
+  padding: 1.15rem;
+  display: flex;
+  flex-direction: column;
+  gap: .8rem;
+  color: inherit;
+  text-decoration: none;
+}
+
+a.card:hover {
+  border-color: var(--route-blue, #3478f6);
+  box-shadow: 0 .7rem 1.8rem color-mix(in srgb, var(--route-blue, #3478f6) 12%, transparent);
+}
+
+.card h2,
+.card p,
+.detail h2,
+.detail p {
+  margin: 0;
+}
+
+.card h2,
+.detail h2 {
+  font-size: 1.12rem;
+  overflow-wrap: anywhere;
+}
+
+.cardHeading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: .75rem;
+}
+
+.status {
+  padding: .3rem .5rem;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--safe-mint, #67d7b2) 24%, white);
+  font-size: .72rem;
+  font-weight: 760;
+  overflow-wrap: anywhere;
+}
+
+.meta {
+  margin: auto 0 0;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: .25rem .65rem;
+  font-size: .8rem;
+}
+
+.meta dt {
+  font-weight: 750;
+}
+
+.meta dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.open {
+  margin-block-start: auto;
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+  color: var(--route-blue, #3478f6);
+  font-weight: 750;
+}
+
+.overview {
+  display: grid;
+  gap: 1rem;
+}
+
+.statusPanel {
+  padding: 1.25rem;
+  display: grid;
+  gap: .35rem;
+}
+
+.statusPanel > span,
+.statusPanel > small {
+  color: color-mix(in srgb, var(--azyl-ink, #132d36) 68%, transparent);
+}
+
+.statusPanel > strong {
+  font-size: clamp(1.45rem, 4vw, 2.2rem);
+  overflow-wrap: anywhere;
+}
+
+.countGrid {
+  margin: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr));
+  gap: .75rem;
+}
+
+.countGrid > div {
+  padding: 1rem;
+}
+
+.countGrid dt {
+  text-transform: capitalize;
+  overflow-wrap: anywhere;
+}
+
+.countGrid dd {
+  margin: .4rem 0 0;
+  font-size: 2rem;
+  font-weight: 850;
+}
+
+.detail {
+  padding: clamp(1.25rem, 4vw, 2rem);
+  display: grid;
+  gap: 1rem;
+}
+
+.commandBar {
+  padding-block-start: 1rem;
+  display: flex;
+  justify-content: flex-end;
+  border-block-start: 1px solid color-mix(in srgb, var(--azyl-ink, #132d36) 14%, transparent);
+}
+
+.commandBar button:disabled {
+  opacity: .65;
+  cursor: wait;
+}
+
+@media (max-width: 42rem) {
+  .intro {
+    grid-template-columns: 1fr;
+    align-items: start;
+  }
+
+  .primary {
+    inline-size: 100%;
+  }
+
+  .cardHeading {
+    display: grid;
+  }
+
+  .status {
+    justify-self: start;
+  }
+}

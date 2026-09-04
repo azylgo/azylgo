@@ -27,7 +27,23 @@ const localBindingConfig = {
       binding: "BUCKET",
       bucket_name: "azylgo-local-documents",
     },
+    {
+      binding: "DERIVATIVES",
+      bucket_name: "azylgo-local-derivatives",
+    },
+    {
+      binding: "EXPORTS",
+      bucket_name: "azylgo-local-exports",
+    },
   ],
+  queues: {
+    producers: [
+      { binding: "DOCUMENT_PROCESSING_QUEUE", queue: "azylgo-local-document-processing" },
+      { binding: "NOTIFICATION_QUEUE", queue: "azylgo-local-notifications" },
+      { binding: "DOSSIER_EXPORT_QUEUE", queue: "azylgo-local-dossier-exports" },
+      { binding: "DOSSIER_DELETION_QUEUE", queue: "azylgo-local-dossier-deletions" },
+    ],
+  },
 };
 
 // Workers Builds provisions account-owned resources from these draft bindings.
@@ -61,7 +77,23 @@ const productionBindingConfig = {
       binding: "BUCKET",
       bucket_name: "azylgo-documents",
     },
+    {
+      binding: "DERIVATIVES",
+      bucket_name: "azylgo-derivatives-eu",
+    },
+    {
+      binding: "EXPORTS",
+      bucket_name: "azylgo-exports-eu",
+    },
   ],
+  queues: {
+    producers: [
+      { binding: "DOCUMENT_PROCESSING_QUEUE", queue: "azylgo-document-processing-eu" },
+      { binding: "NOTIFICATION_QUEUE", queue: "azylgo-notifications-eu" },
+      { binding: "DOSSIER_EXPORT_QUEUE", queue: "azylgo-dossier-exports-eu" },
+      { binding: "DOSSIER_DELETION_QUEUE", queue: "azylgo-dossier-deletions-eu" },
+    ],
+  },
 };
 
 export default defineConfig(async () => {

@@ -190,6 +190,97 @@
       "when": 1788310800000,
       "tag": "0026_private_ai_analysis_receipts",
       "breakpoints": true
+    },
+    {
+      "idx": 27,
+      "version": "6",
+      "when": 1788314400000,
+      "tag": "0027_dossier_core_and_legacy_links",
+      "breakpoints": true
+    },
+    {
+      "idx": 28,
+      "version": "6",
+      "when": 1788318000000,
+      "tag": "0028_dossier_documents_and_provenance",
+      "breakpoints": true
+    },
+    {
+      "idx": 29,
+      "version": "6",
+      "when": 1788321600000,
+      "tag": "0029_dossier_processing_and_candidates",
+      "breakpoints": true
+    },
+    {
+      "idx": 30,
+      "version": "6",
+      "when": 1788325200000,
+      "tag": "0030_dossier_evidence_proceedings_and_deadlines",
+      "breakpoints": true
+    },
+    {
+      "idx": 31,
+      "version": "6",
+      "when": 1788328800000,
+      "tag": "0031_dossier_iam_grants_and_audit",
+      "breakpoints": true
+    },
+    {
+      "idx": 32,
+      "version": "6",
+      "when": 1788332400000,
+      "tag": "0032_dossier_reviews_and_collaboration",
+      "breakpoints": true
+    },
+    {
+      "idx": 33,
+      "version": "6",
+      "when": 1788336000000,
+      "tag": "0033_dossier_drafts_exports_and_submissions",
+      "breakpoints": true
+    },
+    {
+      "idx": 34,
+      "version": "6",
+      "when": 1788339600000,
+      "tag": "0034_dossier_privacy_retention_and_deletion",
+      "breakpoints": true
+    },
+    {
+      "idx": 35,
+      "version": "6",
+      "when": 1788343200000,
+      "tag": "0035_dossier_governance_and_operations",
+      "breakpoints": true
+    },
+    {
+      "idx": 36,
+      "version": "6",
+      "when": 1788346800000,
+      "tag": "0036_dossier_integrity_guards",
+      "breakpoints": true
+    },
+    {
+      "idx": 37,
+      "version": "6",
+      "when": 1788350400000,
+      "tag": "0037_dossier_admin_exports_and_delivery",
+      "breakpoints": true
+    },
+    {
+      "idx": 38,
+      "version": "6",
+      "when": 1788354000000,
+      "tag": "0038_dossier_document_assembly",
+      "breakpoints": true
+    },
+    {
+      "idx": 39,
+      "version": "6",
+      "when": 1788357600000,
+      "tag": "0039_dossier_grounded_drafting",
+      "breakpoints": true
     }
   ]
 }

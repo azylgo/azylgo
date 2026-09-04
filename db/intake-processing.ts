@@ -54,6 +54,32 @@ export type IntakeProcessingJob = {
   runCount: number;
 };
 
+export type IntakeProcessingImportMetadata = {
+  state: "ready";
+  jobId: string;
+  runId: string;
+  processorVersion: string;
+  pageCount: number;
+};
+
+export type IntakeProcessingImportInspection =
+  | IntakeProcessingImportMetadata
+  | { state: "pending" }
+  | { state: "missing" }
+  | { state: "rejected"; failureCode: string }
+  | { state: "invalid"; failureCode: string };
+
+export type IntakeProcessingImportPage = {
+  pageNumber: number;
+  status: IntakeProcessingPageCandidate["status"];
+  confidenceBps: number | null;
+  language: IntakeProcessingPageCandidate["language"];
+  engine: string;
+  text: string;
+  boxes: IntakeProcessingPageCandidate["boxes"];
+  checksumSha256: string;
+};
+
 type JobDbRow = {
   id: string;
   source_kind: IntakeProcessingSourceKind;
@@ -404,6 +430,17 @@ async function authorizeRun(jobId: string, runId: string, token: string): Promis
   };
 }
 
+export async function authorizeIntakeProcessingRun(jobId: string, runId: string, token: string) {
+  const run = await authorizeRun(jobId, runId, token);
+  return {
+    jobId: run.jobId,
+    runId: run.runId,
+    sourceKind: run.sourceKind,
+    contentType: run.contentType,
+    sizeBytes: run.sizeBytes,
+  };
+}
+
 export async function getAuthorizedIntakeProcessingSource(jobId: string, runId: string, token: string) {
   const run = await authorizeRun(jobId, runId, token);
   if (!run.sourceAvailable) throw new IntakeProcessingStorageError("SOURCE_NOT_STORED");
@@ -525,6 +562,172 @@ export async function readOwnedIntakeProcessingPageCandidates(
     failureCode: job.failureCode,
     pages,
   };
+}
+
+const SAFE_IMPORT_SEGMENT = /^[A-Za-z0-9:_-]{8,160}$/;
+
+/**
+ * Internal, content-free readiness inspection used by the dossier isolation
+ * stage. The caller must still page through and decrypt every candidate before
+ * publishing dossier artifacts.
+ */
+export async function inspectIntakeProcessingImport(input: {
+  db: D1Database;
+  sourceRefId: string;
+  accountId: string;
+}): Promise<IntakeProcessingImportInspection> {
+  if (!SAFE_IMPORT_SEGMENT.test(input.sourceRefId) || !SAFE_IMPORT_SEGMENT.test(input.accountId)) {
+    return { state: "missing" };
+  }
+  const row = await input.db.prepare(`SELECT j.id, j.status, j.failure_code,
+      j.current_run_id, r.status AS run_status, r.failure_code AS run_failure_code,
+      r.processor_version,
+      (SELECT COUNT(*) FROM document_pages page
+        WHERE page.job_id = j.id AND page.run_id = j.current_run_id) AS page_count,
+      (SELECT COUNT(*) FROM document_pages page
+        WHERE page.job_id = j.id AND page.run_id = j.current_run_id
+          AND page.status IN ('EMPTY','FAILED')) AS incomplete_count,
+      (SELECT COUNT(*) FROM machine_extractions extraction
+        WHERE extraction.job_id = j.id AND extraction.run_id = j.current_run_id
+          AND extraction.candidate_kind = 'MACHINE_TEXT') AS extraction_count,
+      (SELECT MIN(page_number) FROM document_pages page
+        WHERE page.job_id = j.id AND page.run_id = j.current_run_id) AS first_page,
+      (SELECT MAX(page_number) FROM document_pages page
+        WHERE page.job_id = j.id AND page.run_id = j.current_run_id) AS last_page
+    FROM processing_jobs j
+    LEFT JOIN processing_runs r ON r.id = j.current_run_id AND r.job_id = j.id
+    WHERE j.source_kind = 'INTAKE_DOCUMENT' AND j.source_ref_id = ? AND j.account_id = ?`
+  ).bind(input.sourceRefId, input.accountId).first<{
+    id: string;
+    status: IntakeProcessingJobStatus;
+    failure_code: string;
+    current_run_id: string | null;
+    run_status: string | null;
+    run_failure_code: string | null;
+    processor_version: string | null;
+    page_count: number;
+    incomplete_count: number;
+    extraction_count: number;
+    first_page: number | null;
+    last_page: number | null;
+  }>();
+  if (!row) return { state: "missing" };
+  if (row.status === "QUEUED" || row.status === "PROCESSING") return { state: "pending" };
+  if (row.status !== "AUTO_COMPLETE" || row.failure_code !== "NONE") {
+    return { state: "rejected", failureCode: row.failure_code || row.status };
+  }
+  const pageCount = Number(row.page_count);
+  const extractionCount = Number(row.extraction_count);
+  if (!row.current_run_id
+    || row.run_status !== "AUTO_COMPLETE"
+    || row.run_failure_code !== "NONE"
+    || !row.processor_version
+    || pageCount < 1
+    || Number(row.incomplete_count) !== 0
+    || extractionCount !== pageCount
+    || Number(row.first_page) !== 1
+    || Number(row.last_page) !== pageCount) {
+    return { state: "invalid", failureCode: "PROCESSING_RESULT_INCOMPLETE" };
+  }
+  return {
+    state: "ready",
+    jobId: row.id,
+    runId: row.current_run_id,
+    processorVersion: row.processor_version,
+    pageCount,
+  };
+}
+
+/**
+ * Reads a small page window so a large PDF never expands into a Worker-sized
+ * in-memory bundle. Machine text remains encrypted at rest and is decrypted
+ * only for the immediate dossier re-encryption step.
+ */
+export async function readIntakeProcessingImportPages(input: {
+  db: D1Database;
+  metadata: IntakeProcessingImportMetadata;
+  afterPageNumber?: number;
+  limit?: number;
+}): Promise<IntakeProcessingImportPage[]> {
+  const afterPageNumber = Math.max(0, Math.trunc(input.afterPageNumber ?? 0));
+  const limit = Math.min(25, Math.max(1, Math.trunc(input.limit ?? 10)));
+  const rows = await input.db.prepare(`SELECT page.page_number, page.status,
+      page.confidence_bps, page.language, page.engine,
+      extraction.encrypted_candidate, extraction.crypto_context
+    FROM document_pages page
+    JOIN processing_jobs job ON job.id = page.job_id
+      AND job.current_run_id = page.run_id
+      AND job.status = 'AUTO_COMPLETE' AND job.failure_code = 'NONE'
+    JOIN processing_runs run ON run.id = page.run_id AND run.job_id = page.job_id
+      AND run.status = 'AUTO_COMPLETE' AND run.failure_code = 'NONE'
+    JOIN machine_extractions extraction ON extraction.page_id = page.id
+      AND extraction.job_id = page.job_id AND extraction.run_id = page.run_id
+      AND extraction.candidate_kind = 'MACHINE_TEXT'
+    WHERE page.job_id = ? AND page.run_id = ? AND page.page_number > ?
+    ORDER BY page.page_number LIMIT ?`
+  ).bind(
+    input.metadata.jobId,
+    input.metadata.runId,
+    afterPageNumber,
+    limit,
+  ).all<{
+    page_number: number;
+    status: IntakeProcessingPageCandidate["status"];
+    confidence_bps: number | null;
+    language: IntakeProcessingPageCandidate["language"];
+    engine: string;
+    encrypted_candidate: string;
+    crypto_context: string;
+  }>();
+  let keyring: Awaited<ReturnType<typeof loadIntakePiiKeyring>> | null = null;
+  const pages: IntakeProcessingImportPage[] = [];
+  for (const row of rows.results) {
+    const pageNumber = Number(row.page_number);
+    const expectedContext = `processing:${input.metadata.jobId}:run:${input.metadata.runId}:page:${pageNumber}:machine`;
+    if (row.crypto_context !== expectedContext) {
+      throw new IntakeProcessingStorageError("STORAGE_UNAVAILABLE");
+    }
+    try {
+      keyring ??= await loadIntakePiiKeyring();
+      const decrypted = await decryptIntakePiiJson<Record<string, unknown>>(
+        row.encrypted_candidate,
+        expectedContext,
+        keyring,
+      );
+      const candidate = parseIntakeProcessingPageCandidate({
+        jobId: input.metadata.jobId,
+        runId: input.metadata.runId,
+        pageNumber,
+        status: row.status,
+        text: decrypted.text,
+        confidenceBps: row.confidence_bps === null ? null : Number(row.confidence_bps),
+        language: row.language,
+        engine: row.engine,
+        checksumSha256: decrypted.checksumSha256,
+        boxes: decrypted.boxes,
+      });
+      if (!candidate.text || candidate.status === "EMPTY" || candidate.status === "FAILED") {
+        throw new IntakeProcessingStorageError("STORAGE_UNAVAILABLE");
+      }
+      pages.push({
+        pageNumber: candidate.pageNumber,
+        status: candidate.status,
+        confidenceBps: candidate.confidenceBps,
+        language: candidate.language,
+        engine: candidate.engine,
+        text: candidate.text,
+        boxes: candidate.boxes,
+        checksumSha256: candidate.checksumSha256,
+      });
+    } catch (error) {
+      if (error instanceof IntakeProcessingStorageError) throw error;
+      if (error instanceof IntakePiiCryptoError) {
+        throw new IntakeProcessingStorageError("ENCRYPTION_UNAVAILABLE");
+      }
+      throw new IntakeProcessingStorageError("STORAGE_UNAVAILABLE");
+    }
+  }
+  return pages;
 }
 
 export async function purgeIntakeProcessingSource(

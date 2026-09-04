@@ -13,7 +13,9 @@ export type PortalUser = {
   fullName: string | null;
 };
 
-export async function getPortalUser(): Promise<PortalUser | null> {
+async function resolvePortalSessionUser(
+  requireVerifiedEmail: boolean,
+): Promise<PortalUser | null> {
   if (!authRuntimeAvailable()) return null;
 
   try {
@@ -21,12 +23,15 @@ export async function getPortalUser(): Promise<PortalUser | null> {
     const auth = await ensureAuthReady();
     const session = await auth.api.getSession({ headers: requestHeaders });
     if (!session?.user?.id || !session.user.email) return null;
-    if (!session.user.emailVerified) return null;
+    const emailVerified = Boolean(session.user.emailVerified);
+    if (requireVerifiedEmail && !emailVerified) return null;
+    // A deletion lock outlives verification state, so it is checked for every
+    // session. Detention session expiry only exists for verified cabinets.
     if (await accountDeletionLocked(portalDb(), session.user.id)) {
       await auth.api.signOut({ headers: requestHeaders });
       return null;
     }
-    if (await detentionAuthSessionExpired(
+    if (emailVerified && await detentionAuthSessionExpired(
       session.session.id,
       session.user.id,
     )) {
@@ -39,11 +44,21 @@ export async function getPortalUser(): Promise<PortalUser | null> {
       authSessionId: session.session.id,
       displayName: session.user.email,
       email: session.user.email,
-      emailVerified: Boolean(session.user.emailVerified),
+      emailVerified,
       fullName: null,
     };
   } catch {
     console.error(JSON.stringify({ event: "portal.auth.session", code: "SESSION_UNAVAILABLE" }));
     return null;
   }
+}
+
+/** Returns a valid portal session, including one still awaiting verification. */
+export function getPortalSessionUser(): Promise<PortalUser | null> {
+  return resolvePortalSessionUser(false);
+}
+
+/** Returns only a verified portal user for protected data and API access. */
+export function getPortalUser(): Promise<PortalUser | null> {
+  return resolvePortalSessionUser(true);
 }

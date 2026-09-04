@@ -177,6 +177,14 @@ export function parseIntakeProcessingWake(value: unknown) {
   }
   return { protocolVersion: INTAKE_PROCESSING_PROTOCOL_VERSION, jobId: opaqueId(input.jobId) };
 }
+
+export function intakeProcessingRenderStorageKey(jobId: string, runId: string, pageNumber: number) {
+  if (!SAFE_ID.test(jobId) || !SAFE_ID.test(runId)
+    || !Number.isSafeInteger(pageNumber) || pageNumber < 1 || pageNumber > INTAKE_PROCESSING_MAX_PDF_PAGES) {
+    throw new IntakeProcessingContractError("INVALID_REQUEST");
+  }
+  return `intake-processing-renders/${jobId}/${runId}/page-${pageNumber}.render`;
+}
 export function isExactIntakeProcessingSchedulerArmPayload(value: unknown) {
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;
   const input = value as Record<string, unknown>;

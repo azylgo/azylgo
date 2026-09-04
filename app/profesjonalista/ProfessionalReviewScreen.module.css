@@ -1,0 +1,40 @@
+.page {
+  inline-size: min(100%, 70rem);
+  margin-inline: auto;
+  display: grid;
+  gap: 1.5rem;
+}
+
+.intro {
+  padding-block-end: 1.5rem;
+  border-block-end: 1px solid color-mix(in srgb, var(--azyl-ink, #132d36) 16%, transparent);
+}
+
+.intro h1,
+.intro p {
+  margin: 0;
+}
+
+.intro h1 {
+  max-inline-size: 18ch;
+  font-size: clamp(2rem, 6vw, 4.4rem);
+  line-height: .98;
+  letter-spacing: -.04em;
+  text-wrap: balance;
+}
+
+.eyebrow {
+  margin-block-end: .65rem !important;
+  color: var(--route-blue, #3478f6);
+  font-size: .78rem;
+  font-weight: 850;
+  letter-spacing: .11em;
+  text-transform: uppercase;
+}
+
+.lead {
+  max-inline-size: 66ch;
+  margin-block-start: 1rem !important;
+  color: color-mix(in srgb, var(--azyl-ink, #132d36) 78%, transparent);
+  line-height: 1.65;
+}

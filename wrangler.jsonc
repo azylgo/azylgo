@@ -42,6 +42,43 @@
   "images": {
     "binding": "IMAGES"
   },
+  "r2_buckets": [
+    {
+      "binding": "BUCKET",
+      "bucket_name": "azylgo-documents",
+      "jurisdiction": "eu"
+    },
+    {
+      "binding": "DERIVATIVES",
+      "bucket_name": "azylgo-derivatives-eu",
+      "jurisdiction": "eu"
+    },
+    {
+      "binding": "EXPORTS",
+      "bucket_name": "azylgo-exports-eu",
+      "jurisdiction": "eu"
+    }
+  ],
+  "queues": {
+    "producers": [
+      {
+        "binding": "DOCUMENT_PROCESSING_QUEUE",
+        "queue": "azylgo-document-processing-eu"
+      },
+      {
+        "binding": "NOTIFICATION_QUEUE",
+        "queue": "azylgo-notifications-eu"
+      },
+      {
+        "binding": "DOSSIER_EXPORT_QUEUE",
+        "queue": "azylgo-dossier-exports-eu"
+      },
+      {
+        "binding": "DOSSIER_DELETION_QUEUE",
+        "queue": "azylgo-dossier-deletions-eu"
+      }
+    ]
+  },
   "services": [
     {
       "binding": "PRIVATE_AI_SERVICE",

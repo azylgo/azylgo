@@ -1,0 +1,50 @@
+{
+  "$schema": "../../node_modules/wrangler/config-schema.json",
+  "name": "azylgo-exports-eu",
+  "main": "../../worker/export-entry.ts",
+  "compatibility_date": "2026-08-31",
+  "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": false,
+  "preview_urls": false,
+  "vars": { "INTAKE_PII_KEY_ID": "life_to_law_2026_08" },
+  "d1_databases": [
+    { "binding": "DB", "database_name": "azylgo-portal", "database_id": "__CORE_D1_ID__", "remote": true }
+  ],
+  "r2_buckets": [
+    { "binding": "DOCUMENTS", "bucket_name": "azylgo-documents", "jurisdiction": "eu", "remote": true },
+    { "binding": "DERIVATIVES", "bucket_name": "azylgo-derivatives-eu", "jurisdiction": "eu", "remote": true },
+    { "binding": "EXPORTS", "bucket_name": "azylgo-exports-eu", "jurisdiction": "eu", "remote": true }
+  ],
+  "queues": {
+    "producers": [
+      { "binding": "NOTIFICATION_QUEUE", "queue": "azylgo-notifications-eu" }
+    ],
+    "consumers": [
+      {
+        "queue": "azylgo-dossier-exports-eu",
+        "type": "worker",
+        "max_batch_size": 2,
+        "max_batch_timeout": 5,
+        "max_retries": 5,
+        "dead_letter_queue": "azylgo-dossier-exports-dlq-eu",
+        "max_concurrency": 2,
+        "visibility_timeout_ms": 900000,
+        "retry_delay": 60
+      }
+    ]
+  },
+  "services": [
+    { "binding": "ASSET_SERVICE", "service": "azylgo" }
+  ],
+  "secrets_store_secrets": [
+    { "binding": "INTAKE_PII_KEY_CURRENT", "store_id": "__SECRETS_STORE_ID__", "secret_name": "azylgo-intake-pii-current" }
+  ],
+  "analytics_engine_datasets": [
+    { "binding": "EXPORT_METRICS", "dataset": "azylgo_safe_operations" }
+  ],
+  "observability": {
+    "enabled": true,
+    "logs": { "enabled": true, "head_sampling_rate": 1, "invocation_logs": true },
+    "traces": { "enabled": true, "head_sampling_rate": 0.01 }
+  }
+}

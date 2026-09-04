@@ -1,0 +1,82 @@
+.panel {
+  padding: clamp(1rem, 3vw, 1.5rem);
+  display: grid;
+  gap: 1rem;
+  border: 1px solid color-mix(in srgb, var(--route-violet, #6b5bd2) 32%, var(--border, #ccd8dc));
+  border-radius: 1rem;
+  background: color-mix(in srgb, var(--route-violet, #6b5bd2) 5%, var(--white, #fff));
+}
+
+.panel h2,
+.panel h3,
+.panel p {
+  margin: 0;
+}
+
+.intro {
+  max-inline-size: 68ch;
+  margin-block-start: .45rem !important;
+  line-height: 1.55;
+}
+
+.grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 19rem), 1fr));
+  gap: .85rem;
+}
+
+.form {
+  min-inline-size: 0;
+  padding: 1rem;
+  display: grid;
+  align-content: start;
+  gap: .75rem;
+  border: 1px solid var(--border, #ccd8dc);
+  border-radius: .85rem;
+  background: var(--white, #fff);
+}
+
+.form label {
+  display: grid;
+  gap: .35rem;
+  font-size: .78rem;
+  font-weight: 750;
+}
+
+.form input,
+.form select,
+.form textarea {
+  min-block-size: 2.75rem;
+  inline-size: 100%;
+  max-inline-size: 100%;
+  padding: .55rem .7rem;
+  border: 1px solid var(--border, #ccd8dc);
+  border-radius: .65rem;
+  background: var(--white, #fff);
+  color: var(--azyl-ink, #132d36);
+  font: inherit;
+}
+
+.form textarea {
+  min-block-size: 8rem;
+  resize: vertical;
+}
+
+.form button {
+  min-block-size: 2.75rem;
+  padding: .6rem .9rem;
+  border: 1px solid color-mix(in srgb, var(--route-violet, #6b5bd2) 50%, transparent);
+  border-radius: .65rem;
+  background: var(--route-violet, #6b5bd2);
+  color: var(--white, #fff);
+  cursor: pointer;
+  font-weight: 800;
+}
+
+.form button:disabled,
+.form input:disabled,
+.form select:disabled,
+.form textarea:disabled {
+  cursor: not-allowed;
+  opacity: .55;
+}

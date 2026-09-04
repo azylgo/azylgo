@@ -1,20 +1,9 @@
-import Image from "next/image";
-import Link from "next/link";
-import AccountLoadingStatus from "./AccountLoadingStatus";
+"use client";
+
+import { cabinetMessages } from "../../shared/i18n/cabinet";
+import { useCabinetLocale } from "../../shared/ui/CabinetLocaleContext";
+import { CabinetLoading } from "../../shared/ui/CabinetState";
 
 export default function AccountLoading() {
-  return (
-    <main className="account-page">
-      <header className="navigator-header">
-        <Link href="/" className="navigator-brand" aria-label="AzylGo">
-          <Image src="/azylgo-logo.svg" alt="AzylGo" width={131} height={38} priority />
-        </Link>
-      </header>
-      <section className="account-closed" role="status" aria-live="polite" aria-busy="true">
-        <p className="navigator-eyebrow">AzylGo</p>
-        <h1 aria-hidden="true">•••</h1>
-        <AccountLoadingStatus />
-      </section>
-    </main>
-  );
+  return <CabinetLoading copy={cabinetMessages(useCabinetLocale()).common} />;
 }

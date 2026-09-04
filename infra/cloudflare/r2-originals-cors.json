@@ -1,0 +1,13 @@
+{
+  "rules": [
+    {
+      "allowed": {
+        "origins": ["https://azylgo.pl", "https://staff.azylgo.pl"],
+        "methods": ["GET", "HEAD", "PUT"],
+        "headers": ["content-type", "content-length", "x-amz-checksum-sha256"]
+      },
+      "exposeHeaders": ["etag", "x-amz-checksum-sha256"],
+      "maxAgeSeconds": 300
+    }
+  ]
+}

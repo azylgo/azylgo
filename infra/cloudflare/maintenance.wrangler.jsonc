@@ -1,0 +1,27 @@
+{
+  "$schema": "../../node_modules/wrangler/config-schema.json",
+  "name": "azylgo-maintenance-eu",
+  "main": "../../worker/maintenance-entry.ts",
+  "compatibility_date": "2026-08-31",
+  "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": false,
+  "preview_urls": false,
+  "durable_objects": {
+    "bindings": [{ "name": "MAINTENANCE_SCHEDULER", "class_name": "MaintenanceScheduler" }]
+  },
+  "migrations": [
+    { "tag": "maintenance-scheduler-v1", "new_sqlite_classes": ["MaintenanceScheduler"] }
+  ],
+  "workflows": [
+    { "binding": "MAINTENANCE_WORKFLOW", "name": "azylgo-maintenance-eu", "class_name": "MaintenanceWorkflow" }
+  ],
+  "services": [{ "binding": "PROCESSING_SERVICE", "service": "azylgo-processing-eu" }],
+  "analytics_engine_datasets": [
+    { "binding": "MAINTENANCE_METRICS", "dataset": "azylgo_safe_operations" }
+  ],
+  "observability": {
+    "enabled": true,
+    "logs": { "enabled": true, "head_sampling_rate": 1, "invocation_logs": true },
+    "traces": { "enabled": true, "head_sampling_rate": 0.01 }
+  }
+}
