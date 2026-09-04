@@ -205,7 +205,8 @@ function environmentMap(container) {
   const result = {};
   for (const entry of entries) {
     if (typeof entry?.name !== "string" || Object.hasOwn(result, entry.name)) fail("GATE_A_SERVICE_ENV_AMBIGUOUS");
-    result[entry.name] = entry.value ?? { valueSource: entry.valueFrom ?? entry.valueSource };
+    const valueSource = entry.valueFrom ?? entry.valueSource;
+    result[entry.name] = entry.value ?? (valueSource === undefined ? "" : { valueSource });
   }
   return result;
 }
