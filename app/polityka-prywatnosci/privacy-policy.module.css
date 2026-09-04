@@ -38,6 +38,44 @@
   padding: clamp(48px, 8vw, 88px) 0 96px;
 }
 
+.document {
+  display: grid;
+  gap: 18px;
+}
+
+.languageNotice {
+  display: grid;
+  gap: 8px;
+  border: 1px solid #b9cbe0;
+  border-inline-start: 4px solid var(--route-blue);
+  border-radius: 16px;
+  padding: 20px 22px;
+  background: #edf4ff;
+}
+
+.languageNotice p,
+.languageNotice strong,
+.languageNotice span {
+  margin: 0;
+}
+
+.languageNotice p {
+  color: var(--route-blue);
+  font-size: 12px;
+  font-weight: 900;
+  letter-spacing: 0.09em;
+}
+
+.languageNotice strong {
+  font-size: 18px;
+  line-height: 1.4;
+}
+
+.languageNotice span {
+  color: #334e67;
+  line-height: 1.6;
+}
+
 .eyebrow {
   margin: 0;
   color: var(--route-blue);
@@ -177,6 +215,7 @@
 }
 
 @media (forced-colors: active) {
+  .languageNotice,
   .summary,
   .policy section {
     border: 2px solid CanvasText;

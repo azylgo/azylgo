@@ -39,10 +39,10 @@ test("AI output remains a sourced proposal and cannot confirm a deadline or subm
     read("../db/dossier/internal-commands.ts"),
     read("../db/dossier/applicant-commands.ts"),
     Promise.all([
-      read("../drizzle/0028_dossier_processing_and_candidates.sql"),
-      read("../drizzle/0029_dossier_evidence_proceedings_and_deadlines.sql"),
-      read("../drizzle/0032_dossier_drafts_exports_and_submissions.sql"),
-      read("../drizzle/0034_dossier_governance_and_operations.sql"),
+      read("../drizzle/0029_dossier_processing_and_candidates.sql"),
+      read("../drizzle/0030_dossier_evidence_proceedings_and_deadlines.sql"),
+      read("../drizzle/0033_dossier_drafts_exports_and_submissions.sql"),
+      read("../drizzle/0035_dossier_governance_and_operations.sql"),
     ]).then((parts) => parts.join("\n")),
   ]);
   assert.match(internalCommands, /inferenceUse:\s*"inference_only"/);

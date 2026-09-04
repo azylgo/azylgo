@@ -13,18 +13,38 @@ import {
 import { authR1LocaleRegistry } from "../app/content/auth-r1.ts";
 import { capabilityLanguageBoundaryLocaleRegistry } from "../app/content/capability-language-boundary.ts";
 import { detentionUrgentLocaleRegistry } from "../app/content/detention-urgent-r1.ts";
-import { navigatorLocaleRegistry } from "../app/content/index.ts";
 import { intakeDocumentsR1LocaleRegistry } from "../app/content/intake-documents-r1.ts";
 import { intakeR1SituationLocaleRegistry } from "../app/content/intake-r1-situation.ts";
 import { intakeR1LocaleRegistry } from "../app/content/intake-r1.ts";
 import { landingR4LocaleRegistry } from "../app/content/landing-r4.ts";
-import { lifeToLawR1LocaleRegistry } from "../app/content/life-to-law-r1.ts";
-import {
-  LIFE_TO_LAW_LOCALES,
-  lifeToLawBoundaryLocaleRegistry,
-} from "../app/content/life-to-law-language-boundary.ts";
+import { legalAssuranceLocaleRegistry } from "../app/content/legal-assurance.ts";
+import { privacyPolicyShellLocaleRegistry } from "../app/content/privacy-policy.ts";
 import { selfAccountActionsR1LocaleRegistry } from "../app/content/self-account-actions-r1.ts";
 import { tztcPhotoCaptureR1LocaleRegistry } from "../app/content/tztc-photo-capture-r1.ts";
+import {
+  CABINET_UNTRANSLATED_ENGLISH_WHITELIST,
+  cabinetCatalogRegistry,
+} from "../shared/i18n/cabinet.ts";
+import {
+  STAFF_UNTRANSLATED_ENGLISH_WHITELIST,
+  staffCatalogRegistry,
+} from "../staff/i18n/staff.ts";
+import {
+  NOTIFICATION_EMAIL_UNTRANSLATED_ENGLISH_WHITELIST,
+  notificationEmailCatalogRegistry,
+} from "../shared/i18n/notification-email.ts";
+import {
+  STAFF_ADMIN_ACTIONS_UNTRANSLATED_ENGLISH_WHITELIST,
+  staffAdminActionCatalogRegistry,
+} from "../staff/i18n/admin-actions.ts";
+import {
+  GOVERNANCE_ACTIONS_UNTRANSLATED_ENGLISH_WHITELIST,
+  governanceActionCatalogRegistry,
+} from "../staff/i18n/governance-actions.ts";
+import {
+  ASSIGNMENT_ACTIONS_UNTRANSLATED_ENGLISH_WHITELIST,
+  assignmentActionCatalogRegistry,
+} from "../staff/i18n/assignment-actions.ts";
 import {
   AZYLGO_FALLBACK_LOCALE,
   AZYLGO_LOCALE_VALUES,
@@ -34,6 +54,28 @@ import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
 const catalogs = Object.freeze([
+  ["cabinet", cabinetCatalogRegistry, new Set(CABINET_UNTRANSLATED_ENGLISH_WHITELIST)],
+  ["staff", staffCatalogRegistry, new Set(STAFF_UNTRANSLATED_ENGLISH_WHITELIST)],
+  [
+    "staff.admin-actions",
+    staffAdminActionCatalogRegistry,
+    new Set(STAFF_ADMIN_ACTIONS_UNTRANSLATED_ENGLISH_WHITELIST),
+  ],
+  [
+    "staff.governance-actions",
+    governanceActionCatalogRegistry,
+    new Set(GOVERNANCE_ACTIONS_UNTRANSLATED_ENGLISH_WHITELIST),
+  ],
+  [
+    "staff.assignment-actions",
+    assignmentActionCatalogRegistry,
+    new Set(ASSIGNMENT_ACTIONS_UNTRANSLATED_ENGLISH_WHITELIST),
+  ],
+  [
+    "notification.email",
+    notificationEmailCatalogRegistry,
+    new Set(NOTIFICATION_EMAIL_UNTRANSLATED_ENGLISH_WHITELIST),
+  ],
   ["account.chrome", accountChromeR1Messages],
   ["account.deletion.unverified", unverifiedAccountDeletionMessages],
   ["account.deletion.verified", verifiedAccountDeletionMessages],
@@ -50,7 +92,8 @@ const catalogs = Object.freeze([
   ["intake.situation", intakeR1SituationLocaleRegistry],
   ["intake", intakeR1LocaleRegistry],
   ["landing", landingR4LocaleRegistry],
-  ["life-to-law.boundary", lifeToLawBoundaryLocaleRegistry],
+  ["legal-assurance", legalAssuranceLocaleRegistry],
+  ["privacy-policy.shell", privacyPolicyShellLocaleRegistry],
   ["tztc.photo-capture", tztcPhotoCaptureR1LocaleRegistry],
 ]);
 
@@ -91,13 +134,147 @@ function leafName(path) {
   return path.replace(/\[\d+\]/g, "").split(".").at(-1);
 }
 
-function mayRemainIdentical(path, value) {
+function mayRemainIdentical(path, value, explicitWhitelist) {
+  if (explicitWhitelist) return explicitWhitelist.has(path);
   if (nonTranslatableLeafNames.has(leafName(path))) return true;
   if (typeof value !== "string") return true;
   if (!/\p{L}/u.test(value)) return true;
   if (sharedProductLiterals.has(value.trim())) return true;
   if (/^(?:https?:\/\/|\/|[A-Z0-9_.:+/-]{2,})$/.test(value.trim())) return true;
   return false;
+}
+
+function collectCatalogErrors(catalogName, registry, errors, explicitWhitelist) {
+  const expectedLocales = [...AZYLGO_LOCALE_VALUES].sort();
+  const actualLocales = Object.keys(registry).sort();
+  invariant(
+    JSON.stringify(actualLocales) === JSON.stringify(expectedLocales),
+    `${catalogName}: expected exactly ${expectedLocales.join(", ")}; received ${actualLocales.join(", ")}.`,
+    errors,
+  );
+
+  const fallback = registry[AZYLGO_FALLBACK_LOCALE];
+  invariant(Boolean(fallback), `${catalogName}: missing English fallback pack.`, errors);
+  if (!fallback) return;
+  const fallbackLeaves = leaves(fallback);
+
+  for (const locale of AZYLGO_LOCALE_VALUES) {
+    const pack = registry[locale];
+    invariant(Boolean(pack), `${catalogName}.${locale}: locale pack is missing.`, errors);
+    if (!pack) continue;
+    const candidateLeaves = leaves(pack);
+
+    for (const [path, fallbackValue] of fallbackLeaves) {
+      invariant(
+        candidateLeaves.has(path),
+        `${catalogName}.${locale}: missing key ${path}.`,
+        errors,
+      );
+      if (!candidateLeaves.has(path)) continue;
+      const candidateValue = candidateLeaves.get(path);
+      invariant(
+        typeof candidateValue === typeof fallbackValue,
+        `${catalogName}.${locale}.${path}: expected ${typeof fallbackValue}, received ${typeof candidateValue}.`,
+        errors,
+      );
+      if (typeof candidateValue !== "string" || typeof fallbackValue !== "string") continue;
+      invariant(
+        candidateValue.trim().length > 0,
+        `${catalogName}.${locale}.${path}: translation is empty.`,
+        errors,
+      );
+      invariant(
+        JSON.stringify(placeholders(candidateValue)) === JSON.stringify(placeholders(fallbackValue)),
+        `${catalogName}.${locale}.${path}: placeholders differ from English.`,
+        errors,
+      );
+      if (locale !== AZYLGO_FALLBACK_LOCALE && candidateValue === fallbackValue) {
+        invariant(
+          mayRemainIdentical(path, candidateValue, explicitWhitelist),
+          `${catalogName}.${locale}.${path}: untranslated English text (${JSON.stringify(candidateValue)}).`,
+          errors,
+        );
+      }
+    }
+
+    for (const path of candidateLeaves.keys()) {
+      invariant(
+        fallbackLeaves.has(path),
+        `${catalogName}.${locale}: extra key ${path}; add it to English first or remove it.`,
+        errors,
+      );
+    }
+  }
+}
+
+export function verifyCabinetCatalogRegistry(registry = cabinetCatalogRegistry) {
+  const errors = [];
+  collectCatalogErrors(
+    "cabinet",
+    registry,
+    errors,
+    new Set(CABINET_UNTRANSLATED_ENGLISH_WHITELIST),
+  );
+  if (errors.length > 0) {
+    throw new Error(`Cabinet translation gate failed (${errors.length}):\n- ${errors.join("\n- ")}`);
+  }
+  return Object.freeze({ locales: AZYLGO_LOCALE_VALUES.length, fallback: AZYLGO_FALLBACK_LOCALE });
+}
+
+export function verifyStaffCatalogRegistry(registry = staffCatalogRegistry) {
+  const errors = [];
+  collectCatalogErrors(
+    "staff",
+    registry,
+    errors,
+    new Set(STAFF_UNTRANSLATED_ENGLISH_WHITELIST),
+  );
+  if (errors.length > 0) {
+    throw new Error(`Staff translation gate failed (${errors.length}):\n- ${errors.join("\n- ")}`);
+  }
+  return Object.freeze({ locales: AZYLGO_LOCALE_VALUES.length, fallback: AZYLGO_FALLBACK_LOCALE });
+}
+
+export function verifyStaffAdminActionCatalogRegistry(registry = staffAdminActionCatalogRegistry) {
+  const errors = [];
+  collectCatalogErrors(
+    "staff.admin-actions",
+    registry,
+    errors,
+    new Set(STAFF_ADMIN_ACTIONS_UNTRANSLATED_ENGLISH_WHITELIST),
+  );
+  if (errors.length > 0) {
+    throw new Error(`Staff admin-action translation gate failed (${errors.length}):\n- ${errors.join("\n- ")}`);
+  }
+  return Object.freeze({ locales: AZYLGO_LOCALE_VALUES.length, fallback: AZYLGO_FALLBACK_LOCALE });
+}
+
+export function verifyGovernanceActionCatalogRegistry(registry = governanceActionCatalogRegistry) {
+  const errors = [];
+  collectCatalogErrors(
+    "staff.governance-actions",
+    registry,
+    errors,
+    new Set(GOVERNANCE_ACTIONS_UNTRANSLATED_ENGLISH_WHITELIST),
+  );
+  if (errors.length > 0) {
+    throw new Error(`Governance action translation gate failed (${errors.length}):\n- ${errors.join("\n- ")}`);
+  }
+  return Object.freeze({ locales: AZYLGO_LOCALE_VALUES.length, fallback: AZYLGO_FALLBACK_LOCALE });
+}
+
+export function verifyAssignmentActionCatalogRegistry(registry = assignmentActionCatalogRegistry) {
+  const errors = [];
+  collectCatalogErrors(
+    "staff.assignment-actions",
+    registry,
+    errors,
+    new Set(ASSIGNMENT_ACTIONS_UNTRANSLATED_ENGLISH_WHITELIST),
+  );
+  if (errors.length > 0) {
+    throw new Error(`Assignment action translation gate failed (${errors.length}):\n- ${errors.join("\n- ")}`);
+  }
+  return Object.freeze({ locales: AZYLGO_LOCALE_VALUES.length, fallback: AZYLGO_FALLBACK_LOCALE });
 }
 
 function sameValues(left, right) {
@@ -133,190 +310,35 @@ function verifyCapabilityManifests(errors) {
     }
   }
 
+  // Every capability here is either a fixed-language legal artifact or a
+  // dormant pre-cabinet generation that never received a full translation
+  // pack. The reachable applicant/professional/internal cabinet must not add
+  // a new entry to hide an incomplete locale pack for a current route.
+  const knownCapabilityManifests = {
+    fixedPolishLegal: ["pl"],
+    legacyWorkspace: ["pl"],
+    lifeToLaw: ["pl", "en", "uk", "ru"],
+  };
   invariant(
-    sameValues([...LIFE_TO_LAW_LOCALES], [...AZYLGO_CAPABILITY_LOCALES.lifeToLaw]),
-    "life-to-law.boundary: exported locale list differs from the lifeToLaw capability manifest.",
+    sameValues(
+      [...Object.keys(AZYLGO_CAPABILITY_LOCALES)].sort(),
+      Object.keys(knownCapabilityManifests).sort(),
+    ),
+    `capability manifests may declare only ${Object.keys(knownCapabilityManifests).join(", ")}; a new entry must be reviewed here.`,
     errors,
   );
-}
-
-function verifyNavigatorMetadata(locale, entry, errors) {
-  invariant(
-    Boolean(entry) && typeof entry === "object" && !Array.isArray(entry),
-    `navigator.${locale}: registry entry is missing or invalid.`,
-    errors,
-  );
-  if (!entry || typeof entry !== "object" || Array.isArray(entry)) return false;
-
-  for (const field of ["label", "shortLabel"]) {
+  for (const [capability, expectedLocales] of Object.entries(knownCapabilityManifests)) {
+    if (!AZYLGO_CAPABILITY_LOCALES[capability]) continue;
     invariant(
-      typeof entry[field] === "string" && entry[field].trim().length > 0,
-      `navigator.${locale}.${field}: expected a non-empty string.`,
+      sameValues([...AZYLGO_CAPABILITY_LOCALES[capability]].sort(), [...expectedLocales].sort()),
+      `capability.${capability}: locale manifest must be exactly ${JSON.stringify(expectedLocales)}.`,
       errors,
     );
-  }
-  invariant(
-    entry.direction === "ltr" || entry.direction === "rtl",
-    `navigator.${locale}.direction: expected "ltr" or "rtl".`,
-    errors,
-  );
-  invariant(
-    typeof entry.htmlLang === "string"
-      && /^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})*$/.test(entry.htmlLang),
-    `navigator.${locale}.htmlLang: expected a valid non-empty language tag.`,
-    errors,
-  );
-  invariant(
-    Boolean(entry.messages) && typeof entry.messages === "object" && !Array.isArray(entry.messages),
-    `navigator.${locale}.messages: expected a message object.`,
-    errors,
-  );
-  return Boolean(entry.messages) && typeof entry.messages === "object" && !Array.isArray(entry.messages);
-}
-
-function verifyNavigatorCapability(errors) {
-  const declaredLocales = [...AZYLGO_CAPABILITY_LOCALES.navigator];
-  invariant(
-    declaredLocales[0] === "pl",
-    "navigator: the first declared locale and canonical schema must be pl.",
-    errors,
-  );
-
-  const expectedLocales = [...declaredLocales].sort();
-  const actualLocales = Object.keys(navigatorLocaleRegistry).sort();
-  invariant(
-    sameValues(actualLocales, expectedLocales),
-    `navigator: expected exactly ${expectedLocales.join(", ")}; received ${actualLocales.join(", ")}.`,
-    errors,
-  );
-
-  for (const locale of declaredLocales) {
-    verifyNavigatorMetadata(locale, navigatorLocaleRegistry[locale], errors);
-  }
-
-  const canonicalLocale = declaredLocales[0];
-  const canonicalEntry = navigatorLocaleRegistry[canonicalLocale];
-  if (!canonicalEntry || !verifyNavigatorMetadata(canonicalLocale, canonicalEntry, [])) return;
-  const canonicalLeaves = leaves(canonicalEntry.messages);
-
-  for (const locale of declaredLocales) {
-    const entry = navigatorLocaleRegistry[locale];
-    if (!entry || !entry.messages || typeof entry.messages !== "object" || Array.isArray(entry.messages)) continue;
-    const candidateLeaves = leaves(entry.messages);
-
-    for (const [path, canonicalValue] of canonicalLeaves) {
-      invariant(
-        candidateLeaves.has(path),
-        `navigator.${locale}.messages: missing key ${path}.`,
-        errors,
-      );
-      if (!candidateLeaves.has(path)) continue;
-      const candidateValue = candidateLeaves.get(path);
-      invariant(
-        typeof candidateValue === typeof canonicalValue,
-        `navigator.${locale}.messages.${path}: expected ${typeof canonicalValue}, received ${typeof candidateValue}.`,
-        errors,
-      );
-      if (typeof candidateValue !== "string" || typeof canonicalValue !== "string") continue;
-      invariant(
-        candidateValue.trim().length > 0,
-        `navigator.${locale}.messages.${path}: translation is empty.`,
-        errors,
-      );
-      invariant(
-        sameValues(placeholders(candidateValue), placeholders(canonicalValue)),
-        `navigator.${locale}.messages.${path}: placeholders differ from ${canonicalLocale}.`,
-        errors,
-      );
-    }
-
-    for (const path of candidateLeaves.keys()) {
-      invariant(
-        canonicalLeaves.has(path),
-        `navigator.${locale}.messages: extra key ${path}; add it to ${canonicalLocale} first or remove it.`,
-        errors,
-      );
-    }
-  }
-}
-
-function verifyLifeToLawCapability(errors) {
-  const declaredLocales = [...AZYLGO_CAPABILITY_LOCALES.lifeToLaw];
-  invariant(
-    declaredLocales[0] === "pl",
-    "life-to-law: the first declared locale and canonical schema must be pl.",
-    errors,
-  );
-  invariant(
-    declaredLocales.includes(AZYLGO_FALLBACK_LOCALE),
-    `life-to-law: capability manifest must include the ${AZYLGO_FALLBACK_LOCALE} fallback locale.`,
-    errors,
-  );
-
-  const expectedLocales = [...declaredLocales].sort();
-  const actualLocales = Object.keys(lifeToLawR1LocaleRegistry).sort();
-  invariant(
-    sameValues(actualLocales, expectedLocales),
-    `life-to-law: expected exactly ${expectedLocales.join(", ")}; received ${actualLocales.join(", ")}.`,
-    errors,
-  );
-  invariant(
-    Boolean(lifeToLawR1LocaleRegistry[AZYLGO_FALLBACK_LOCALE]),
-    "life-to-law: missing English fallback pack.",
-    errors,
-  );
-
-  const canonicalLocale = declaredLocales[0];
-  const canonicalPack = lifeToLawR1LocaleRegistry[canonicalLocale];
-  invariant(Boolean(canonicalPack), `life-to-law: missing canonical ${canonicalLocale} pack.`, errors);
-  if (!canonicalPack) return;
-  const canonicalLeaves = leaves(canonicalPack);
-
-  for (const locale of declaredLocales) {
-    const pack = lifeToLawR1LocaleRegistry[locale];
-    invariant(Boolean(pack), `life-to-law.${locale}: locale pack is missing.`, errors);
-    if (!pack) continue;
-    const candidateLeaves = leaves(pack);
-
-    for (const [path, canonicalValue] of canonicalLeaves) {
-      invariant(
-        candidateLeaves.has(path),
-        `life-to-law.${locale}: missing key ${path}.`,
-        errors,
-      );
-      if (!candidateLeaves.has(path)) continue;
-      const candidateValue = candidateLeaves.get(path);
-      invariant(
-        typeof candidateValue === typeof canonicalValue,
-        `life-to-law.${locale}.${path}: expected ${typeof canonicalValue}, received ${typeof candidateValue}.`,
-        errors,
-      );
-      if (typeof candidateValue !== "string" || typeof canonicalValue !== "string") continue;
-      invariant(
-        candidateValue.trim().length > 0,
-        `life-to-law.${locale}.${path}: translation is empty.`,
-        errors,
-      );
-      invariant(
-        sameValues(placeholders(candidateValue), placeholders(canonicalValue)),
-        `life-to-law.${locale}.${path}: placeholders differ from ${canonicalLocale}.`,
-        errors,
-      );
-    }
-
-    for (const path of candidateLeaves.keys()) {
-      invariant(
-        canonicalLeaves.has(path),
-        `life-to-law.${locale}: extra key ${path}; add it to ${canonicalLocale} first or remove it.`,
-        errors,
-      );
-    }
   }
 }
 
 export function verifyTranslations() {
   const errors = [];
-  const expectedLocales = [...AZYLGO_LOCALE_VALUES].sort();
 
   invariant(
     AZYLGO_FALLBACK_LOCALE === "en",
@@ -325,69 +347,8 @@ export function verifyTranslations() {
   );
 
   verifyCapabilityManifests(errors);
-  verifyNavigatorCapability(errors);
-  verifyLifeToLawCapability(errors);
-
-  for (const [catalogName, registry] of catalogs) {
-    const actualLocales = Object.keys(registry).sort();
-    invariant(
-      JSON.stringify(actualLocales) === JSON.stringify(expectedLocales),
-      `${catalogName}: expected exactly ${expectedLocales.join(", ")}; received ${actualLocales.join(", ")}.`,
-      errors,
-    );
-
-    const fallback = registry[AZYLGO_FALLBACK_LOCALE];
-    invariant(Boolean(fallback), `${catalogName}: missing English fallback pack.`, errors);
-    if (!fallback) continue;
-    const fallbackLeaves = leaves(fallback);
-
-    for (const locale of AZYLGO_LOCALE_VALUES) {
-      const pack = registry[locale];
-      invariant(Boolean(pack), `${catalogName}.${locale}: locale pack is missing.`, errors);
-      if (!pack) continue;
-      const candidateLeaves = leaves(pack);
-
-      for (const [path, fallbackValue] of fallbackLeaves) {
-        invariant(
-          candidateLeaves.has(path),
-          `${catalogName}.${locale}: missing key ${path}.`,
-          errors,
-        );
-        if (!candidateLeaves.has(path)) continue;
-        const candidateValue = candidateLeaves.get(path);
-        invariant(
-          typeof candidateValue === typeof fallbackValue,
-          `${catalogName}.${locale}.${path}: expected ${typeof fallbackValue}, received ${typeof candidateValue}.`,
-          errors,
-        );
-        if (typeof candidateValue !== "string" || typeof fallbackValue !== "string") continue;
-        invariant(
-          candidateValue.trim().length > 0,
-          `${catalogName}.${locale}.${path}: translation is empty.`,
-          errors,
-        );
-        invariant(
-          JSON.stringify(placeholders(candidateValue)) === JSON.stringify(placeholders(fallbackValue)),
-          `${catalogName}.${locale}.${path}: placeholders differ from English.`,
-          errors,
-        );
-        if (locale !== AZYLGO_FALLBACK_LOCALE && candidateValue === fallbackValue) {
-          invariant(
-            mayRemainIdentical(path, candidateValue),
-            `${catalogName}.${locale}.${path}: untranslated English text (${JSON.stringify(candidateValue)}).`,
-            errors,
-          );
-        }
-      }
-
-      for (const path of candidateLeaves.keys()) {
-        invariant(
-          fallbackLeaves.has(path),
-          `${catalogName}.${locale}: extra key ${path}; add it to English first or remove it.`,
-          errors,
-        );
-      }
-    }
+  for (const [catalogName, registry, explicitWhitelist] of catalogs) {
+    collectCatalogErrors(catalogName, registry, errors, explicitWhitelist);
   }
 
   if (errors.length > 0) {

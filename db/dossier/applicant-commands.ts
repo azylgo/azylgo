@@ -14,6 +14,7 @@ import {
 } from "@/lib/server/http/private-api";
 import { assertDossierMutable } from "@/lib/server/authorization/dossier-authority";
 import { appendAudit } from "./audit";
+import { parseSqlTimestamp, sqlDeadlineModifier, toSqlTimestamp } from "./clock";
 import {
   intakeUploadBridge,
   prepareIntakeAssetImports,
@@ -159,7 +160,7 @@ async function createUploadSession(context: CommandContext) {
   const expectedTotalBytes = nonNegativeInteger(context.body.expectedTotalBytes ?? 0, "expectedTotalBytes", 2_000_000_000);
   const bridge = await intakeUploadBridge({ user: context.user, requestId: context.idempotencyKey });
   const id = opaqueId("uplsess");
-  const expiresAt = new Date(Date.now() + 2 * 60 * 60 * 1000).toISOString();
+  const expiresAt = toSqlTimestamp(Date.now() + UPLOAD_SESSION_HOURS * 60 * 60 * 1000);
   const mutation = mutationId(context, operation);
   const results = await context.db.batch([
     casDossier(context.db, context.dossier, context.expectedRevision, mutation),
@@ -221,7 +222,9 @@ async function completeUploadSession(context: CommandContext, sessionId: string)
   }>();
   if (!session) throw new DossierError("NOT_FOUND", "The upload session was not found.", 404);
   if (session.status !== "open") throw new DossierError("CONFLICT", "The upload session is not open.", 409);
-  if (Date.parse(session.expires_at) <= Date.now()) throw new DossierError("CONFLICT", "The upload session expired.", 409);
+  if (parseSqlTimestamp(session.expires_at) <= Date.now()) {
+    throw new DossierError("CONFLICT", "The upload session expired.", 409);
+  }
   if (session.expected_file_count && session.expected_file_count !== fileIds.length) {
     throw new DossierError("CONFLICT", "The completed file count does not match the reservation.", 409);
   }
@@ -1476,7 +1479,7 @@ async function createExport(context: CommandContext) {
     if (!draft) throw new DossierError("NOT_FOUND", "The export draft was not found.", 404);
   }
   const id = opaqueId("export");
-  const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
+  const expiresModifier = sqlDeadlineModifier(EXPORT_RETENTION_HOURS, "hours");
   const mutation = mutationId(context, operation);
   const results = await context.db.batch([
     casDossier(context.db, context.dossier, context.expectedRevision, mutation),
@@ -1484,16 +1487,21 @@ async function createExport(context: CommandContext) {
         (id, dossier_id, export_kind, requested_by_kind, requested_by_id, expires_at,
          target_resource_kind, target_resource_id, requested_source_revision,
          next_attempt_at)
-      SELECT ?, id, ?, 'account', ?, ?, ?, ?, ?, CURRENT_TIMESTAMP FROM dossiers
-      WHERE id = ? AND last_mutation_id = ?`
+      SELECT ?, id, ?, 'account', ?, datetime(CURRENT_TIMESTAMP, ?), ?, ?, ?, CURRENT_TIMESTAMP
+      FROM dossiers WHERE id = ? AND last_mutation_id = ?`
     ).bind(
-      id, exportKind, context.principal.id, expiresAt,
+      id, exportKind, context.principal.id, expiresModifier,
       targetResourceKind, targetResourceId, context.expectedRevision + 1,
       context.dossier.id, mutation,
     ),
   ]);
   await assertCas(context.db, context.dossier.id, context.expectedRevision, results[0]);
   await auditSuccess(context, operation, "export", id, { export_kind: exportKind });
+  // Report the stored deadline rather than a second local estimate, so the
+  // client never shows a retention window the database does not hold.
+  const storedExport = await context.db.prepare(
+    "SELECT expires_at FROM dossier_exports WHERE id = ?",
+  ).bind(id).first<{ expires_at: string }>();
   return {
     export: {
       id,
@@ -1503,7 +1511,7 @@ async function createExport(context: CommandContext) {
       requestedSourceRevision: context.expectedRevision + 1,
       status: "queued",
       revision: 1,
-      expiresAt,
+      expiresAt: storedExport?.expires_at ?? null,
     },
     exportJobs: [id],
     dossierRevision: context.expectedRevision + 1,
@@ -1546,6 +1554,9 @@ async function requestDossierDeletion(context: CommandContext) {
 }
 
 type GrantScope = { resourceKind: string; resourceId: string; action: string };
+const UPLOAD_SESSION_HOURS = 2;
+const EXPORT_RETENTION_HOURS = 24;
+const GRANT_MAXIMUM_DAYS = 90;
 const GRANT_ACTIONS = new Set(["read", "comment", "request_info", "draft_review"]);
 const GRANT_RESOURCES = new Set(["dossier", "document", "observation", "proceeding", "draft"]);
 
@@ -1585,10 +1596,15 @@ async function createGrant(context: CommandContext) {
     throw new DossierError("BAD_REQUEST", "Provide exactly one grant recipient identifier.");
   }
   const purposeKey = safeKey(requireString(context.body, "purposeKey", 120), "purposeKey");
-  const validUntil = isoDate(context.body.validUntil, "validUntil");
-  if (!validUntil || Date.parse(validUntil) <= Date.now() || Date.parse(validUntil) > Date.now() + 90 * 24 * 60 * 60 * 1000) {
+  const requestedValidUntil = isoDate(context.body.validUntil, "validUntil");
+  if (!requestedValidUntil
+    || Date.parse(requestedValidUntil) <= Date.now()
+    || Date.parse(requestedValidUntil) > Date.now() + GRANT_MAXIMUM_DAYS * 24 * 60 * 60 * 1000) {
     throw new DossierError("BAD_REQUEST", "validUntil must be within the next 90 days.");
   }
+  // Every authority guard compares `valid_until` against `CURRENT_TIMESTAMP`,
+  // so the client instant is normalized into the database format. See `./clock`.
+  const validUntil = toSqlTimestamp(requestedValidUntil);
   const scopes = grantScopes(context.body.scopes);
   const granteeExists = granteeKind === "account"
     ? granteeEmail
@@ -1639,7 +1655,7 @@ async function createGrant(context: CommandContext) {
   return {
     grant: {
       id, granteeKind, granteeId, purposeKey, status: "active", revision: 1,
-      validFrom: new Date().toISOString(), validUntil, scopes,
+      validFrom: toSqlTimestamp(Date.now()), validUntil, scopes,
     },
     dossierRevision: context.expectedRevision + 1,
   };

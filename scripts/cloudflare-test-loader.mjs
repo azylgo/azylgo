@@ -1,5 +1,7 @@
-import { readFile } from "node:fs/promises";
+import { access, readFile } from "node:fs/promises";
 import ts from "typescript";
+
+const PROJECT_ROOT = new URL("../", import.meta.url);
 
 const CLOUDFLARE_WORKERS_STUB =
   "data:text/javascript," + encodeURIComponent(`
@@ -36,9 +38,26 @@ export async function resolve(specifier, context, nextResolve) {
   if (specifier === "cloudflare:workflows") {
     return { url: CLOUDFLARE_WORKFLOWS_STUB, shortCircuit: true };
   }
+  // Mirror the `@/*` path mapping declared in tsconfig.json so route handlers
+  // and the dossier core resolve identically under the test loader.
+  if (specifier.startsWith("@/")) {
+    const target = new URL(specifier.slice(2), PROJECT_ROOT);
+    for (const suffix of [".ts", ".tsx", "/index.ts", "/index.tsx"]) {
+      const candidate = new URL(`${target.href}${suffix}`);
+      try {
+        await access(candidate);
+        return { url: candidate.href, shortCircuit: true };
+      } catch {
+        // Try the next supported TypeScript module shape.
+      }
+    }
+  }
   try {
     return await nextResolve(specifier, context);
   } catch (error) {
+    if (specifier.startsWith("next/") && !specifier.endsWith(".js")) {
+      return nextResolve(`${specifier}.js`, context);
+    }
     if ((specifier.startsWith("./") || specifier.startsWith("../")) && !/\.[a-z0-9]+$/i.test(specifier)) {
       return nextResolve(`${specifier}.ts`, context);
     }

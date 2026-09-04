@@ -354,7 +354,12 @@ test("grounded drafting snapshots confirmed facts and approved law, survives a c
   assert.ok(prepared.bundle.sources.every((source) => source.mediaType === "application/json; charset=utf-8"));
   assert.equal(prepared.bundle.sources.some((source) => "bytesBase64" in source), false);
   const instructions = JSON.parse(prepared.bundle.task.query);
-  assert.equal(instructions.asOf, "2026-09-01");
+  // `asOf` must be pinned to the durable job row, not to the moment the runtime
+  // happens to prepare the bundle, so a retry cannot silently move the legal
+  // source cut-off. Comparing against the stored row keeps that contract
+  // without making the assertion depend on the day the suite runs.
+  assert.match(claimed.job.created_at, /^\d{4}-\d{2}-\d{2}/);
+  assert.equal(instructions.asOf, claimed.job.created_at.slice(0, 10));
   assert.equal(instructions.releases.evaluationRunId, "evaluation_drafting_12345678");
 
   const validResult = await groundedResult(prepared, attemptId);

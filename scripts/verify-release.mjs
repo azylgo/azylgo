@@ -7,7 +7,7 @@ const EXPECTED_RELEASE = Object.freeze({
   productVersion: "v1",
   packageVersion: "1.0.0",
   releaseDate: "2026-08-27",
-  schemaVersion: "0026",
+  schemaVersion: "0039",
   minimumRollbackCommit: "b3c18dc70192d5788d922162c9bed5f485823a33",
 });
 

@@ -8,8 +8,11 @@ import {
 } from "@/lib/server/crypto/dossier-envelope";
 import { requirePositiveInteger, requireString } from "@/lib/server/http/private-api";
 import { appendAudit } from "./audit";
+import { parseSqlTimestamp, sqlDeadlineModifier } from "./clock";
 import { DossierError } from "./errors";
 import type { DossierRow, StaffPrincipal } from "./types";
+
+const FOUR_EYE_WINDOW_MINUTES = 30;
 
 export type AdminCommandContext = {
   db: D1Database;
@@ -128,15 +131,18 @@ async function createFourEyeAction(input: {
     payloadSha256,
   }));
   const id = opaqueId("fourEye");
-  const expiresAt = new Date(Date.now() + 30 * 60 * 1_000).toISOString();
+  // The approval window is derived and compared by the database, so the two
+  // person rule cannot be widened or blocked by clock format skew. See
+  // `./clock`.
+  const expiresModifier = sqlDeadlineModifier(FOUR_EYE_WINDOW_MINUTES, "minutes");
   await input.context.db.batch([
     input.context.db.prepare(`INSERT INTO four_eye_actions
         (id, action_kind, target_kind, target_id, requested_by_staff_id,
          request_hash, expires_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?)`
+      VALUES (?, ?, ?, ?, ?, ?, datetime(CURRENT_TIMESTAMP, ?))`
     ).bind(
       id, input.actionKind, input.targetKind, input.targetId,
-      input.context.principal.id, requestHash, expiresAt,
+      input.context.principal.id, requestHash, expiresModifier,
     ),
     input.context.db.prepare(`INSERT INTO four_eye_action_payloads
         (action_id, payload_json, payload_sha256) VALUES (?, ?, ?)`
@@ -151,6 +157,9 @@ async function createFourEyeAction(input: {
     approvalId: id,
     metadata: { action_kind: input.actionKind, payload_sha256: payloadSha256 },
   });
+  const stored = await input.context.db.prepare(
+    "SELECT expires_at FROM four_eye_actions WHERE id = ?",
+  ).bind(id).first<{ expires_at: string }>();
   return {
     action: {
       id,
@@ -163,7 +172,7 @@ async function createFourEyeAction(input: {
       requiredApprovals: input.actionKind === "dossier.delete" ? 2 : 1,
       approvalCount: 0,
       revision: 1,
-      expiresAt,
+      expiresAt: stored?.expires_at ?? null,
     },
   };
 }
@@ -772,7 +781,7 @@ async function fourEyeRow(db: D1Database, actionId: string) {
 async function approveFourEye(context: AdminCommandContext, actionId: string, action: FourEyeRow) {
   const capability = capabilityForAction(action.action_kind);
   requireCapability(context.principal, capability);
-  if (action.status !== "pending" || Date.parse(action.expires_at) <= Date.now()) {
+  if (action.status !== "pending" || parseSqlTimestamp(action.expires_at) <= Date.now()) {
     throw new DossierError("CONFLICT", "The privileged action is not pending.", 409);
   }
   if (action.requested_by_staff_id === context.principal.id) {

@@ -1,7 +1,6 @@
 import { pl } from "./pl";
 import { navigatorAr } from "./navigator-ar";
 import { navigatorPl } from "./navigator-pl";
-import { AZYLGO_CAPABILITY_LOCALES } from "../../lib/i18n-capabilities";
 
 type DeepStrings<T> = {
   [Key in keyof T]: T[Key] extends string
@@ -42,7 +41,8 @@ export function getNavigatorLocale(locale: NavigatorLocale) {
   return navigatorLocaleRegistry[locale];
 }
 
-export const legacyWorkspaceLocale = AZYLGO_CAPABILITY_LOCALES.legacyWorkspace[0];
+/** Fixed locale of the retired pre-cabinet workspace. */
+export const legacyWorkspaceLocale = "pl" as const;
 
 export function getLegacyWorkspaceMessages(): MessageSchema {
   return pl;

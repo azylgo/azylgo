@@ -42,6 +42,8 @@ const [configPath] = process.argv.slice(2);
 const config = JSON.parse(await readFile(configPath, "utf8"));
 const database = config.d1_databases?.find((item) => item.binding === "DB");
 const bucket = config.r2_buckets?.find((item) => item.binding === "BUCKET");
+const exportsBucket = config.r2_buckets?.find((item) => item.binding === "EXPORTS");
+const derivativeBucket = config.r2_buckets?.find((item) => item.binding === "DERIVATIVES");
 const emailBindings = Array.isArray(config.send_email) ? config.send_email : [];
 const email = emailBindings[0];
 const privateAiServices = [{
@@ -54,8 +56,25 @@ const privateAiWorkflows = [{
   class_name: "PrivateAiDocumentAnalysisWorkflow",
 }];
 
-if (!database || !bucket) {
-  throw new Error("Worker artifact must contain the logical DB and BUCKET bindings");
+if (!database || !bucket || !exportsBucket || !derivativeBucket) {
+  throw new Error("Worker artifact must contain the logical DB, BUCKET, EXPORTS and DERIVATIVES bindings");
+}
+
+const dossierQueueProducers = [
+  { binding: "DOCUMENT_PROCESSING_QUEUE" },
+  { binding: "NOTIFICATION_QUEUE" },
+  { binding: "DOSSIER_EXPORT_QUEUE" },
+  { binding: "DOSSIER_DELETION_QUEUE" },
+];
+const producers = config.queues?.producers ?? [];
+if (
+  producers.length !== dossierQueueProducers.length
+  || dossierQueueProducers.some((expected, index) => producers[index]?.binding !== expected.binding)
+) {
+  throw new Error("Worker artifact must contain exactly the four dossier queue producer bindings");
+}
+if (config.queues?.consumers) {
+  throw new Error("The public apex Worker must not consume dossier queues");
 }
 
 if (
@@ -88,6 +107,12 @@ if (process.env.WORKERS_CI === "1") {
   }
   if (bucket.bucket_name !== "azylgo-documents") {
     throw new Error("Workers build must use the account-owned azylgo-documents R2 binding");
+  }
+  if (exportsBucket.bucket_name !== "azylgo-exports-eu") {
+    throw new Error("Workers build must use the private EU export R2 binding");
+  }
+  if (derivativeBucket.bucket_name !== "azylgo-derivatives-eu") {
+    throw new Error("Workers build must use the private EU derivative R2 binding");
   }
 }
 NODE

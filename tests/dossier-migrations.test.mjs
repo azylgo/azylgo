@@ -19,7 +19,7 @@ async function migratedDatabase() {
   const names = (await readdir(drizzleDirectory))
     .filter((name) => /^\d{4}_.+\.sql$/.test(name))
     .sort();
-  assert.equal(names.at(-1), "0038_dossier_grounded_drafting.sql");
+  assert.equal(names.at(-1), "0039_dossier_grounded_drafting.sql");
   const db = new DatabaseSync(":memory:");
   db.exec("PRAGMA foreign_keys = ON");
   for (const name of names) await applyMigration(db, name);
@@ -30,7 +30,7 @@ function names(db, type) {
   return new Set(db.prepare("SELECT name FROM sqlite_master WHERE type = ?").all(type).map((row) => row.name));
 }
 
-test("0026-0038 create the canonical dossier graph with valid foreign keys", async (t) => {
+test("0027-0039 create the canonical dossier graph with valid foreign keys", async (t) => {
   const db = await migratedDatabase();
   t.after(() => db.close());
   const tables = names(db, "table");
@@ -236,24 +236,33 @@ test("export targets are exact and privileged deletion needs two distinct approv
   assert.equal(db.prepare("SELECT status FROM four_eye_actions WHERE id='delete-action'").get().status, "approved");
 });
 
-test("journal is continuous through 0038", async () => {
+test("journal is continuous through 0039 and keeps every tag aligned with its index", async () => {
   const journal = JSON.parse(await readFile(new URL("../drizzle/meta/_journal.json", import.meta.url), "utf8"));
   assert.deepEqual(
     journal.entries.slice(26).map((entry) => [entry.idx, entry.tag]),
     [
-      [26, "0026_dossier_core_and_legacy_links"],
-      [27, "0027_dossier_documents_and_provenance"],
-      [28, "0028_dossier_processing_and_candidates"],
-      [29, "0029_dossier_evidence_proceedings_and_deadlines"],
-      [30, "0030_dossier_iam_grants_and_audit"],
-      [31, "0031_dossier_reviews_and_collaboration"],
-      [32, "0032_dossier_drafts_exports_and_submissions"],
-      [33, "0033_dossier_privacy_retention_and_deletion"],
-      [34, "0034_dossier_governance_and_operations"],
-      [35, "0035_dossier_integrity_guards"],
-      [36, "0036_dossier_admin_exports_and_delivery"],
-      [37, "0037_dossier_document_assembly"],
-      [38, "0038_dossier_grounded_drafting"],
+      [26, "0026_private_ai_analysis_receipts"],
+      [27, "0027_dossier_core_and_legacy_links"],
+      [28, "0028_dossier_documents_and_provenance"],
+      [29, "0029_dossier_processing_and_candidates"],
+      [30, "0030_dossier_evidence_proceedings_and_deadlines"],
+      [31, "0031_dossier_iam_grants_and_audit"],
+      [32, "0032_dossier_reviews_and_collaboration"],
+      [33, "0033_dossier_drafts_exports_and_submissions"],
+      [34, "0034_dossier_privacy_retention_and_deletion"],
+      [35, "0035_dossier_governance_and_operations"],
+      [36, "0036_dossier_integrity_guards"],
+      [37, "0037_dossier_admin_exports_and_delivery"],
+      [38, "0038_dossier_document_assembly"],
+      [39, "0039_dossier_grounded_drafting"],
     ],
   );
+  // A drizzle journal index must equal the numeric prefix of its own tag, or
+  // `drizzle-kit generate` will renumber and replay applied migrations.
+  const files = (await readdir(drizzleDirectory)).filter((name) => /^\d{4}_.+\.sql$/.test(name)).sort();
+  assert.equal(journal.entries.length, files.length);
+  for (const entry of journal.entries) {
+    assert.equal(entry.idx, Number(entry.tag.slice(0, 4)));
+    assert.ok(files.includes(`${entry.tag}.sql`), `${entry.tag}.sql is missing from drizzle/`);
+  }
 });

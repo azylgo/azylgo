@@ -6,8 +6,7 @@ import ts from "typescript";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 const PROJECT_ROOT = resolve(fileURLToPath(new URL("..", import.meta.url)));
-const APP_ROOT = resolve(PROJECT_ROOT, "app");
-const CONTENT_ROOT = resolve(APP_ROOT, "content");
+const UI_ROOT_NAMES = Object.freeze(["app", "staff", "shared"]);
 const USER_COPY_ATTRIBUTES = new Set(["aria-label", "placeholder", "title"]);
 const USER_COPY_PROPERTY_NAMES = new Set([
   "actionLabel",
@@ -40,13 +39,13 @@ function isUserCopy(value) {
   return true;
 }
 
-async function tsxFiles(directory) {
+async function tsxFiles(directory, excludedRoots) {
   const entries = await readdir(directory, { withFileTypes: true });
   const files = [];
   for (const entry of entries) {
     const absolute = resolve(directory, entry.name);
     if (entry.isDirectory()) {
-      if (absolute !== CONTENT_ROOT) files.push(...await tsxFiles(absolute));
+      if (!excludedRoots.has(absolute)) files.push(...await tsxFiles(absolute, excludedRoots));
     } else if (entry.isFile() && extname(entry.name) === ".tsx") {
       files.push(absolute);
     }
@@ -121,6 +120,37 @@ function attributeLiterals(initializer) {
   return renderedLiterals(initializer.expression);
 }
 
+function callName(expression) {
+  if (ts.isIdentifier(expression)) return expression.text;
+  if (ts.isPropertyAccessExpression(expression)) return expression.name.text;
+  return null;
+}
+
+function copyDataName(name) {
+  if (/(?:Id|Href|Url|Path|Class|Kind|State|Status|Type|Tab|Mode|Value|Locale|Action|Endpoint|Code)$/i.test(name)) {
+    return false;
+  }
+  return /(?:copy|text|label|title|message|hint|description|lead|error|notice|feedback|announcement|toast|alert)/i.test(name);
+}
+
+function collectRenderedIdentifiers(node, result) {
+  if (ts.isIdentifier(node)) {
+    result.add(node.text);
+    return;
+  }
+  if (ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) return;
+  if (
+    ts.isConditionalExpression(node)
+    || ts.isBinaryExpression(node)
+    || ts.isParenthesizedExpression(node)
+    || ts.isAsExpression(node)
+    || ts.isSatisfiesExpression(node)
+    || ts.isNonNullExpression(node)
+  ) {
+    ts.forEachChild(node, (child) => collectRenderedIdentifiers(child, result));
+  }
+}
+
 function isAriaHiddenIconText(node, value) {
   if (normalizedText(value) !== "i" || !ts.isJsxText(node) || !ts.isJsxElement(node.parent)) {
     return false;
@@ -139,13 +169,23 @@ function location(source, node) {
   return `${point.line + 1}:${point.character + 1}`;
 }
 
-function scanSource(source, filename) {
+function scanSource(source, filename, projectRoot) {
   const errors = [];
+  const renderedIdentifiers = new Set();
+
+  function findRenderedIdentifiers(node) {
+    if (ts.isJsxExpression(node) && node.expression) {
+      collectRenderedIdentifiers(node.expression, renderedIdentifiers);
+    }
+    ts.forEachChild(node, findRenderedIdentifiers);
+  }
+  findRenderedIdentifiers(source);
+
   function reject(node, kind, value) {
     if (isAriaHiddenIconText(node, value)) return;
     if (!isUserCopy(value)) return;
     errors.push({
-      file: relative(PROJECT_ROOT, filename).replaceAll("\\", "/"),
+      file: relative(projectRoot, filename).replaceAll("\\", "/"),
       location: location(source, node),
       kind,
       value: normalizedText(value),
@@ -172,6 +212,44 @@ function scanSource(source, filename) {
         const value = literalValue(node.initializer);
         if (value !== undefined) reject(node.initializer, `object.${name}`, value);
       }
+    } else if (ts.isCallExpression(node)) {
+      const name = callName(node.expression);
+      if (
+        name
+        && (/^(?:set|show)(?:Error|Message|Notice|Feedback|Announcement|Toast|Alert|HelperText|StatusText)$/.test(name))
+        && node.arguments[0]
+      ) {
+        for (const [literal, value] of renderedLiterals(node.arguments[0])) {
+          reject(literal, `state-setter.${name}`, value);
+        }
+      }
+    } else if (ts.isVariableDeclaration(node)) {
+      if (
+        ts.isIdentifier(node.name)
+        && copyDataName(node.name.text)
+        && renderedIdentifiers.has(node.name.text)
+        && node.initializer
+      ) {
+        for (const [literal, value] of renderedLiterals(node.initializer)) {
+          reject(literal, `rendered-variable.${node.name.text}`, value);
+        }
+      }
+      if (
+        ts.isArrayBindingPattern(node.name)
+        && node.name.elements[0]
+        && ts.isBindingElement(node.name.elements[0])
+        && ts.isIdentifier(node.name.elements[0].name)
+        && copyDataName(node.name.elements[0].name.text)
+        && renderedIdentifiers.has(node.name.elements[0].name.text)
+        && node.initializer
+        && ts.isCallExpression(node.initializer)
+        && callName(node.initializer.expression) === "useState"
+        && node.initializer.arguments[0]
+      ) {
+        for (const [literal, value] of renderedLiterals(node.initializer.arguments[0])) {
+          reject(literal, `state-initializer.${node.name.elements[0].name.text}`, value);
+        }
+      }
     }
     ts.forEachChild(node, visit);
   }
@@ -179,9 +257,17 @@ function scanSource(source, filename) {
   return errors;
 }
 
-export async function verifyUiCopy() {
+export async function verifyUiCopy(projectRoot = PROJECT_ROOT) {
+  const absoluteRoot = resolve(projectRoot);
+  const excludedRoots = new Set([
+    resolve(absoluteRoot, "app", "content"),
+    resolve(absoluteRoot, "staff", "i18n"),
+    resolve(absoluteRoot, "shared", "i18n"),
+  ]);
   const errors = [];
-  const filenames = await tsxFiles(APP_ROOT);
+  const filenames = (await Promise.all(
+    UI_ROOT_NAMES.map((name) => tsxFiles(resolve(absoluteRoot, name), excludedRoots)),
+  )).flat();
   for (const filename of filenames) {
     const sourceText = await readFile(filename, "utf8");
     const source = ts.createSourceFile(
@@ -197,24 +283,24 @@ export async function verifyUiCopy() {
       const point = source.getLineAndCharacterOfPosition(start);
       const message = ts.flattenDiagnosticMessageText(diagnostic.messageText, " ");
       throw new Error(
-        `UI copy gate could not parse ${relative(PROJECT_ROOT, filename).replaceAll("\\", "/")}:${point.line + 1}:${point.character + 1}: ${message}`,
+        `UI copy gate could not parse ${relative(absoluteRoot, filename).replaceAll("\\", "/")}:${point.line + 1}:${point.character + 1}: ${message}`,
       );
     }
     if (source.parseDiagnostics?.length) {
       const details = source.parseDiagnostics.map((diagnostic) => {
         const point = source.getLineAndCharacterOfPosition(diagnostic.start ?? 0);
-        return `${relative(PROJECT_ROOT, filename).replaceAll("\\", "/")}:${point.line + 1}:${point.character + 1} ${ts.flattenDiagnosticMessageText(diagnostic.messageText, " ")}`;
+        return `${relative(absoluteRoot, filename).replaceAll("\\", "/")}:${point.line + 1}:${point.character + 1} ${ts.flattenDiagnosticMessageText(diagnostic.messageText, " ")}`;
       });
       throw new Error(`UI copy gate could not parse TSX and stopped closed:\n- ${details.join("\n- ")}`);
     }
-    errors.push(...scanSource(source, filename));
+    errors.push(...scanSource(source, filename, absoluteRoot));
   }
   if (errors.length > 0) {
     const details = errors.map((error) =>
       `${error.file}:${error.location} [${error.kind}] ${JSON.stringify(error.value)}`
     );
     throw new Error(
-      `UI copy gate failed (${errors.length}). Move user-facing copy to app/content and render it through semantic keys:\n- ${details.join("\n- ")}`,
+      `UI copy gate failed (${errors.length}). Move user-facing copy to a declared content/i18n catalog and render it through semantic keys:\n- ${details.join("\n- ")}`,
     );
   }
   return Object.freeze({ files: filenames.length, violations: 0 });

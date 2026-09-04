@@ -11,9 +11,13 @@ import {
   requireStaffDossierAuthority,
 } from "@/lib/server/authorization/dossier-authority";
 import { appendAudit } from "./audit";
+import { sqlDeadlineModifier } from "./clock";
 import { DossierError } from "./errors";
 import { runIdempotent } from "./idempotency";
 import type { AuthorityContext, DossierRow, StaffPrincipal } from "./types";
+
+const REVIEW_LEASE_MINUTES = 15;
+const STAFF_EXPORT_HOURS = 24;
 
 type StaffCommandContext = {
   db: D1Database;
@@ -121,7 +125,9 @@ async function claimReview(context: StaffCommandContext, review: ReviewRow, auth
   const claimId = opaqueId("claim");
   const leaseToken = `${crypto.randomUUID()}${crypto.randomUUID()}`.replace(/-/g, "");
   const leaseTokenHash = await sha256Hex(leaseToken);
-  const leaseExpiresAt = new Date(Date.now() + 15 * 60 * 1000).toISOString();
+  // The lease deadline is derived by the database, because every guard that
+  // consumes it compares against `CURRENT_TIMESTAMP`. See `./clock`.
+  const leaseModifier = sqlDeadlineModifier(REVIEW_LEASE_MINUTES, "minutes");
   const mutationId = `review.claim:${context.principal.id}:${context.idempotencyKey}`;
   const results = await context.db.batch([
     casDossier(context.db, authority.dossier, context.expectedRevision, mutationId),
@@ -140,12 +146,12 @@ async function claimReview(context: StaffCommandContext, review: ReviewRow, auth
     ),
     context.db.prepare(`INSERT INTO dossier_review_claims
         (id, review_item_id, staff_id, lease_token_hash, lease_expires_at)
-      SELECT ?, ?, ?, ?, ? FROM dossiers
+      SELECT ?, ?, ?, ?, datetime(CURRENT_TIMESTAMP, ?) FROM dossiers
       WHERE id = ? AND last_mutation_id = ?
         AND NOT EXISTS (SELECT 1 FROM dossier_review_claims
           WHERE review_item_id = ? AND status = 'active')`
     ).bind(
-      claimId, review.id, context.principal.id, leaseTokenHash, leaseExpiresAt,
+      claimId, review.id, context.principal.id, leaseTokenHash, leaseModifier,
       authority.dossier.id, mutationId, review.id,
     ),
     context.db.prepare(`UPDATE dossier_review_items SET status = 'claimed',
@@ -173,14 +179,17 @@ async function claimReview(context: StaffCommandContext, review: ReviewRow, auth
     requestId: context.requestId,
     idempotencyKey: context.idempotencyKey,
     authority,
-    metadata: { lease_minutes: 15, review_kind: review.review_kind },
+    metadata: { lease_minutes: REVIEW_LEASE_MINUTES, review_kind: review.review_kind },
   });
+  const stored = await context.db.prepare(
+    "SELECT lease_expires_at FROM dossier_review_claims WHERE id = ?",
+  ).bind(claimId).first<{ lease_expires_at: string }>();
   return {
     claim: {
       id: claimId,
       reviewItemId: review.id,
       leaseToken,
-      leaseExpiresAt,
+      leaseExpiresAt: stored?.lease_expires_at ?? null,
       status: "active",
     },
     review: { id: review.id, status: "claimed", revision: review.revision + 1 },
@@ -510,7 +519,7 @@ async function createStaffExport(
     if (!draft) throw new DossierError("NOT_FOUND", "The export draft was not found.", 404);
   }
   const id = opaqueId("export");
-  const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1_000).toISOString();
+  const expiresModifier = sqlDeadlineModifier(STAFF_EXPORT_HOURS, "hours");
   const mutationId = `staff.export:${context.principal.id}:${context.idempotencyKey}`;
   const results = await context.db.batch([
     casDossier(context.db, authority.dossier, context.expectedRevision, mutationId),
@@ -518,10 +527,10 @@ async function createStaffExport(
         (id, dossier_id, export_kind, requested_by_kind, requested_by_id, expires_at,
          target_resource_kind, target_resource_id, requested_source_revision,
          next_attempt_at)
-      SELECT ?, id, ?, 'staff', ?, ?, ?, ?, ?, CURRENT_TIMESTAMP FROM dossiers
-      WHERE id = ? AND last_mutation_id = ?`
+      SELECT ?, id, ?, 'staff', ?, datetime(CURRENT_TIMESTAMP, ?), ?, ?, ?, CURRENT_TIMESTAMP
+      FROM dossiers WHERE id = ? AND last_mutation_id = ?`
     ).bind(
-      id, exportKind, context.principal.id, expiresAt,
+      id, exportKind, context.principal.id, expiresModifier,
       targetResourceKind, targetResourceId, context.expectedRevision + 1,
       dossierId, mutationId,
     ),
@@ -543,6 +552,11 @@ async function createStaffExport(
     authority,
     metadata: { export_kind: exportKind },
   });
+  // Report the stored deadline rather than a second local estimate, so the
+  // client never shows a retention window the database does not hold.
+  const storedExport = await context.db.prepare(
+    "SELECT expires_at FROM dossier_exports WHERE id = ?",
+  ).bind(id).first<{ expires_at: string }>();
   return {
     export: {
       id,
@@ -552,7 +566,7 @@ async function createStaffExport(
       requestedSourceRevision: context.expectedRevision + 1,
       status: "queued",
       revision: 1,
-      expiresAt,
+      expiresAt: storedExport?.expires_at ?? null,
     },
     exportJobs: [id],
     dossierRevision: context.expectedRevision + 1,

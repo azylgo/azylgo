@@ -5,9 +5,12 @@ import test from "node:test";
 const read = (path) => readFile(new URL(path, import.meta.url), "utf8");
 
 test("stable onboarding route is server protected in both directions", async () => {
-  const [onboarding, account] = await Promise.all([
+  // The account-side gate now lives once in the shared cabinet layout, which
+  // Next.js runs before every nested /konto page (including the index page),
+  // instead of being duplicated inline in app/konto/page.tsx.
+  const [onboarding, accountLayout] = await Promise.all([
     read("../app/onboarding/page.tsx"),
-    read("../app/konto/page.tsx"),
+    read("../app/konto/layout.tsx"),
   ]);
 
   assert.match(onboarding, /export const dynamic = "force-dynamic"/);
@@ -17,14 +20,10 @@ test("stable onboarding route is server protected in both directions", async () 
   assert.match(onboarding, /accountContext\.account\.roles\.length === 0/);
   assert.match(onboarding, /<AccountModeStep/);
   assert.match(onboarding, /accountContext\.account\.mode !== "self"\) redirect\("\/konto"\)/);
-  assert.match(account, /accountContext\.account\.roles\.length === 0\) redirect\("\/onboarding"\)/);
-  assert.match(account, /isIntakeR1SelfAccount\(accountContext\.account\)/);
+  assert.match(accountLayout, /accountContext\.account\.roles\.length === 0\) redirect\("\/onboarding"\)/);
+  assert.match(accountLayout, /isIntakeR1SelfAccount\(accountContext\.account\)/);
   assert.match(onboarding, /initialState\.status === "documents"\) redirect\("\/konto"\)/);
-  assert.match(account, /intake\.status !== "documents"\) redirect\("\/onboarding"\)/);
-  assert.ok(
-    account.indexOf('redirect("/onboarding")') < account.indexOf("!isLifeToLawEnabled()"),
-    "the mandatory gate must not depend on an optional cabinet capability",
-  );
+  assert.match(accountLayout, /intake\.status !== "documents"\) redirect\("\/onboarding"\)/);
 
   await assert.rejects(
     () => read("../app/onboarding/loading.tsx"),

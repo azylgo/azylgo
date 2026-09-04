@@ -13,7 +13,7 @@ const [exportWorkerSource, exportConfig, exportMigration] = await Promise.all([
   readFile(new URL("../worker/export-entry.ts", import.meta.url), "utf8"),
   readFile(new URL("../infra/cloudflare/export.wrangler.jsonc", import.meta.url), "utf8")
     .then((source) => JSON.parse(source)),
-  readFile(new URL("../drizzle/0036_dossier_admin_exports_and_delivery.sql", import.meta.url), "utf8"),
+  readFile(new URL("../drizzle/0037_dossier_admin_exports_and_delivery.sql", import.meta.url), "utf8"),
 ]);
 
 test("export queue messages are opaque, bounded, and versioned", () => {

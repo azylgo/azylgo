@@ -58,7 +58,7 @@ test("all 13 locales expose the exact grounded draft keyspace and named safe err
 test("worker uses the durable grounded job before the exact private draft attempt and ACKs only after persistence", async () => {
   const [worker, migration, repository] = await Promise.all([
     read("../worker/dossier-processing-entry.ts"),
-    read("../drizzle/0038_dossier_grounded_drafting.sql"),
+    read("../drizzle/0039_dossier_grounded_drafting.sql"),
     read("../db/dossier/repository.ts"),
   ]);
   const flow = worker.slice(

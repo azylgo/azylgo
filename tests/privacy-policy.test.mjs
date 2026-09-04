@@ -5,22 +5,25 @@ import test from "node:test";
 const read = (path) => readFile(new URL(path, import.meta.url), "utf8");
 
 test("privacy policy is public, linked and discloses the Google data boundary", async () => {
-  const [page, copy, landing, accountActions] = await Promise.all([
+  const [page, copy, shell, landing, accountActions] = await Promise.all([
     read("../app/polityka-prywatnosci/page.tsx"),
     read("../app/content/privacy-policy-pl.ts"),
+    import("../app/content/privacy-policy.ts"),
     read("../app/components/LandingR1.tsx"),
     read("../app/konto/SelfAccountActions.tsx"),
   ]);
 
-  assert.match(page, /import \{ privacyPolicyPl \} from "\.\.\/content\/privacy-policy-pl"/);
-  assert.match(page, /title: privacyPolicyPl\.metadata\.title/);
-  assert.match(page, /description: privacyPolicyPl\.metadata\.description/);
+  assert.match(page, /privacyPolicyShellMessages\(locale\)/);
+  assert.match(page, /generateMetadata/);
   assert.match(page, /lang=\{copy\.locale\} dir=\{copy\.direction\}/);
-  assert.match(page, /<code>\{privacyPolicyPl\.links\.googleScopes\.openid\}<\/code>/);
-  assert.match(page, /<code>\{privacyPolicyPl\.links\.googleScopes\.email\}<\/code>/);
-  assert.match(page, /<code>\{privacyPolicyPl\.links\.googleScopes\.profile\}<\/code>/);
+  assert.match(page, /links\.googleScopes\.openid/);
+  assert.match(page, /links\.googleScopes\.email/);
+  assert.match(page, /links\.googleScopes\.profile/);
   assert.doesNotMatch(page, /Polityka prywatności AzylGo/);
   assert.doesNotMatch(page, /admin@azylgo\.pl/);
+
+  assert.equal(Object.keys(shell.privacyPolicyShellLocaleRegistry).length, 13);
+  assert.equal(shell.privacyPolicyShellMessages("de").metadata.title, shell.privacyPolicyShellLocaleRegistry.en.metadata.title);
 
   assert.match(copy, /locale: "pl"/);
   assert.match(copy, /direction: "ltr"/);
