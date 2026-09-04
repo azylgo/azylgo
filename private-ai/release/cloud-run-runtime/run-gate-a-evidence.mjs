@@ -425,7 +425,9 @@ export function jobExecutionShape(description, containerName = "gate-a-evidence"
   const command = Array.isArray(matches[0].command) ? matches[0].command : [];
   const args = Array.isArray(matches[0].args) ? matches[0].args : [];
   if (command.some((value) => typeof value !== "string" || /[,\r\n]/.test(value))
-    || args.some((value) => typeof value !== "string" || /[,\r\n]/.test(value))) fail("GATE_A_JOB_COMMAND_INVALID");
+    || args.some((value) => typeof value !== "string" || value.includes("~") || /[\r\n]/.test(value))) {
+    fail("GATE_A_JOB_COMMAND_INVALID");
+  }
   const containerConfiguration = structuredClone(matches[0]);
   for (const key of ["name", "image", "command", "args", "env"]) delete containerConfiguration[key];
   const templateConfiguration = structuredClone(template);
