@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { mkdtemp, mkdir, readFile, writeFile } from "node:fs/promises";
+import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -32,6 +33,8 @@ test("specialist images and Compose are offline, immutable, authenticated, and m
   assert.equal((compose.match(/AZYLGO_TRAINING_ALLOWED: "false"/g) || []).length >= 4, true);
   assert.match(client, /"authorization": "Bearer " \+ this\.config\.internalToken/);
   assert.match(client, /path: "\/health\/ready"/);
+  assert.match(client, /import \{ request as httpRequest \} from "node:http"/);
+  assert.doesNotMatch(client, /fetchImplementation\s*=\s*(?:globalThis\.)?fetch[,)]/);
   assert.match(readme, /Supplying only the VLM checkpoint is deliberately rejected/);
 });
 
@@ -142,6 +145,118 @@ test("gateway client authenticates readiness and rejects an unversioned speciali
     ),
     { code: "MODEL_PROTOCOL_MISMATCH" },
   );
+});
+
+test("default internal transport uses native HTTP for explicit deadlines and remains bounded", async (context) => {
+  const observations = [];
+  let stalledSocket;
+  let stalledSocketClosed;
+  let markStallReceived;
+  const stallReceived = new Promise((resolvePromise) => { markStallReceived = resolvePromise; });
+  const server = createServer((request, response) => {
+    const chunks = [];
+    request.on("data", (chunk) => chunks.push(Buffer.from(chunk)));
+    request.on("end", () => {
+      observations.push({
+        path: request.url,
+        deadline: request.headers["x-azylgo-deadline-unix-ms"],
+        contentLength: request.headers["content-length"],
+        bytes: Buffer.concat(chunks).length,
+      });
+      if (request.url === "/stall") {
+        stalledSocket = request.socket;
+        stalledSocketClosed = new Promise((resolvePromise) => stalledSocket.once("close", resolvePromise));
+        markStallReceived();
+        return;
+      }
+      response.setHeader("content-type", "application/json");
+      if (request.url !== "/v1/infer") {
+        response.setHeader("x-azylgo-runtime-protocol", "private-ai-runtime-v1");
+      }
+      if (request.url === "/too-large") {
+        response.setHeader("content-length", "128");
+        response.end("x".repeat(128));
+        return;
+      }
+      if (request.url === "/stream-too-large") {
+        response.write("x".repeat(40));
+        setTimeout(() => response.end("x".repeat(40)), 5);
+        return;
+      }
+      if (request.url === "/unavailable") {
+        response.statusCode = 503;
+        response.end("{}");
+        return;
+      }
+      if (request.url === "/deadline") {
+        response.statusCode = 504;
+        response.end("{}");
+        return;
+      }
+      setTimeout(() => response.end('{"status":"ok"}'), 25);
+    });
+  });
+  await new Promise((resolvePromise, rejectPromise) => {
+    server.once("error", rejectPromise);
+    server.listen(0, "127.0.0.1", resolvePromise);
+  });
+  context.after(() => new Promise((resolvePromise) => server.close(resolvePromise)));
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () => { throw new Error("GLOBAL_FETCH_MUST_NOT_BE_USED"); };
+  context.after(() => { globalThis.fetch = originalFetch; });
+  const address = server.address();
+  assert.equal(typeof address, "object");
+  const origin = `http://127.0.0.1:${address.port}`;
+  const client = new InternalModelClient({
+    internalToken: "t".repeat(43),
+    jobDeadlineMs: 400_000,
+    maxModelResponseBytes: 64,
+  });
+  const longDeadlineAt = Date.now() + 310_000;
+  assert.deepEqual(
+    await client.post(origin, "/ok", { synthetic: true }, { deadlineAt: longDeadlineAt }),
+    { status: "ok" },
+  );
+  assert.equal(observations[0].deadline, String(longDeadlineAt));
+  assert.equal(observations[0].contentLength, String(observations[0].bytes));
+  await assert.rejects(
+    client.post(origin, "/too-large", {}, { deadlineAt: Date.now() + 1000 }),
+    { code: "MODEL_RESPONSE_TOO_LARGE" },
+  );
+  await assert.rejects(
+    client.post(origin, "/stream-too-large", {}, { deadlineAt: Date.now() + 1000 }),
+    { code: "MODEL_RESPONSE_TOO_LARGE" },
+  );
+  await assert.rejects(
+    client.post(origin, "/v1/infer", {}, { deadlineAt: Date.now() + 1000 }),
+    { code: "MODEL_PROTOCOL_MISMATCH" },
+  );
+  await assert.rejects(
+    client.post(origin, "/unavailable", {}, { deadlineAt: Date.now() + 1000 }),
+    { code: "MODEL_ENDPOINT_UNAVAILABLE" },
+  );
+  await assert.rejects(
+    client.post(origin, "/deadline", {}, { deadlineAt: Date.now() + 1000 }),
+    { code: "JOB_DEADLINE_EXCEEDED" },
+  );
+  await assert.rejects(
+    client.post("https://127.0.0.1:443", "/v1/infer", {}, { deadlineAt: Date.now() + 1000 }),
+    { code: "MODEL_ENDPOINT_UNAVAILABLE" },
+  );
+  const externalAbort = new AbortController();
+  const stalledRequest = assert.rejects(
+    client.post(origin, "/stall", {}, {
+      deadlineAt: Date.now() + 310_000,
+      signal: externalAbort.signal,
+    }),
+    { code: "JOB_DEADLINE_EXCEEDED" },
+  );
+  await stallReceived;
+  externalAbort.abort(new Error("synthetic-explicit-abort"));
+  await stalledRequest;
+  assert.ok(stalledSocket);
+  await stalledSocketClosed;
+  assert.equal(stalledSocket.destroyed, true);
 });
 
 test("readiness is identity-bound and the absolute deadline aborts the internal fetch", async () => {

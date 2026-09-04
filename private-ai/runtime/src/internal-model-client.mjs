@@ -1,3 +1,4 @@
+import { request as httpRequest } from "node:http";
 import { canonicalJson, sha256Hex } from "./canonical.mjs";
 import { RuntimeError } from "./errors.mjs";
 
@@ -92,6 +93,86 @@ async function boundedJson(response, maximumBytes) {
   try { return JSON.parse(text); } catch (error) { throw new RuntimeError("MODEL_RESPONSE_INVALID_JSON", 502, { cause: error }); }
 }
 
+function internalHttpResponse(url, { method, headers, body, signal }, maximumBytes) {
+  if (!Number.isSafeInteger(maximumBytes) || maximumBytes < 1) {
+    throw new RuntimeError("MODEL_RESPONSE_LIMIT_INVALID", 503);
+  }
+  let parsed;
+  try { parsed = new URL(url); } catch (error) {
+    throw new RuntimeError("MODEL_ENDPOINT_UNAVAILABLE", 503, { cause: error });
+  }
+  if (parsed.protocol !== "http:" || parsed.username || parsed.password || parsed.hash) {
+    throw new RuntimeError("MODEL_ENDPOINT_UNAVAILABLE", 503);
+  }
+  if (signal?.aborted) return Promise.reject(signal.reason || new RuntimeError("JOB_DEADLINE_EXCEEDED", 504));
+  const requestHeaders = { ...headers };
+  if (body !== undefined) {
+    if (typeof body !== "string" && !Buffer.isBuffer(body)) {
+      throw new RuntimeError("MODEL_REQUEST_BODY_INVALID", 503);
+    }
+    requestHeaders["content-length"] = String(Buffer.byteLength(body));
+  }
+  return new Promise((resolvePromise, rejectPromise) => {
+    let settled = false;
+    const settle = (callback, value) => {
+      if (settled) return;
+      settled = true;
+      callback(value);
+    };
+    const request = httpRequest(parsed, {
+      method,
+      headers: requestHeaders,
+      signal,
+      agent: false,
+    }, (response) => {
+      const declared = Number(response.headers["content-length"]);
+      if (Number.isFinite(declared) && declared > maximumBytes) {
+        const error = new RuntimeError("MODEL_RESPONSE_TOO_LARGE", 502);
+        settle(rejectPromise, error);
+        response.destroy(error);
+        request.destroy(error);
+        return;
+      }
+      const chunks = [];
+      let size = 0;
+      response.on("data", (chunk) => {
+        size += chunk.length;
+        if (size > maximumBytes) {
+          const error = new RuntimeError("MODEL_RESPONSE_TOO_LARGE", 502);
+          settle(rejectPromise, error);
+          response.destroy(error);
+          request.destroy(error);
+        } else {
+          chunks.push(Buffer.from(chunk));
+        }
+      });
+      response.once("end", () => {
+        const status = response.statusCode;
+        if (!Number.isInteger(status) || status < 200 || status > 599) {
+          settle(rejectPromise, new RuntimeError("MODEL_ENDPOINT_UNAVAILABLE", 503));
+          return;
+        }
+        try {
+          const bytes = Buffer.concat(chunks);
+          settle(resolvePromise, new Response(bytes.length > 0 ? bytes : null, {
+            status,
+            headers: response.headers,
+          }));
+        } catch (error) {
+          settle(rejectPromise, new RuntimeError("MODEL_ENDPOINT_UNAVAILABLE", 503, { cause: error }));
+        }
+      });
+      response.once("error", (error) => settle(rejectPromise, error));
+      response.once("aborted", () => settle(
+        rejectPromise,
+        new RuntimeError("MODEL_ENDPOINT_UNAVAILABLE", 503),
+      ));
+    });
+    request.once("error", (error) => settle(rejectPromise, error));
+    request.end(body);
+  });
+}
+
 function deadlineSignal(deadlineAt, externalSignal) {
   const remaining = deadlineAt - Date.now();
   if (!Number.isSafeInteger(deadlineAt) || remaining <= 0) throw new RuntimeError("JOB_DEADLINE_EXCEEDED", 504);
@@ -114,9 +195,14 @@ function abortedError(signal, cause) {
 }
 
 export class InternalModelClient {
-  constructor(config, fetchImplementation = fetch) {
+  constructor(config, fetchImplementation = undefined) {
     this.config = config;
     this.fetchImplementation = fetchImplementation;
+  }
+
+  async request(url, options, maximumBytes) {
+    if (this.fetchImplementation) return await this.fetchImplementation(url, options);
+    return await internalHttpResponse(url, options, maximumBytes);
   }
 
   readinessTargets() {
@@ -167,14 +253,14 @@ export class InternalModelClient {
   async ready(origin, path, expected = undefined) {
     const deadline = deadlineSignal(Date.now() + 5000);
     try {
-      const response = await this.fetchImplementation(origin + path, {
+      const response = await this.request(origin + path, {
         method: "GET",
         headers: {
           "authorization": "Bearer " + this.config.internalToken,
           "x-azylgo-runtime-protocol": "private-ai-runtime-v1",
         },
         signal: deadline.signal,
-      });
+      }, 65_536);
       if (!response.ok || response.headers.get("x-azylgo-runtime-protocol") !== "private-ai-runtime-v1"
         || !response.headers.get("content-type")?.toLowerCase().startsWith("application/json")) {
         await response.body?.cancel();
@@ -352,7 +438,7 @@ export class InternalModelClient {
     const signal = deadline.signal;
     let response;
     try {
-      response = await this.fetchImplementation(origin + path, {
+      response = await this.request(origin + path, {
         method: "POST",
         headers: {
           "authorization": "Bearer " + this.config.internalToken,
@@ -362,7 +448,7 @@ export class InternalModelClient {
         },
         body: canonicalJson(payload),
         signal,
-      });
+      }, this.config.maxModelResponseBytes);
       if (!response.ok) {
         await response.body?.cancel();
         if (response.status === 504) throw new RuntimeError("JOB_DEADLINE_EXCEEDED", 504);
