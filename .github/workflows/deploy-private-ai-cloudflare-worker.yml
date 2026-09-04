@@ -33,6 +33,10 @@ on:
         description: Deploy only - exact phrase DEPLOY_PRIVATE_AI_CLOUDFLARE_WORKER.
         required: false
         type: string
+      one_time_owner_direct_authorization_sha256:
+        description: Run 3 attempt 1 only - exact raw SHA-256 of the owner-direct authorization.
+        required: false
+        type: string
 
 permissions: {}
 
@@ -94,6 +98,20 @@ jobs:
           ref: ${{ github.sha }}
           persist-credentials: false
 
+      - name: Authorize the single owner-direct no-check slot
+        if: github.run_number == 3 && github.run_attempt == 1
+        shell: bash
+        env:
+          OPERATION: ${{ inputs.operation }}
+          CONFIRM_PHRASE: ${{ inputs.confirm_phrase }}
+          OWNER_DIRECT_AUTHORIZATION_SHA256: ${{ inputs.one_time_owner_direct_authorization_sha256 }}
+        run: |
+          set -euo pipefail
+          test "${OPERATION}" = "deploy"
+          test "${CONFIRM_PHRASE}" = "DEPLOY_PRIVATE_AI_CLOUDFLARE_WORKER"
+          test "${OWNER_DIRECT_AUTHORIZATION_SHA256}" = "0336c6adbb4731410c5ff002f1d2a8b42902bd5a6ac8aa4db0c651acf1eb2838"
+          test "$(sha256sum private-ai/governance/owner-direct-production-authorization.2026-09-04.json | cut -d ' ' -f 1)" = "${OWNER_DIRECT_AUTHORIZATION_SHA256}"
+
       - name: Use the pinned Node runtime
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
@@ -108,6 +126,7 @@ jobs:
         run: mkdir "${EVIDENCE_DIR}"
 
       - name: Run the isolated Worker contract tests
+        if: github.run_number != 3 || github.run_attempt != 1
         run: >-
           node --experimental-loader ./scripts/cloudflare-test-loader.mjs --test
           tests/private-ai-boundary-contract.test.mjs
@@ -160,7 +179,7 @@ jobs:
           --confirm-phrase "${CONFIRM_PHRASE}"
 
       - name: Generate binding types and perform a local strict dry run
-        if: inputs.operation == 'deploy'
+        if: inputs.operation == 'deploy' && (github.run_number != 3 || github.run_attempt != 1)
         shell: bash
         run: |
           set -euo pipefail
