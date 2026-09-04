@@ -49,18 +49,21 @@ function required(environment, name) {
 export function validateEnvironment(environment = process.env) {
   const cloudflareEmail = required(environment, "CLOUDFLARE_EMAIL");
   const apiKey = required(environment, "CLOUDFLARE_API_KEY");
+  const accessApiToken = String(environment?.CLOUDFLARE_ACCESS_API_TOKEN ?? "");
   const accountId = required(environment, "CLOUDFLARE_ACCOUNT_ID");
   const databaseId = required(environment, "AZYLGO_CORE_D1_ID");
   const staffEmail = required(environment, "AZYLGO_STAFF_ACCESS_EMAIL").toLowerCase();
 
   if (!validEmail(cloudflareEmail) || !validEmail(staffEmail)) fail("INVALID_ENVIRONMENT");
   if (!/^[A-Za-z0-9._~+/=-]{20,4096}$/.test(apiKey)) fail("INVALID_ENVIRONMENT");
+  if (accessApiToken && (accessApiToken !== accessApiToken.trim()
+    || !/^[A-Za-z0-9._~+/=-]{20,4096}$/.test(accessApiToken))) fail("INVALID_ENVIRONMENT");
   if (!/^[a-f0-9]{32}$/i.test(accountId)) fail("INVALID_ENVIRONMENT");
   if (!/^(?:[a-f0-9]{32}|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$/i.test(databaseId)) {
     fail("INVALID_ENVIRONMENT");
   }
 
-  return { cloudflareEmail, apiKey, accountId, databaseId, staffEmail };
+  return { cloudflareEmail, apiKey, accessApiToken, accountId, databaseId, staffEmail };
 }
 
 export async function boundedJson(response, maxBytes = MAX_RESPONSE_BYTES) {
@@ -97,7 +100,14 @@ export async function boundedJson(response, maxBytes = MAX_RESPONSE_BYTES) {
   }
 }
 
-function authHeaders(config) {
+function authHeaders(config, accessRequest = false) {
+  if (accessRequest && config.accessApiToken) {
+    return {
+      accept: "application/json",
+      "content-type": "application/json",
+      authorization: `Bearer ${config.accessApiToken}`,
+    };
+  }
   return {
     accept: "application/json",
     "content-type": "application/json",
@@ -106,13 +116,13 @@ function authHeaders(config) {
   };
 }
 
-async function cloudflareJson(fetchImpl, config, url, init) {
+async function cloudflareJson(fetchImpl, config, url, init, { accessRequest = false } = {}) {
   let response;
   try {
     response = await fetchImpl(url, {
       redirect: "error",
       ...init,
-      headers: authHeaders(config),
+      headers: authHeaders(config, accessRequest),
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     });
   } catch {
@@ -139,7 +149,9 @@ function exactAccessUser(user, staffEmail) {
 export async function resolveAccessUser(config, fetchImpl = fetch) {
   const usersUrl = new URL(`${CLOUDFLARE_API_ORIGIN}/accounts/${encodeURIComponent(config.accountId)}/access/users`);
   usersUrl.searchParams.set("email", config.staffEmail);
-  const listed = await cloudflareJson(fetchImpl, config, usersUrl, { method: "GET" });
+  const listed = await cloudflareJson(fetchImpl, config, usersUrl, { method: "GET" }, {
+    accessRequest: true,
+  });
   if (!Array.isArray(listed.result) || listed.result.length > 1) fail("ACCESS_USER_COUNT_INVALID");
   const totalCount = listed.result_info?.total_count;
   if (totalCount !== undefined && totalCount !== listed.result.length) fail("ACCESS_USER_COUNT_INVALID");
@@ -150,6 +162,8 @@ export async function resolveAccessUser(config, fetchImpl = fetch) {
   const created = await cloudflareJson(fetchImpl, config, usersUrl, {
     method: "POST",
     body: JSON.stringify({ email: config.staffEmail, name: "AzylGo Owner" }),
+  }, {
+    accessRequest: true,
   });
   if (!created.result || Array.isArray(created.result)) fail("INVALID_ACCESS_USER");
   return { id: exactAccessUser(created.result, config.staffEmail), created: true };

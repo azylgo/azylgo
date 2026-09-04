@@ -13,6 +13,7 @@ import {
 const ENVIRONMENT = Object.freeze({
   CLOUDFLARE_EMAIL: "cloudflare-owner@example.test",
   CLOUDFLARE_API_KEY: "0123456789abcdef0123456789abcdef01234",
+  CLOUDFLARE_ACCESS_API_TOKEN: "access-token-0123456789abcdef0123456789",
   CLOUDFLARE_ACCOUNT_ID: "0123456789abcdef0123456789abcdef",
   AZYLGO_CORE_D1_ID: "01234567-89ab-cdef-0123-456789abcdef",
   AZYLGO_STAFF_ACCESS_EMAIL: "Owner@Example.test",
@@ -65,9 +66,12 @@ test("bootstrap creates the exact Access owner and idempotently activates one D1
   assert.equal(calls.length, 4);
   assert.match(calls[0].url, /\/access\/users\?email=owner%40example\.test$/);
   assert.equal(calls[0].init.method, "GET");
-  assert.equal(calls[0].init.headers["x-auth-email"], ENVIRONMENT.CLOUDFLARE_EMAIL);
-  assert.equal(calls[0].init.headers["x-auth-key"], ENVIRONMENT.CLOUDFLARE_API_KEY);
+  assert.equal(calls[0].init.headers.authorization, `Bearer ${ENVIRONMENT.CLOUDFLARE_ACCESS_API_TOKEN}`);
+  assert.equal(calls[0].init.headers["x-auth-key"], undefined);
   assert.deepEqual(JSON.parse(calls[1].init.body), { email: "owner@example.test", name: "AzylGo Owner" });
+  assert.equal(calls[2].init.headers["x-auth-email"], ENVIRONMENT.CLOUDFLARE_EMAIL);
+  assert.equal(calls[2].init.headers["x-auth-key"], ENVIRONMENT.CLOUDFLARE_API_KEY);
+  assert.equal(calls[2].init.headers.authorization, undefined);
 
   const mutation = JSON.parse(calls[3].init.body).batch;
   assert.equal(mutation.length, 17);

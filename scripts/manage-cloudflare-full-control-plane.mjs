@@ -786,19 +786,23 @@ export async function readFullControlPlaneState({
   token,
   apiEmail,
   globalApiKey,
+  accessToken,
   fetchImpl = globalThis.fetch,
 }) {
   invariant(planDigestIsValid(plan), "Cloudflare full control-plane plan digest is invalid.");
   const client = createCloudflareClient({ token, apiEmail, globalApiKey, fetchImpl });
+  const accessClient = accessToken
+    ? createCloudflareClient({ token: accessToken, fetchImpl })
+    : client;
   const accountBase = `/accounts/${plan.accountId}`;
   const zoneQuery = new URLSearchParams({ name: plan.zoneName, status: "active" });
   zoneQuery.append("account.id", plan.accountId);
   const [d1List, queueList, apps, idps, organization, zones, r2] = await Promise.all([
     readAll(client, `${accountBase}/d1/database`, "d1-databases"),
     readAll(client, `${accountBase}/queues`, "queues", { singlePage: true }),
-    readAll(client, `${accountBase}/access/apps`, "access-applications"),
-    readAll(client, `${accountBase}/access/identity_providers`, "access-identity-providers"),
-    client.request("GET", `${accountBase}/access/organizations`, { operation: "access-organization" }),
+    readAll(accessClient, `${accountBase}/access/apps`, "access-applications"),
+    readAll(accessClient, `${accountBase}/access/identity_providers`, "access-identity-providers"),
+    accessClient.request("GET", `${accountBase}/access/organizations`, { operation: "access-organization" }),
     readAll(client, `/zones?${zoneQuery}`, "production-zones"),
     Promise.all(plan.r2.map((definition) => readR2State(client, plan, definition))),
   ]);
@@ -850,7 +854,7 @@ export async function readFullControlPlaneState({
   let accessPolicies = [];
   if (collisions.length) {
     accessApplication = exactAccessApplication(collisions[0], plan, idpId);
-    const policies = await readAll(client,
+    const policies = await readAll(accessClient,
       `${accountBase}/access/apps/${accessApplication.id}/policies`, "access-application-policies");
     invariant(policies.length <= 1,
       "staff.azylgo.pl: Access must have exactly one deny-by-default application policy.");
@@ -921,6 +925,7 @@ export async function readFullControlPlaneState({
     changesNeeded,
     apiAudit: [
       ...client.audit,
+      ...(accessClient === client ? [] : accessClient.audit),
       ...(prerequisites?.apiAudit ?? []),
     ],
   });
@@ -1526,6 +1531,7 @@ export async function provisionFullControlPlane({
   token,
   apiEmail,
   globalApiKey,
+  accessToken,
   confirmationDigest,
   runId,
   fetchImpl = globalThis.fetch,
@@ -1536,11 +1542,14 @@ export async function provisionFullControlPlane({
   invariant(confirmationDigest === plan.planDigest,
     "Cloudflare full control-plane confirmation does not match the exact plan digest.");
   const initial = await readFullControlPlaneState({
-    plan, token, apiEmail, globalApiKey, fetchImpl,
+    plan, token, apiEmail, globalApiKey, accessToken, fetchImpl,
   });
   invariant(initial.blockers.length === 0,
     `Cloudflare full control-plane provision is blocked: ${initial.blockers.join(", ")}.`);
   const client = createCloudflareClient({ token, apiEmail, globalApiKey, fetchImpl });
+  const accessClient = accessToken
+    ? createCloudflareClient({ token: accessToken, fetchImpl })
+    : client;
   const journal = newProvisionJournal(plan);
   let drillEvidence = null;
   try {
@@ -1558,10 +1567,10 @@ export async function provisionFullControlPlane({
     await configureR2({ client, plan, initial, journal, journalCheckpoint });
 
     await createQueuesIfMissing({ client, plan, initial, journal, journalCheckpoint });
-    await configureAccess({ client, plan, initial, journal, journalCheckpoint });
+    await configureAccess({ client: accessClient, plan, initial, journal, journalCheckpoint });
 
     const finalState = await readFullControlPlaneState({
-      plan, token, apiEmail, globalApiKey, fetchImpl,
+      plan, token, apiEmail, globalApiKey, accessToken, fetchImpl,
     });
     invariant(finalState.blockers.length === 0 && finalState.changesNeeded === false,
       "Cloudflare full control-plane did not converge to the exact final state.");
@@ -1574,7 +1583,12 @@ export async function provisionFullControlPlane({
         finalState,
         finalJournal,
         drillEvidence,
-        [...initial.apiAudit, ...client.audit, ...finalState.apiAudit],
+        [
+          ...initial.apiAudit,
+          ...client.audit,
+          ...(accessClient === client ? [] : accessClient.audit),
+          ...finalState.apiAudit,
+        ],
       ),
       journal: finalJournal,
     });
@@ -1590,7 +1604,7 @@ export async function provisionFullControlPlane({
     failure.provisionJournal = finalJournal;
     try {
       failure.rollbackEvidence = await rollbackFullControlPlane({
-        plan, token, apiEmail, globalApiKey, journal: finalJournal, fetchImpl,
+        plan, token, apiEmail, globalApiKey, accessToken, journal: finalJournal, fetchImpl,
         ...(sleepImpl ? { sleepImpl } : {}),
         ...(confirmationDelaysMs ? { confirmationDelaysMs } : {}),
       });
@@ -1778,11 +1792,15 @@ export async function rollbackFullControlPlane({
   token,
   apiEmail,
   globalApiKey,
+  accessToken,
   journal: rawJournal,
   fetchImpl = globalThis.fetch,
 }) {
   const journal = exactJournal(rawJournal, plan);
   const client = createCloudflareClient({ token, apiEmail, globalApiKey, fetchImpl });
+  const accessClient = accessToken
+    ? createCloudflareClient({ token: accessToken, fetchImpl })
+    : client;
   const deleted = {
     accessPolicy: false,
     accessApplication: false,
@@ -1792,7 +1810,7 @@ export async function rollbackFullControlPlane({
     externalPrivateAiPrerequisites: false,
   };
   const restored = { r2: [] };
-  await rollbackAccess(client, plan, journal, deleted);
+  await rollbackAccess(accessClient, plan, journal, deleted);
   await rollbackQueues(client, plan, journal, deleted);
   await rollbackR2(client, plan, journal, deleted, restored);
   await rollbackD1(client, plan, journal, deleted);
@@ -1806,8 +1824,11 @@ export async function rollbackFullControlPlane({
     restored,
     preservedAuthorities: [...plan.excludedAuthorities],
     api: {
-      methods: [...new Set(client.audit.map(({ method }) => method))].sort(),
-      requestCount: client.audit.length,
+      methods: [...new Set([
+        ...client.audit,
+        ...(accessClient === client ? [] : accessClient.audit),
+      ].map(({ method }) => method))].sort(),
+      requestCount: client.audit.length + (accessClient === client ? 0 : accessClient.audit.length),
     },
     sensitiveValuesRecorded: false,
     protectedIdentityPlaintextRecorded: false,
@@ -1820,10 +1841,11 @@ export async function checkFullControlPlane({
   token,
   apiEmail,
   globalApiKey,
+  accessToken,
   fetchImpl = globalThis.fetch,
 }) {
   const state = await readFullControlPlaneState({
-    plan, token, apiEmail, globalApiKey, fetchImpl,
+    plan, token, apiEmail, globalApiKey, accessToken, fetchImpl,
   });
   const preflight = fullControlPlanePreflightEvidence(state);
   invariant(preflight.result === "pass", "Cloudflare full control-plane is not exact and active.");
@@ -1938,11 +1960,15 @@ export async function main(
     apiEmail: environment.CLOUDFLARE_EMAIL_SENDING_API_EMAIL,
     globalApiKey: environment.CLOUDFLARE_EMAIL_SENDING_GLOBAL_API_KEY,
   };
+  const accessAuth = {
+    accessToken: environment.CLOUDFLARE_ACCESS_API_TOKEN,
+  };
   const forbiddenAuthValues = [
     auth.token,
     auth.apiEmail,
     typeof auth.apiEmail === "string" ? auth.apiEmail.trim().toLowerCase() : "",
     auth.globalApiKey,
+    accessAuth.accessToken,
   ];
   let evidence;
   let journal = null;
@@ -1950,7 +1976,7 @@ export async function main(
     evidence = fullControlPlanePlanEvidence(plan);
   } else if (action === "preflight") {
     evidence = fullControlPlanePreflightEvidence(await readFullControlPlaneState({
-      plan, ...auth, fetchImpl,
+      plan, ...auth, ...accessAuth, fetchImpl,
     }));
   } else if (action === "provision") {
     const forbiddenJournalValues = [
@@ -1960,6 +1986,7 @@ export async function main(
     const result = await provisionFullControlPlane({
       plan,
       ...auth,
+      ...accessAuth,
       confirmationDigest: values["--confirm"],
       runId: values["--run-id"],
       fetchImpl,
@@ -1973,7 +2000,7 @@ export async function main(
     journal = result.journal;
   } else if (action === "check") {
     evidence = await checkFullControlPlane({
-      plan, ...auth, fetchImpl,
+      plan, ...auth, ...accessAuth, fetchImpl,
     });
   } else if (action === "drill") {
     invariant(values["--confirm"] === plan.planDigest,
@@ -1991,6 +2018,7 @@ export async function main(
     evidence = await rollbackFullControlPlane({
       plan,
       ...auth,
+      ...accessAuth,
       journal: currentJournal,
       fetchImpl,
     });
