@@ -273,6 +273,7 @@ function portalHeaders(cookie, { json = false } = {}) {
   );
   return {
     accept: json ? "application/json" : "*/*",
+    "accept-language": "pl-PL,pl;q=0.9",
     "cache-control": "no-cache",
     cookie,
     origin: DOCUMENT_E2E_ORIGIN,
