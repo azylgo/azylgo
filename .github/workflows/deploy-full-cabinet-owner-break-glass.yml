@@ -572,6 +572,7 @@ jobs:
           const token = String(process.env.CLOUDFLARE_API_TOKEN || "").trim();
           const authEmailSender = String(process.env.AZYLGO_AUTH_EMAIL_SENDER || "").trim();
           const piiCurrentKeyId = String(process.env.AZYLGO_PII_KEY_ID || "").trim();
+          const sharedSecretsStoreId = String(process.env.AZYLGO_SECRETS_STORE_ID || "").trim();
           if (!/^[a-f0-9-]{32,64}$/i.test(databaseId)) {
             throw new Error("Production D1 ID is invalid.");
           }
@@ -583,6 +584,9 @@ jobs:
           }
           if (!/^[A-Za-z0-9_-]{1,32}$/.test(piiCurrentKeyId)) {
             throw new Error("The current production PII key ID is invalid.");
+          }
+          if (!/^[A-Za-z0-9_-]{8,128}$/.test(sharedSecretsStoreId)) {
+            throw new Error("The reviewed production Secrets Store ID is invalid.");
           }
 
           const settingsUrl = "https://api.cloudflare.com/client/v4/accounts/"
@@ -613,6 +617,9 @@ jobs:
             || !/^[^\s\u0000-\u001F\u007F]{1,128}$/.test(piiSecretName)
           ) {
             throw new Error("The existing production PII binding reference is invalid.");
+          }
+          if (piiStoreId !== sharedSecretsStoreId) {
+            throw new Error("The existing PII binding does not use the reviewed shared Secrets Store.");
           }
           const currentKeyIdBindings = namedBindings("INTAKE_PII_KEY_ID");
           if (
@@ -681,7 +688,6 @@ jobs:
             "dispatch_namespaces",
             "durable_objects",
             "hyperdrive",
-            "queues",
             "secrets",
             "send_email",
             "services",
@@ -697,6 +703,14 @@ jobs:
             binding: "PRIVATE_AI_SERVICE",
             service: "azylgo-private-ai-eu",
           }];
+          config.queues = {
+            producers: [
+              { binding: "DOCUMENT_PROCESSING_QUEUE", queue: "azylgo-document-processing-eu" },
+              { binding: "NOTIFICATION_QUEUE", queue: "azylgo-notifications-eu" },
+              { binding: "DOSSIER_EXPORT_QUEUE", queue: "azylgo-dossier-exports-eu" },
+              { binding: "DOSSIER_DELETION_QUEUE", queue: "azylgo-dossier-deletions-eu" },
+            ],
+          };
           config.workflows = [{
             name: "azylgo-private-ai-document-analysis",
             binding: "PRIVATE_AI_DOCUMENT_ANALYSIS",
@@ -706,19 +720,30 @@ jobs:
             binding: "DB",
             database_name: process.env.CLOUDFLARE_D1_DATABASE_NAME,
             database_id: databaseId,
-            migrations_dir: "../drizzle",
+            migrations_dir: "../../drizzle",
             migrations_table: "d1_migrations",
           }];
-          config.r2_buckets = [{
-            binding: "BUCKET",
-            bucket_name: process.env.CLOUDFLARE_R2_BUCKET_NAME,
-            jurisdiction: "eu",
-          }];
-          config.secrets_store_secrets = [{
-            binding: "INTAKE_PII_KEY_CURRENT",
-            store_id: piiStoreId,
-            secret_name: piiSecretName,
-          }];
+          config.r2_buckets = [
+            {
+              binding: "BUCKET",
+              bucket_name: process.env.CLOUDFLARE_R2_BUCKET_NAME,
+              jurisdiction: "eu",
+            },
+            { binding: "DERIVATIVES", bucket_name: "azylgo-derivatives-eu", jurisdiction: "eu" },
+            { binding: "EXPORTS", bucket_name: "azylgo-exports-eu", jurisdiction: "eu" },
+          ];
+          config.secrets_store_secrets = [
+            {
+              binding: "INTAKE_PII_KEY_CURRENT",
+              store_id: piiStoreId,
+              secret_name: piiSecretName,
+            },
+            {
+              binding: "INTERNAL_NOTIFICATION_HMAC_SECRET",
+              store_id: sharedSecretsStoreId,
+              secret_name: "azylgo-internal-notification-hmac",
+            },
+          ];
           if (previousPii) {
             config.secrets_store_secrets.push({
               binding: "INTAKE_PII_KEY_PREVIOUS",
@@ -733,7 +758,23 @@ jobs:
           await writeFile(configPath, JSON.stringify(config, null, 2) + "\n", "utf8");
           NODE
           node scripts/select-cloudflare-deploy-credential.mjs run none -- \
-            node scripts/verify-life-to-law-production-baseline.mjs --config dist/server/wrangler.json
+            node --input-type=module <<'NODE'
+          import { loadExpectedLiveTopology } from "./scripts/verify-cloudflare-data-boundary-full-release.mjs";
+
+          const topology = await loadExpectedLiveTopology({
+            manifestPath: "infra/cloudflare/resource-manifest.json",
+            configDir: process.env.AZYLGO_FULL_RELEASE_CONFIG_DIR,
+            apexConfigPath: "dist/server/wrangler.json",
+            expectedRelease: process.env.AZYLGO_BUILD_SHA,
+          });
+          console.log(JSON.stringify({
+            result: "pass",
+            workers: topology.workers.length,
+            queues: topology.queues.length,
+            r2: topology.r2.length,
+            d1: topology.d1.length,
+          }));
+          NODE
 
       - name: Prepare the route-free apex Worker upload config
         timeout-minutes: 5
