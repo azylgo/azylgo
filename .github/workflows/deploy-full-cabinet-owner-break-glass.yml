@@ -154,7 +154,10 @@ jobs:
             method: 'GET', headers: { authorization: `Bearer ${process.env.CLOUDFLARE_API_TOKEN}` },
             redirect: 'error', signal: AbortSignal.timeout(30_000),
           });
-          const applications = await response.json();
+          const applicationPayload = await response.json();
+          const applications = Array.isArray(applicationPayload) ? applicationPayload : applicationPayload.result;
+          console.log(JSON.stringify({ resource: 'containers/applications', status: response.status,
+            applicationCount: Array.isArray(applications) ? applications.length : null }));
           if (!response.ok || !Array.isArray(applications) || applications.length !== 1) throw new Error('PROCESSOR_APPLICATION_NOT_CONFIRMED');
           const application = applications[0];
           if (application.name !== 'azylgo-intake-processor' || application.configuration?.image !== image
@@ -219,6 +222,21 @@ jobs:
               console.log(JSON.stringify(summary));
             }
           }
+          const containerResponse = await fetch('https://api.cloudflare.com/client/v4/accounts/1838cabc3da8f0c0a3cc1df697d60ec3/containers/applications?name=azylgo-intake-processor', {
+            method: 'GET', headers: { authorization: `Bearer ${token}` },
+            redirect: 'error', signal: AbortSignal.timeout(30_000),
+          });
+          const containerPayload = await containerResponse.json();
+          const applications = Array.isArray(containerPayload) ? containerPayload : containerPayload.result;
+          console.log(JSON.stringify({ resource: 'processor-container-application', status: containerResponse.status,
+            responseKeys: Array.isArray(containerPayload) ? ['array'] : Object.keys(containerPayload),
+            resultKeys: applications && !Array.isArray(applications) ? Object.keys(applications) : null,
+            errorCodes: (containerPayload.errors ?? []).map(error => error.code),
+            applications: Array.isArray(applications) ? applications.filter(app => app.name === 'azylgo-intake-processor').map(app => ({
+              id: app.id, name: app.name, schedulingPolicy: app.scheduling_policy,
+              image: app.configuration?.image, constraints: app.constraints,
+              namespaceId: app.durable_objects?.namespace_id, maxInstances: app.max_instances,
+            })) : null }));
           NODE
 
   break_glass_deploy:
