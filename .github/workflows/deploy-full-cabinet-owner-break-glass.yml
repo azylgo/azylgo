@@ -13,6 +13,11 @@ name: Owner break-glass full-cabinet production deploy
 on:
   workflow_dispatch:
     inputs:
+      processing_only:
+        description: Publish only the absent document processor to recover an interrupted owner release; no cabinet rebuild or tests
+        required: false
+        type: boolean
+        default: false
       diagnose_only:
         description: Read the interrupted cabinet state only; no install, build, deploy, rollback or database query
         required: false
@@ -51,6 +56,57 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  recover_absent_processor:
+    if: ${{ inputs.processing_only && !inputs.diagnose_only && github.ref == 'refs/heads/main' }}
+    name: Recover only the absent document processor
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: production
+    permissions:
+      contents: read
+    env:
+      CI: "true"
+      WORKERS_CI: "1"
+      CLOUDFLARE_ACCOUNT_ID: "1838cabc3da8f0c0a3cc1df697d60ec3"
+      AZYLGO_BUILD_SHA: ${{ inputs.candidate_sha }}
+      AZYLGO_CORE_D1_ID: ${{ vars.AZYLGO_CORE_D1_ID }}
+      AZYLGO_AUDIT_D1_ID: "a613a04f-8e01-4bc0-af7d-e54e7b93ea8b"
+      AZYLGO_ACCESS_TEAM_DOMAIN: "weathered-shape-1864.cloudflareaccess.com"
+      AZYLGO_ACCESS_APPLICATION_AUD: "ed14e2812643fa536e7e11352f91871133df5b9424a86fd98158b45e0fa7e3e7"
+      AZYLGO_SECRETS_STORE_ID: ${{ vars.AZYLGO_SECRETS_STORE_ID }}
+    steps:
+      - name: Require the same exact owner release authorization
+        env:
+          CONFIRMATION: ${{ inputs.confirmation }}
+        run: |
+          test "$CONFIRMATION" = 'I AM THE AZYLGO OWNER. DEPLOY THE FULL-CABINET BREAK-GLASS RELEASE FOR SCHEMA 0039.'
+          test "$AZYLGO_BUILD_SHA" = "$GITHUB_SHA"
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.candidate_sha }}
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22.13.0
+          cache: npm
+      - name: Install locked build dependencies without production credentials
+        run: npm ci
+      - name: Render the already verified EU resource bindings
+        run: node scripts/prepare-cloudflare-full-release.mjs --out .azylgo-rendered/cloudflare
+      - name: Publish only the absent processor with scrubbed failure output
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_DEPLOY_TOKEN }}
+        run: |
+          node --input-type=module <<'NODE'
+          import { probeWorker } from './scripts/cloudflare-full-worker-release.mjs';
+          import { runWranglerCommand } from './scripts/cloudflare-active-deployment.mjs';
+          const state = await probeWorker('azylgo-processing-eu');
+          if (state.state !== 'absent') throw new Error('PROCESSOR_NO_LONGER_ABSENT');
+          await runWranglerCommand(['deploy', '--config', '.azylgo-rendered/cloudflare/processing.wrangler.jsonc',
+            '--strict', '--tag', 'v1', '--message',
+            `AzylGo v1 package 1.0.0 schema 0039 ${process.env.GITHUB_SHA}`]);
+          console.log(JSON.stringify({ worker: 'azylgo-processing-eu', result: 'published', buildSha: process.env.GITHUB_SHA }));
+          NODE
+
   interrupted_cabinet_snapshot:
     if: ${{ inputs.diagnose_only && github.ref == 'refs/heads/main' }}
     name: Read the interrupted cabinet state without mutation
@@ -106,7 +162,7 @@ jobs:
           NODE
 
   break_glass_deploy:
-    if: ${{ !inputs.diagnose_only }}
+    if: ${{ !inputs.diagnose_only && !inputs.processing_only }}
     name: Owner break-glass deploy of the full production cabinet
     runs-on: ubuntu-latest
     timeout-minutes: 120
