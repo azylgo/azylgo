@@ -567,6 +567,14 @@ async function readAll(client, rawPath, operation, { singlePage = false } = {}) 
       invariant(payload.result.length < 100, `Cloudflare ${operation} pagination is indeterminate.`);
       return values;
     }
+    if (totalPages === 0) {
+      invariant(page === 1 && payload.result.length === 0
+        && Number(payload.result_info?.page) === 1
+        && (payload.result_info.count === undefined || payload.result_info.count === 0)
+        && (payload.result_info.total_count === undefined || payload.result_info.total_count === 0),
+      `Cloudflare ${operation} empty pagination is inconsistent.`);
+      return values;
+    }
     invariant(Number.isInteger(totalPages) && totalPages >= 1 && totalPages <= MAX_PAGES
       && Number(payload.result_info?.page) === page,
     `Cloudflare ${operation} pagination is invalid or exceeds the verifier bound.`);

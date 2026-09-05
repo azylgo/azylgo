@@ -6,7 +6,6 @@ import { FULL_WORKER_ORDER } from "./cloudflare-full-worker-release.mjs";
 const CLOUDFLARE_API_ROOT = "https://api.cloudflare.com/client/v4";
 const MAX_RESPONSE_BYTES = 2 * 1024 * 1024;
 const REQUEST_TIMEOUT_MS = 30_000;
-const MAX_QUEUE_PAGES = 50;
 const AUDIT_LOCK_BUCKET_NAME = "azylgo-audit-archive-eu";
 // The private AI Worker is an external prerequisite: it is not rendered, deployed
 // or rolled back by the full-cabinet release scripts, but other managed Workers
@@ -650,29 +649,30 @@ async function verifyD1Database({ database, accountId, token, fetchImpl, request
 }
 
 async function readAllQueues({ accountId, token, fetchImpl, requestCounter }) {
-  const queues = [];
-  for (let page = 1; page <= MAX_QUEUE_PAGES; page += 1) {
-    const query = new URLSearchParams({ page: String(page), per_page: "100" });
-    const payload = await cloudflareGet({
-      fetchImpl,
-      token,
-      path: `/accounts/${encodeURIComponent(accountId)}/queues?${query}`,
-      operation: `queue-list-page:${page}`,
-      requestCounter,
-    });
-    invariant(Array.isArray(payload.result), "Cloudflare Queue list is invalid.");
-    const totalPages = Number(payload.result_info?.total_pages);
-    invariant(
-      Number.isInteger(totalPages)
-        && totalPages >= 1
-        && totalPages <= MAX_QUEUE_PAGES
-        && Number(payload.result_info?.page) === page,
-      "Cloudflare Queue pagination is invalid or exceeds the verifier bound.",
-    );
-    queues.push(...payload.result);
-    if (page === totalPages) return queues;
+  const payload = await cloudflareGet({
+    fetchImpl,
+    token,
+    path: `/accounts/${encodeURIComponent(accountId)}/queues`,
+    operation: "queue-list",
+    requestCounter,
+  });
+  invariant(Array.isArray(payload.result), "Cloudflare Queue list is invalid.");
+  const info = payload.result_info;
+  if (info !== undefined) {
+    invariant(info && typeof info === "object" && !Array.isArray(info),
+      "Cloudflare Queue pagination is invalid.");
+    for (const field of ["count", "page", "per_page", "total_count", "total_pages"]) {
+      invariant(info[field] === undefined
+        || (Number.isInteger(info[field]) && info[field] >= 0),
+      "Cloudflare Queue pagination is invalid.");
+    }
+    invariant((info.page === undefined || info.page === 1)
+      && (info.total_pages === undefined || info.total_pages <= 1)
+      && (info.count === undefined || info.count === payload.result.length)
+      && (info.total_count === undefined || info.total_count === payload.result.length),
+    "Cloudflare Queue single-page response is incomplete.");
   }
-  throw new Error("Cloudflare Queue pagination exceeded the verifier bound.");
+  return payload.result;
 }
 
 function verifyQueues(expected, live) {
