@@ -6,6 +6,7 @@ import { createServer } from "node:net";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { observeWranglerRunner } from "./wrangler-runner-diagnostics.mjs";
 
 const GIT_SHA = /^[a-f0-9]{40}$/;
 const SHA256 = /^[a-f0-9]{64}$/;
@@ -1113,14 +1114,18 @@ export async function runPrivateAiServiceSmoke({
       WRANGLER_LOG_PATH: resolve(directory, "wrangler.log"),
       NO_COLOR: "1",
     },
-    stdio: "ignore",
+    stdio: ["ignore", "pipe", "pipe"],
     windowsHide: true,
   });
+  const runnerDiagnostic = observeWranglerRunner(child);
   let verified = false;
   try {
     const deadline = Date.now() + 90_000;
     while (Date.now() < deadline) {
-      if (child.exitCode !== null) fail("PRIVATE_AI_SMOKE_RUNNER_EXITED");
+      if (child.exitCode !== null) {
+        process.stderr.write(`${JSON.stringify({ kind: "wrangler-startup", ...runnerDiagnostic() })}\n`);
+        fail("PRIVATE_AI_SMOKE_RUNNER_EXITED");
+      }
       try {
         const response = await fetcher(`http://127.0.0.1:${port}/release-smoke`, {
           redirect: "error",

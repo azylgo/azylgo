@@ -23,6 +23,10 @@ on:
         description: Exact full 40-character commit SHA on refs/heads/main to deploy
         required: true
         type: string
+      private_ai_source_sha:
+        description: Exact independently published private-AI source SHA; omit to use the cabinet candidate.
+        required: false
+        type: string
       d1_drill_run_id:
         description: Prior control-plane bootstrap run containing one successful D1 restore drill
         required: true
@@ -321,11 +325,11 @@ jobs:
 
       # --- External private-ai prerequisite: verify, never redeploy -----------
 
-      - name: Require the exact-candidate private-ai Worker to already be ready
+      - name: Require the independently published private-ai Worker to already be ready
         timeout-minutes: 20
         shell: bash
         env:
-          CANDIDATE_SHA: ${{ inputs.candidate_sha }}
+          PRIVATE_AI_SOURCE_SHA: ${{ inputs.private_ai_source_sha || inputs.candidate_sha }}
         run: |
           set -euo pipefail
           evidence_dir="${RUNNER_TEMP}/azylgo-break-glass-evidence"
@@ -333,7 +337,7 @@ jobs:
             node scripts/verify-private-ai-main-readiness.mjs \
               --wrangler-path node_modules/wrangler/bin/wrangler.js \
               --temp-dir "${RUNNER_TEMP}/private-ai-main-readiness-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" \
-              --expected-source-sha "${CANDIDATE_SHA}" \
+              --expected-source-sha "${PRIVATE_AI_SOURCE_SHA}" \
               --timeout-ms 900000 \
               --output "${evidence_dir}/private-ai-main-readiness.json"
 

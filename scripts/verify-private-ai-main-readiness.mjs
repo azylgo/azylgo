@@ -7,6 +7,7 @@ import { createServer } from "node:net";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
+import { observeWranglerRunner } from "./wrangler-runner-diagnostics.mjs";
 
 export const PRIVATE_AI_WORKER_NAME = "azylgo-private-ai-eu";
 const RESOURCE_ID = /^[a-f0-9]{32}$/i;
@@ -304,14 +305,18 @@ export async function verifyPrivateAiMainReadiness({
       WRANGLER_LOG_PATH: resolve(directory, "wrangler.log"),
       NO_COLOR: "1",
     },
-    stdio: "ignore",
+    stdio: ["ignore", "pipe", "pipe"],
     windowsHide: true,
   });
+  const runnerDiagnostic = observeWranglerRunner(child);
   let ready = false;
   let capabilityEvidence = null;
   try {
     while (Date.now() < deadline) {
-      if (child.exitCode !== null) fail("PRIVATE_AI_READINESS_RUNNER_EXITED");
+      if (child.exitCode !== null) {
+        process.stderr.write(`${JSON.stringify({ kind: "wrangler-startup", ...runnerDiagnostic() })}\n`);
+        fail("PRIVATE_AI_READINESS_RUNNER_EXITED");
+      }
       try {
         const response = await fetcher(`http://127.0.0.1:${port}/ready`, {
           redirect: "error",

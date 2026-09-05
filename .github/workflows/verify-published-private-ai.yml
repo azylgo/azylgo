@@ -1,0 +1,58 @@
+name: Verify the already published private AI without redeployment
+on:
+  workflow_dispatch:
+    inputs:
+      source_sha:
+        description: Exact source SHA of the already published private AI.
+        required: true
+        type: string
+permissions:
+  contents: read
+concurrency:
+  group: private-ai-cloudflare-worker-production
+  cancel-in-progress: false
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    environment: production
+    env:
+      CLOUDFLARE_ACCOUNT_ID: 1838cabc3da8f0c0a3cc1df697d60ec3
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      EXPECTED_SOURCE_SHA: ${{ inputs.source_sha }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22.13.0
+          cache: npm
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Read the active release and public-surface state without mutation
+        run: |
+          node --input-type=module <<'NODE'
+          import { capturePrivateAiLiveState } from './scripts/render-private-ai-wrangler.mjs';
+          import { exactActivePrivateAiRelease } from './scripts/verify-private-ai-main-readiness.mjs';
+          const input = {accountId: process.env.CLOUDFLARE_ACCOUNT_ID, token: process.env.CLOUDFLARE_API_TOKEN};
+          const state = await capturePrivateAiLiveState(input);
+          const active = await exactActivePrivateAiRelease({...input, expectedSourceSha: process.env.EXPECTED_SOURCE_SHA});
+          if (!active || state.routeRefs.length || state.customDomainRefs.length
+            || state.subdomain?.enabled !== false || state.subdomain?.previewsEnabled !== false) {
+            throw new Error('PRIVATE_AI_ACTIVE_OR_PRIVATE_BOUNDARY_NOT_CONFIRMED');
+          }
+          console.log(JSON.stringify({stage:'active-private-ai-confirmed', ...active, routeFree:true}));
+          NODE
+      - name: Reach the already published AI through an internal service binding
+        run: >-
+          node scripts/verify-private-ai-main-readiness.mjs
+          --wrangler-path node_modules/wrangler/bin/wrangler.js
+          --temp-dir "${RUNNER_TEMP}/private-ai-recovery-${GITHUB_RUN_ID}"
+          --expected-source-sha "${EXPECTED_SOURCE_SHA}"
+          --timeout-ms 90000
+          --output private-ai-recovered-readiness.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: private-ai-recovered-readiness-${{ github.run_id }}
+          path: private-ai-recovered-readiness.json
+          if-no-files-found: error
