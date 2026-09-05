@@ -28,6 +28,14 @@ on:
         required: false
         type: boolean
         default: false
+      diagnostic_scope:
+        description: Select only the resources needed by diagnose_only
+        required: false
+        type: choice
+        default: workers
+        options:
+          - workers
+          - queues
       confirmation:
         description: >-
           Must exactly equal: I AM THE AZYLGO OWNER. DEPLOY THE FULL-CABINET
@@ -191,11 +199,41 @@ jobs:
         shell: bash
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          DIAGNOSTIC_SCOPE: ${{ inputs.diagnostic_scope }}
         run: |
           node --input-type=module <<'NODE'
           const base = 'https://api.cloudflare.com/client/v4/accounts/1838cabc3da8f0c0a3cc1df697d60ec3/workers/scripts';
           const token = process.env.CLOUDFLARE_API_TOKEN;
           if (!token) throw new Error('SCOPED_DEPLOY_CREDENTIAL_MISSING');
+          if (process.env.DIAGNOSTIC_SCOPE === 'queues') {
+            const queueBase = 'https://api.cloudflare.com/client/v4/accounts/1838cabc3da8f0c0a3cc1df697d60ec3/queues';
+            const get = async url => {
+              const response = await fetch(url, { method: 'GET', headers: { authorization: `Bearer ${token}` },
+                redirect: 'error', signal: AbortSignal.timeout(30_000) });
+              const body = await response.json();
+              if (!response.ok || body.success !== true) throw new Error(`QUEUE_READ_FAILED_HTTP_${response.status}`);
+              return body;
+            };
+            const safeName = value => typeof value === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(value) ? value : null;
+            const consumer = item => ({ type: safeName(item.type), script: safeName(item.script),
+              script_name: safeName(item.script_name), dead_letter_queue: safeName(item.dead_letter_queue),
+              queue_name: safeName(item.queue_name), keys: Object.keys(item).sort() });
+            const listed = await get(queueBase);
+            console.log(JSON.stringify({ kind: 'queue-pagination', resultInfo: listed.result_info }));
+            for (const queue of listed.result.filter(item => item.queue_name?.startsWith('azylgo-'))) {
+              console.log(JSON.stringify({ kind: 'queue-list-entry', name: safeName(queue.queue_name),
+                id: safeName(queue.queue_id), consumers: (queue.consumers ?? []).map(consumer),
+                consumersTotal: queue.consumers_total_count, producersTotal: queue.producers_total_count,
+                producers: (queue.producers ?? []).map(item => ({ type: safeName(item.type),
+                  script: safeName(item.script), script_name: safeName(item.script_name), keys: Object.keys(item).sort() })) }));
+              if (!queue.queue_name.includes('-dlq-')) {
+                const detailed = await get(`${queueBase}/${encodeURIComponent(queue.queue_id)}/consumers`);
+                console.log(JSON.stringify({ kind: 'queue-consumers-detail', name: safeName(queue.queue_name),
+                  consumers: Array.isArray(detailed.result) ? detailed.result.map(consumer) : null }));
+              }
+            }
+            process.exit(0);
+          }
           for (const worker of ['azylgo', 'azylgo-audit-eu', 'azylgo-processing-eu',
             'azylgo-exports-eu', 'azylgo-deletions-eu', 'azylgo-maintenance-eu', 'azylgo-notifications-eu', 'azylgo-staff']) {
             for (const resource of ['settings', 'deployments', 'versions']) {
