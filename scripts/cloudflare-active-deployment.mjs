@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import { appendFile, readFile } from "node:fs/promises";
 import { pathToFileURL } from "node:url";
+import { observeWranglerRunner } from "./wrangler-runner-diagnostics.mjs";
 
 const VERSION_ID_PATTERN = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
 const BUILD_SHA_PATTERN = /^[a-f0-9]{40}$/;
@@ -425,6 +426,7 @@ export async function runWranglerCommand(
       return;
     }
     const stdout = [];
+    const commandDiagnostic = observeWranglerRunner(child);
     let outputBytes = 0;
     let settled = false;
     const fail = (message) => {
@@ -454,6 +456,11 @@ export async function runWranglerCommand(
       if (settled) return;
       settled = true;
       if (signal || code !== 0) {
+        process.stderr.write(JSON.stringify({
+          kind: "wrangler-command-failure",
+          operation: args[0],
+          ...commandDiagnostic(),
+        }) + "\n");
         reject(new Error("Scoped Wrangler command failed."));
         return;
       }
