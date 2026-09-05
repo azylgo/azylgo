@@ -32,6 +32,7 @@ const RELEASE_TOOLING_ONLY = new Set([
   'scripts/cloudflare-retained-cabinet.mjs',
   'scripts/arm-maintenance-scheduler.mjs',
   'scripts/verify-private-ai-main-readiness.mjs',
+  'scripts/bootstrap-owner-staff-admin.mjs',
 ]);
 
 // Direct imports are exclusively worker/staff-index.ts and worker/index.ts,

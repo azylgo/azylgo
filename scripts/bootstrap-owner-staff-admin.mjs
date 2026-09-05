@@ -129,7 +129,16 @@ async function cloudflareJson(fetchImpl, config, url, init, { accessRequest = fa
     fail("CLOUDFLARE_REQUEST_FAILED");
   }
   const payload = await boundedJson(response);
-  if (!response.ok || payload?.success !== true) fail("CLOUDFLARE_REQUEST_FAILED");
+  if (!response.ok || payload?.success !== true) {
+    process.stderr.write(JSON.stringify({ kind: "owner-bootstrap-api-error",
+      operation: accessRequest ? `access-${init.method.toLowerCase()}` : "d1-query",
+      status: response.status,
+      errorCodes: (Array.isArray(payload?.errors) ? payload.errors : [])
+        .map(error => Number(error?.code)).filter(Number.isInteger).slice(0, 3),
+      sensitiveValuesRecorded: false,
+    }) + "\n");
+    fail("CLOUDFLARE_REQUEST_FAILED");
+  }
   return payload;
 }
 
@@ -317,14 +326,59 @@ function exactCount(row, name, expected) {
   if (!Number.isSafeInteger(value) || value !== expected) fail("D1_POSTCONDITION_FAILED");
 }
 
+export async function resolveAlreadyProvisionedOwner(config, queryD1) {
+  const existing = await queryD1([
+    {
+      sql: `SELECT account.id AS account_id, staff.id AS staff_id, staff.access_subject,
+          staff.status AS staff_status,
+          (SELECT COUNT(*) FROM account_roles role WHERE role.account_id = account.id
+            AND role.role = 'system_admin' AND role.source = 'admin') AS admin_role_count
+        FROM accounts account LEFT JOIN staff_identities staff ON staff.account_id = account.id
+        WHERE lower(account.email) = lower(?)`,
+      params: [config.staffEmail],
+    },
+    {
+      sql: `SELECT assignment.capability FROM staff_capability_assignments assignment
+        JOIN staff_identities staff ON staff.id = assignment.staff_id
+        JOIN accounts account ON account.id = staff.account_id
+        WHERE lower(account.email) = lower(?) AND staff.status = 'active'
+          AND assignment.status = 'active' AND assignment.valid_from <= CURRENT_TIMESTAMP
+          AND (assignment.valid_until IS NULL OR assignment.valid_until > CURRENT_TIMESTAMP)`,
+      params: [config.staffEmail],
+    },
+  ]);
+  const identities = oneResultRows(existing, 0);
+  const assignments = oneResultRows(existing, 1);
+  if (identities.length > 1) fail("D1_IDENTITY_COUNT_INVALID");
+  const identity = identities[0];
+  const capabilities = new Set(assignments.map(row => row?.capability));
+  if (identities.length !== 1 || !safeOpaqueId(identity?.account_id)
+    || !safeOpaqueId(identity?.staff_id) || identity.staff_status !== 'active'
+    || !/^[A-Za-z0-9._:-]{8,256}$/.test(identity.access_subject ?? '')
+    || Number(identity.admin_role_count) !== 1
+    || assignments.length !== OWNER_CAPABILITIES.length
+    || capabilities.size !== OWNER_CAPABILITIES.length
+    || !OWNER_CAPABILITIES.every(capability => capabilities.has(capability))) return null;
+  return Object.freeze({
+    schemaVersion: 1, kind: RECEIPT_KIND, result: 'pass',
+    accessUser: 'previously-resolved', account: 'resolved', staffIdentity: 'already-active',
+    activeCapabilities: OWNER_CAPABILITIES.length,
+    mutationPerformed: false, sensitiveValuesRecorded: false,
+  });
+}
+
 export async function bootstrapOwnerStaffAdmin({
   environment = process.env,
   fetchImpl = fetch,
   makeId = randomUUID,
 } = {}) {
   const config = validateEnvironment(environment);
-  const accessUser = await resolveAccessUser(config, fetchImpl);
   const queryD1 = createD1Query(config, fetchImpl);
+  // Successful owner provisioning survives Worker rollback. Do not repeat
+  // Access-user creation or capability grants when the exact role is present.
+  const existing = await resolveAlreadyProvisionedOwner(config, queryD1);
+  if (existing) return existing;
+  const accessUser = await resolveAccessUser(config, fetchImpl);
   const preflight = await queryD1([
     {
       sql: "SELECT id, email FROM accounts WHERE lower(email) = lower(?)",
