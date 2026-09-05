@@ -209,12 +209,15 @@ export default {
     try {
       const response = await env.PRIVATE_AI_SERVICE.fetch(new Request(
         "https://private-ai.internal/v1/capabilities",
-        { method: "GET", headers: { "cache-control": "private, no-store, max-age=0" }, redirect: "error" },
+        { method: "GET", headers: { "cache-control": "private, no-store, max-age=0" }, redirect: "manual" },
       ));
+      if (response.status !== 200) {
+        if (response.body) await response.body.cancel();
+        return rejected("upstream-http-" + response.status);
+      }
       const workerVersion = response.headers.get("x-azylgo-worker-version");
       phase = "capability-decode";
       const capability = await bounded(response);
-      if (response.status !== 200) return rejected("upstream-http-" + response.status);
       if (workerVersion !== expectedWorkerVersion) return rejected("worker-version-mismatch");
       if (!valid(capability)) return rejected("capability-contract-invalid");
       return new Response(null, {

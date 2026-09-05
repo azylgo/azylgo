@@ -55,7 +55,7 @@ function audienceIncludes(value: unknown, expected: string): boolean {
 async function loadJwk(teamDomain: string, kid: string): Promise<JsonWebKey> {
   const response = await fetch(`https://${teamDomain}/cdn-cgi/access/certs`, {
     headers: { accept: "application/json" },
-    redirect: "error",
+    redirect: "manual",
   });
   if (!response.ok) {
     if (response.body) await response.body.cancel();

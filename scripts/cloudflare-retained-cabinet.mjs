@@ -31,10 +31,20 @@ const RELEASE_TOOLING_ONLY = new Set([
   'scripts/verify-cloudflare-data-boundary-full-release.mjs',
   'scripts/cloudflare-retained-cabinet.mjs',
   'scripts/arm-maintenance-scheduler.mjs',
+  'scripts/verify-private-ai-main-readiness.mjs',
+]);
+
+// Direct imports are exclusively worker/staff-index.ts and worker/index.ts,
+// respectively. Both are freshly published; none of the six retained Workers
+// imports either source. Keep this exception exact, not a general runtime glob.
+const FRESHLY_DEPLOYED_RUNTIME_ONLY = new Set([
+  'lib/infra/staff-access.ts',
+  'worker/private-ai-document-analysis-workflow.ts',
 ]);
 
 export function assertRetainedSourceChanges(files, worker) {
   if (!Array.isArray(files) || files.some(file => !RELEASE_TOOLING_ONLY.has(file)
+      && !FRESHLY_DEPLOYED_RUNTIME_ONLY.has(file)
       // The processor's scheduler correction does not change the audit Worker.
       && !(worker === 'azylgo-audit-eu' && file === 'infra/cloudflare/processing.wrangler.jsonc'))) {
     throw new Error('Retained cabinet runtime/configuration differs from the candidate.');

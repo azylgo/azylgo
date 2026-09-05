@@ -164,14 +164,19 @@ async function boundedJson(response: Response, maximumBytes = MAX_JSON_BYTES): P
 async function serviceRequest(env: PrivateAiServiceEnv, path: string, init: RequestInit = {}) {
   if (!path.startsWith("/v1/") || path.includes("?") || path.includes("#")) bridgeError("PRIVATE_AI_PATH_INVALID");
   try {
-    return await env.PRIVATE_AI_SERVICE.fetch(new Request(`${PRIVATE_AI_URL}${path}`, {
+    const response = await env.PRIVATE_AI_SERVICE.fetch(new Request(`${PRIVATE_AI_URL}${path}`, {
       ...init,
-      redirect: "error",
+      redirect: "manual",
       headers: {
         "cache-control": "private, no-store, max-age=0",
         ...(init.headers ?? {}),
       },
     }));
+    if (response.status >= 300 && response.status < 400) {
+      await discardResponse(response);
+      bridgeError("PRIVATE_AI_REDIRECT_REJECTED");
+    }
+    return response;
   } catch {
     bridgeError("PRIVATE_AI_SERVICE_UNAVAILABLE");
   }
