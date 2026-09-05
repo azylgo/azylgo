@@ -6,14 +6,15 @@
 // `/v1/scheduler/arm` route, which is reachable exclusively through the
 // azylgo-maintenance-eu Worker's own fetch handler (never a public route or
 // binding this script creates). To reach it from a CI runner without
-// exposing any new public endpoint, this script starts a short-lived local
-// `wrangler dev` process with one ephemeral synthetic Worker that holds a
-// remote service binding to the already-deployed azylgo-maintenance-eu
-// Worker, issues exactly the documented ARM request through that binding,
-// and relays the result back over loopback only. This mirrors the existing
-// technique in scripts/verify-private-ai-main-readiness.mjs.
+// exposing the maintenance service, this script starts a short-lived
+// authenticated `wrangler dev --remote` preview with one service binding to
+// the already-deployed Worker. Only the exact ARM request with a fresh 256-bit
+// capability is accepted; the runner reaches the preview through loopback.
+// This avoids the confirmed local remote-binding proxy exception while the
+// scheduler's own EU-jurisdiction check and private service boundary remain.
 
 import { spawn } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { resolve } from "node:path";
@@ -75,7 +76,9 @@ async function bounded(response) {
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
-    if (request.method !== "POST" || url.hostname !== "127.0.0.1" || url.pathname !== "/arm" || url.search) {
+    if (request.method !== "POST" || url.pathname !== "/arm" || url.search
+      || !env.MAINTENANCE_ARM_NONCE
+      || request.headers.get("x-azylgo-maintenance-arm") !== env.MAINTENANCE_ARM_NONCE) {
       return new Response(null, { status: 404 });
     }
     try {
@@ -130,6 +133,9 @@ export async function armMaintenanceScheduler({
   }
 
   const directory = resolve(tempDir);
+  const armNonce = randomBytes(32).toString("hex");
+  // Register before Wrangler can display preview configuration diagnostics.
+  if (process.env.GITHUB_ACTIONS === "true") process.stdout.write(`::add-mask::${armNonce}\n`);
   await mkdir(directory, { recursive: false, mode: 0o700 });
   const configPath = resolve(directory, "wrangler.jsonc");
   const entryPath = resolve(directory, "arm-entry.mjs");
@@ -141,14 +147,15 @@ export async function armMaintenanceScheduler({
       compatibility_date: "2026-08-06",
       workers_dev: false,
       preview_urls: false,
-      services: [{ binding: MAINTENANCE_SERVICE_BINDING, service: MAINTENANCE_WORKER_NAME, remote: true }],
+      vars: { MAINTENANCE_ARM_NONCE: armNonce },
+      services: [{ binding: MAINTENANCE_SERVICE_BINDING, service: MAINTENANCE_WORKER_NAME }],
     }, null, 2) + "\n", { encoding: "utf8", flag: "wx", mode: 0o600 }),
   ]);
 
   const port = await availableLoopbackPort();
   const deadline = Date.now() + timeoutMs;
   const child = spawnImpl(process.execPath, [
-    resolve(wranglerPath), "dev", "--config", configPath,
+    resolve(wranglerPath), "dev", "--remote", "--config", configPath,
     "--ip", "127.0.0.1", "--port", String(port),
     "--log-level", "error", "--show-interactive-dev-session=false",
   ], {
@@ -172,6 +179,7 @@ export async function armMaintenanceScheduler({
       try {
         const response = await fetcher(`http://127.0.0.1:${port}/arm`, {
           method: "POST",
+          headers: { "x-azylgo-maintenance-arm": armNonce },
           redirect: "error",
           signal: AbortSignal.timeout(30_000),
         });
@@ -224,6 +232,7 @@ export async function armMaintenanceScheduler({
     code: "ARMED",
     jurisdiction: armedBody.jurisdiction,
     publicEndpointExposed: false,
+    transport: "authenticated-temporary-preview",
     sensitiveValuesRecorded: false,
   });
   await writeFile(resolve(output), JSON.stringify(evidence, null, 2) + "\n", { encoding: "utf8", flag: "wx", mode: 0o600 });
