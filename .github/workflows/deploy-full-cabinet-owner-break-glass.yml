@@ -36,6 +36,7 @@ on:
         options:
           - workers
           - queues
+          - worker-api
       confirmation:
         description: >-
           Must exactly equal: I AM THE AZYLGO OWNER. DEPLOY THE FULL-CABINET
@@ -205,6 +206,30 @@ jobs:
           const base = 'https://api.cloudflare.com/client/v4/accounts/1838cabc3da8f0c0a3cc1df697d60ec3/workers/scripts';
           const token = process.env.CLOUDFLARE_API_TOKEN;
           if (!token) throw new Error('SCOPED_DEPLOY_CREDENTIAL_MISSING');
+          if (process.env.DIAGNOSTIC_SCOPE === 'worker-api') {
+            const worker = 'azylgo-processing-eu';
+            const get = async resource => {
+              const response = await fetch(`${base}/${worker}/${resource}`, {
+                method: 'GET', headers: { authorization: `Bearer ${token}` },
+                redirect: 'error', signal: AbortSignal.timeout(30_000) });
+              const body = await response.json();
+              if (!response.ok || body.success !== true) throw new Error(`WORKER_READ_FAILED_HTTP_${response.status}`);
+              return body.result;
+            };
+            const deployments = await get('deployments');
+            const active = (Array.isArray(deployments) ? deployments : deployments.deployments)?.[0];
+            const versionId = active?.versions?.[0]?.version_id;
+            if (!/^[a-f0-9-]{36}$/.test(versionId ?? '')) throw new Error('ACTIVE_PROCESSOR_VERSION_INVALID');
+            const version = await get(`versions/${versionId}`);
+            const publicFields = ['name', 'type', 'id', 'database_id', 'bucket_name', 'jurisdiction', 'queue_name', 'queue_id', 'service', 'service_id'];
+            const bindings = (version.resources?.bindings ?? [])
+              .filter(binding => ['d1', 'r2_bucket', 'queue', 'service', 'vpc_service'].includes(binding.type))
+              .map(binding => Object.fromEntries(publicFields.filter(key => binding[key] !== undefined).map(key => [key, binding[key]])));
+            console.log(JSON.stringify({ kind: 'worker-api-shape', worker,
+              deploymentResultKeys: Array.isArray(deployments) ? ['array'] : Object.keys(deployments),
+              activeVersions: active.versions, versionId: version.id, bindings }));
+            process.exit(0);
+          }
           if (process.env.DIAGNOSTIC_SCOPE === 'queues') {
             const queueBase = 'https://api.cloudflare.com/client/v4/accounts/1838cabc3da8f0c0a3cc1df697d60ec3/queues';
             const get = async url => {

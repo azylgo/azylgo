@@ -480,8 +480,13 @@ function normalizeLiveResourceBinding(binding) {
   };
 }
 
+function deploymentRecords(payload) {
+  // Cloudflare returns result.deployments; older recorded fixtures use result[].
+  return Array.isArray(payload.result) ? payload.result : payload.result?.deployments;
+}
+
 function validateActiveWorkerVersion(worker, deploymentPayload, versionPayload, subdomainPayload, release) {
-  const deployments = deploymentPayload.result;
+  const deployments = deploymentRecords(deploymentPayload);
   invariant(Array.isArray(deployments) && deployments.length > 0, `${worker.name}: active deployment is missing.`);
   const ordered = deployments.map((deployment) => ({
     deployment,
@@ -537,7 +542,7 @@ async function verifyWorker({ worker, accountId, token, fetchImpl, requestCounte
     operation: `worker-deployments:${worker.name}`,
     requestCounter,
   });
-  const deployments = deploymentPayload.result;
+  const deployments = deploymentRecords(deploymentPayload);
   invariant(Array.isArray(deployments) && deployments.length > 0, `${worker.name}: active deployment is missing.`);
   const newest = [...deployments].sort((left, right) => (
     Date.parse(String(right?.created_on || "")) - Date.parse(String(left?.created_on || ""))
@@ -688,9 +693,16 @@ function verifyQueues(expected, live) {
       Array.isArray(rawConsumers) && rawConsumers.every((consumer) => consumer?.type === "worker"),
       `${queue.name}: live Queue contains an unsupported consumer.`,
     );
+    invariant(
+      rawConsumers.every((consumer) => consumer.script === undefined
+        || consumer.script_name === undefined || consumer.script === consumer.script_name),
+      `${queue.name}: live Queue consumer identity is ambiguous.`,
+    );
     const consumers = rawConsumers
       .map((consumer) => ({
-        script: String(consumer?.script_name || ""),
+        // Live list/consumer endpoints use script; the published API model also
+        // permits script_name. Both still have to match the exact owned Worker.
+        script: String(consumer?.script ?? consumer?.script_name ?? ""),
         dlq: String(consumer?.dead_letter_queue || ""),
       }))
       .sort((left, right) => left.script.localeCompare(right.script));
