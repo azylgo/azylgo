@@ -57,9 +57,12 @@ async function snapshot(id) {
   requireValue(!schema.some((item) => /CREATE\s+VIRTUAL\s+TABLE/i.test(item.sql || "")), "D1_VIRTUAL_TABLE_COPY_REQUIRES_SEPARATE_MIGRATION");
   stage = id === sourceId ? "inspect-source-counts" : "inspect-copy-counts";
   const counts = [];
-  for (let offset = 0; offset < tables.length; offset += 20) {
-    counts.push(...await query(id, tables.slice(offset, offset + 20).map((name) =>
-      `SELECT '${name}' AS table_name, COUNT(*) AS row_count FROM "${name}"`).join(" UNION ALL ")));
+  for (let offset = 0; offset < tables.length; offset += 5) {
+    counts.push(...await Promise.all(tables.slice(offset, offset + 5).map(async (name) => {
+      const rows = await query(id, `SELECT COUNT(*) AS row_count FROM "${name}"`);
+      requireValue(rows.length === 1 && Number.isSafeInteger(rows[0].row_count), "D1_ROW_COUNT_INVALID");
+      return { table_name: name, row_count: rows[0].row_count };
+    })));
   }
   return { schema, counts };
 }
