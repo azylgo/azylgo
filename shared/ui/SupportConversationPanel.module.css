@@ -1,0 +1,24 @@
+.shell { max-width: 760px; margin-inline: auto; display: grid; gap: 1.25rem; color: var(--ink, #0b1f33); }
+.shell header h1 { margin: .4rem 0 .7rem; font-size: clamp(1.7rem, 5vw, 2.5rem); line-height: 1.15; }
+.shell header p { margin: 0; max-width: 62ch; line-height: 1.6; }
+.eyebrow { color: var(--route-blue, #176bff); font-size: .8rem; font-weight: 800; }
+.messages { display: grid; gap: 1rem; padding: 0; margin: 0; list-style: none; }
+.message { padding: 1rem 1.2rem; max-width: 90%; border: 1px solid #dce3e9; border-radius: 1rem; background: #fff; }
+.message[data-own="true"] { margin-inline-start: auto; background: #edf4ff; border-color: #b9d1f8; }
+.message > div { display: flex; flex-wrap: wrap; gap: .35rem 1rem; align-items: baseline; }
+.message time { color: #4f6374; font-size: .75rem; }
+.message p, .request p { margin: .5rem 0 0; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.6; }
+.composer { display: grid; gap: .75rem; padding: 1.2rem; background: #fff; border: 1px solid #c9d7e5; border-radius: 1rem; }
+.composer label { font-weight: 750; }
+.composer textarea { resize: vertical; min-height: 7rem; width: 100%; box-sizing: border-box; padding: .8rem; border: 1px solid #a6bacd; border-radius: .5rem; font: inherit; line-height: 1.5; color: inherit; background: #fff; }
+.shell button, .composer select { min-height: 44px; padding: .6rem .85rem; border: 1px solid #b0c6d8; background: #fff; border-radius: .55rem; font: inherit; color: inherit; cursor: pointer; }
+.shell button:disabled { opacity: .65; cursor: wait; }
+.shell a { color: #1254b7; text-decoration: underline; text-underline-offset: .2em; }
+.actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .8rem; }
+.actions .send { background: #176bff; border-color: #176bff; color: #fff; display: inline-flex; align-items: center; gap: 1rem; font-weight: 750; }
+.notice { margin: 0; padding: .8rem 1rem; background: #edf4ff; border-inline-start: 3px solid #176bff; line-height: 1.5; }
+.request { padding: 1rem; border: 1px solid #d92d20; border-inline-start-width: 4px; border-radius: .75rem; background: #fff8f6; }
+.request a, .request button { display: inline-flex; margin-block-start: .75rem; margin-inline-end: .75rem; align-items: center; min-height: 44px; }
+.error { padding: 1rem; background: #fff1ef; border: 1px solid #d92d20; border-radius: .6rem; }
+.shell :is(button,a,textarea,select):focus-visible { outline: 3px solid #e08a00; outline-offset: 3px; }
+@media (max-width: 560px) { .composer { padding: .85rem; } .message { max-width: 96%; } }

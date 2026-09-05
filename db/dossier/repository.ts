@@ -20,7 +20,7 @@ export async function dossierOverview(db: D1Database, dossier: DossierRow) {
       (SELECT COUNT(*) FROM dossier_observations WHERE dossier_id = ? AND verification_status <> 'superseded') AS observations,
       (SELECT COUNT(*) FROM dossier_proceedings WHERE dossier_id = ? AND status <> 'superseded') AS proceedings,
       (SELECT COUNT(*) FROM dossier_deadline_candidates WHERE dossier_id = ? AND status <> 'superseded') AS deadlines,
-      (SELECT COUNT(*) FROM dossier_tasks WHERE dossier_id = ? AND status IN ('open','in_progress')) AS open_tasks,
+      (SELECT COUNT(*) FROM dossier_tasks WHERE dossier_id = ? AND task_kind <> 'support_conversation' AND status IN ('open','in_progress')) AS open_tasks,
       (SELECT COUNT(*) FROM dossier_notifications WHERE dossier_id = ? AND recipient_kind = 'account'
         AND recipient_id = ? AND read_at IS NULL) AS unread_notifications`
     ).bind(
@@ -449,7 +449,7 @@ export async function listDossierResource(input: {
     const rows = await input.db.prepare(`SELECT id, task_kind, title_encrypted,
         assignee_kind, assignee_id, status, priority, due_at, revision,
         completed_at, created_at, updated_at
-      FROM dossier_tasks WHERE dossier_id = ? ${detailClause("id")}
+      FROM dossier_tasks WHERE dossier_id = ? AND task_kind <> 'support_conversation' ${detailClause("id")}
       ORDER BY created_at DESC, id DESC LIMIT ?`
     ).bind(input.dossier.id, detailValue, limit).all<Record<string, unknown>>();
     items = await Promise.all(rows.results.map(async (row) => ({

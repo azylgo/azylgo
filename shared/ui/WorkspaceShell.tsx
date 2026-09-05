@@ -4,7 +4,7 @@ import Image from "next/image";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useRef, type ReactNode } from "react";
-import { accountHomeR2Messages } from "../../app/content/account-home-r2";
+import { supportMessages } from "../i18n/support";
 import type { AzylGoLocale } from "../../lib/azylgo-locale";
 import { AZYLGO_LOCALE_META } from "../../lib/azylgo-locale";
 import { staffMessages } from "../../staff/i18n/staff";
@@ -26,7 +26,8 @@ function navigation(mode: "applicant" | "professional", locale: AzylGoLocale): N
     { href: "/konto", label: copy.today },
     { href: "/konto/sytuacja", label: copy.situation },
     { href: "/konto/dokumenty", label: copy.documents },
-    { href: "/konto/pytania", label: accountHomeR2Messages(locale).eventAction },
+    { href: "/konto/pytania", label: supportMessages(locale).assistant },
+    { href: "/konto/wiadomosci", label: supportMessages(locale).team },
     { href: "/konto/fakty", label: copy.facts },
     { href: "/konto/chronologia", label: copy.timeline },
     { href: "/konto/terminy", label: copy.deadlines },

@@ -14,12 +14,16 @@ import {
 import { useStaffApp } from "./StaffAppContext";
 import { StaffLocaleSelect } from "./StaffLocaleSelect";
 import styles from "./StaffShell.module.css";
+import { supportMessages } from "../../shared/i18n/support";
 
 function NavigationLinks({ items, pathname }: { items: readonly StaffNavigationItem[]; pathname: string }) {
-  const { locale } = useStaffApp();
+  const { locale, session } = useStaffApp();
   const copy = staffMessages(locale);
   return (
     <ul className={styles.navList}>
+      {session.kind === "ready" && session.capabilities.has("operations.manage") && <li>
+        <Link href="/support" aria-current={pathname === "/support" ? "page" : undefined} className={pathname === "/support" ? styles.current : undefined}>{supportMessages(locale).queue}</Link>
+      </li>}
       {items.map((item) => {
         const current = isCurrentStaffRoute(pathname, item.href);
         return (

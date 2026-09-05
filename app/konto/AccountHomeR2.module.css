@@ -7,6 +7,25 @@
   color: var(--azyl-ink);
 }
 
+/* Owner-requested attention colour: missing material, not an assertion of an urgent deadline. */
+.attentionCard { display: grid; gap: .65rem; width: 100%; padding: 1.2rem 1.4rem; border: 1px solid #d92d20; border-inline-start: 5px solid #d92d20; border-radius: .85rem; background: #fff7f5; color: #6f211c; text-align: start; font: inherit; cursor: pointer; text-decoration: none; }
+.attentionCard strong { color: #912c22; font-size: 1.3rem; line-height: 1.3; }
+.attentionCard > span { line-height: 1.5; }
+.attentionCard > span:last-child { font-weight: 750; }
+.attentionLabel { font-size: .75rem; font-weight: 800; text-transform: uppercase; letter-spacing: .08em; }
+.replyCard { display: flex; flex-wrap: wrap; gap: .75rem; justify-content: space-between; padding: 1rem; background: #e8f4ee; border: 1px solid #87b5a0; border-radius: .7rem; color: #153f30; text-decoration: none; }
+.serviceGrid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; }
+.serviceCard, .assistantCard { display: flex; flex-direction: column; align-items: start; gap: .75rem; padding: 1.35rem; border: 1px solid #ced9e2; border-radius: .9rem; background: #fff; color: #0b1f33; font: inherit; text-decoration: none; text-align: start; cursor: pointer; }
+.serviceCard strong, .assistantCard strong { font-size: 1.25rem; line-height: 1.3; }
+.serviceCard span, .assistantCard span { line-height: 1.5; }
+.serviceCard > span:last-child, .assistantCard > span:last-child { margin-block-start: auto; padding-block-start: .4rem; font-weight: 750; }
+.assistantCard { background: #17324d; color: #fff; border-color: #17324d; }
+.serviceIcon { display: grid; place-items: center; inline-size: 2.4rem; block-size: 2.4rem; border: 1px solid #7395b6; border-radius: .6rem; font-size: 1.5rem; }
+.services h2 { margin: 1rem 0 .8rem; font-size: 1.05rem; }
+.libraryLink { padding: .7rem 0; text-align: start; border: 0; background: none; color: #1254b7; font: inherit; font-weight: 700; cursor: pointer; }
+.shell :is(.attentionCard,.replyCard,.serviceCard,.assistantCard,.libraryLink):focus-visible { outline: 3px solid #e08a00; outline-offset: 3px; }
+@media (max-width: 600px) { .serviceGrid { grid-template-columns: 1fr; } }
+
 .hero {
   max-width: 640px;
   padding: 0 0 .75rem;

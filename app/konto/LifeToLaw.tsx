@@ -20,6 +20,8 @@ import {
   performLifeToLawMutation,
 } from "../../lib/life-to-law-mutation-client";
 import styles from "./LifeToLaw.module.css";
+import { cabinetCommand } from "../../shared/ui/cabinet-api";
+import { supportMessages } from "../../shared/i18n/support";
 
 type SpeechRecognitionEventLike = { results: ArrayLike<{ 0: { transcript: string }; isFinal: boolean }> };
 type SpeechRecognitionLike = {
@@ -71,6 +73,7 @@ export default function LifeToLaw({
   onStateChange?: (state: LifeToLawState) => void;
 }) {
   const m = lifeToLawMessages(locale);
+  const support = supportMessages(locale);
   const localeMeta = AZYLGO_LOCALE_META[locale];
   const [sessions, setSessions] = useState([...initialState.sessions]);
   const [eventText, setEventText] = useState("");
@@ -82,6 +85,7 @@ export default function LifeToLaw({
   const [error, setError] = useState("");
   const [voiceMessage, setVoiceMessage] = useState("");
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
+  const transferRef = useRef<{ text: string; key: string } | null>(null);
   const questionHeadingRef = useRef<HTMLHeadingElement | null>(null);
   const active = sessions.find((session) => session.id === activeId) ?? null;
   const procedure = active ? LIFE_TO_LAW_PROCEDURES[active.procedureId] : null;
@@ -122,6 +126,18 @@ export default function LifeToLaw({
     }
     setCandidates(matches.map((match) => match.procedureId));
     if (!matches.length) setError(m.clarification);
+  }
+
+  async function transferQuestion() {
+    const text = eventText.trim();
+    if (!text || busy) return;
+    if (transferRef.current?.text !== text) transferRef.current = { text, key: crypto.randomUUID() };
+    setBusy(true); setError("");
+    try {
+      // Explicit transfer shares only the visible question, not other answers or private assistant history.
+      await cabinetCommand("/api/v2/me/support", { action: "message", message: text }, { idempotencyKey: transferRef.current.key });
+      window.location.assign("/konto/wiadomosci");
+    } catch { setError(m.saveError); setBusy(false); }
   }
 
   function startVoice() {
@@ -334,8 +350,11 @@ export default function LifeToLaw({
       <div className={styles.composer}>
         <div className={styles.modes}><span>{m.textMode}</span><button type="button" onClick={startVoice}>◉ {m.voiceMode}</button><button type="button" onClick={openDocuments}>▧ {m.photoMode}</button></div>
         <p className={styles.inputBoundary}>{m.photoHint}</p>
-        <textarea aria-label={m.explain} value={eventText} onChange={(event) => { setEventText(event.target.value); setCandidates([]); setError(""); }} placeholder={m.placeholder} rows={5} />
+        <textarea aria-label={m.explain} value={eventText} maxLength={4000} onChange={(event) => { setEventText(event.target.value); setCandidates([]); setError(""); }} placeholder={m.placeholder} rows={5} />
         <div className={styles.composerFooter}><small>{voiceMessage || m.explain}</small><button className={styles.primary} type="button" disabled={!eventText.trim()} onClick={analyzeEvent}>{m.send} →</button></div>
+        <details><summary>{support.write}</summary><p>{support.teamLead}</p>
+          <button className={styles.secondary} type="button" disabled={busy || !eventText.trim()} onClick={() => void transferQuestion()}>{busy ? m.loading : support.send} →</button>
+        </details>
       </div>
       {candidates.length > 0 && (
         <section className={styles.confirm} aria-live="polite">

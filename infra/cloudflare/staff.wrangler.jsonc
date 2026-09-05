@@ -9,7 +9,8 @@
   "routes": [{ "pattern": "staff.azylgo.pl", "custom_domain": true }],
   "vars": {
     "ACCESS_TEAM_DOMAIN": "__ACCESS_TEAM_DOMAIN__",
-    "ACCESS_AUD": "__ACCESS_APPLICATION_AUD__"
+    "ACCESS_AUD": "__ACCESS_APPLICATION_AUD__",
+    "INTAKE_PII_KEY_ID": "life_to_law_2026_08"
   },
   "assets": { "directory": "../../dist/staff/client", "binding": "ASSETS" },
   "d1_databases": [
@@ -31,6 +32,9 @@
     { "binding": "MAINTENANCE_SERVICE", "service": "azylgo-maintenance-eu" },
     { "binding": "AUDIT_SERVICE", "service": "azylgo-audit-eu" },
     { "binding": "PRIVATE_AI_SERVICE", "service": "azylgo-private-ai-eu" }
+  ],
+  "secrets_store_secrets": [
+    { "binding": "INTAKE_PII_KEY_CURRENT", "store_id": "__SECRETS_STORE_ID__", "secret_name": "azylgo-intake-pii-current" }
   ],
   "analytics_engine_datasets": [
     { "binding": "STAFF_METRICS", "dataset": "azylgo_safe_operations" }

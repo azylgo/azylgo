@@ -50,10 +50,12 @@ import {
   AZYLGO_LOCALE_VALUES,
 } from "../lib/azylgo-locale.ts";
 import { AZYLGO_CAPABILITY_LOCALES } from "../lib/i18n-capabilities.ts";
+import { supportCatalogRegistry } from "../shared/i18n/support.ts";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
 const catalogs = Object.freeze([
+  ["support", supportCatalogRegistry],
   ["cabinet", cabinetCatalogRegistry, new Set(CABINET_UNTRANSLATED_ENGLISH_WHITELIST)],
   ["staff", staffCatalogRegistry, new Set(STAFF_UNTRANSLATED_ENGLISH_WHITELIST)],
   [
