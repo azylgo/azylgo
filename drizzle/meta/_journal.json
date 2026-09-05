@@ -281,6 +281,13 @@
       "when": 1788357600000,
       "tag": "0039_dossier_grounded_drafting",
       "breakpoints": true
+    },
+    {
+      "idx": 40,
+      "version": "6",
+      "when": 1788361200000,
+      "tag": "0040_dossier_document_packages_and_translation",
+      "breakpoints": true
     }
   ]
 }

@@ -12,6 +12,13 @@ import {
 } from "@/lib/server/authorization/dossier-authority";
 import { appendAudit } from "./audit";
 import { sqlDeadlineModifier } from "./clock";
+import { PACKAGE_REVIEW_TARGET_KIND } from "./document-package";
+import {
+  PACKAGE_REVIEW_ACTIONS,
+  isPackageReviewAction,
+  readPackageReview,
+  type PackageReviewContext,
+} from "./document-package-review";
 import { DossierError } from "./errors";
 import { runIdempotent } from "./idempotency";
 import type { AuthorityContext, DossierRow, StaffPrincipal } from "./types";
@@ -604,7 +611,24 @@ export async function executeStaffCommand(context: StaffCommandContext) {
     execute: async () => {
       if (action === "claim") return { status: 201, data: await claimReview(context, review, authority) };
       if (action === "decide") return { status: 200, data: await decideReview(context, review, authority) };
-      throw new DossierError("UNSUPPORTED_OPERATION", "Use claim or decide.", 400);
+      if (isPackageReviewAction(action)) {
+        if (review.target_kind !== PACKAGE_REVIEW_TARGET_KIND) {
+          throw new DossierError("UNSUPPORTED_OPERATION", "This review item is not a document package.", 400);
+        }
+        const packageContext: PackageReviewContext = {
+          db: context.db,
+          principal: context.principal,
+          authority,
+          review,
+          requestId: context.requestId,
+          idempotencyKey: context.idempotencyKey,
+          expectedRevision: context.expectedRevision,
+          body: context.body,
+        };
+        const data = await PACKAGE_REVIEW_ACTIONS[action](packageContext);
+        return { status: action === "package_approve" ? 200 : 202, data };
+      }
+      throw new DossierError("UNSUPPORTED_OPERATION", "Use claim, decide or a package review action.", 400);
     },
   });
   return { status: result.status, data: result.data };

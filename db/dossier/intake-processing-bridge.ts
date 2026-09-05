@@ -21,6 +21,7 @@ import {
   type DossierProcessingJob,
 } from "./processing-jobs";
 import { planDocumentAssemblyPage } from "./document-assembly";
+import { ensureDocumentPackageJob } from "./document-package";
 
 const IMPORT_PAGE_WINDOW = 10;
 const MAX_RENDER_BYTES = 20_000_000;
@@ -503,10 +504,19 @@ export async function processDossierIsolationStage(input: {
     || Number(results[4]?.meta.changes ?? 0) !== 1) {
     throw new DossierIsolationStageError("ISOLATION_COMMIT_CONFLICT", true);
   }
+  // The package-level pass starts only after every file of this upload session
+  // has been isolated, so that the manifest can account for all source pages.
+  const packageJobIds = preflight.source.uploadSessionId
+    ? await ensureDocumentPackageJob({
+        db: input.db,
+        dossierId: input.job.dossier_id,
+        uploadSessionId: preflight.source.uploadSessionId,
+      })
+    : [];
   return {
     pageCount: preflight.metadata.pageCount,
     importManifestSha256,
     dossierRevision: input.job.dossier_revision + 1,
-    processingJobs: assemblyJobIds,
+    processingJobs: [...assemblyJobIds, ...packageJobIds],
   };
 }

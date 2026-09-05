@@ -50,6 +50,22 @@ import {
   publishDocumentAssemblyClassification,
 } from "../db/dossier/document-assembly";
 import {
+  fallbackDocumentPackage,
+  isDocumentPackageJob,
+  persistedDocumentPackageRun,
+  prepareDocumentPackageAnalysis,
+  publishDocumentPackageProposal,
+} from "../db/dossier/document-package";
+import {
+  claimCommentTranslation,
+  commentTranslationExists,
+  listRecoverableCommentTranslations,
+  prepareCommentTranslation,
+  publishCommentTranslation,
+  releaseCommentTranslation,
+  translatedTextFromResult,
+} from "../db/dossier/message-translation";
+import {
   NormalizedPdfStageError,
   processNormalizedPdfStage,
 } from "../db/dossier/normalized-pdf-stage";
@@ -189,6 +205,209 @@ async function publishPrivateAiWithRevisionRetry(input: {
   );
 }
 
+/**
+ * Package-level analysis. Any terminal failure hands the package to a staff
+ * reviewer with every page preserved; the applicant is never asked to sort
+ * pages, even when the private runtime is unavailable.
+ */
+async function processDocumentPackageJob(input: {
+  env: ProcessingEnv;
+  message: QueueMessage;
+  job: DossierProcessingJob;
+  runId: string;
+  workerId: string;
+}) {
+  const { env, message, job, runId, workerId } = input;
+  const settle = async () => {
+    if (!await completeDossierProcessingJob({ db: env.DB, jobId: job.id, runId, workerId })) {
+      message.retry({ delaySeconds: 30 });
+      return false;
+    }
+    message.ack();
+    return true;
+  };
+  let runtimeAttemptId: string | null = null;
+  try {
+    if (await persistedDocumentPackageRun(env.DB, job.id)) {
+      await settle();
+      return;
+    }
+    const runtimeAttempt = await ensurePrivateAiRuntimeAttempt({
+      db: env.DB, jobId: job.id, workerId,
+    });
+    runtimeAttemptId = runtimeAttempt.attemptId;
+    const capability = await privateAiPreflight(env.PRIVATE_AI_SERVICE);
+    const prepared = await prepareDocumentPackageAnalysis({
+      db: env.DB,
+      job,
+      maximumCiphertextBytes: Math.min(capability.inputEncryption.maximumCiphertextBytes, 8_000_000),
+    });
+    const privateResult = await submitPrivateAiJob({
+      service: env.PRIVATE_AI_SERVICE,
+      jobId: job.id,
+      attemptId: runtimeAttempt.attemptId,
+      operation: "policy-classify",
+      bundle: prepared.bundle,
+      idempotencyKey: privateAiAttemptIdempotencyKey(runtimeAttempt.attemptId),
+      capability,
+    });
+    if (privateResult.state === "pending") {
+      const deferred = await deferDossierProcessingJob({
+        db: env.DB, jobId: job.id, workerId, delaySeconds: PRIVATE_AI_POLL_SECONDS,
+      });
+      if (!deferred.deferred) {
+        message.retry({ delaySeconds: 30 });
+        return;
+      }
+      await env.DOCUMENT_PROCESSING_QUEUE.send(
+        { schemaVersion: 1, jobId: job.id },
+        { delaySeconds: PRIVATE_AI_POLL_SECONDS },
+      );
+      message.ack();
+      return;
+    }
+    await publishDocumentPackageProposal({
+      db: env.DB,
+      job,
+      prepared,
+      result: privateResult.result,
+      privateAiManifestDigest: `sha256:${privateResult.capability.manifestDigest}`,
+      privateAiDeploymentDigest: `sha256:${privateResult.capability.deploymentDigest}`,
+    });
+    await acknowledgePrivateAiResult({
+      service: env.PRIVATE_AI_SERVICE,
+      jobId: job.id,
+      attemptId: privateResult.result.attemptId,
+      resultDigest: privateResult.result.resultDigest,
+    });
+    await settle();
+  } catch (error) {
+    const retryable = error instanceof PrivateAiServiceError
+      ? error.retryable
+      : error instanceof DossierError
+        ? error.options.retryable === true
+        : error instanceof Error && [
+          "DOCUMENT_PACKAGE_DOSSIER_LOCKED",
+          "DOCUMENT_PACKAGE_PERSISTENCE_CONFLICT",
+          "PRIVATE_AI_ATTEMPT_LEASE_LOST",
+        ].includes(error.message);
+    if (runtimeAttemptId && error instanceof PrivateAiServiceError
+      && error.retryable && error.runtimeAttemptTerminal && error.runtimeErrorCode
+      && job.attempt_count < DOSSIER_PROCESSING_MAX_ATTEMPTS) {
+      await rotatePrivateAiRuntimeAttempt({
+        db: env.DB,
+        jobId: job.id,
+        workerId,
+        previousAttemptId: runtimeAttemptId,
+        failureCode: error.runtimeErrorCode,
+      });
+    }
+    const code = error instanceof PrivateAiServiceError
+      ? (error.runtimeErrorCode && /^[A-Z][A-Z0-9_]{0,63}$/.test(error.runtimeErrorCode)
+        ? error.runtimeErrorCode
+        : error.code)
+      : error instanceof Error && /^[A-Z][A-Z0-9_]{0,63}$/.test(error.message)
+        ? error.message
+        : "PACKAGE_ANALYSIS_FAILED";
+    if (retryable && job.attempt_count < DOSSIER_PROCESSING_MAX_ATTEMPTS) {
+      await markFailure({ env, message, job, runId, workerId, code, retryable: true });
+      return;
+    }
+    // Terminal: publish the manual-fallback package so the staff queue owns it.
+    try {
+      await fallbackDocumentPackage({ db: env.DB, job, failureCode: code });
+    } catch {
+      await markFailure({ env, message, job, runId, workerId, code, retryable: false });
+      return;
+    }
+    await markFailure({ env, message, job, runId, workerId, code, retryable: false });
+  }
+}
+
+export async function processCommentTranslationMessage(
+  message: QueueMessage,
+  payload: OpaqueJobMessage,
+  env: ProcessingEnv,
+) {
+  const workerId = `translator:${crypto.randomUUID()}`;
+  const claim = await claimCommentTranslation({ db: env.DB, jobId: payload.jobId, workerId });
+  if (claim.state === "missing") throw new Error("MESSAGE_TRANSLATION_JOB_DISAPPEARED");
+  if (claim.state === "terminal") {
+    message.ack();
+    return;
+  }
+  if (claim.state === "busy") {
+    message.retry({ delaySeconds: claim.retryAfterSeconds });
+    return;
+  }
+  try {
+    const capability = await privateAiPreflight(env.PRIVATE_AI_SERVICE);
+    const prepared = await prepareCommentTranslation({
+      db: env.DB,
+      translation: claim.translation,
+      maximumCiphertextBytes: Math.min(capability.inputEncryption.maximumCiphertextBytes, 64_000),
+    });
+    const attemptId = `msgtr-${claim.translation.id}-${claim.translation.attempt_count}`;
+    const privateResult = await submitPrivateAiJob({
+      service: env.PRIVATE_AI_SERVICE,
+      jobId: claim.translation.id,
+      attemptId,
+      operation: "translate",
+      bundle: prepared.bundle,
+      idempotencyKey: `translate:${attemptId}`,
+      capability,
+    });
+    if (privateResult.state === "pending") {
+      await releaseCommentTranslation({
+        db: env.DB,
+        jobId: claim.translation.id,
+        workerId,
+        failureCode: "TRANSLATION_PENDING",
+        retryable: true,
+      });
+      await env.DOCUMENT_PROCESSING_QUEUE.send(
+        { schemaVersion: 1, jobId: claim.translation.id },
+        { delaySeconds: PRIVATE_AI_POLL_SECONDS },
+      );
+      message.ack();
+      return;
+    }
+    await publishCommentTranslation({
+      db: env.DB,
+      prepared,
+      workerId,
+      text: translatedTextFromResult(prepared, privateResult.result),
+      translatorRelease: `${privateResult.capability.manifestDigest.slice(0, 32)}`,
+    });
+    await acknowledgePrivateAiResult({
+      service: env.PRIVATE_AI_SERVICE,
+      jobId: claim.translation.id,
+      attemptId: privateResult.result.attemptId,
+      resultDigest: privateResult.result.resultDigest,
+    });
+    message.ack();
+  } catch (error) {
+    const retryable = error instanceof PrivateAiServiceError
+      ? error.retryable
+      : !(error instanceof Error && [
+        "MESSAGE_TRANSLATION_SOURCE_UNAVAILABLE",
+        "MESSAGE_TRANSLATION_RESULT_INVALID",
+        "MESSAGE_TRANSLATION_UNGROUNDED",
+      ].includes(error.message));
+    const code = error instanceof PrivateAiServiceError
+      ? error.code
+      : error instanceof Error && /^[A-Z][A-Z0-9_]{0,63}$/.test(error.message)
+        ? error.message
+        : "TRANSLATION_FAILED";
+    // The original message stays visible and unchanged in every failure path.
+    const released = await releaseCommentTranslation({
+      db: env.DB, jobId: claim.translation.id, workerId, failureCode: code, retryable,
+    });
+    if (released.state === "retry") message.retry({ delaySeconds: 60 });
+    else message.ack();
+  }
+}
+
 async function processDossierMessage(
   message: QueueMessage,
   payload: OpaqueJobMessage,
@@ -305,6 +524,10 @@ async function processDossierMessage(
         retryable: failure.retryable,
       });
     }
+    return;
+  }
+  if (isDocumentPackageJob(job)) {
+    await processDocumentPackageJob({ env, message, job, runId, workerId });
     return;
   }
   const assemblyJob = isDocumentAssemblyJob(job);
@@ -662,7 +885,9 @@ export default {
     for (const message of batch.messages) {
       try {
         const payload = parseOpaqueJobMessage(message.body);
-        if (await groundedDraftJobExists(env.DB, payload.jobId)) {
+        if (await commentTranslationExists(env.DB, payload.jobId)) {
+          await processCommentTranslationMessage(message, payload, env);
+        } else if (await groundedDraftJobExists(env.DB, payload.jobId)) {
           await processGroundedDraftMessage(message, payload, env);
         } else if (await dossierProcessingJobExists(env.DB, payload.jobId)) {
           await processDossierMessage(message, payload, env);
@@ -690,11 +915,12 @@ export default {
   },
 
   async scheduled(_controller: ScheduledController, env: ProcessingEnv): Promise<void> {
-    const [dossierJobIds, groundedDraftJobIds] = await Promise.all([
+    const [dossierJobIds, groundedDraftJobIds, translationJobIds] = await Promise.all([
       listRecoverableDossierJobs({ db: env.DB, limit: 100 }),
       listRecoverableGroundedDraftJobs({ db: env.DB, limit: 100 }),
+      listRecoverableCommentTranslations({ db: env.DB, limit: 100 }),
     ]);
-    const jobIds = [...dossierJobIds, ...groundedDraftJobIds].slice(0, 200);
+    const jobIds = [...dossierJobIds, ...groundedDraftJobIds, ...translationJobIds].slice(0, 300);
     const results = await Promise.allSettled(jobIds.map((jobId) => env.DOCUMENT_PROCESSING_QUEUE.send({
       schemaVersion: 1,
       jobId,
