@@ -422,9 +422,14 @@ async function cloudflareApiRequest({
     fail(`PRIVATE_AI_CLOUDFLARE_API_HTTP_${response.status}`);
   }
   const envelope = await readBoundedJson(response, 256 * 1024);
-  if (envelope?.success !== true || !Array.isArray(envelope?.errors)
-    || envelope.errors.length !== 0) {
-    fail("PRIVATE_AI_CLOUDFLARE_API_FAILED");
+  if (envelope?.success !== true || !Object.hasOwn(envelope, "result")
+    || (envelope.errors !== undefined && (!Array.isArray(envelope.errors) || envelope.errors.length !== 0))) {
+    const operation = path.includes("/deployments") ? "DEPLOYMENTS"
+      : path.includes("/workers/domains") ? "DOMAINS"
+        : path.includes("/workers/routes") ? "ROUTES" : path.startsWith("/zones?") ? "ZONES" : "OTHER";
+    const codes = Array.isArray(envelope?.errors)
+      ? envelope.errors.map((error) => error.code).filter(Number.isInteger).join("_") : "";
+    fail(`PRIVATE_AI_CLOUDFLARE_API_FAILED_${operation}_SUCCESS_${envelope?.success === true ? "TRUE" : "ABSENT_OR_FALSE"}_CODES_${codes || "NONE"}`);
   }
   return envelope;
 }

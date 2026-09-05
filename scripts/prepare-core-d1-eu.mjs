@@ -13,12 +13,16 @@ const limit = 64 * 1024 * 1024;
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 let targetId = null;
 let stage = "configuration";
+let apiOperation = "NONE";
 let auth;
 const requireValue = (value, code) => { if (!value) throw new Error(code); };
 const digest = (value) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 async function api(path, body, method = body === undefined ? "GET" : "POST") {
+  apiOperation = path.includes("/query") ? "QUERY" : path.includes("/time_travel/") ? "BOOKMARK"
+    : path.includes("/export") ? "EXPORT" : path.includes("/import") ? "IMPORT"
+      : method === "POST" ? "CREATE" : method === "PUT" ? "UPDATE" : "DETAIL_OR_LIST";
   const response = await fetch(`${base}${path}`, {
     method, headers: { ...auth.headers, "content-type": "application/json" },
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
@@ -27,7 +31,13 @@ async function api(path, body, method = body === undefined ? "GET" : "POST") {
   const payload = await response.json();
   if (!response.ok || payload.success !== true) {
     const codes = (payload.errors ?? []).map((error) => error.code).filter(Number.isInteger);
-    throw new Error(`D1_HTTP_${response.status}_CODES_${codes.join("_") || "NONE"}`);
+    const messages = (payload.errors ?? []).map((error) => String(error.message || "")).join(" ");
+    const known = [
+      ["SQL_AUTH", /not authorized|SQLITE_AUTH/i], ["MISSING_TABLE", /no such table/i],
+      ["SQL_SYNTAX", /syntax error/i], ["SQL_LIMIT", /too many|too long|limit/i],
+      ["TIME_TRAVEL", /time travel|bookmark/i], ["INVALID_REQUEST", /invalid|required/i],
+    ].filter(([, pattern]) => pattern.test(messages)).map(([code]) => code).join("_");
+    throw new Error(`D1_HTTP_${response.status}_CODES_${codes.join("_") || "NONE"}_${known || "UNCLASSIFIED"}`);
   }
   return payload.result;
 }
@@ -40,12 +50,17 @@ async function query(id, sql) {
 }
 
 async function snapshot(id) {
-  const schema = await query(id, "SELECT type, name, tbl_name, sql FROM sqlite_schema WHERE substr(name, 1, 7) != 'sqlite_' AND substr(name, 1, 4) != '_cf_' ORDER BY type, name");
+  stage = id === sourceId ? "inspect-source-schema" : "inspect-copy-schema";
+  const schema = await query(id, "SELECT type, name, tbl_name, sql FROM sqlite_master WHERE substr(name, 1, 7) != 'sqlite_' AND substr(name, 1, 4) != '_cf_' ORDER BY type, name");
   const tables = schema.filter((item) => item.type === "table").map((item) => item.name);
   requireValue(tables.every((name) => /^[A-Za-z_][A-Za-z0-9_]*$/.test(name)), "D1_TABLE_NAME_UNSUPPORTED");
   requireValue(!schema.some((item) => /CREATE\s+VIRTUAL\s+TABLE/i.test(item.sql || "")), "D1_VIRTUAL_TABLE_COPY_REQUIRES_SEPARATE_MIGRATION");
-  const counts = tables.length ? await query(id, tables.map((name) =>
-    `SELECT '${name}' AS table_name, COUNT(*) AS row_count FROM "${name}"`).join(" UNION ALL ")) : [];
+  stage = id === sourceId ? "inspect-source-counts" : "inspect-copy-counts";
+  const counts = [];
+  for (let offset = 0; offset < tables.length; offset += 20) {
+    counts.push(...await query(id, tables.slice(offset, offset + 20).map((name) =>
+      `SELECT '${name}' AS table_name, COUNT(*) AS row_count FROM "${name}"`).join(" UNION ALL ")));
+  }
   return { schema, counts };
 }
 
@@ -84,6 +99,7 @@ async function main() {
   requireValue(source.uuid === sourceId && source.name === sourceName, "SOURCE_IDENTITY_MISMATCH");
   requireValue(Number.isSafeInteger(source.file_size) && source.file_size <= limit, "SOURCE_TOO_LARGE_FOR_BOUNDED_COPY");
   const before = await snapshot(sourceId);
+  stage = "source-bookmark";
   const bookmark = await api(`/${sourceId}/time_travel/bookmark`);
   requireValue(typeof bookmark.bookmark === "string" && bookmark.bookmark.length > 0, "SOURCE_BOOKMARK_MISSING");
 
@@ -156,6 +172,6 @@ try {
 } catch (error) {
   // Never print raw provider errors, signed URLs, SQL, credentials or user content.
   const code = /^[A-Z0-9_]+$/.test(error?.message || "") ? error.message : "PROVIDER_OPERATION_FAILED";
-  console.error(JSON.stringify({ ok: false, stage, code, targetId, sourcePreserved: true, workerBindingsChanged: false, dataRecorded: false }));
+  console.error(JSON.stringify({ ok: false, stage, apiOperation, code, targetId, sourcePreserved: true, workerBindingsChanged: false, dataRecorded: false }));
   process.exitCode = 1;
 }
