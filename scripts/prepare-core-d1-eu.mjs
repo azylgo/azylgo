@@ -19,6 +19,21 @@ const requireValue = (value, code) => { if (!value) throw new Error(code); };
 const digest = (value) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
+function importErrorClass(result) {
+  const message = [result?.error, ...(result?.messages ?? [])].filter((item) => typeof item === "string").join(" ");
+  const classes = [
+    ["FOREIGN_KEY", /foreign key/i], ["NOT_NULL", /not null/i],
+    ["UNIQUE", /unique constraint/i], ["CHECK", /check constraint/i],
+    ["ALREADY_EXISTS", /already exists/i], ["MISSING_TABLE", /no such table/i],
+    ["MISSING_COLUMN", /no such column/i], ["TRANSACTION", /transaction/i],
+    ["SQL_AUTH", /not authorized/i], ["SQL_SYNTAX", /syntax error/i],
+    ["SQL_LIMIT", /too many|too long|limit/i], ["HASH_MISMATCH", /etag|checksum|hash/i],
+  ].filter(([, pattern]) => pattern.test(message)).map(([code]) => code);
+  const identifiers = [...message.matchAll(/(?:no such table|no such column|UNIQUE constraint failed|NOT NULL constraint failed|CHECK constraint failed):\s*([A-Za-z_][A-Za-z0-9_.]{0,79})/gi)]
+    .map((match) => match[1]);
+  return { classes, identifiers };
+}
+
 async function api(path, body, method = body === undefined ? "GET" : "POST") {
   apiOperation = path.includes("/query") ? "QUERY" : path.includes("/time_travel/") ? "BOOKMARK"
     : path.includes("/export") ? "EXPORT" : path.includes("/import") ? "IMPORT"
@@ -79,7 +94,10 @@ async function poll(path, firstBody, operation) {
   let body = firstBody;
   while (Date.now() < deadline) {
     const result = await api(path, body);
-    requireValue(result?.status !== "error" && !result?.error, `D1_${operation}_FAILED`);
+    if (result?.status === "error" || result?.error) {
+      console.log(JSON.stringify({ stage: "provider-import-or-export-error", operation, ...importErrorClass(result) }));
+      throw new Error(`D1_${operation}_FAILED`);
+    }
     if (result.status === "complete") return result;
     requireValue(typeof result.at_bookmark === "string" && result.at_bookmark.length > 0,
       `D1_${operation}_BOOKMARK_MISSING`);
@@ -97,6 +115,18 @@ async function main() {
     globalApiKey: process.env.CLOUDFLARE_EMAIL_SENDING_GLOBAL_API_KEY,
   });
   requireValue(process.env.CONFIRM_SOURCE_ID === sourceId, "EXACT_SOURCE_CONFIRMATION_REQUIRED");
+  if (process.env.D1_COPY_OPERATION === "inspect-failed-import") {
+    stage = "inspect-failed-import";
+    targetId = process.env.EXISTING_TARGET_ID;
+    requireValue(targetId === "87d81b73-383e-485d-90f1-d33df863455a", "EXACT_EXISTING_TARGET_REQUIRED");
+    const target = await api(`/${targetId}`);
+    requireValue(target.name === targetName && target.jurisdiction === "eu", "TARGET_IDENTITY_MISMATCH");
+    const current = await api(`/${targetId}/time_travel/bookmark`);
+    const imported = await api(`/${targetId}/import`, { action: "poll", current_bookmark: current.bookmark });
+    const currentSchema = await query(targetId, "SELECT COUNT(*) AS table_count FROM sqlite_master WHERE type = 'table' AND substr(name, 1, 7) != 'sqlite_' AND substr(name, 1, 4) != '_cf_'");
+    console.log(JSON.stringify({ stage, targetId, status: imported.status ?? "pending", tableCount: currentSchema[0]?.table_count, ...importErrorClass(imported), sourcePreserved: true, workerBindingsChanged: false }));
+    return;
+  }
   stage = "inspect-source";
   const source = await api(`/${sourceId}`);
   requireValue(source.uuid === sourceId && source.name === sourceName, "SOURCE_IDENTITY_MISMATCH");

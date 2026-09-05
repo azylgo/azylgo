@@ -469,6 +469,23 @@ async function paginatedCloudflareArray(input, path, code) {
   fail("PRIVATE_AI_CLOUDFLARE_PAGINATION_LIMIT");
 }
 
+// Workers domain/route inventories use SinglePage in Cloudflare's current SDK.
+async function singlePageCloudflareArray(input, path, code) {
+  const envelope = await cloudflareApiRequest({ ...input, path });
+  if (!Array.isArray(envelope.result)) fail(code);
+  const info = envelope.result_info;
+  if (info != null) {
+    if (typeof info !== "object" || Array.isArray(info)) fail(code);
+    for (const key of ["count", "total_count"]) {
+      if (info[key] !== undefined && info[key] !== envelope.result.length) fail(code);
+    }
+    if ((info.page !== undefined && info.page !== 1)
+      || (info.total_pages !== undefined && (!Number.isSafeInteger(info.total_pages)
+        || info.total_pages < 0 || info.total_pages > 1))) fail(code);
+  }
+  return envelope.result;
+}
+
 function normalizeDeployment(value) {
   if (!VERSION_ID.test(value?.id ?? "") || value.strategy !== "percentage"
     || !Array.isArray(value.versions) || value.versions.length < 1 || value.versions.length > 2) {
@@ -506,9 +523,10 @@ async function currentDeployment(input) {
 async function listAccountZones(input) {
   const zones = await paginatedCloudflareArray(
     input,
-    `/zones?account.id=${input.accountId}&type=full%2Cpartial%2Csecondary%2Cinternal`,
+    `/zones?account.id=${input.accountId}`,
     "PRIVATE_AI_ZONE_INVENTORY_INVALID",
   );
+  if (!zones.some((zone) => zone?.name === "azylgo.pl")) fail("PRIVATE_AI_PRODUCTION_ZONE_NOT_VISIBLE");
   const ids = zones.map((zone) => {
     if (!ACCOUNT_ID.test(zone?.id ?? "") || zone?.account?.id !== input.accountId) {
       fail("PRIVATE_AI_ZONE_INVENTORY_INVALID");
@@ -522,7 +540,7 @@ async function listAccountZones(input) {
 async function listWorkerRoutes(input, zoneIds) {
   const matches = [];
   for (const zoneId of zoneIds) {
-    const routes = await paginatedCloudflareArray(
+    const routes = await singlePageCloudflareArray(
       input,
       `/zones/${zoneId}/workers/routes`,
       "PRIVATE_AI_ROUTE_INVENTORY_INVALID",
@@ -537,7 +555,7 @@ async function listWorkerRoutes(input, zoneIds) {
 }
 
 async function listWorkerCustomDomains(input) {
-  const domains = await paginatedCloudflareArray(
+  const domains = await singlePageCloudflareArray(
     input,
     `/accounts/${input.accountId}/workers/domains`,
     "PRIVATE_AI_DOMAIN_INVENTORY_INVALID",
