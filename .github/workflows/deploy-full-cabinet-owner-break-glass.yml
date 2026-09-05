@@ -14,7 +14,7 @@ on:
   workflow_dispatch:
     inputs:
       processing_only:
-        description: Publish only the absent document processor to recover an interrupted owner release; no cabinet rebuild or tests
+        description: Complete the exact interrupted document processor publication; no cabinet rebuild or tests
         required: false
         type: boolean
         default: false
@@ -58,7 +58,7 @@ concurrency:
 jobs:
   recover_absent_processor:
     if: ${{ inputs.processing_only && !inputs.diagnose_only && github.ref == 'refs/heads/main' }}
-    name: Recover only the absent document processor
+    name: Recover only the interrupted document processor
     runs-on: ubuntu-latest
     timeout-minutes: 15
     environment: production
@@ -110,15 +110,31 @@ jobs:
         run: npm ci
       - name: Render the already verified EU resource bindings
         run: node scripts/prepare-cloudflare-full-release.mjs --out .azylgo-rendered/cloudflare
-      - name: Publish only the absent processor with scrubbed failure output
+      - name: Complete only the exact interrupted processor with scrubbed failure output
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: |
           node --input-type=module <<'NODE'
           import { probeWorker } from './scripts/cloudflare-full-worker-release.mjs';
-          import { runWranglerCommand } from './scripts/cloudflare-active-deployment.mjs';
+          import { runWranglerCommand, parseActiveWorkerVersion, assertOwnedWorkerVersion } from './scripts/cloudflare-active-deployment.mjs';
           const state = await probeWorker('azylgo-processing-eu');
-          if (state.state !== 'absent') throw new Error('PROCESSOR_NO_LONGER_ABSENT');
+          if (state.state === 'existing') {
+            // Snapshot33963088673 proves that the previous failed run uploaded
+            // this Worker before Containers rejected the old credential.
+            // Complete only that exact owned partial release, never an unknown Worker.
+            const config = '.azylgo-rendered/cloudflare/processing.wrangler.jsonc';
+            const active = parseActiveWorkerVersion(JSON.parse(await runWranglerCommand([
+              'deployments', 'status', '--name', 'azylgo-processing-eu', '--config', config, '--json'])));
+            if (active.versionId !== '02fe11eb-519b-4239-a4b9-2c5173751ee2') throw new Error('PROCESSOR_PARTIAL_VERSION_CHANGED');
+            const version = JSON.parse(await runWranglerCommand([
+              'versions', 'view', active.versionId, '--name', 'azylgo-processing-eu', '--config', config, '--json']));
+            assertOwnedWorkerVersion(version, {
+              expectedVersionId: active.versionId,
+              expectedBuildSha: 'bc17b58bc2766ae5195de38d2212a6c274c0af45', expectedTag: 'v1',
+              expectedMessage: 'AzylGo v1 package 1.0.0 schema 0039 bc17b58bc2766ae5195de38d2212a6c274c0af45',
+            });
+            console.log(JSON.stringify({ worker: 'azylgo-processing-eu', result: 'resuming-owned-partial-publication', versionId: active.versionId }));
+          } else if (state.state !== 'absent') throw new Error('PROCESSOR_STATE_UNRESOLVED');
           await runWranglerCommand(['deploy', '--config', '.azylgo-rendered/cloudflare/processing.wrangler.jsonc',
             '--strict', '--tag', 'v1', '--message',
             `AzylGo v1 package 1.0.0 schema 0039 ${process.env.GITHUB_SHA}`]);
