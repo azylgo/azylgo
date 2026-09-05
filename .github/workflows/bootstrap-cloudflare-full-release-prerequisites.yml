@@ -62,7 +62,7 @@ jobs:
       name: production
     env:
       CLOUDFLARE_API_TOKEN: ${{ inputs.credential == 'deploy' && secrets.CLOUDFLARE_DEPLOY_TOKEN || inputs.credential == 'legacy' && secrets.CLOUDFLARE_API_TOKEN || '' }}
-      CLOUDFLARE_ACCESS_API_TOKEN: ${{ inputs.credential == 'global' && secrets.CLOUDFLARE_API_TOKEN || '' }}
+      CLOUDFLARE_ACCESS_API_TOKEN: ${{ inputs.credential == 'global' && secrets.CLOUDFLARE_ACCESS_API_TOKEN || '' }}
       CLOUDFLARE_EMAIL_SENDING_API_EMAIL: ${{ inputs.credential == 'global' && secrets.CLOUDFLARE_EMAIL_SENDING_API_EMAIL || '' }}
       CLOUDFLARE_EMAIL_SENDING_GLOBAL_API_KEY: ${{ inputs.credential == 'global' && secrets.CLOUDFLARE_EMAIL_SENDING_GLOBAL_API_KEY || '' }}
       AZYLGO_CORE_D1_ID: ${{ vars.AZYLGO_CORE_D1_ID }}

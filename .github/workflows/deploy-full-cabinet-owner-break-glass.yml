@@ -233,7 +233,7 @@ jobs:
         shell: bash
         env:
           GCP_DNS_AUTHORIZATION: ${{ steps.gcp.outputs.contract }}
-          CLOUDFLARE_ACCESS_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCESS_API_TOKEN: ${{ secrets.CLOUDFLARE_ACCESS_API_TOKEN }}
           CLOUDFLARE_EMAIL_SENDING_API_EMAIL: ${{ secrets.CLOUDFLARE_EMAIL_SENDING_API_EMAIL }}
           CLOUDFLARE_EMAIL_SENDING_GLOBAL_API_KEY: ${{ secrets.CLOUDFLARE_EMAIL_SENDING_GLOBAL_API_KEY }}
         run: |
@@ -933,7 +933,7 @@ jobs:
         timeout-minutes: 5
         shell: bash
         env:
-          CLOUDFLARE_ACCESS_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCESS_API_TOKEN: ${{ secrets.CLOUDFLARE_ACCESS_API_TOKEN }}
         run: |
           set -euo pipefail
           evidence_dir="${RUNNER_TEMP}/azylgo-break-glass-evidence"
