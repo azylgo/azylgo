@@ -19,6 +19,7 @@ import { createServer } from "node:net";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
+import { observeWranglerRunner } from "./wrangler-runner-diagnostics.mjs";
 
 export const MAINTENANCE_WORKER_NAME = "azylgo-maintenance-eu";
 const MAINTENANCE_SERVICE_BINDING = "MAINTENANCE_SERVICE";
@@ -87,13 +88,24 @@ export default {
           redirect: "error",
         },
       ));
+      if (!response.headers.get("content-type")?.includes("application/json")) {
+        if (response.body) await response.body.cancel();
+        return new Response(JSON.stringify({ upstreamStatus: response.status, failure: "upstream-non-json" }), {
+          status: 502, headers: { "content-type": "application/json", "cache-control": "no-store" },
+        });
+      }
       const body = await bounded(response);
       return new Response(JSON.stringify({ upstreamStatus: response.status, body }), {
         status: 200,
         headers: { "content-type": "application/json", "cache-control": "private, no-store, max-age=0" },
       });
-    } catch {
-      return new Response(null, { status: 502 });
+    } catch (error) {
+      const message = String(error?.message ?? "");
+      const failure = /connection.*reset/i.test(message) ? "connection-reset"
+        : error instanceof SyntaxError ? "upstream-invalid-json" : "service-binding-exception";
+      return new Response(JSON.stringify({ failure }), {
+        status: 502, headers: { "content-type": "application/json", "cache-control": "no-store" },
+      });
     }
   },
 };
@@ -147,9 +159,10 @@ export async function armMaintenanceScheduler({
       WRANGLER_LOG_PATH: resolve(directory, "wrangler.log"),
       NO_COLOR: "1",
     },
-    stdio: "ignore",
+    stdio: ["ignore", "pipe", "pipe"],
     windowsHide: true,
   });
+  const runnerDiagnostic = observeWranglerRunner(child);
 
   let armedBody = null;
   try {
@@ -167,7 +180,19 @@ export async function armMaintenanceScheduler({
           await delay(1_000);
           continue;
         }
-        if (response.status !== 200) fail(`MAINTENANCE_ARM_LOCAL_HTTP_${response.status}`);
+        if (response.status !== 200) {
+          const detail = response.headers.get("content-type")?.includes("application/json")
+            ? await bounded(response, 4096) : {};
+          const startup = runnerDiagnostic();
+          process.stderr.write(JSON.stringify({ kind: "maintenance-arm-diagnostic", localStatus: response.status,
+            upstreamStatus: Number.isInteger(detail.upstreamStatus) ? detail.upstreamStatus : null,
+            failure: ["upstream-non-json", "upstream-invalid-json", "connection-reset", "service-binding-exception"].includes(detail.failure)
+              ? detail.failure : "local-response-rejected",
+            runnerConnectionReset: /ConnectionReset|connection.*reset/i.test(startup.startupDiagnostic),
+            runnerExited: startup.exitCode !== null, spawnFailed: startup.spawnFailed,
+          }) + "\n");
+          fail(`MAINTENANCE_ARM_LOCAL_HTTP_${response.status}`);
+        }
         const local = await bounded(response, 4_096);
         if (
           local?.upstreamStatus !== 200

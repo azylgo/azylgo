@@ -30,6 +30,7 @@ const RELEASE_TOOLING_ONLY = new Set([
   'scripts/cloudflare-full-worker-release.mjs',
   'scripts/verify-cloudflare-data-boundary-full-release.mjs',
   'scripts/cloudflare-retained-cabinet.mjs',
+  'scripts/arm-maintenance-scheduler.mjs',
 ]);
 
 export function assertRetainedSourceChanges(files, worker) {

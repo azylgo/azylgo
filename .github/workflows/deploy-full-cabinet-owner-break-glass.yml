@@ -23,6 +23,11 @@ on:
         required: false
         type: boolean
         default: false
+      arm_maintenance_only:
+        description: Arm only the exact installed private EU scheduler; no cabinet build or deployment
+        required: false
+        type: boolean
+        default: false
       diagnose_only:
         description: Read the interrupted cabinet state only; no install, build, deploy, rollback or database query
         required: false
@@ -70,8 +75,68 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  arm_existing_maintenance:
+    if: ${{ inputs.arm_maintenance_only && !inputs.processing_only && !inputs.diagnose_only && github.ref == 'refs/heads/main' }}
+    name: Arm only the installed private EU maintenance scheduler
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: production
+    permissions:
+      contents: read
+    env:
+      CI: "true"
+      WORKERS_CI: "1"
+      CLOUDFLARE_ACCOUNT_ID: "1838cabc3da8f0c0a3cc1df697d60ec3"
+      AZYLGO_BUILD_SHA: ${{ inputs.candidate_sha }}
+    steps:
+      - name: Require exact existing owner release authorization
+        env:
+          CONFIRMATION: ${{ inputs.confirmation }}
+        run: |
+          test "$CONFIRMATION" = 'I AM THE AZYLGO OWNER. DEPLOY THE FULL-CABINET BREAK-GLASS RELEASE FOR SCHEMA 0039.'
+          test "$AZYLGO_BUILD_SHA" = "$GITHUB_SHA"
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.candidate_sha }}
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22.13.0
+          cache: npm
+      - name: Install locked deployment tool without application builds
+        run: npm run install:ci
+      - name: Arm the exact retained EU maintenance Worker without republishing it
+        timeout-minutes: 2
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          node --input-type=module <<'NODE'
+          import { armMaintenanceScheduler } from './scripts/arm-maintenance-scheduler.mjs';
+          const response = await fetch(`https://api.cloudflare.com/client/v4/accounts/${process.env.CLOUDFLARE_ACCOUNT_ID}/workers/scripts/azylgo-maintenance-eu/deployments`, {
+            method: 'GET', headers: { authorization: `Bearer ${process.env.CLOUDFLARE_API_TOKEN}` },
+            redirect: 'error', signal: AbortSignal.timeout(30_000),
+          });
+          const payload = await response.json();
+          const versions = payload.result?.deployments?.[0]?.versions;
+          if (!response.ok || payload.success !== true || versions?.length !== 1
+            || versions[0].percentage !== 100 || versions[0].version_id !== '82c3e812-160f-4219-9fb4-c141c2fdf780') {
+            throw new Error('EXACT_RETAINED_MAINTENANCE_VERSION_REQUIRED');
+          }
+          const evidence = await armMaintenanceScheduler({ token: process.env.CLOUDFLARE_API_TOKEN,
+            wranglerPath: 'node_modules/wrangler/bin/wrangler.js',
+            tempDir: `${process.env.RUNNER_TEMP}/maintenance-only-${process.env.GITHUB_RUN_ID}-${process.env.GITHUB_RUN_ATTEMPT}`,
+            output: `${process.env.RUNNER_TEMP}/maintenance-arm.json` });
+          console.log(JSON.stringify(evidence));
+          NODE
+      - uses: actions/upload-artifact@v7
+        if: ${{ success() }}
+        with:
+          name: azylgo-maintenance-arm-${{ github.run_id }}
+          path: ${{ runner.temp }}/maintenance-arm.json
+          if-no-files-found: error
+          retention-days: 7
+
   recover_absent_processor:
-    if: ${{ inputs.processing_only && !inputs.diagnose_only && github.ref == 'refs/heads/main' }}
+    if: ${{ inputs.processing_only && !inputs.diagnose_only && !inputs.arm_maintenance_only && github.ref == 'refs/heads/main' }}
     name: Recover only the interrupted document processor
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -185,7 +250,7 @@ jobs:
           NODE
 
   interrupted_cabinet_snapshot:
-    if: ${{ inputs.diagnose_only && github.ref == 'refs/heads/main' }}
+    if: ${{ inputs.diagnose_only && !inputs.arm_maintenance_only && github.ref == 'refs/heads/main' }}
     name: Read the interrupted cabinet state without mutation
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -309,7 +374,7 @@ jobs:
           NODE
 
   break_glass_deploy:
-    if: ${{ !inputs.diagnose_only && !inputs.processing_only }}
+    if: ${{ !inputs.diagnose_only && !inputs.processing_only && !inputs.arm_maintenance_only }}
     name: Owner break-glass deploy of the full production cabinet
     runs-on: ubuntu-latest
     timeout-minutes: 120
