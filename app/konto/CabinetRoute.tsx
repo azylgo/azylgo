@@ -5,7 +5,7 @@ import CabinetResourceScreen from "../../shared/ui/CabinetResourceScreen";
 import { useCabinetLocale } from "../../shared/ui/CabinetLocaleContext";
 import { cabinetMessages, type ApplicantRouteKey } from "../../shared/i18n/cabinet";
 import DocumentUploadScreen from "./documents/DocumentUploadScreen";
-import DocumentStudioScreen from "./documents/DocumentStudioScreen";
+import DocumentPackageStatusScreen from "./documents/DocumentPackageStatusScreen";
 import DocumentViewerScreen from "./documents/DocumentViewerScreen";
 import DraftCreationScreen from "./drafts/DraftCreationScreen";
 import DraftWorkbenchScreen from "./drafts/DraftWorkbenchScreen";
@@ -28,7 +28,7 @@ function safeId(value: string | undefined) {
 }
 
 function routeFor(segments: string[]): RouteSpec | "upload" | "invite" | "draft-create"
-  | { studio: string } | { viewer: string } | { draft: string } | null {
+  | { packageStatus: string } | { viewer: string } | { draft: string } | null {
   const [first, second, third] = segments;
   if (segments.length === 0) return { key: "today", endpoint: "/api/v2/me/dossier" };
   if (first === "sytuacja" && !second) return { key: "situation", endpoint: "/api/v2/me/dossier/proceedings", itemBase: "/konto/sytuacja/postepowania" };
@@ -40,7 +40,11 @@ function routeFor(segments: string[]): RouteSpec | "upload" | "invite" | "draft-
   if (first === "chronologia" && !second) return { key: "timeline", endpoint: "/api/v2/me/dossier/timeline" };
   if (first === "dokumenty" && !second) return { key: "documents", endpoint: "/api/v2/me/dossier/documents", itemBase: "/konto/dokumenty", primary: "documents" };
   if (first === "dokumenty" && second === "nowe" && segments.length === 2) return "upload";
-  if (first === "dokumenty" && second === "studio" && safeId(third) && segments.length === 3) return { studio: safeId(third)! };
+  // The applicant sees a receipt and a plain status. Manual page assembly is a
+  // staff task, so `/konto/dokumenty/studio/*` now resolves to the same status
+  // screen instead of an editor.
+  if (first === "dokumenty" && (second === "pakiet" || second === "studio")
+    && safeId(third) && segments.length === 3) return { packageStatus: safeId(third)! };
   if (first === "dokumenty" && safeId(second) && segments.length === 2) return { viewer: safeId(second)! };
   if (first === "terminy" && !second) return { key: "deadlines", endpoint: "/api/v2/me/dossier/deadlines", itemBase: "/konto/terminy" };
   if (first === "terminy" && safeId(second) && segments.length === 2) return { key: "deadline", endpoint: `/api/v2/me/dossier/deadlines/${safeId(second)}` };
@@ -71,7 +75,7 @@ export default function ApplicantCabinetRoute({ segments }: { segments: string[]
   if (spec === "upload") return <DocumentUploadScreen locale={locale} />;
   if (spec === "invite") return <GrantInviteScreen locale={locale} />;
   if (spec === "draft-create") return <DraftCreationScreen locale={locale} />;
-  if ("studio" in spec) return <DocumentStudioScreen locale={locale} sessionId={spec.studio} />;
+  if ("packageStatus" in spec) return <DocumentPackageStatusScreen locale={locale} sessionId={spec.packageStatus} />;
   if ("viewer" in spec) return <DocumentViewerScreen locale={locale} documentId={spec.viewer} />;
   if ("draft" in spec) return <DraftWorkbenchScreen locale={locale} draftId={spec.draft} />;
 

@@ -7,12 +7,14 @@ import { AZYLGO_LOCALE_META } from "../../lib/azylgo-locale";
 import type { SupportConversation } from "../contracts/support";
 import { supportMessages } from "../i18n/support";
 import { cabinetMessages } from "../i18n/cabinet";
+import { documentPackageMessages } from "../i18n/document-package";
 import { cabinetGet, cabinetCommand } from "./cabinet-api";
 import styles from "./SupportConversationPanel.module.css";
 
 export default function SupportConversationPanel({ locale, dossierId }: { locale: AzylGoLocale; dossierId?: string }) {
   const staff = Boolean(dossierId);
   const copy = supportMessages(locale), common = cabinetMessages(locale);
+  const packageCopy = documentPackageMessages(locale);
   const endpoint = staff ? "/api/v2/work/support" : "/api/v2/me/support";
   const query = dossierId ? `?dossierId=${encodeURIComponent(dossierId)}` : "";
   const [data, setData] = useState<SupportConversation | null>(null);
@@ -101,7 +103,18 @@ export default function SupportConversationPanel({ locale, dossierId }: { locale
       {data?.messages.map(item => <li key={item.id} className={styles.message} data-own={item.author === (staff ? "staff" : "account")}>
         <div><strong>{item.author === "account" ? (staff ? common.shell.applicantWorkspace : copy.me) : copy.operator}</strong>
           <time dateTime={item.createdAt.replace(" ", "T") + "Z"}>{new Intl.DateTimeFormat(locale, { dateStyle: "short", timeStyle: "short" }).format(new Date(item.createdAt.replace(" ", "T") + "Z"))}</time></div>
-        <p dir="auto">{item.body}</p>
+        {item.translation?.status === "ready" && item.translation.body
+          ? <>
+              <p dir="auto" lang={item.translation.languageTag}>{item.translation.body}</p>
+              <details><summary>{packageCopy.showOriginal}</summary>
+                <p dir="auto" lang={item.sourceLanguageTag}>{item.body}</p></details>
+            </>
+          : <>
+              <p dir="auto" lang={item.sourceLanguageTag}>{item.body}</p>
+              {item.translation && <p className={styles.notice}>{item.translation.status === "failed"
+                ? packageCopy.translationFailed
+                : packageCopy.translationPending}</p>}
+            </>}
       </li>)}
     </ol>
     {!staff && data?.waitingForOperator && <p className={styles.notice} role="status">{copy.queued}</p>}

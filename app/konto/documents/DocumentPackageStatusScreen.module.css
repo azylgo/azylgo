@@ -1,0 +1,75 @@
+.page {
+  display: grid;
+  gap: var(--space-5, 1.5rem);
+  max-inline-size: 44rem;
+}
+
+.intro {
+  display: grid;
+  gap: var(--space-2, 0.5rem);
+}
+
+.intro h1 {
+  margin: 0;
+}
+
+.intro p {
+  margin: 0;
+}
+
+.receipt {
+  display: grid;
+  gap: var(--space-2, 0.5rem);
+  padding: var(--space-4, 1rem);
+  border: 1px solid var(--color-border, #d7dee8);
+  border-radius: var(--radius-md, 0.75rem);
+  background: var(--color-surface, #fff);
+}
+
+.receipt dl {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: var(--space-1, 0.25rem) var(--space-3, 0.75rem);
+  margin: 0;
+}
+
+.receipt dt {
+  color: var(--color-text-muted, #5a6472);
+}
+
+.receipt dd {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.status {
+  display: grid;
+  gap: var(--space-2, 0.5rem);
+  padding: var(--space-4, 1rem);
+  border: 1px solid var(--color-border, #d7dee8);
+  border-inline-start-width: 4px;
+  border-radius: var(--radius-md, 0.75rem);
+}
+
+.status strong {
+  font-size: 1.05rem;
+}
+
+.statusNeutral {
+  border-inline-start-color: var(--color-border-strong, #8a94a3);
+}
+
+.statusDone {
+  border-inline-start-color: var(--color-safe, #2f855a);
+}
+
+.statusAction {
+  border-inline-start-color: var(--color-deadline, #b3261e);
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3, 0.75rem);
+  align-items: center;
+}

@@ -139,6 +139,8 @@ export default function DocumentUploadScreen({ locale }: { locale: AzylGoLocale 
   }, []);
 
   const totalBytes = useMemo(() => files.reduce((sum, item) => sum + item.file.size, 0), [files]);
+  const storedCount = useMemo(() => files.filter((item) => item.status === "stored").length, [files]);
+  const failedCount = useMemo(() => files.filter((item) => item.status === "error").length, [files]);
 
   function update(id: string, patch: Partial<LocalFile>) {
     setFiles((current) => current.map((item) => item.id === id ? { ...item, ...patch } : item));
@@ -221,7 +223,7 @@ export default function DocumentUploadScreen({ locale }: { locale: AzylGoLocale 
         action: "complete",
         intakeFileIds: fileIds,
       }, { version: activeSession.version });
-      router.push(`/konto/dokumenty/studio/${encodeURIComponent(activeSession.value.session.id)}`);
+      router.push(`/konto/dokumenty/pakiet/${encodeURIComponent(activeSession.value.session.id)}`);
     } catch (error) {
       const safeError = error instanceof CabinetApiError ? error : localError("UPLOAD_FAILED");
       setScreenError(safeError);
@@ -254,16 +256,37 @@ export default function DocumentUploadScreen({ locale }: { locale: AzylGoLocale 
       {files.length === 0 && <section className={styles.empty}><h2>{routeCopy.emptyTitle}</h2><p>{routeCopy.emptyBody}</p></section>}
 
       {files.length > 0 && (
-        <ul className={styles.files}>
-          {files.map((item) => (
-            <li key={item.id} className={item.status === "error" ? styles.fileError : undefined}>
-              <div><strong>{item.file.name}</strong><span>{formatBytes(item.file.size, locale)}</span></div>
-              <progress max={1} value={item.progress} aria-label={item.file.name} />
-              <span>{item.status === "ready" ? copy.common.status : item.status === "uploading" ? copy.actions.uploadActive : item.status === "stored" ? copy.actions.uploadComplete : copy.actions.uploadFailed}</span>
-              {!busy && item.status !== "stored" && <button type="button" onClick={() => setFiles((current) => current.filter((candidate) => candidate.id !== item.id))}>{copy.actions.remove}</button>}
-            </li>
-          ))}
-        </ul>
+        <>
+          {/* One aggregate indicator keeps the primary action reachable even
+              with a long list, and each row states its own status in words. */}
+          <p className={styles.aggregate} role="status">
+            <progress max={files.length} value={storedCount} aria-label={copy.actions.uploadFiles} />
+            <span>{copy.actions.uploadComplete}: {storedCount} / {files.length}</span>
+            {failedCount > 0 && <span>{copy.actions.uploadFailed}: {failedCount}</span>}
+          </p>
+          <ul className={styles.files}>
+            {files.map((item) => (
+              <li key={item.id} className={item.status === "error" ? styles.fileError : undefined}>
+                <span className={styles.fileName} title={item.file.name}>{item.file.name}</span>
+                <span className={styles.fileSize}>{formatBytes(item.file.size, locale)}</span>
+                <span className={styles.fileStatus}>
+                  {item.status === "ready"
+                    ? copy.actions.uploadPreparing
+                    : item.status === "uploading"
+                      ? `${copy.actions.uploadActive} ${Math.round(item.progress * 100)}%`
+                      : item.status === "stored"
+                        ? copy.actions.uploadComplete
+                        : copy.actions.uploadFailed}
+                </span>
+                {!busy && item.status !== "stored" && (
+                  <button type="button" onClick={() => setFiles((current) => current.filter((candidate) => candidate.id !== item.id))}>
+                    {copy.actions.remove}
+                  </button>
+                )}
+              </li>
+            ))}
+          </ul>
+        </>
       )}
 
       <div className={styles.actionBar}>

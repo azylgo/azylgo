@@ -63,7 +63,8 @@ export async function dossierOverview(db: D1Database, dossier: DossierRow) {
 }
 
 const LIST_RESOURCES = new Set([
-  "upload-sessions", "assets", "pages", "assembly-suggestions", "documents", "observations", "conflicts",
+  "upload-sessions", "assets", "pages", "assembly-suggestions", "document-packages",
+  "documents", "observations", "conflicts",
   "proceedings", "timeline", "deadlines", "tasks", "drafts", "exports", "grants",
   "notifications", "activity", "privacy", "preferences",
 ]);
@@ -285,6 +286,64 @@ export async function listDossierResource(input: {
         })
       : null;
     items = suggestion && (!resourceId || suggestion.id === resourceId) ? [suggestion] : [];
+  } else if (input.resource === "document-packages") {
+    // Applicant-facing receipt and status. Internal job names, queue states and
+    // failure codes are deliberately not exposed, and no page-grouping tool is
+    // offered here: manual assembly belongs to the staff workspace.
+    const rows = await input.db.prepare(`SELECT session.id AS upload_session_id,
+        session.status AS session_status, session.completed_at, session.created_at,
+        session.expected_file_count,
+        (SELECT COUNT(*) FROM source_assets asset
+          WHERE asset.upload_session_id = session.id AND asset.status <> 'deleted') AS file_count,
+        (SELECT COUNT(*) FROM dossier_pages page
+          JOIN source_assets asset ON asset.id = page.source_asset_id
+          WHERE asset.upload_session_id = session.id AND page.status = 'active') AS page_count,
+        package.id AS package_id, package.status AS package_status,
+        package.origin AS package_origin, package.version AS package_version,
+        package.document_count, package.source_page_count, package.approved_at,
+        (SELECT COUNT(*) FROM dossier_information_requests request
+          WHERE request.dossier_id = session.dossier_id
+            AND request.status = 'open'
+            AND (request.package_id IS NULL OR request.package_id = package.id)) AS open_requests
+      FROM dossier_upload_sessions session
+      LEFT JOIN dossier_document_packages package ON package.id = (
+        SELECT candidate.id FROM dossier_document_packages candidate
+        WHERE candidate.upload_session_id = session.id AND candidate.status <> 'superseded'
+        ORDER BY candidate.version DESC LIMIT 1
+      )
+      WHERE session.dossier_id = ? ${detailClause("session.id", "session.created_at")}
+      ORDER BY session.created_at DESC, session.id DESC LIMIT ?`
+    ).bind(input.dossier.id, detailValue, limit).all<Record<string, unknown>>();
+    items = rows.results.map((row) => {
+      const openRequests = Number(row.open_requests ?? 0);
+      const packageStatus = row.package_status ? String(row.package_status) : null;
+      const state = openRequests > 0
+        ? "needs_more"
+        : packageStatus === "approved"
+          ? "approved"
+          : packageStatus === "proposed"
+            ? (row.package_origin === "manual_fallback" ? "manual_review" : "in_review")
+            : row.session_status === "completed"
+              ? "processing"
+              : "uploading";
+      return {
+        id: row.upload_session_id,
+        uploadSessionId: row.upload_session_id,
+        state,
+        fileCount: Number(row.file_count ?? 0),
+        pageCount: Number(row.page_count ?? 0),
+        documentCount: Number(row.document_count ?? 0),
+        accountedPageCount: Number(row.source_page_count ?? 0),
+        openRequestCount: openRequests,
+        packageVersion: row.package_version === null || row.package_version === undefined
+          ? null
+          : Number(row.package_version),
+        receivedAt: row.completed_at,
+        approvedAt: row.approved_at,
+        createdAt: row.created_at,
+        updatedAt: row.completed_at ?? row.created_at,
+      };
+    });
   } else if (input.resource === "documents") {
     const rows = await input.db.prepare(`SELECT document.id, document.subject_id,
         document.status, document.revision, document.created_at, document.updated_at,

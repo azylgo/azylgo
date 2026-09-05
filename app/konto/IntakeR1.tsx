@@ -513,8 +513,19 @@ export default function IntakeR1({
     return Boolean(newest && recoverable);
   }
 
+  // Fields a person types character by character. Normalizing them on every
+  // keystroke removed the space between "Muhammad" and "Fayaz" and broke phone
+  // editing, so raw editing state is preserved until the next save.
+  const RAW_TEXT_FIELDS = new Set<keyof IntakeR1Input>([
+    "givenNames", "familyName", "phone", "tztcNumber",
+  ]);
+
   function updateInput(patch: Partial<IntakeR1Input>) {
-    setInput((current) => normalizeIntakeR1Input({ ...current, ...patch }));
+    const rawOnly = Object.keys(patch).length > 0
+      && Object.keys(patch).every((field) => RAW_TEXT_FIELDS.has(field as keyof IntakeR1Input));
+    setInput((current) => rawOnly
+      ? { ...current, ...patch }
+      : normalizeIntakeR1Input({ ...current, ...patch }));
     setIssues([]);
     setError("");
     setSaved("");
@@ -621,7 +632,9 @@ export default function IntakeR1({
         body: JSON.stringify({
           expectedVersion: remoteState.version,
           currentStep: nextStep,
-          input,
+          // Free text keeps its spaces while typing and is normalized once here,
+          // at the save boundary, so composite names stay natural to enter.
+          input: normalizeIntakeR1Input(input),
         }),
       });
       const payload = await readPayload(response);

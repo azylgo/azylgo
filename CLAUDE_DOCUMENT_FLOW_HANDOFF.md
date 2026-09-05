@@ -2,7 +2,7 @@
 
 Updated: 2026-09-05 (Europe/Warsaw)
 
-Status: **partial WIP; do not merge, push or deploy**
+Status: **partial WIP after two bounded Claude passes; do not merge, push or deploy**
 
 ## Requested outcome
 
@@ -16,17 +16,26 @@ Implement the approved end-to-end flow in `docs/implementation/production-cabine
 - Approved-plan commit: `f65adcaca386fd491a9b7d5b2a86d2695788ed41`
 - No production, Cloudflare, GitHub, secret, PII or real-document access occurred.
 
-## External implementation attempt
+## External implementation attempts
 
 - Claude Code: `2.1.261`
 - Model request: `opus`, high effort
-- User-reported Anthropic balance before the call: USD 22
-- Host budget cap for the one call: USD 20; actual charged amount is not established and must not be inferred
+- User-reported Anthropic balance before the first call: USD 22
+- First host budget cap: USD 20; the provider stopped the call at the account usage limit and did not return a cost receipt
 - Tool boundary: restricted to repository `Read`, `Edit`, `Write`, `Glob`, and `Grep`; no shell, network, Git or sibling-worktree access
 - Session ID: `04b83cd3-545a-4abd-8757-e152b07384f5`
 - Terminal failure: `API Error: 400 You have reached your specified API usage limits. You will regain access on 2026-10-01 at 00:00 UTC.`
 
-This is an external provider/account limit, not a product-code failure and not evidence that the USD balance is zero. Do not retry the same Claude call before the provider limit changes.
+This was an external provider/account limit, not a product-code failure and not evidence that the USD balance was zero.
+
+On the same date the owner explicitly reported that the provider limit had changed and that USD 11 remained, authorizing continuation. Codex resumed the same session once with a hard USD 10 host cap and the same restricted repository-only tools. The provider receipt for this second pass was:
+
+- terminal reason: `budget_exhausted` / `Reached maximum budget ($10)`;
+- reported cost: **USD 10.14132**;
+- no web search, network tool, shell, Git, production, secret or real-data access;
+- no Claude subagents.
+
+Do not infer the exact remaining provider balance from these values, and do not start another paid Claude pass without a new owner decision and a new bounded deliverable.
 
 ## Files produced or changed before the limit
 
@@ -45,49 +54,58 @@ Modified:
 - `worker/dossier-processing-entry.ts` — attempts to process package and message-translation jobs and recover them from scheduled work.
 - `db/dossier/staff-commands.ts` — attempts to dispatch package review actions through the existing review command path.
 
+The resumed pass additionally produced these uncommitted changes before the USD 10 cap stopped it:
+
+- `app/konto/documents/DocumentPackageStatusScreen.tsx` and `.module.css` — applicant upload receipt and plain package status screen;
+- `shared/i18n/document-package.ts` — package/status/support-translation copy for every configured applicant locale;
+- `app/konto/CabinetRoute.tsx` — sends both the new package route and the obsolete applicant studio route to the receipt/status screen;
+- `app/konto/documents/DocumentUploadScreen.tsx` and `.module.css` — compact per-file rows, aggregate progress and redirect to the receipt;
+- `db/dossier/repository.ts` — applicant `document-packages` read model keyed by upload-session id;
+- `db/dossier/support-conversation.ts`, `shared/contracts/support.ts` and `shared/ui/SupportConversationPanel.tsx` — source-preserving recipient-language support messages with an expandable original;
+- `app/konto/AccountHomeR2.tsx` — removes the obsolete urgent-detention card while preserving operational priority server-side;
+- `app/konto/IntakeR1.tsx` — preserves natural spaces while typing and normalizes at the save boundary;
+- `shared/ui/WorkspaceShell.tsx` — reduces permanent applicant navigation to Today, Documents, Assistant, Team and Settings;
+- `scripts/verify-translations.mjs` — registers the new translation catalog.
+
+After Claude stopped, Codex mechanically replaced the six literal NUL bytes in `db/dossier/document-package.ts` with escaped `\\0` separators. This preserves the intended runtime separator and makes the source a normal text TypeScript file. The verified NUL count is now zero.
+
 ## What is not implemented
 
-The Claude call ended before these required parts were written:
+The Claude passes ended before these required parts were written or completed:
 
-- applicant receipt/status route and removal of the applicant Document Studio redirect;
-- applicant API for package status and requests;
+- applicant rendering of concrete open information requests on the receipt/status screen;
 - staff API response shape and complete package-review route wiring;
 - staff original-versus-proposed review screen;
 - creation/download of the original bundle, clean per-document PDFs, proposed master package, inventory and page map;
-- support-conversation integration that queues translations for every message and returns recipient-language plus original text;
-- chat redesign, delivery state, attachments and request cards in the message timeline;
+- chat delivery state, attachments and information-request cards in the message timeline;
 - response-upload linkage and `answered_pending_review` behavior;
-- simplified applicant navigation and conditional home behavior;
-- removal of the obsolete detention card;
-- natural spaces in multi-part name fields;
-- compact upload UI and aggregate progress;
-- localization catalog changes for every required locale;
 - focused tests and a Claude-authored final handoff.
 
 ## Known unverified/invalid state
 
 - No TypeScript check, migration check, unit test, build or browser check was run.
-- `db/dossier/document-package.ts` contains **6 NUL bytes**, the first at byte offset `11056`. Git treats it as binary. This must be repaired before any compiler result is meaningful.
+- The literal NUL-byte corruption is repaired locally and `git diff --check` passes.
 - The new migration and large server modules have not received an integration, privacy, authorization or rollback review.
 - The package worker currently submits operation `policy-classify`; compatibility with the existing private-AI operation contract is unverified.
 - It is unverified that package job creation waits for every file in a multi-file upload rather than the completion of one isolation job.
 - It is unverified that the proposed review action dispatch satisfies the existing claim/lease/qualification rules.
-- The new translation queue is not yet connected to ordinary support-message creation/read paths.
-- New untracked files are not included in ordinary `git diff --stat`; inspect them explicitly.
+- The translation queue is now connected to ordinary support-message create/read paths, but compilation, migration compatibility, delivery failure behavior and scheduled recovery remain unverified.
+- A focused translation verification command was attempted once after the resumed pass but could not start because this isolated worktree has no installed `node_modules` links; Node failed resolving the `typescript` package used by the repository loader. This is an environment/setup failure, not a passing or failing code result. No install or retry was performed.
+- The resumed-pass files remain unverified until committed by Codex as a second WIP checkpoint.
 
 ## Exact next action
 
 Do not merge this WIP.
 
-When development resumes, continue in this exact worktree and branch. Either resume Claude session `04b83cd3-545a-4abd-8757-e152b07384f5` only after Anthropic reports the limit changed, or let the authorized lead continue locally after the owner's Codex limit returns. Do not start another broad repository audit.
+When development resumes, continue in this exact worktree and branch. Reuse the same Claude session only after a new explicit owner decision about further provider spend, or let the authorized lead continue locally after the owner's Codex limit returns. Do not start another broad repository audit.
 
 The first implementation steps are:
 
-1. remove the NUL-byte corruption without changing intended string semantics;
-2. run one focused TypeScript/import check to classify the partial backend;
+1. restore the repository's ordinary dependency links for this isolated worktree, without changing dependency versions;
+2. run one focused TypeScript/import check to classify the partial backend and resumed UI;
 3. verify migration `0040` against migrations `0027`–`0039` and existing D1 constraints;
-4. finish one coherent vertical path before adding secondary polish: upload receipt → package processing → staff review → localized request/response;
-5. implement the remaining cabinet/chat/onboarding corrections from the approved plan;
+4. finish the staff original-versus-proposed review workspace and connect every review action;
+5. finish artifacts, request cards, response-upload linkage and `answered_pending_review` behavior;
 6. run the single synthetic end-to-end acceptance flow specified in the plan;
 7. only then inspect the full diff, commit a candidate, integrate by ordinary ancestry from `origin/main`, and release through the existing Codex-owned process.
 

@@ -4,6 +4,12 @@ import { assertDossierMutable } from "@/lib/server/authorization/dossier-authori
 import { requireString } from "@/lib/server/http/private-api";
 import type { SupportConversation, SupportRequest, SupportTicket } from "@/shared/contracts/support";
 import { appendAudit, recordContentAccess } from "./audit";
+import {
+  STAFF_LANGUAGE_TAG,
+  dossierLanguages,
+  queueCommentTranslation,
+  readCommentTranslations,
+} from "./message-translation";
 import { DossierError } from "./errors";
 import { runIdempotent } from "./idempotency";
 import type { ApplicantPrincipal, DossierRow, StaffPrincipal } from "./types";
@@ -51,12 +57,25 @@ export async function readSupport(context: Context, before: string | null = null
   await recordContentAccess({ db, dossierId: dossier.id, principal, requestId, resourceKind: "support_conversation",
     resourceId: dossier.id, accessKind: "read", purposeKey: "applicant_support",
     ...(principal.kind === "staff" ? { capability: "operations.manage" } : {}) });
-  const rows = await db.prepare(`SELECT rowid AS sequence, id, author_kind, body_encrypted, created_at FROM dossier_comments
+  const rows = await db.prepare(`SELECT rowid AS sequence, id, author_kind, body_encrypted,
+      source_language_tag, created_at FROM dossier_comments
     WHERE dossier_id = ? AND thread_kind = ? AND thread_id = ? AND status = 'visible'
       AND (? IS NULL OR rowid < ?) ORDER BY rowid DESC LIMIT 51`)
     .bind(dossier.id, THREAD, dossier.id, before, before)
-    .all<{ sequence: number; id: string; author_kind: "account" | "staff"; body_encrypted: string; created_at: string }>();
+    .all<{ sequence: number; id: string; author_kind: "account" | "staff"; body_encrypted: string; source_language_tag: string | null; created_at: string }>();
   const page = rows.results.slice(0, 50);
+  // Staff always read Polish; the applicant always reads the cabinet language.
+  // The original is returned in every case and is never replaced.
+  const languages = await dossierLanguages(db, dossier.id);
+  const readerLanguageTag = principal.kind === "staff"
+    ? languages.staffLanguageTag
+    : languages.applicantLanguageTag;
+  const translations = await readCommentTranslations({
+    db,
+    dossierId: dossier.id,
+    commentIds: page.map(row => row.id),
+    targetLanguageTag: readerLanguageTag,
+  });
   const requests = await db.prepare(`SELECT id, request_encrypted, created_at FROM dossier_information_requests
     WHERE dossier_id = ? AND id LIKE 'supportreq_%' AND status = 'open' ORDER BY created_at LIMIT 30`)
     .bind(dossier.id).all<{ id: string; request_encrypted: string; created_at: string }>();
@@ -66,8 +85,23 @@ export async function readSupport(context: Context, before: string | null = null
       AND recipient_id = ? AND notification_kind = 'support_reply' AND read_at IS NULL) AS unread`)
     .bind(ticketId(dossier.id), dossier.id, dossier.id, dossier.owner_account_id).first<{ status: string | null; unread: number }>();
   return {
-    messages: await Promise.all(page.reverse().map(async row => ({ id: row.id, author: row.author_kind, createdAt: row.created_at,
-      body: await decryptDossierText(row.body_encrypted, target(dossier.id, "support_message", row.id)) }))),
+    messages: await Promise.all(page.reverse().map(async row => {
+      const translation = translations.get(row.id);
+      const sourceLanguageTag = row.source_language_tag
+        ?? (row.author_kind === "staff" ? STAFF_LANGUAGE_TAG : languages.applicantLanguageTag);
+      return {
+        id: row.id,
+        author: row.author_kind,
+        createdAt: row.created_at,
+        body: await decryptDossierText(row.body_encrypted, target(dossier.id, "support_message", row.id)),
+        sourceLanguageTag,
+        readerLanguageTag,
+        translation: sourceLanguageTag === readerLanguageTag || !translation
+          ? null
+          : { status: translation.status, body: translation.body, languageTag: translation.targetLanguageTag },
+      };
+    })),
+    readerLanguageTag,
     requests: await Promise.all(requests.results.map(async row => ({
       ...await decryptDossierJson<Pick<SupportRequest, "kind" | "text">>(row.request_encrypted, target(dossier.id, "support_request", row.id)),
       id: row.id, createdAt: row.created_at,
@@ -115,12 +149,19 @@ export async function supportCommand(context: Command) {
           if (!requested) throw missing();
         }
         const messageId = opaqueId("supportmsg");
+        // Staff write Polish, the applicant writes the cabinet language. The
+        // source language is recorded so the asynchronous translation never has
+        // to guess and never overwrites the stored original.
+        const conversationLanguages = await dossierLanguages(db, dossier.id);
+        const sourceLanguageTag = principal.kind === "staff"
+          ? conversationLanguages.staffLanguageTag
+          : conversationLanguages.applicantLanguageTag;
         const encrypted = await encryptDossierText(text, target(dossier.id, "support_message", messageId));
         const title = await encryptDossierText(TASK, target(dossier.id, "task-title", ticketId(dossier.id)));
         const statements = [
-          db.prepare(`INSERT INTO dossier_comments (id, dossier_id, thread_kind, thread_id, author_kind, author_id, body_encrypted)
-            SELECT ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM dossiers WHERE id = ? AND status = 'active')`)
-            .bind(messageId, dossier.id, THREAD, dossier.id, principal.kind, principal.id, encrypted, dossier.id),
+          db.prepare(`INSERT INTO dossier_comments (id, dossier_id, thread_kind, thread_id, author_kind, author_id, body_encrypted, source_language_tag)
+            SELECT ?, ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM dossiers WHERE id = ? AND status = 'active')`)
+            .bind(messageId, dossier.id, THREAD, dossier.id, principal.kind, principal.id, encrypted, sourceLanguageTag, dossier.id),
           db.prepare(`INSERT INTO dossier_tasks (id, dossier_id, task_kind, title_encrypted, assignee_kind, assignee_id, status, created_by_kind, created_by_id)
             SELECT ?, ?, ?, ?, 'queue', 'applicant_support', 'open', ?, ?
             WHERE EXISTS (SELECT 1 FROM dossier_comments WHERE id = ?)
@@ -151,6 +192,15 @@ export async function supportCommand(context: Command) {
         }
         const saved = await db.batch(statements);
         if (!saved[0]?.meta.changes) throw new DossierError("DOSSIER_LOCKED", "The dossier is locked.", 423);
+        // A translation failure must never lose the message: the original is
+        // already committed and the translation job is recovered by the
+        // scheduled processing sweep if it cannot start now.
+        await queueCommentTranslation({
+          db,
+          dossierId: dossier.id,
+          commentId: messageId,
+          sourceLanguageTag,
+        }).catch(() => []);
       }
       await appendAudit({ db, principal, requestId, dossierId: dossier.id, purposeKey: "applicant_support",
         ...(principal.kind === "staff" ? { capability: "operations.manage" } : {}), action: `support.${action}`,

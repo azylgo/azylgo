@@ -5,7 +5,7 @@ import type { IntakeDocumentState } from "../../db/intake-documents";
 import type { IntakeR1State } from "../../lib/intake-r1";
 import { AZYLGO_LOCALE_META, type AzylGoLocale } from "../../lib/azylgo-locale";
 import type { PostOnboardingPolicy, PostOnboardingPrimaryTarget } from "../../lib/post-onboarding-hierarchy";
-import { accountHomeR2Messages, postOnboardingHierarchyMessages } from "../content/account-home-r2";
+import { accountHomeR2Messages } from "../content/account-home-r2";
 import { intakeDocumentsR1Messages } from "../content/intake-documents-r1";
 import { supportMessages } from "../../shared/i18n/support";
 import SupportAttention from "./SupportAttention";
@@ -24,13 +24,14 @@ export function activeDocumentCount(state: IntakeDocumentState) {
 export default function AccountHomeR2({ locale, intakeState, documentState, policy, onOpenPrimary, onOpenDocuments, onOpenLifeToLaw,
   activeWorkflowCount, lifeToLawAvailable }: Props) {
   const copy = supportMessages(locale), messages = accountHomeR2Messages(locale);
-  const documents = intakeDocumentsR1Messages(locale), hierarchy = postOnboardingHierarchyMessages(locale, policy);
+  const documents = intakeDocumentsR1Messages(locale);
   const empty = activeDocumentCount(documentState) === 0;
   const travelAvailable = intakeState.input.location === "liberty";
   return <section className={styles.shell} lang={AZYLGO_LOCALE_META[locale].htmlLang} dir={AZYLGO_LOCALE_META[locale].direction} aria-labelledby="account-home-r2-title">
     <header className={styles.hero}><h1 id="account-home-r2-title">{copy.homeTitle}</h1><p>{copy.homeLead}</p></header>
     <SupportAttention locale={locale} />
-    {policy.priority === "urgent" && <button type="button" className={styles.attentionCard} onClick={() => onOpenPrimary("detention")}><strong>{hierarchy.action}</strong><span>{hierarchy.lead}</span></button>}
+    {/* The obsolete "urgent detention branch" card is removed. Detention still
+        raises the team's work priority, it no longer creates an empty button. */}
     {empty && <button type="button" className={styles.attentionCard} onClick={() => onOpenPrimary("documents")}>
       <span className={styles.attentionLabel}>{documents.eyebrow}</span><strong>{documents.collectingTitle}</strong><span>{documents.collectingLead}</span><span>{messages.primaryUpload} →</span>
     </button>}

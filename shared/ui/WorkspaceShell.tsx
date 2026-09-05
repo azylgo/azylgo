@@ -22,19 +22,15 @@ function navigation(mode: "applicant" | "professional", locale: AzylGoLocale): N
       { href: "/profesjonalista/przeglady", label: staffMessages(locale).routes.reviews.title },
     ];
   }
+  // Internal entities (facts, conflicts, timeline, deadlines, tasks, drafts,
+  // access grants, notifications) are not permanent menu items. They appear in
+  // context on the home screen or inside a document when they hold a real
+  // result or action; their routes stay reachable by link.
   return [
     { href: "/konto", label: copy.today },
-    { href: "/konto/sytuacja", label: copy.situation },
     { href: "/konto/dokumenty", label: copy.documents },
     { href: "/konto/pytania", label: supportMessages(locale).assistant },
     { href: "/konto/wiadomosci", label: supportMessages(locale).team },
-    { href: "/konto/fakty", label: copy.facts },
-    { href: "/konto/chronologia", label: copy.timeline },
-    { href: "/konto/terminy", label: copy.deadlines },
-    { href: "/konto/zadania", label: copy.tasks },
-    { href: "/konto/pisma", label: copy.drafts },
-    { href: "/konto/wspolpraca", label: copy.collaboration },
-    { href: "/konto/powiadomienia", label: copy.notifications },
     { href: "/konto/ustawienia", label: copy.settings },
   ];
 }

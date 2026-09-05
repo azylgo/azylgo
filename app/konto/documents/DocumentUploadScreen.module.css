@@ -99,16 +99,40 @@
 }
 
 .files li {
+  /* Compact single-line rows keep the primary upload action reachable. */
+  padding: .5rem .75rem;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(8rem, 16rem) auto auto;
+  grid-template-columns: minmax(0, 1fr) auto auto auto;
   align-items: center;
-  gap: 1rem;
+  gap: .75rem;
+  border-radius: .65rem;
 }
 
-.files li > div {
+.fileName {
   min-inline-size: 0;
-  display: grid;
-  gap: .2rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 700;
+}
+
+.fileSize,
+.fileStatus {
+  font-size: .85rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.aggregate {
+  margin: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .75rem;
+}
+
+.aggregate progress {
+  inline-size: min(100%, 18rem);
+  accent-color: var(--route-blue, #3478f6);
 }
 
 .files strong,

@@ -329,7 +329,7 @@ export async function prepareDocumentPackageAnalysis(input: {
     const sourceDigest = `sha256:${await sha256Hex(bounded)}`;
     sources.push({
       ordinal,
-      sourceKey: `${documentVersionId} ${ordinal} ${sourceDigest}`,
+      sourceKey: `${documentVersionId}\0${ordinal}\0${sourceDigest}`,
       page,
     });
     bundleSources.push({
@@ -455,7 +455,7 @@ export function documentPackagePlanFromResult(
     if (!claim) return null;
     const sourceKey = byOrdinal.get(ordinal)?.sourceKey;
     const grounded = claim.sourceAnchors.some((anchor) => (
-      `${anchor.documentVersionId} ${anchor.page} ${anchor.sourceDigest}` === sourceKey
+      `${anchor.documentVersionId}\0${anchor.page}\0${anchor.sourceDigest}` === sourceKey
     ));
     return grounded ? claim : null;
   };
@@ -464,7 +464,7 @@ export function documentPackagePlanFromResult(
     if (!claim) return null;
     const known = new Set(prepared.sources.map((source) => source.sourceKey));
     return claim.sourceAnchors.every((anchor) => known.has(
-      `${anchor.documentVersionId} ${anchor.page} ${anchor.sourceDigest}`,
+      `${anchor.documentVersionId}\0${anchor.page}\0${anchor.sourceDigest}`,
     )) ? claim : null;
   };
 
