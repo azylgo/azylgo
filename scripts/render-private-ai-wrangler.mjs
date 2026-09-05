@@ -1038,7 +1038,7 @@ export function buildPrivateAiServiceSmokeRunner({ versionId, manifestSha256 }) 
     config: {
       name: "azylgo-private-ai-release-smoke-local",
       main: "./smoke-entry.mjs",
-      compatibility_date: "2026-09-01",
+      compatibility_date: "2026-08-06",
       workers_dev: false,
       preview_urls: false,
       services: [{ binding: "PRIVATE_AI_SERVICE", service: WORKER_NAME, remote: true }],

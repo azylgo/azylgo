@@ -6,7 +6,7 @@
   "resourceManifest": "resource-manifest.json",
   "releasePrerequisites": "full-release-prerequisites.release.json",
   "applicationD1": {
-    "name": "azylgo-portal",
+    "name": "azylgo-portal-eu",
     "jurisdiction": "eu",
     "readReplication": "disabled",
     "idEnvironment": "AZYLGO_CORE_D1_ID",

@@ -1,16 +1,16 @@
-name: Prepare a preserved core database copy in EU
+name: Prepare the core EU database without cutover
 
 on:
   workflow_dispatch:
     inputs:
       operation:
-        description: Copy into a new database, or inspect a previously failed import without mutation.
+        description: Copy the source, inspect an import, or initialize the confirmed empty EU target.
         required: true
         type: choice
         default: copy
-        options: [copy, inspect-failed-import]
+        options: [copy, inspect-failed-import, initialize-clean]
       existing_target_id:
-        description: Exact target ID from the earlier creation receipt; inspection only.
+        description: Exact target ID from the earlier creation receipt for inspection or clean initialization.
         required: false
         type: string
       source_database_id:
@@ -37,7 +37,7 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: 22.13.0
-      - name: Copy the exact source into a new hard-EU database without cutover
+      - name: Prepare the hard-EU database while preserving the source and current bindings
         env:
           CONFIRM_SOURCE_ID: ${{ inputs.source_database_id }}
           D1_COPY_OPERATION: ${{ inputs.operation }}
@@ -46,7 +46,7 @@ jobs:
           CLOUDFLARE_EMAIL_SENDING_GLOBAL_API_KEY: ${{ secrets.CLOUDFLARE_EMAIL_SENDING_GLOBAL_API_KEY }}
         run: node scripts/prepare-core-d1-eu.mjs
       - name: Preserve only the content-free migration receipt
-        if: inputs.operation == 'copy'
+        if: inputs.operation != 'inspect-failed-import'
         uses: actions/upload-artifact@v4
         with:
           name: core-d1-eu-copy-${{ github.run_id }}

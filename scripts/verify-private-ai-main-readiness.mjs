@@ -285,7 +285,7 @@ export async function verifyPrivateAiMainReadiness({
     writeFile(configPath, JSON.stringify({
       name: "azylgo-private-ai-main-readiness-local",
       main: "./smoke-entry.mjs",
-      compatibility_date: "2026-09-01",
+      compatibility_date: "2026-08-06",
       workers_dev: false,
       preview_urls: false,
       services: [{ binding: "PRIVATE_AI_SERVICE", service: PRIVATE_AI_WORKER_NAME, remote: true }],

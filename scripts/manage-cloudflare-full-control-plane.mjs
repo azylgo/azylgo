@@ -162,7 +162,7 @@ export function verifyFullControlPlaneSpec(spec) {
     && spec.releasePrerequisites === "full-release-prerequisites.release.json",
   "Cloudflare full control-plane authority references are invalid.");
   assert.deepEqual(spec.applicationD1, {
-    name: "azylgo-portal",
+    name: "azylgo-portal-eu",
     jurisdiction: "eu",
     readReplication: "disabled",
     idEnvironment: "AZYLGO_CORE_D1_ID",

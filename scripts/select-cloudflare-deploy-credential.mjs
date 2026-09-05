@@ -246,7 +246,7 @@ function exactConfiguration({
     DATABASE_ID_PATTERN,
     "CLOUDFLARE_D1_DATABASE_ID",
   );
-  if (String(databaseName || "").trim() !== "azylgo-portal") {
+  if (!["azylgo-portal", "azylgo-portal-eu"].includes(String(databaseName || "").trim())) {
     throw new Error("CLOUDFLARE_D1_DATABASE_NAME is invalid.");
   }
   if (String(workerName || "").trim() !== "azylgo") {
@@ -261,7 +261,7 @@ function exactConfiguration({
   return {
     accountId: exactAccountId,
     databaseId: exactDatabaseId,
-    databaseName: "azylgo-portal",
+    databaseName: String(databaseName).trim(),
     r2BucketName: "azylgo-documents",
     workerName: "azylgo",
     zoneName: "azylgo.pl",

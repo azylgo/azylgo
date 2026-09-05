@@ -8,7 +8,7 @@
   "preview_urls": false,
   "vars": { "INTAKE_PII_KEY_ID": "life_to_law_2026_08" },
   "d1_databases": [
-    { "binding": "DB", "database_name": "azylgo-portal", "database_id": "__CORE_D1_ID__", "remote": true }
+    { "binding": "DB", "database_name": "azylgo-portal-eu", "database_id": "__CORE_D1_ID__", "remote": true }
   ],
   "r2_buckets": [
     { "binding": "DOCUMENTS", "bucket_name": "azylgo-documents", "jurisdiction": "eu", "remote": true },

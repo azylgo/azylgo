@@ -132,7 +132,7 @@ function exactOutputs(value) {
 function exactResourceSummary(resources) {
   invariant(isObject(resources), "Cloudflare control-plane resource summary is missing.");
   invariant(sameJson(resources.applicationD1, {
-    name: "azylgo-portal",
+    name: "azylgo-portal-eu",
     jurisdiction: "eu",
     readReplication: "disabled",
     idEnvironment: "AZYLGO_CORE_D1_ID",

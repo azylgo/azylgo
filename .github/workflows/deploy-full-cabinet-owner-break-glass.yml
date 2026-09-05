@@ -57,8 +57,8 @@ jobs:
       CI: "true"
       WORKERS_CI: "1"
       CLOUDFLARE_ACCOUNT_ID: "1838cabc3da8f0c0a3cc1df697d60ec3"
-      CLOUDFLARE_D1_DATABASE_ID: "8461e55b-993f-4800-b973-d34a3bf7979e"
-      CLOUDFLARE_D1_DATABASE_NAME: "azylgo-portal"
+      CLOUDFLARE_D1_DATABASE_ID: ${{ vars.AZYLGO_CORE_D1_ID }}
+      CLOUDFLARE_D1_DATABASE_NAME: "azylgo-portal-eu"
       CLOUDFLARE_R2_BUCKET_NAME: "azylgo-documents"
       CLOUDFLARE_WORKER_NAME: "azylgo"
       AZYLGO_PRODUCTION_HOSTNAMES: "azylgo.pl"
@@ -371,7 +371,7 @@ jobs:
             --evidence "${evidence_dir}/full-release-attestation.json" \
             --expected-release "${AZYLGO_BUILD_SHA}"
 
-      # --- D1 migration gate (schema 0039, cabinet + apex share azylgo-portal) -
+      # --- D1 migration gate (schema 0039, cabinet + apex share the EU core) ---
 
       - name: Capture D1 Time Travel bookmark and pending migrations
         id: d1_preflight
@@ -380,15 +380,15 @@ jobs:
         run: |
           set -euo pipefail
           evidence_dir="${RUNNER_TEMP}/azylgo-break-glass-evidence"
-          cat > "${GITHUB_WORKSPACE}/.azylgo-migrations-runner.wrangler.json" <<'JSON'
+          cat > "${GITHUB_WORKSPACE}/.azylgo-migrations-runner.wrangler.json" <<JSON
           {
             "name": "azylgo-break-glass-migrations-runner",
             "compatibility_date": "2026-08-01",
             "d1_databases": [
               {
                 "binding": "DB",
-                "database_name": "azylgo-portal",
-                "database_id": "8461e55b-993f-4800-b973-d34a3bf7979e",
+                "database_name": "${CLOUDFLARE_D1_DATABASE_NAME}",
+                "database_id": "${CLOUDFLARE_D1_DATABASE_ID}",
                 "migrations_dir": "drizzle",
                 "migrations_table": "d1_migrations"
               }

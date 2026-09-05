@@ -1,7 +1,7 @@
 #!/usr/bin/env node
-// Owner-authorized copy only. Never alters/deletes the source or changes Worker bindings.
+// Owner-authorized EU preparation. Never alters/deletes the source or changes Worker bindings.
 import { createHash } from "node:crypto";
-import { writeFile } from "node:fs/promises";
+import { readdir, readFile, writeFile } from "node:fs/promises";
 import { resolveCloudflareAuth } from "./manage-cloudflare-full-control-plane.mjs";
 
 const account = "1838cabc3da8f0c0a3cc1df697d60ec3";
@@ -115,6 +115,40 @@ async function main() {
     globalApiKey: process.env.CLOUDFLARE_EMAIL_SENDING_GLOBAL_API_KEY,
   });
   requireValue(process.env.CONFIRM_SOURCE_ID === sourceId, "EXACT_SOURCE_CONFIRMATION_REQUIRED");
+  if (process.env.D1_COPY_OPERATION === "initialize-clean") {
+    stage = "initialize-clean-eu";
+    targetId = process.env.EXISTING_TARGET_ID;
+    requireValue(targetId === "87d81b73-383e-485d-90f1-d33df863455a", "EXACT_EXISTING_TARGET_REQUIRED");
+    const target = await api(`/${targetId}`);
+    requireValue(target.name === targetName && target.jurisdiction === "eu"
+      && target.read_replication?.mode === "disabled", "TARGET_EU_BOUNDARY_UNCONFIRMED");
+    const existing = await query(targetId, "SELECT name FROM sqlite_master WHERE type = 'table' AND substr(name, 1, 7) != 'sqlite_' AND substr(name, 1, 4) != '_cf_'");
+    requireValue(existing.length === 0, "CLEAN_INITIALIZATION_REFUSES_NONEMPTY_DATABASE");
+    const directory = new URL("../drizzle/", import.meta.url);
+    const files = (await readdir(directory)).filter((name) => /^\d{4}_[a-z0-9_]+\.sql$/.test(name)).sort();
+    requireValue(files.length === 40 && files.every((name, index) => Number(name.slice(0, 4)) === index), "EXACT_0000_TO_0039_MIGRATIONS_REQUIRED");
+    await query(targetId, "CREATE TABLE d1_migrations (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT UNIQUE NOT NULL, applied_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL)");
+    for (const name of files) {
+      stage = `initialize-${name.slice(0, 4)}`;
+      const sql = await readFile(new URL(name, directory), "utf8");
+      const result = await api(`/${targetId}/query`, { sql, params: [] });
+      requireValue(Array.isArray(result) && result.length > 0 && result.every((item) => item.success === true), "SCHEMA_MIGRATION_FAILED");
+      await query(targetId, `INSERT INTO d1_migrations (name) VALUES ('${name}')`);
+      console.log(JSON.stringify({ applied: name }));
+    }
+    const integrity = await query(targetId, "PRAGMA quick_check");
+    requireValue(integrity.length === 1 && Object.values(integrity[0])[0] === "ok", "EU_SCHEMA_INTEGRITY_FAILED");
+    requireValue((await query(targetId, "PRAGMA foreign_key_check")).length === 0, "EU_SCHEMA_FOREIGN_KEYS_FAILED");
+    const receipt = {
+      schemaVersion: "azylgo.core-d1-eu-initialization.v1", result: "clean-eu-ready-not-cut-over",
+      sourceId, sourcePreserved: true, sourceDataRead: false, oldAccountsCopied: false,
+      targetId, targetName, jurisdiction: "eu", readReplication: "disabled", schema: "0039",
+      migrationsApplied: files.length, workerBindingsChanged: false, dataRecorded: false,
+    };
+    await writeFile("core-d1-eu-copy.json", `${JSON.stringify(receipt, null, 2)}\n`, { flag: "wx", mode: 0o600 });
+    console.log(JSON.stringify(receipt));
+    return;
+  }
   if (process.env.D1_COPY_OPERATION === "inspect-failed-import") {
     stage = "inspect-failed-import";
     targetId = process.env.EXISTING_TARGET_ID;
