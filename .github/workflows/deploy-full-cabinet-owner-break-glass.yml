@@ -169,6 +169,9 @@ jobs:
         timeout-minutes: 3
         shell: bash
         env:
+          # Owner explicitly authorized this existing broader credential on
+          # 2026-09-05 for this GET-only metadata step; never export it onward.
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           PRIVATE_AI_SOURCE_SHA: ${{ inputs.private_ai_source_sha || inputs.candidate_sha }}
         run: |
           set -euo pipefail
@@ -178,8 +181,7 @@ jobs:
           import { capturePrivateAiLiveState } from './scripts/render-private-ai-wrangler.mjs';
           import { exactActivePrivateAiRelease } from './scripts/verify-private-ai-main-readiness.mjs';
           const input = { accountId: process.env.CLOUDFLARE_ACCOUNT_ID,
-            token: process.env.CLOUDFLARE_DEPLOY_API_TOKEN,
-            routesToken: process.env.CLOUDFLARE_ZONE_API_TOKEN };
+            token: process.env.CLOUDFLARE_API_TOKEN };
           const state = await capturePrivateAiLiveState(input);
           const active = await exactActivePrivateAiRelease({ ...input, expectedSourceSha: process.env.PRIVATE_AI_SOURCE_SHA });
           if (!active || state.routeRefs.length || state.customDomainRefs.length
