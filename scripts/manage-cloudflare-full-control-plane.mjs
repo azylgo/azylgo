@@ -586,11 +586,17 @@ async function readAll(client, rawPath, operation, { singlePage = false } = {}) 
 function exactD1Database(value, definition, {
   expectedId,
   requireReadReplication = false,
+  requireJurisdiction = true,
 } = {}) {
   const id = exactId(value?.uuid, `${definition.name} D1 database ID`);
-  invariant(value.name === definition.name
-    && String(value.jurisdiction || "").toLowerCase() === definition.jurisdiction,
-  `${definition.name}: existing D1 database has a conflicting identity or jurisdiction.`);
+  invariant(value.name === definition.name,
+    `${definition.name}: existing D1 database has a conflicting name.`);
+  const jurisdiction = String(value.jurisdiction || "").toLowerCase();
+  const reportedJurisdiction = ["eu", "us", "fedramp"].includes(jurisdiction)
+    ? jurisdiction : jurisdiction ? "unrecognized" : "not-reported";
+  invariant(jurisdiction === definition.jurisdiction
+    || (!requireJurisdiction && !jurisdiction),
+  `${definition.name}: D1 jurisdiction must be ${definition.jurisdiction}; reported ${reportedJurisdiction}.`);
   if (expectedId) {
     invariant(id.toLowerCase() === exactId(expectedId, `${definition.name} expected D1 database ID`).toLowerCase(),
       `${definition.name}: D1 database ID does not match its exact release input.`);
@@ -598,15 +604,17 @@ function exactD1Database(value, definition, {
   invariant(value.version === undefined || value.version === "production",
     `${definition.name}: D1 database does not support the required production Time Travel backend.`);
   const mode = value.read_replication?.mode;
+  const reportedMode = ["auto", "disabled"].includes(mode) ? mode
+    : mode === undefined ? "not-reported" : "unrecognized";
   invariant(
     requireReadReplication ? mode === definition.readReplication
       : (mode === undefined || mode === definition.readReplication),
-    `${definition.name}: D1 read replication is absent or conflicts with the exact EU-only plan.`,
+    `${definition.name}: D1 read replication must be disabled; reported ${reportedMode}.`,
   );
   return {
     id,
     name: value.name,
-    jurisdiction: "eu",
+    jurisdiction: jurisdiction || null,
     version: value.version ?? "production",
     readReplication: mode ?? null,
   };
@@ -819,7 +827,7 @@ export async function readFullControlPlaneState({
   invariant(d1Matches.length <= 1, `${plan.d1.name}: D1 database identity is ambiguous.`);
   let d1 = null;
   if (d1Matches.length) {
-    const listed = exactD1Database(d1Matches[0], plan.d1);
+    const listed = exactD1Database(d1Matches[0], plan.d1, { requireJurisdiction: false });
     const detail = await client.request("GET",
       `${accountBase}/d1/database/${listed.id}`, { operation: "audit-d1-database" });
     d1 = exactD1Database(detail.result, plan.d1, {
@@ -835,6 +843,7 @@ export async function readFullControlPlaneState({
     `${plan.applicationD1.name}: exact external application D1 database is missing or ambiguous.`);
   const listedApplicationD1 = exactD1Database(applicationD1Collisions[0], plan.applicationD1, {
     expectedId: plan.applicationD1.id,
+    requireJurisdiction: false,
   });
   const applicationD1Detail = await client.request("GET",
     `${accountBase}/d1/database/${listedApplicationD1.id}`, {
