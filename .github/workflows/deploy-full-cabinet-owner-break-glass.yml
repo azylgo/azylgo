@@ -13,6 +13,11 @@ name: Owner break-glass full-cabinet production deploy
 on:
   workflow_dispatch:
     inputs:
+      resume_interrupted:
+        description: Retain the two exact installed source-equivalent Workers and publish the remaining cabinet
+        required: false
+        type: boolean
+        default: false
       processing_only:
         description: Complete the exact interrupted document processor publication; no cabinet rebuild or tests
         required: false
@@ -266,6 +271,7 @@ jobs:
       AZYLGO_SECRETS_STORE_ID: ${{ vars.AZYLGO_SECRETS_STORE_ID }}
       AZYLGO_STAFF_ACCESS_EMAIL: ${{ secrets.AZYLGO_STAFF_ACCESS_EMAIL }}
       AZYLGO_PRIVATE_AI_VPC_SERVICE_ID: ${{ vars.AZYLGO_PRIVATE_AI_VPC_SERVICE_ID }}
+      AZYLGO_RESUME_INTERRUPTED_CABINET: ${{ inputs.resume_interrupted }}
 
     steps:
       - name: Require the exact owner break-glass confirmation phrase
@@ -310,7 +316,7 @@ jobs:
         uses: actions/checkout@v6
         with:
           ref: ${{ inputs.candidate_sha }}
-          fetch-depth: 1
+          fetch-depth: 32
 
       - name: Verify the checkout resolved to the exact candidate SHA
         shell: bash
@@ -328,6 +334,15 @@ jobs:
         uses: actions/setup-node@v6
         with:
           node-version: 22.13.0
+
+      - name: Reuse only source-equivalent installed components for explicit recovery
+        if: ${{ inputs.resume_interrupted }}
+        run: |
+          node --input-type=module <<'NODE'
+          import { retainedCabinetWorkers } from './scripts/cloudflare-retained-cabinet.mjs';
+          const workers = [...retainedCabinetWorkers().values()];
+          console.log(JSON.stringify({ kind: 'retained-runtime-source-unchanged', workers }));
+          NODE
 
       - name: Initialize release evidence
         shell: bash
@@ -533,7 +548,7 @@ jobs:
               --evidence-out "${RUNNER_TEMP}/azylgo-break-glass-evidence/rendered-bindings.json"
           printf 'AZYLGO_FULL_RELEASE_CONFIG_DIR=%s\n' "${config_dir}" >> "${GITHUB_ENV}"
 
-      - name: Strict dry run of all seven rendered cabinet Workers
+      - name: Strict dry run of the cabinet Workers being published
         timeout-minutes: 15
         shell: bash
         run: |
@@ -547,6 +562,9 @@ jobs:
             notifications.wrangler.jsonc \
             staff.wrangler.jsonc
           do
+            if [[ "${AZYLGO_RESUME_INTERRUPTED_CABINET}" == "true" && ( "$config" == "audit.wrangler.jsonc" || "$config" == "processing.wrangler.jsonc" ) ]]; then
+              continue # Exact source equivalence checked above; no repeated image build.
+            fi
             node scripts/select-cloudflare-deploy-credential.mjs run none -- \
               npx --no-install wrangler deploy \
                 --config "${AZYLGO_FULL_RELEASE_CONFIG_DIR}/${config}" \

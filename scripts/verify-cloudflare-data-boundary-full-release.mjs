@@ -2,6 +2,7 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { FULL_WORKER_ORDER } from "./cloudflare-full-worker-release.mjs";
+import { retainedCabinetWorkers } from "./cloudflare-retained-cabinet.mjs";
 
 const CLOUDFLARE_API_ROOT = "https://api.cloudflare.com/client/v4";
 const MAX_RESPONSE_BYTES = 2 * 1024 * 1024;
@@ -526,7 +527,7 @@ function validateActiveWorkerVersion(worker, deploymentPayload, versionPayload, 
   );
 }
 
-async function verifyWorker({ worker, accountId, token, fetchImpl, requestCounter, release }) {
+async function verifyWorker({ worker, accountId, token, fetchImpl, requestCounter, release, expectedVersionId }) {
   const base = `/accounts/${encodeURIComponent(accountId)}`
     + `/workers/scripts/${encodeURIComponent(worker.name)}`;
   const deploymentPayload = await cloudflareGet({
@@ -547,6 +548,7 @@ async function verifyWorker({ worker, accountId, token, fetchImpl, requestCounte
     `${worker.name}: active deployment cannot be resolved safely.`,
   );
   const versionId = versions[0].version_id;
+  if (expectedVersionId) invariant(versionId === expectedVersionId, `${worker.name}: retained version changed.`);
   const [versionPayload, subdomainPayload] = await Promise.all([
     cloudflareGet({
       fetchImpl,
@@ -713,7 +715,7 @@ function verifyQueues(expected, live) {
   }
 }
 
-export async function verifyLiveCloudflareDataBoundary({ topology, accountId, token, fetchImpl = globalThis.fetch }) {
+export async function verifyLiveCloudflareDataBoundary({ topology, accountId, token, fetchImpl = globalThis.fetch, retainedWorkers = new Map() }) {
   const exactAccount = exactAccountId(accountId);
   const exactApiToken = exactToken(token);
   invariant(topology && typeof topology === "object", "Expected live topology is invalid.");
@@ -736,7 +738,9 @@ export async function verifyLiveCloudflareDataBoundary({ topology, accountId, to
   });
   verifyQueues(topology.queues, liveQueues);
   await mapWithConcurrency(topology.workers, 4, (worker) => verifyWorker({
-    worker, accountId: exactAccount, token: exactApiToken, fetchImpl, requestCounter, release,
+    worker, accountId: exactAccount, token: exactApiToken, fetchImpl, requestCounter,
+    release: retainedWorkers.get(worker.name)?.buildSha ?? release,
+    expectedVersionId: retainedWorkers.get(worker.name)?.versionId,
   }));
 
   return Object.freeze({
@@ -752,7 +756,8 @@ export async function verifyLiveCloudflareDataBoundary({ topology, accountId, to
       auditObjectLockActive: true,
       d1EuJurisdiction: true,
       queuesAndDlqsResolved: true,
-      activeWorkerReleaseSha: true,
+      activeWorkerReleaseSha: retainedWorkers.size === 0,
+      ...(retainedWorkers.size ? { retainedWorkersRuntimeSourceUnchanged: true } : {}),
       activeWorkerBindingsResolved: true,
       workersDevAndPreviewsDisabled: true,
     }),
@@ -762,6 +767,7 @@ export async function verifyLiveCloudflareDataBoundary({ topology, accountId, to
       d1Databases: topology.d1.length,
       queuesAndDlqs: topology.queues.length * 2,
     }),
+    retainedWorkers: [...retainedWorkers.values()].map(({ worker, buildSha, versionId }) => ({ worker, buildSha, versionId })),
     manualOrHistoricalAttestations: [...MANUAL_OR_HISTORICAL_ATTESTATIONS],
     api: Object.freeze({ readOnly: true, method: "GET", requestCount: requestCounter.count }),
     sensitiveValuesRecorded: false,
@@ -823,6 +829,7 @@ export async function main(args = process.argv.slice(2), { environment = process
     accountId: environment.CLOUDFLARE_ACCOUNT_ID,
     token: environment.CLOUDFLARE_API_TOKEN,
     fetchImpl,
+    retainedWorkers: retainedCabinetWorkers(environment),
   });
   console.log(JSON.stringify({ ok: true, attestationValidated: true, ...evidence }));
 }

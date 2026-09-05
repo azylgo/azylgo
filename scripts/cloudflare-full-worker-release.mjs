@@ -1,6 +1,7 @@
 import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
+import { retainedCabinetWorkers } from "./cloudflare-retained-cabinet.mjs";
 import {
   assertExpectedActiveWorkerVersion,
   assertOwnedWorkerVersion,
@@ -246,13 +247,30 @@ export async function deployFullWorkers({
   const baselineEvidence = JSON.parse(await readFile(path.join(evidenceDir, "full-worker-baselines.json"), "utf8"));
   const baselineByConfig = new Map((baselineEvidence.workers ?? []).map((worker) => [worker.config, worker]));
   invariant(baselineByConfig.size === specs.length, "The private Worker rollback baseline set is incomplete.");
+  const retained = retainedCabinetWorkers(environment);
+  // These Workers are never deployed in recovery. Prove exact ownership before
+  // excluding them from the mutation set; ordinary rollback guards stay intact.
+  for (const spec of specs.filter(spec => retained.has(spec.worker))) {
+    const record = retained.get(spec.worker);
+    const baseline = baselineByConfig.get(spec.file);
+    validateBaseline(baseline, spec);
+    invariant(baseline.state === "existing" && record.config === spec.file, "Retained Worker is not installed.");
+    invariant(baseline.versionId === record.versionId, "Retained Worker version changed.");
+    const active = await currentOwnedVersion(spec, { ...identity, buildSha: record.buildSha,
+      message: `AzylGo ${identity.tag} package ${environment.AZYLGO_PACKAGE_VERSION} schema ${environment.AZYLGO_SCHEMA_VERSION} ${record.buildSha}` }, runCommand);
+    invariant(active.versionId === baseline.versionId, "Retained Worker changed after baseline capture.");
+  }
   // This is intentionally a whole-set preflight. A later per-Worker check would
   // discover the rollback gap only after earlier Workers had already mutated.
-  assertExistingWorkerRollbackTopologySafe(specs, baselineByConfig);
+  assertExistingWorkerRollbackTopologySafe(specs.filter(spec => !retained.has(spec.worker)), baselineByConfig);
   const attempts = [];
   const deployed = [];
   const attemptsPath = path.join(evidenceDir, "full-worker-attempts.json");
   const resultPath = path.join(evidenceDir, "full-worker-deployments.json");
+  const saveDeployments = () => writeFile(resultPath, JSON.stringify({
+    result: deployed.length === specs.length ? "pass" : "in-progress",
+    workers: deployed, sensitiveValuesRecorded: false,
+  }, null, 2) + "\n", "utf8");
   for (const spec of specs) {
     const baseline = baselineByConfig.get(spec.file);
     validateBaseline(baseline, spec);
@@ -262,6 +280,15 @@ export async function deployFullWorkers({
     } else {
       invariant(before.state === "existing", `${spec.worker} disappeared after its baseline was captured.`);
       assertExpectedActiveWorkerVersion(await currentDeployment(spec, runCommand), baseline.versionId);
+    }
+    if (retained.has(spec.worker)) {
+      const record = retained.get(spec.worker);
+      deployed.push({ config: spec.file, worker: spec.worker, baselineState: "existing",
+        deployedVersionId: baseline.versionId, ownershipVerified: true, retained: true,
+        buildSha: record.buildSha, runtimeSourceUnchanged: true });
+      await saveDeployments();
+      process.stdout.write(JSON.stringify({ worker: spec.worker, result: "retained-unchanged", buildSha: record.buildSha }) + "\n");
+      continue; // No attempt entry: rollback must not touch a retained Worker.
     }
     attempts.push({
       config: spec.file,
@@ -290,15 +317,7 @@ export async function deployFullWorkers({
       deployedVersionId: active.versionId,
       ownershipVerified: true,
     });
-    await writeFile(
-      resultPath,
-      JSON.stringify({
-        result: deployed.length === specs.length ? "pass" : "in-progress",
-        workers: deployed,
-        sensitiveValuesRecorded: false,
-      }, null, 2) + "\n",
-      "utf8",
-    );
+    await saveDeployments();
     process.stdout.write(JSON.stringify({ worker: spec.worker, result: "deployed" }) + "\n");
   }
   return Object.freeze({ workers: deployed });
