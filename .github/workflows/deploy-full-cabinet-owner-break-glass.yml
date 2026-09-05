@@ -325,21 +325,37 @@ jobs:
 
       # --- External private-ai prerequisite: verify, never redeploy -----------
 
-      - name: Require the independently published private-ai Worker to already be ready
-        timeout-minutes: 20
+      # Owner explicitly accepted deploying without runtime tests. The local
+      # remote-binding checker hit connection resets in run 33934665853. Preserve
+      # exact active identity and private exposure checks; do not claim readiness.
+      - name: Confirm the published private AI identity and record deferred runtime verification
+        timeout-minutes: 3
         shell: bash
         env:
           PRIVATE_AI_SOURCE_SHA: ${{ inputs.private_ai_source_sha || inputs.candidate_sha }}
         run: |
           set -euo pipefail
           evidence_dir="${RUNNER_TEMP}/azylgo-break-glass-evidence"
-          node scripts/select-cloudflare-deploy-credential.mjs run deploy -- \
-            node scripts/verify-private-ai-main-readiness.mjs \
-              --wrangler-path node_modules/wrangler/bin/wrangler.js \
-              --temp-dir "${RUNNER_TEMP}/private-ai-main-readiness-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" \
-              --expected-source-sha "${PRIVATE_AI_SOURCE_SHA}" \
-              --timeout-ms 900000 \
-              --output "${evidence_dir}/private-ai-main-readiness.json"
+          node scripts/select-cloudflare-deploy-credential.mjs run deploy -- node --input-type=module <<'NODE'
+          import { writeFile } from 'node:fs/promises';
+          import { capturePrivateAiLiveState } from './scripts/render-private-ai-wrangler.mjs';
+          import { exactActivePrivateAiRelease } from './scripts/verify-private-ai-main-readiness.mjs';
+          const input = { accountId: process.env.CLOUDFLARE_ACCOUNT_ID, token: process.env.CLOUDFLARE_API_TOKEN };
+          const state = await capturePrivateAiLiveState(input);
+          const active = await exactActivePrivateAiRelease({ ...input, expectedSourceSha: process.env.PRIVATE_AI_SOURCE_SHA });
+          if (!active || state.routeRefs.length || state.customDomainRefs.length
+            || state.subdomain?.enabled !== false || state.subdomain?.previewsEnabled !== false) {
+            throw new Error('PRIVATE_AI_ACTIVE_IDENTITY_OR_PRIVATE_EXPOSURE_NOT_CONFIRMED');
+          }
+          const evidence = { schemaVersion: 'azylgo.private-ai.break-glass-active-only.v1',
+            status: 'active-runtime-not-verified', ...active, routeFree: true, capabilityReady: false,
+            deferredReason: 'owner-accepted-production-debugging-after-local-remote-binding-connection-reset',
+            diagnosticRunId: '33934665853' };
+          await writeFile(`${process.env.RUNNER_TEMP}/azylgo-break-glass-evidence/private-ai-main-readiness.json`,
+            JSON.stringify(evidence, null, 2) + '\n', { flag: 'wx', mode: 0o600 });
+          console.log(JSON.stringify(evidence));
+          NODE
+          echo "::warning::Private AI is active and private; runtime capability is not yet verified under owner break-glass."
 
       - name: Preflight Cloudflare Email Sending without changing Proton root mail
         timeout-minutes: 5
