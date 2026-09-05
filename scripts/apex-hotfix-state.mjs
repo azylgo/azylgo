@@ -21,12 +21,27 @@ async function api(resource) {
   if (!response.ok || body.success !== true) fail(`HOTFIX_METADATA_HTTP_${response.status}`);
   return body.result;
 }
-async function health(expected) {
-  const response = await fetch('https://azylgo.pl/healthz', {
-    cache:'no-store', redirect:'error', signal:AbortSignal.timeout(15_000),
-  });
-  const body = await response.json();
-  if (response.status !== 200 || body.buildSha !== expected || body.release !== 'v1') fail('HOTFIX_BUILD_MISMATCH');
+async function health(expected, previousBuild = null) {
+  // The control plane can report the new version before this edge serves it.
+  // Only a healthy, exact previous build may propagate; unknown/degraded replies fail immediately.
+  const deadline = AbortSignal.timeout(40_000);
+  for (let attempt = 0; attempt < (previousBuild ? 9 : 1); attempt += 1) {
+    const response = await fetch('https://azylgo.pl/healthz', {
+      cache:'no-store', redirect:'error',
+      signal:AbortSignal.any([deadline, AbortSignal.timeout(10_000)]),
+    });
+    const body = await response.json().catch(() => null);
+    const observedBuild = /^[a-f0-9]{40}$/.test(body?.buildSha ?? '') ? body.buildSha : null;
+    const healthy = response.status === 200 && body?.release === 'v1' && body?.status === 'ok';
+    if (healthy && observedBuild === expected) return;
+    if (attempt === 0 || !healthy || observedBuild !== previousBuild) {
+      console.log(JSON.stringify({kind:'apex-hotfix-health', httpStatus:response.status,
+        healthy, observedBuild, expectedBuild:expected, waitingForKnownPreviousBuild:healthy && observedBuild === previousBuild}));
+    }
+    if (!previousBuild || !healthy || observedBuild !== previousBuild || attempt === 8) fail('HOTFIX_BUILD_MISMATCH');
+    await new Promise(resolve => setTimeout(resolve, 3_000));
+    deadline.throwIfAborted();
+  }
 }
 function bindingFingerprint(bindings) {
   return createHash('sha256').update(JSON.stringify(bindings
@@ -47,7 +62,8 @@ async function snapshot() {
   for (const name of ['BUCKET','DERIVATIVES','EXPORTS']) {
     if (!bindings.some(b => b.type === 'r2_bucket' && b.name === name && b.jurisdiction === 'eu')) fail('HOTFIX_EU_STORAGE_MISSING');
   }
-  return { versionId:active.versionId, bindingFingerprint:bindingFingerprint(bindings) };
+  return { versionId:active.versionId, bindingFingerprint:bindingFingerprint(bindings),
+    buildSha:bindings.find(b => b.type === 'plain_text' && b.name === 'AZYLGO_BUILD_SHA')?.text };
 }
 
 const action = process.argv[2];
@@ -68,7 +84,8 @@ if (action === 'capture') {
     if (current.versionId !== previous.versionId) fail('HOTFIX_BASELINE_CHANGED');
     await health(previous.previousBuild);
   } else {
-    await health(candidate);
+    if (current.buildSha !== candidate) fail('HOTFIX_PUBLISHED_BINDING_BUILD_MISMATCH');
+    await health(candidate, previous.previousBuild);
   }
   console.log(JSON.stringify({kind:'apex-hotfix', action, buildSha:action === 'verify' ? candidate : previous.previousBuild,
     versionId:current.versionId, existingBindingsUnchanged:true, auxiliaryWorkersPublished:false, databaseMigration:false}));
