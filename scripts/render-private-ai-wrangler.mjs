@@ -663,17 +663,19 @@ export function verifyPrivateAiLiveStateDocument(state) {
 export async function capturePrivateAiLiveState({
   accountId,
   token,
+  routesToken = token,
   fetcher = fetch,
 }) {
   const input = { accountId, token, fetcher };
   requireCloudflareCredentials(accountId, token);
+  requireCloudflareCredentials(accountId, routesToken);
   const [deploymentState, zoneIds, customDomainRefs] = await Promise.all([
     currentDeployment(input),
     listAccountZones(input),
     listWorkerCustomDomains(input),
   ]);
   const [routeRefs, subdomain] = await Promise.all([
-    listWorkerRoutes(input, zoneIds),
+    listWorkerRoutes({ ...input, token: routesToken }, zoneIds),
     workerSubdomainState(input, deploymentState.scriptExists),
   ]);
   return stateEvidence({
