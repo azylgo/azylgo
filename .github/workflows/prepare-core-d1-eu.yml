@@ -1,0 +1,42 @@
+name: Prepare a preserved core database copy in EU
+
+on:
+  workflow_dispatch:
+    inputs:
+      source_database_id:
+        description: Exact existing source database ID; it is never overwritten or deleted.
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cloudflare-production
+  cancel-in-progress: false
+
+jobs:
+  copy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    environment: production
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22.13.0
+      - name: Copy the exact source into a new hard-EU database without cutover
+        env:
+          CONFIRM_SOURCE_ID: ${{ inputs.source_database_id }}
+          CLOUDFLARE_EMAIL_SENDING_API_EMAIL: ${{ secrets.CLOUDFLARE_EMAIL_SENDING_API_EMAIL }}
+          CLOUDFLARE_EMAIL_SENDING_GLOBAL_API_KEY: ${{ secrets.CLOUDFLARE_EMAIL_SENDING_GLOBAL_API_KEY }}
+        run: node scripts/prepare-core-d1-eu.mjs
+      - name: Preserve only the content-free migration receipt
+        uses: actions/upload-artifact@v4
+        with:
+          name: core-d1-eu-copy-${{ github.run_id }}
+          path: core-d1-eu-copy.json
+          retention-days: 14
+          if-no-files-found: error
