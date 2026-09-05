@@ -1,6 +1,8 @@
+import { execFileSync } from "node:child_process";
 import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
+import { isDeepStrictEqual } from "node:util";
 import { retainedCabinetWorkers } from "./cloudflare-retained-cabinet.mjs";
 import {
   assertExpectedActiveWorkerVersion,
@@ -144,6 +146,22 @@ async function currentDeployment(spec, runCommand = runWranglerCommand) {
   ]));
 }
 
+export function workerVersionBuildSha(version, expectedVersionId) {
+  invariant(version && typeof version === "object" && !Array.isArray(version), "Worker version is invalid.");
+  invariant(VERSION_ID.test(expectedVersionId), "Expected Worker version ID is invalid.");
+  invariant(version.id === expectedVersionId, "Worker version metadata does not match its ID.");
+  const bindings = version.resources?.bindings;
+  invariant(Array.isArray(bindings), "Worker version bindings are invalid.");
+  const buildBindings = bindings.filter((binding) => binding?.name === "AZYLGO_BUILD_SHA");
+  invariant(
+    buildBindings.length === 1
+      && buildBindings[0]?.type === "plain_text"
+      && SHA.test(buildBindings[0]?.text),
+    "Worker version build identity is missing or invalid.",
+  );
+  return buildBindings[0].text;
+}
+
 async function currentOwnedVersion(spec, identity, runCommand = runWranglerCommand) {
   const active = parseActiveWorkerVersion(await currentDeployment(spec, runCommand));
   const version = JSON.parse(await runCommand([
@@ -176,11 +194,18 @@ export async function captureFullWorkerBaselines({
       continue;
     }
     const active = parseActiveWorkerVersion(await currentDeployment(spec, runCommand));
+    const version = JSON.parse(await runCommand([
+      "versions", "view", active.versionId,
+      "--name", spec.worker,
+      "--config", spec.configPath,
+      "--json",
+    ]));
     workers.push({
       config: spec.file,
       worker: spec.worker,
       state: "existing",
       versionId: active.versionId,
+      buildSha: workerVersionBuildSha(version, active.versionId),
       percentage: active.percentage,
     });
   }
@@ -196,7 +221,10 @@ export async function captureFullWorkerBaselines({
 function validateBaseline(baseline, spec) {
   invariant(baseline && baseline.worker === spec.worker && baseline.config === spec.file, `${spec.file} baseline is invalid.`);
   invariant(baseline.state === "absent" || baseline.state === "existing", `${spec.file} baseline state is invalid.`);
-  if (baseline.state === "existing") invariant(VERSION_ID.test(baseline.versionId), `${spec.file} baseline version is invalid.`);
+  if (baseline.state === "existing") {
+    invariant(VERSION_ID.test(baseline.versionId), `${spec.file} baseline version is invalid.`);
+    invariant(SHA.test(baseline.buildSha), `${spec.file} baseline build identity is invalid.`);
+  }
 }
 
 export function nonVersionedRollbackRisks(config) {
@@ -218,21 +246,71 @@ export function nonVersionedRollbackRisks(config) {
   return Object.freeze(risks);
 }
 
-export function assertExistingWorkerRollbackTopologySafe(specs, baselineByConfig) {
+function nonVersionedTopology(config) {
+  const topology = {};
+  for (const field of NON_VERSIONED_TOPOLOGY_FIELDS) {
+    if (Object.hasOwn(config, field)) topology[field] = config[field];
+  }
+  if (
+    config.queues
+    && typeof config.queues === "object"
+    && !Array.isArray(config.queues)
+    && Object.hasOwn(config.queues, "consumers")
+  ) {
+    topology.queues = { consumers: config.queues.consumers };
+  }
+  return topology;
+}
+
+export function hasIdenticalNonVersionedTopology(current, historical) {
+  invariant(current && typeof current === "object" && !Array.isArray(current), "Rendered Worker config is invalid.");
+  invariant(historical && typeof historical === "object" && !Array.isArray(historical), "Historical Worker config is invalid.");
+  return isDeepStrictEqual(nonVersionedTopology(current), nonVersionedTopology(historical));
+}
+
+export function assertExistingWorkerRollbackTopologySafe(
+  specs,
+  baselineByConfig,
+  historicalConfigByConfig = new Map(),
+) {
   invariant(Array.isArray(specs), "Full-release Worker specs are invalid.");
   invariant(baselineByConfig instanceof Map, "Full-release Worker baselines are invalid.");
+  invariant(historicalConfigByConfig instanceof Map, "Historical Worker configs are invalid.");
   for (const spec of specs) {
     const baseline = baselineByConfig.get(spec.file);
     validateBaseline(baseline, spec);
     if (baseline.state !== "existing") continue;
-    const risks = nonVersionedRollbackRisks(spec.config);
+    const historical = historicalConfigByConfig.get(spec.file);
+    const risks = [...new Set([
+      ...nonVersionedRollbackRisks(spec.config),
+      ...(historical ? nonVersionedRollbackRisks(historical) : []),
+    ])];
     invariant(
-      risks.length === 0,
+      risks.length === 0 || (historical && hasIdenticalNonVersionedTopology(spec.config, historical)),
       `${spec.worker}: refusing deployment because an existing Worker config contains `
-        + `non-versioned topology that version rollback cannot restore (${risks.join(", ")}).`,
+        + `changed or unverified non-versioned topology that version rollback cannot restore (${risks.join(", ")}).`,
     );
   }
   return true;
+}
+
+function historicalWorkerConfig(spec, buildSha) {
+  invariant(SHA.test(buildSha), `${spec.file} historical build identity is invalid.`);
+  let source;
+  try {
+    source = execFileSync(
+      "git",
+      ["show", `${buildSha}:infra/cloudflare/${spec.file}`],
+      { encoding: "utf8", timeout: 10_000, maxBuffer: 1_048_576 },
+    );
+  } catch {
+    throw new Error(`${spec.worker}: historical Worker config is unavailable for rollback verification.`);
+  }
+  try {
+    return JSON.parse(source);
+  } catch {
+    throw new Error(`${spec.worker}: historical Worker config is invalid.`);
+  }
 }
 
 export async function deployFullWorkers({
@@ -248,6 +326,32 @@ export async function deployFullWorkers({
   const baselineByConfig = new Map((baselineEvidence.workers ?? []).map((worker) => [worker.config, worker]));
   invariant(baselineByConfig.size === specs.length, "The private Worker rollback baseline set is incomplete.");
   const retained = retainedCabinetWorkers(environment);
+  const historicalConfigByConfig = new Map();
+  const topologyVerification = [];
+  for (const spec of specs) {
+    const baseline = baselineByConfig.get(spec.file);
+    validateBaseline(baseline, spec);
+    if (baseline.state !== "existing" || retained.has(spec.worker)) continue;
+    const historical = historicalWorkerConfig(spec, baseline.buildSha);
+    historicalConfigByConfig.set(spec.file, historical);
+    const risks = [...new Set([
+      ...nonVersionedRollbackRisks(spec.config),
+      ...nonVersionedRollbackRisks(historical),
+    ])];
+    topologyVerification.push({
+      config: spec.file,
+      worker: spec.worker,
+      baselineVersionId: baseline.versionId,
+      baselineBuildSha: baseline.buildSha,
+      nonVersionedFields: risks,
+      unchanged: hasIdenticalNonVersionedTopology(spec.config, historical),
+    });
+  }
+  await writeFile(
+    path.join(evidenceDir, "full-worker-topology-verification.json"),
+    JSON.stringify({ result: "recorded", workers: topologyVerification, sensitiveValuesRecorded: false }, null, 2) + "\n",
+    "utf8",
+  );
   // These Workers are never deployed in recovery. Prove exact ownership before
   // excluding them from the mutation set; ordinary rollback guards stay intact.
   for (const spec of specs.filter(spec => retained.has(spec.worker))) {
@@ -262,7 +366,11 @@ export async function deployFullWorkers({
   }
   // This is intentionally a whole-set preflight. A later per-Worker check would
   // discover the rollback gap only after earlier Workers had already mutated.
-  assertExistingWorkerRollbackTopologySafe(specs.filter(spec => !retained.has(spec.worker)), baselineByConfig);
+  assertExistingWorkerRollbackTopologySafe(
+    specs.filter(spec => !retained.has(spec.worker)),
+    baselineByConfig,
+    historicalConfigByConfig,
+  );
   const attempts = [];
   const deployed = [];
   const attemptsPath = path.join(evidenceDir, "full-worker-attempts.json");
