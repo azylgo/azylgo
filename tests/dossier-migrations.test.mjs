@@ -19,7 +19,7 @@ async function migratedDatabase() {
   const names = (await readdir(drizzleDirectory))
     .filter((name) => /^\d{4}_.+\.sql$/.test(name))
     .sort();
-  assert.equal(names.at(-1), "0039_dossier_grounded_drafting.sql");
+  assert.equal(names.at(-1), "0040_dossier_document_packages_and_translation.sql");
   const db = new DatabaseSync(":memory:");
   db.exec("PRAGMA foreign_keys = ON");
   for (const name of names) await applyMigration(db, name);
@@ -30,7 +30,7 @@ function names(db, type) {
   return new Set(db.prepare("SELECT name FROM sqlite_master WHERE type = ?").all(type).map((row) => row.name));
 }
 
-test("0027-0039 create the canonical dossier graph with valid foreign keys", async (t) => {
+test("0027-0040 create the canonical dossier graph with valid foreign keys", async (t) => {
   const db = await migratedDatabase();
   t.after(() => db.close());
   const tables = names(db, "table");
@@ -68,6 +68,12 @@ test("0027-0039 create the canonical dossier graph with valid foreign keys", asy
     "dossier_grounded_draft_legal_sources",
     "dossier_grounded_draft_outputs",
     "dossier_grounded_draft_citations",
+    "dossier_document_packages",
+    "dossier_document_package_documents",
+    "dossier_document_package_pages",
+    "dossier_document_package_warnings",
+    "dossier_document_package_runs",
+    "dossier_comment_translations",
   ]) assert.ok(tables.has(table), table);
 
   const columns = new Set(db.prepare("PRAGMA table_info(dossier_extraction_runs)").all().map((row) => row.name));
@@ -85,6 +91,17 @@ test("0027-0039 create the canonical dossier graph with valid foreign keys", asy
   for (const column of ["private_ai_attempt_id", "private_ai_attempt_number"]) {
     assert.ok(processingColumns.has(column), column);
   }
+  const requestColumns = new Set(db.prepare("PRAGMA table_info(dossier_information_requests)")
+    .all().map((row) => row.name));
+  for (const column of [
+    "request_kind",
+    "package_id",
+    "document_key",
+    "page_id",
+    "response_upload_session_id",
+    "review_item_target_kind",
+    "due_on",
+  ]) assert.ok(requestColumns.has(column), column);
   assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(), []);
 });
 
@@ -236,7 +253,7 @@ test("export targets are exact and privileged deletion needs two distinct approv
   assert.equal(db.prepare("SELECT status FROM four_eye_actions WHERE id='delete-action'").get().status, "approved");
 });
 
-test("journal is continuous through 0039 and keeps every tag aligned with its index", async () => {
+test("journal is continuous through 0040 and keeps every tag aligned with its index", async () => {
   const journal = JSON.parse(await readFile(new URL("../drizzle/meta/_journal.json", import.meta.url), "utf8"));
   assert.deepEqual(
     journal.entries.slice(26).map((entry) => [entry.idx, entry.tag]),
@@ -255,6 +272,7 @@ test("journal is continuous through 0039 and keeps every tag aligned with its in
       [37, "0037_dossier_admin_exports_and_delivery"],
       [38, "0038_dossier_document_assembly"],
       [39, "0039_dossier_grounded_drafting"],
+      [40, "0040_dossier_document_packages_and_translation"],
     ],
   );
   // A drizzle journal index must equal the numeric prefix of its own tag, or

@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import type { AzylGoLocale } from "../../../lib/azylgo-locale";
 import type { CabinetItem, CabinetMeta, CabinetVersion } from "../../../shared/contracts/cabinet";
 import { cabinetMessages } from "../../../shared/i18n/cabinet";
@@ -72,12 +72,14 @@ export default function DocumentViewerScreen({
   >({ kind: "loading" });
   const [busy, setBusy] = useState(false);
 
-  const load = useCallback(() => setAttempt((value) => value + 1), []);
+  const load = () => {
+    setState((current) => current.kind === "ready" ? current : { kind: "loading" });
+    setAttempt((value) => value + 1);
+  };
 
   useEffect(() => {
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
-    setState((current) => current.kind === "ready" ? current : { kind: "loading" });
     cabinetGet<DocumentItem>(endpoint, controller.signal)
       .then((response) => {
         if (controller.signal.aborted) return;

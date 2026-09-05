@@ -137,6 +137,7 @@ export function StaffActions({
         locale={locale}
         reviews={items(payload(records, "/api/v2/work/reviews"))}
         onChanged={onChanged}
+        reviewBasePath="/reviews"
       />
     );
   }

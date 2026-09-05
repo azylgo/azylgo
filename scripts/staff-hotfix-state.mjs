@@ -97,7 +97,7 @@ if (action === 'capture') {
       existingBindingsUnchanged: true, sameExistingPiiKey: true, otherWorkersPublished: false }));
   } else if (action === 'restore') {
     const result = await restoreActiveWorkerVersion({ baselineVersionId: state.versionId, expectedBuildSha: candidate,
-      expectedTag: 'v1', expectedMessage: `AzylGo v1 package 1.0.0 schema 0039 ${candidate}`,
+      expectedTag: 'v1', expectedMessage: `AzylGo v1 package 1.0.0 schema 0040 ${candidate}`,
       ...createWranglerRollbackOperations({ workerName: 'azylgo-staff', configPath,
         rollbackMessage: `Restore staff baseline after failed application hotfix ${candidate}` }) });
     console.log(JSON.stringify({ kind: 'staff-hotfix', action, ...result }));

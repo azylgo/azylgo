@@ -37,8 +37,6 @@ export default function GrantInviteScreen({ locale }: { locale: AzylGoLocale }) 
 
   useEffect(() => {
     const controller = new AbortController();
-    setLoading(true);
-    setError(null);
     cabinetGet<CabinetCollection>(endpoint, controller.signal)
       .then((response) => {
         if (!controller.signal.aborted) {
@@ -54,6 +52,12 @@ export default function GrantInviteScreen({ locale }: { locale: AzylGoLocale }) 
       });
     return () => controller.abort();
   }, [attempt]);
+
+  function retry() {
+    setLoading(true);
+    setError(null);
+    setAttempt((value) => value + 1);
+  }
 
   async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -93,7 +97,7 @@ export default function GrantInviteScreen({ locale }: { locale: AzylGoLocale }) 
       </header>
 
       {loading && <CabinetLoading copy={copy.common} />}
-      {error && <CabinetFailure copy={copy.common} error={error} onRetry={() => setAttempt((value) => value + 1)} />}
+      {error && <CabinetFailure copy={copy.common} error={error} onRetry={retry} />}
 
       {!loading && version && (
         <form className={styles.picker} aria-busy={busy} onSubmit={(event) => void submit(event)}>

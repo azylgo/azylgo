@@ -124,6 +124,23 @@ async function authorityForReview(
   });
 }
 
+async function requireReviewLease(context: StaffCommandContext, review: ReviewRow) {
+  if (review.status !== "claimed") {
+    throw new DossierError("CONFLICT", "The review item is not actively claimed.", 409);
+  }
+  const leaseToken = requireString(context.body, "leaseToken", 200);
+  const leaseTokenHash = await sha256Hex(leaseToken);
+  const claim = await context.db.prepare(`SELECT id, lease_token_hash
+    FROM dossier_review_claims
+    WHERE review_item_id = ? AND staff_id = ? AND status = 'active'
+      AND lease_expires_at > CURRENT_TIMESTAMP`
+  ).bind(review.id, context.principal.id).first<{ id: string; lease_token_hash: string }>();
+  if (!claim || claim.lease_token_hash !== leaseTokenHash) {
+    throw new DossierError("FORBIDDEN", "The active review lease is missing or invalid.", 403);
+  }
+  return claim;
+}
+
 async function claimReview(context: StaffCommandContext, review: ReviewRow, authority: AuthorityContext) {
   if (review.status !== "open" && review.status !== "claimed") {
     throw new DossierError("CONFLICT", "The review item is not claimable.", 409);
@@ -615,6 +632,9 @@ export async function executeStaffCommand(context: StaffCommandContext) {
         if (review.target_kind !== PACKAGE_REVIEW_TARGET_KIND) {
           throw new DossierError("UNSUPPORTED_OPERATION", "This review item is not a document package.", 400);
         }
+        // Every package mutation runs under the reviewer's own active lease, so
+        // two reviewers can never correct or approve the same version.
+        await requireReviewLease(context, review);
         const packageContext: PackageReviewContext = {
           db: context.db,
           principal: context.principal,
@@ -881,5 +901,12 @@ export async function staffReviewItem(
   const rows = await staffReviewQueue(db, principal, { reviewId });
   const review = rows[0];
   if (!review) throw new DossierError("NOT_FOUND", "The review item was not found.", 404);
-  return review;
+  if (review.targetKind !== PACKAGE_REVIEW_TARGET_KIND) return review;
+  // A package review is only usable when the reviewer sees the original pages
+  // and the proposed grouping side by side, so the detail read carries both.
+  const documentPackage = await readPackageReview(db, {
+    dossierId: String(review.dossierId),
+    packageId: String(review.targetId),
+  });
+  return { ...review, documentPackage };
 }

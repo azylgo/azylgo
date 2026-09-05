@@ -10,7 +10,7 @@
     "jurisdiction": "eu",
     "readReplication": "disabled",
     "idEnvironment": "AZYLGO_CORE_D1_ID",
-    "schemaVersion": "0039",
+    "schemaVersion": "0040",
     "reviewedMigrations": [
       "0027_dossier_core_and_legacy_links.sql",
       "0028_dossier_documents_and_provenance.sql",
@@ -24,7 +24,8 @@
       "0036_dossier_integrity_guards.sql",
       "0037_dossier_admin_exports_and_delivery.sql",
       "0038_dossier_document_assembly.sql",
-      "0039_dossier_grounded_drafting.sql"
+      "0039_dossier_grounded_drafting.sql",
+      "0040_dossier_document_packages_and_translation.sql"
     ],
     "authority": "existing-core-database"
   },

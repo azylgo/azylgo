@@ -21,7 +21,7 @@ export function activeDocumentCount(state: IntakeDocumentState) {
   return (state.draftPackage?.files.filter(file => file.status === "stored").length ?? 0)
     + state.submittedPackages.reduce((count, item) => count + item.files.filter(file => file.status === "stored").length, 0);
 }
-export default function AccountHomeR2({ locale, intakeState, documentState, policy, onOpenPrimary, onOpenDocuments, onOpenLifeToLaw,
+export default function AccountHomeR2({ locale, intakeState, documentState, onOpenPrimary, onOpenDocuments, onOpenLifeToLaw,
   activeWorkflowCount, lifeToLawAvailable }: Props) {
   const copy = supportMessages(locale), messages = accountHomeR2Messages(locale);
   const documents = intakeDocumentsR1Messages(locale);

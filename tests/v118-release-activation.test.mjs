@@ -26,10 +26,10 @@ test("public release metadata is the unconditional v1 contract", async () => {
 
   assert.equal(manifest.productVersion, "v1");
   assert.equal(manifest.releaseDate, "2026-08-27");
-  assert.equal(manifest.schemaVersion, "0026");
+  assert.equal(manifest.schemaVersion, "0040");
   assert.match(source, /AZYLGO_RELEASE = "v1"/);
   assert.match(source, /AZYLGO_RELEASE_DATE = "2026-08-27"/);
-  assert.match(source, /AZYLGO_SCHEMA_VERSION = "0026"/);
+  assert.match(source, /AZYLGO_SCHEMA_VERSION = "0040"/);
   assert.doesNotMatch(source, /isV118Enabled|v118Enabled/);
 });
 

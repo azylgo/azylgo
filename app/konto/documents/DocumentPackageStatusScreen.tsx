@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { AZYLGO_LOCALE_META, type AzylGoLocale } from "../../../lib/azylgo-locale";
 import { cabinetMessages } from "../../../shared/i18n/cabinet";
 import { documentPackageMessages } from "../../../shared/i18n/document-package";
@@ -52,7 +52,7 @@ export default function DocumentPackageStatusScreen({
   const [status, setStatus] = useState<PackageStatus | null>(null);
   const [failed, setFailed] = useState(false);
 
-  const refresh = useCallback(async (signal?: AbortSignal) => {
+  async function refresh(signal?: AbortSignal) {
     const response = await cabinetGet<PackageStatus>(
       `/api/v2/me/dossier/document-packages/${encodeURIComponent(sessionId)}`,
       signal,
@@ -60,7 +60,7 @@ export default function DocumentPackageStatusScreen({
     if (signal?.aborted) return;
     setStatus(response.data);
     setFailed(false);
-  }, [sessionId]);
+  }
 
   useEffect(() => {
     const controller = new AbortController();
@@ -79,7 +79,7 @@ export default function DocumentPackageStatusScreen({
       window.clearInterval(timer);
       window.removeEventListener("focus", read);
     };
-  }, [refresh]);
+  }, [sessionId]);
 
   const state = status?.state ?? "processing";
   const statusLabel = state === "uploading"

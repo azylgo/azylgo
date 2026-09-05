@@ -6,7 +6,7 @@ test("the completed onboarding contract uses the public v1 release identity", as
   const release = await readFile(new URL("../lib/release.ts", import.meta.url), "utf8");
   assert.match(release, /AZYLGO_RELEASE = "v1"/);
   assert.match(release, /AZYLGO_RELEASE_DATE = "2026-08-27"/);
-  assert.match(release, /AZYLGO_SCHEMA_VERSION = "0026"/);
+  assert.match(release, /AZYLGO_SCHEMA_VERSION = "0040"/);
 });
 
 test("the resumable onboarding migration is registered in the migration chain", async () => {

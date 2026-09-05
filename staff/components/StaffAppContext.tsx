@@ -55,9 +55,12 @@ export function StaffAppProvider({ children }: { children: ReactNode }) {
   const [session, setSession] = useState<SessionState>({ kind: "loading" });
 
   useEffect(() => {
-    const nextLocale = detectedLocale();
-    setLocaleState(nextLocale);
-    applyDocumentLocale(nextLocale);
+    const timer = window.setTimeout(() => {
+      const nextLocale = detectedLocale();
+      setLocaleState(nextLocale);
+      applyDocumentLocale(nextLocale);
+    }, 0);
+    return () => window.clearTimeout(timer);
   }, []);
 
   const setLocale = useCallback((nextLocale: AzylGoLocale) => {
@@ -68,7 +71,6 @@ export function StaffAppProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     const controller = new AbortController();
-    setSession({ kind: "loading" });
     staffGet<StaffSession>("/api/v2/internal/session", controller.signal)
       .then((response) => {
         if (controller.signal.aborted) return;

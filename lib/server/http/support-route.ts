@@ -31,7 +31,7 @@ export function supportRoute(mode: "applicant" | "staff") {
       const db = dossierDb();
       if (mode === "staff") {
         const principal = await requireStaffPrincipal();
-        const dossierId = requireString(body.dossierId, "dossierId", 160);
+        const dossierId = requireString(body, "dossierId", 160);
         const context = await supportStaffContext(db, principal, dossierId, id, body.action === "claim");
         const result = await supportCommand({ ...context, key, body });
         return apiSuccess(result.data, { requestId: id }, result.status);

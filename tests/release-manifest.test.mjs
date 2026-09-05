@@ -11,7 +11,7 @@ test("the v1 release manifest, packages, migration journal and compile-time meta
     productVersion: "v1",
     packageVersion: "1.0.0",
     releaseDate: "2026-08-27",
-    schemaVersion: "0026",
+    schemaVersion: "0040",
     latestMigration: "0026_private_ai_analysis_receipts",
     minimumRollbackCommit: "b3c18dc70192d5788d922162c9bed5f485823a33",
   });

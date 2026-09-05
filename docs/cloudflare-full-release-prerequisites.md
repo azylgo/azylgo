@@ -16,7 +16,7 @@ The bootstrap owns:
 - one self-hosted Access application at `staff.azylgo.pl`, using the one existing One-Time PIN provider and one allow policy for one exact email address;
 - read-only verification that the externally owned derivatives bucket has disabled public access.
 
-The existing application D1 database `azylgo-portal` is an external, read-only prerequisite. The bootstrap requires its exact ID from `AZYLGO_CORE_D1_ID`, proves the matching EU database exists with read replication disabled, and binds release schema `0039` plus the reviewed migration suffix `0027_dossier_core_and_legacy_links.sql` through `0039_dossier_grounded_drafting.sql` into the plan. It never creates, migrates, restores, or deletes that database. The existing private-AI prerequisite authority owns the derivatives bucket and lifecycle, three non-PII Secrets Store entries, and Certificate Manager validation CNAME. The separately owned private-AI control plane owns its Tunnel, VPC Service, HMAC, Worker configuration, workflows, and manifests. The full bootstrap verifies both boundaries but mutates neither.
+The existing application D1 database `azylgo-portal` is an external, read-only prerequisite. The bootstrap requires its exact ID from `AZYLGO_CORE_D1_ID`, proves the matching EU database exists with read replication disabled, and binds release schema `0040` plus the reviewed migration suffix `0027_dossier_core_and_legacy_links.sql` through `0040_dossier_document_packages_and_translation.sql` into the plan. It never creates, migrates, restores, or deletes that database. The existing private-AI prerequisite authority owns the derivatives bucket and lifecycle, three non-PII Secrets Store entries, and Certificate Manager validation CNAME. The separately owned private-AI control plane owns its Tunnel, VPC Service, HMAC, Worker configuration, workflows, and manifests. The full bootstrap verifies both boundaries but mutates neither.
 
 Existing resources with a conflicting name, jurisdiction, Access rule, DNS value, or ambiguous identity stop preflight. There is no `Everyone`, email-domain, email-list, bypass, or service-token fallback in the staff Access policy.
 
@@ -37,7 +37,7 @@ The workflow uses an existing production Cloudflare credential selected as `depl
 
 The workflow `.github/workflows/bootstrap-cloudflare-full-release-prerequisites.yml` is `workflow_dispatch` only, rejects every ref except `main`, and uses one non-cancelling concurrency group.
 
-1. Run `plan` from the exact `main` commit. It validates the tracked GCP DNS contract and its pinned digest, release schema `0039`, every migration filename in the reviewed `0027–0039` suffix, and the exact application D1 input. The plan performs no Cloudflare call and emits a write-once, redacted `plan.json`.
+1. Run `plan` from the exact `main` commit. It validates the tracked GCP DNS contract and its pinned digest, release schema `0040`, every migration filename in the reviewed `0027–0040` suffix, and the exact application D1 input. The plan performs no Cloudflare call and emits a write-once, redacted `plan.json`.
 2. Run `preflight` for the same commit and inputs. Preflight is bounded `GET` only. `ready-to-provision` means only declared owned changes are absent or drifted; a missing/conflicting application D1, DNS provenance, or other external identity fails closed.
 3. Review the artifact, then run `provision` once with the exact 64-hex `planDigest`. A mismatched digest stops before any Cloudflare request.
 4. On a non-exact initial state, provision first performs the D1 restore drill on a newly created temporary EU database. It creates a schema and sentinel, captures a Time Travel bookmark, mutates the sentinel, restores the same temporary database to the bookmark, verifies the original value, and deletes the temporary database in `finally`. It never restores `azylgo-audit-eu` or any other existing database.
@@ -88,7 +88,7 @@ Evidence contains names, IDs needed for rendering, state labels, plan/journal/po
 
 Still outside this bootstrap:
 
-- application D1 schema migration execution (the current reviewed release suffix is `0027–0039` and is applied by the production release workflow);
+- application D1 schema migration execution (the current reviewed release suffix is `0027–0040` and is applied by the production release workflow);
 - the existing originals bucket and intake PII key rotation;
 - the derivatives bucket lifecycle, three shared HMAC prerequisites, and Certificate Manager validation DNS record owned by the existing private-AI prerequisite workflow;
 - private-AI Tunnel, Workers VPC Service, runtime secrets, existing private-AI Worker, and live TLS capability proof;

@@ -13,7 +13,21 @@ export type SupportMessage = {
   readerLanguageTag: string;
   translation: SupportMessageTranslation | null;
 };
-export type SupportRequest = { id: string; kind: "document" | "question"; text: string; createdAt: string };
+export type SupportRequest = {
+  id: string;
+  kind: "document" | "question";
+  requestKind: "question" | "document" | "page" | "readable_copy";
+  text: string;
+  status: "open" | "answered_pending_review";
+  packageId: string | null;
+  documentKey: string | null;
+  pageId: string | null;
+  responseUploadSessionId: string | null;
+  responseText: string | null;
+  dueOn: string | null;
+  createdAt: string;
+  answeredAt: string | null;
+};
 export type SupportConversation = {
   messages: SupportMessage[];
   requests: SupportRequest[];

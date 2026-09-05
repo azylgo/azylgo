@@ -18,6 +18,9 @@
 .actions .send { background: #176bff; border-color: #176bff; color: #fff; display: inline-flex; align-items: center; gap: 1rem; font-weight: 750; }
 .notice { margin: 0; padding: .8rem 1rem; background: #edf4ff; border-inline-start: 3px solid #176bff; line-height: 1.5; }
 .request { padding: 1rem; border: 1px solid #d92d20; border-inline-start-width: 4px; border-radius: .75rem; background: #fff8f6; }
+.request time { display: block; margin-block-start: .55rem; color: #5d6670; font-size: .85rem; }
+.request blockquote { margin: .8rem 0 0; padding: .75rem 1rem; border-inline-start: 3px solid #176bff; background: #fff; white-space: pre-wrap; }
+.responseReference { color: #334c61; font-size: .85rem; }
 .request a, .request button { display: inline-flex; margin-block-start: .75rem; margin-inline-end: .75rem; align-items: center; min-height: 44px; }
 .error { padding: 1rem; background: #fff1ef; border: 1px solid #d92d20; border-radius: .6rem; }
 .shell :is(button,a,textarea,select):focus-visible { outline: 3px solid #e08a00; outline-offset: 3px; }

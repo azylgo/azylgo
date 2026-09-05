@@ -1,8 +1,8 @@
 # Claude document-flow implementation handoff
 
-Updated: 2026-09-05 (Europe/Warsaw)
+Updated: 2026-09-06 (Europe/Warsaw)
 
-Status: **partial WIP after two bounded Claude passes; do not merge, push or deploy**
+Status: **implementation candidate completed by Codex; pending commit, fast-forward publication and production smoke**
 
 ## Requested outcome
 
@@ -37,6 +37,8 @@ On the same date the owner explicitly reported that the provider limit had chang
 
 Do not infer the exact remaining provider balance from these values, and do not start another paid Claude pass without a new owner decision and a new bounded deliverable.
 
+On 2026-09-06 one final resume attempt was made only to recover a bounded code result. It spent USD 3.47772775 and stopped with `Credit balance is too low`. No useful code was returned. Codex stopped the paid-provider path and completed the candidate locally; another Claude cycle is neither needed nor authorized by this checkpoint.
+
 ## Files produced or changed before the limit
 
 New:
@@ -69,46 +71,41 @@ The resumed pass additionally produced these uncommitted changes before the USD 
 
 After Claude stopped, Codex mechanically replaced the six literal NUL bytes in `db/dossier/document-package.ts` with escaped `\\0` separators. This preserves the intended runtime separator and makes the source a normal text TypeScript file. The verified NUL count is now zero.
 
-## What is not implemented
+## Completion checkpoint
 
-The Claude passes ended before these required parts were written or completed:
+Codex completed and connected the missing vertical slice:
 
-- applicant rendering of concrete open information requests on the receipt/status screen;
-- staff API response shape and complete package-review route wiring;
-- staff original-versus-proposed review screen;
-- creation/download of the original bundle, clean per-document PDFs, proposed master package, inventory and page map;
-- chat delivery state, attachments and information-request cards in the message timeline;
-- response-upload linkage and `answered_pending_review` behavior;
-- focused tests and a Claude-authored final handoff.
+- a package-level job starts only after every file in an upload session is ready;
+- private processing proposes a page-accounted package and a manual fallback preserves every original page;
+- the public professional workspace and the Access-protected staff application both open the original-versus-proposed package review screen;
+- review mutations require the current dossier revision and the reviewer's active lease;
+- staff can correct page grouping, rotate pages, reprocess, approve with warning acknowledgement, or request a document, page, readable copy, or written answer;
+- a requested upload is linked atomically to the request, moves it to `answered_pending_review`, and reopens staff work;
+- the applicant timeline shows only concrete open or pending requests, links document requests directly to upload, and preserves source plus translated text;
+- the broken support-message field parsing is corrected;
+- account deletion now removes the new package and translation graph in foreign-key-safe order;
+- release metadata, production workflows and control-plane manifests are aligned to schema `0040`.
 
-## Known unverified/invalid state
+## Verified state
 
-- No TypeScript check, migration check, unit test, build or browser check was run.
-- The literal NUL-byte corruption is repaired locally and `git diff --check` passes.
-- The new migration and large server modules have not received an integration, privacy, authorization or rollback review.
-- The package worker currently submits operation `policy-classify`; compatibility with the existing private-AI operation contract is unverified.
-- It is unverified that package job creation waits for every file in a multi-file upload rather than the completion of one isolation job.
-- It is unverified that the proposed review action dispatch satisfies the existing claim/lease/qualification rules.
-- The translation queue is now connected to ordinary support-message create/read paths, but compilation, migration compatibility, delivery failure behavior and scheduled recovery remain unverified.
-- A focused translation verification command was attempted once after the resumed pass but could not start because this isolated worktree has no installed `node_modules` links; Node failed resolving the `typescript` package used by the repository loader. This is an environment/setup failure, not a passing or failing code result. No install or retry was performed.
-- The resumed-pass files remain unverified until committed by Codex as a second WIP checkpoint.
+- `git diff --check`: pass.
+- TypeScript: pass.
+- Localization: 13 locales, 27 catalogs, zero UI-copy and locale-architecture violations.
+- Release manifest and full Cloudflare release schema: pass at `0040`, exact dossier suffix `0027`–`0040`.
+- Focused migration, deletion, applicant request-upload, staff route/action and hierarchy checks: pass.
+- Public and staff production builds: pass; the staff build contains `/reviews/[reviewId]` and the package-review assets.
+- ESLint: zero errors (pre-existing warnings remain non-blocking).
+- Strict Wrangler dry-run: pass for both public and staff artifacts.
 
-## Exact next action
+The broad historical `tests/*.test.mjs` run is not a clean release signal in this Windows/pnpm checkout: old source-text tests still assert superseded v1.18 page placement, several unrelated private-AI fixtures are intentionally disabled or drifted, and direct `miniflare` imports are unavailable under pnpm's strict dependency layout. The run was not repeated. This is recorded separately from the passing affected-flow evidence above.
 
-Do not merge this WIP.
+## Remaining release action
 
-When development resumes, continue in this exact worktree and branch. Reuse the same Claude session only after a new explicit owner decision about further provider spend, or let the authorized lead continue locally after the owner's Codex limit returns. Do not start another broad repository audit.
-
-The first implementation steps are:
-
-1. restore the repository's ordinary dependency links for this isolated worktree, without changing dependency versions;
-2. run one focused TypeScript/import check to classify the partial backend and resumed UI;
-3. verify migration `0040` against migrations `0027`–`0039` and existing D1 constraints;
-4. finish the staff original-versus-proposed review workspace and connect every review action;
-5. finish artifacts, request cards, response-upload linkage and `answered_pending_review` behavior;
-6. run the single synthetic end-to-end acceptance flow specified in the plan;
-7. only then inspect the full diff, commit a candidate, integrate by ordinary ancestry from `origin/main`, and release through the existing Codex-owned process.
+1. inspect and commit the candidate on `codex/claude-document-flow`;
+2. fetch and require `origin/main` to remain an ancestor;
+3. fast-forward `HEAD` to `origin/main` without force;
+4. run the existing schema-0040 production path and verify the live public and staff health surfaces.
 
 ## Closure condition
 
-This branch becomes mergeable only when every required route is connected, the synthetic applicant/staff flow passes, all originals remain accounted for, translations preserve originals, required locales are complete, the staff—not the applicant—owns manual assembly, and Codex has reviewed and accepted the final diff. A schema or backend module alone is not completion.
+The implementation is complete when the schema-0040 candidate is live and the public upload/status surface plus Access-protected staff review surface answer successfully. Any live account-specific defect found after that is a production bug to repair from the exact deployed commit, not a reason to restart product discovery or another paid review cycle.

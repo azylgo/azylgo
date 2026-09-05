@@ -25,7 +25,7 @@ const CURRENT_RELEASE_VERSION_ID = "22222222-2222-4222-8222-222222222222";
 const FOREIGN_VERSION_ID = "33333333-3333-4333-8333-333333333333";
 const CURRENT_BUILD_SHA = "a".repeat(40);
 const CURRENT_RELEASE_TAG = "v1";
-const CURRENT_RELEASE_MESSAGE = `AzylGo v1 package 1.0.0 schema 0026 ${CURRENT_BUILD_SHA}`;
+const CURRENT_RELEASE_MESSAGE = `AzylGo v1 package 1.0.0 schema 0040 ${CURRENT_BUILD_SHA}`;
 
 function activeDeployment({ versionId = BASELINE_VERSION_ID, percentage = 100 } = {}) {
   return { versions: [{ version_id: versionId, percentage }] };
@@ -672,7 +672,7 @@ test("production workflow uses the exact v1 release gates and status contract", 
   assert.match(workflow, /statuses: write/);
   assert.match(workflow, /AZYLGO_PRODUCT_VERSION: "v1"/);
   assert.match(workflow, /AZYLGO_PACKAGE_VERSION: "1\.0\.0"/);
-  assert.match(workflow, /AZYLGO_SCHEMA_VERSION: "0026"/);
+  assert.match(workflow, /AZYLGO_SCHEMA_VERSION: "0040"/);
   assert.match(workflow, /npm run check:i18n/);
   assert.match(workflow, /node scripts\/verify-release\.mjs/);
   assert.match(workflow, /npm run build/);

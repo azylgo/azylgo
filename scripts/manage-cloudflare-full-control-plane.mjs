@@ -45,6 +45,7 @@ const APPLICATION_MIGRATIONS = Object.freeze([
   "0037_dossier_admin_exports_and_delivery.sql",
   "0038_dossier_document_assembly.sql",
   "0039_dossier_grounded_drafting.sql",
+  "0040_dossier_document_packages_and_translation.sql",
 ]);
 
 function invariant(condition, message) {
@@ -166,7 +167,7 @@ export function verifyFullControlPlaneSpec(spec) {
     jurisdiction: "eu",
     readReplication: "disabled",
     idEnvironment: "AZYLGO_CORE_D1_ID",
-    schemaVersion: "0039",
+    schemaVersion: "0040",
     reviewedMigrations: [...APPLICATION_MIGRATIONS],
     authority: "existing-core-database",
   });

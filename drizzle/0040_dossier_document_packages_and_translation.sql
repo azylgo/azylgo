@@ -225,22 +225,50 @@ CREATE TABLE IF NOT EXISTS dossier_comment_translations (
 CREATE INDEX IF NOT EXISTS dossier_comment_translation_queue_idx
   ON dossier_comment_translations(status, lease_expires_at, created_at, id);
 --> statement-breakpoint
-ALTER TABLE dossier_information_requests ADD COLUMN request_kind TEXT NOT NULL DEFAULT 'question';
+-- SQLite cannot widen an existing CHECK constraint in place. Rebuild the
+-- request table once here so an uploaded answer can enter the staff-review
+-- state without weakening the original foreign-key and envelope checks.
+CREATE TABLE dossier_information_requests_v2 (
+  id TEXT PRIMARY KEY,
+  dossier_id TEXT NOT NULL,
+  review_item_id TEXT,
+  requested_by_staff_id TEXT NOT NULL,
+  request_encrypted TEXT NOT NULL CHECK (request_encrypted LIKE 'ag1.%'),
+  response_encrypted TEXT CHECK (response_encrypted IS NULL OR response_encrypted LIKE 'ag1.%'),
+  status TEXT NOT NULL DEFAULT 'open'
+    CHECK (status IN ('open','answered','answered_pending_review','closed','cancelled')),
+  revision INTEGER NOT NULL DEFAULT 1 CHECK (revision >= 1),
+  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  answered_at TEXT,
+  request_kind TEXT NOT NULL DEFAULT 'question'
+    CHECK (request_kind IN ('question','document','page','readable_copy')),
+  package_id TEXT,
+  document_key TEXT,
+  page_id TEXT,
+  response_upload_session_id TEXT,
+  review_item_target_kind TEXT,
+  due_on TEXT,
+  FOREIGN KEY (dossier_id) REFERENCES dossiers(id),
+  FOREIGN KEY (review_item_id) REFERENCES dossier_review_items(id),
+  FOREIGN KEY (requested_by_staff_id) REFERENCES staff_identities(id),
+  FOREIGN KEY (package_id) REFERENCES dossier_document_packages(id),
+  FOREIGN KEY (page_id) REFERENCES dossier_pages(id),
+  FOREIGN KEY (response_upload_session_id) REFERENCES dossier_upload_sessions(id),
+  CHECK (due_on IS NULL OR due_on GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]')
+);
 --> statement-breakpoint
-ALTER TABLE dossier_information_requests ADD COLUMN package_id TEXT
-  REFERENCES dossier_document_packages(id);
+INSERT INTO dossier_information_requests_v2 (
+  id, dossier_id, review_item_id, requested_by_staff_id, request_encrypted,
+  response_encrypted, status, revision, created_at, updated_at, answered_at
+)
+SELECT id, dossier_id, review_item_id, requested_by_staff_id, request_encrypted,
+  response_encrypted, status, revision, created_at, updated_at, answered_at
+FROM dossier_information_requests;
 --> statement-breakpoint
-ALTER TABLE dossier_information_requests ADD COLUMN document_key TEXT;
+DROP TABLE dossier_information_requests;
 --> statement-breakpoint
-ALTER TABLE dossier_information_requests ADD COLUMN page_id TEXT
-  REFERENCES dossier_pages(id);
---> statement-breakpoint
-ALTER TABLE dossier_information_requests ADD COLUMN response_upload_session_id TEXT
-  REFERENCES dossier_upload_sessions(id);
---> statement-breakpoint
-ALTER TABLE dossier_information_requests ADD COLUMN review_item_target_kind TEXT;
---> statement-breakpoint
-ALTER TABLE dossier_information_requests ADD COLUMN due_on TEXT;
+ALTER TABLE dossier_information_requests_v2 RENAME TO dossier_information_requests;
 --> statement-breakpoint
 CREATE INDEX IF NOT EXISTS dossier_information_request_package_idx
   ON dossier_information_requests(dossier_id, package_id, status, created_at);

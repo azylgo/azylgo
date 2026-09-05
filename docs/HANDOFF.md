@@ -56,7 +56,7 @@ protected-mail snapshots and live-smoke cleanup evidence remain in the linked
 - Public release: `v1`
 - Package version: `1.0.0`
 - Release date: `2026-08-27`
-- Required schema: `0039`
+- Required schema: `0040`
 - Minimum code rollback commit: `b3c18dc70192d5788d922162c9bed5f485823a33`
 - Historical working branch at handoff creation: `codex/v1`; do not use it as a new integration base
 - Onboarding baseline commit at handoff creation: `5a6651fdd62ff7eca54a08c7946713d585375bea`; this is not the final v1 or deployed SHA.

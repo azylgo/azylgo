@@ -164,10 +164,24 @@ export async function readPackageReview(db: D1Database, input: {
     db.prepare(`SELECT id, warning_kind, severity, page_id, document_key, detail_encrypted
       FROM dossier_document_package_warnings WHERE package_id = ? ORDER BY created_at, id`
     ).bind(input.packageId).all<Record<string, unknown>>(),
-    db.prepare(`SELECT id, request_kind, status, document_key, page_id,
-        response_upload_session_id, due_on, created_at, answered_at
-      FROM dossier_information_requests WHERE package_id = ? ORDER BY created_at, id`
-    ).bind(input.packageId).all<Record<string, unknown>>(),
+    db.prepare(`SELECT request.id, request.request_encrypted, request.response_encrypted,
+        request.request_kind, request.status, request.document_key, request.page_id,
+        request.response_upload_session_id, request.due_on, request.created_at,
+        request.answered_at,
+        (SELECT response_package.id FROM dossier_document_packages response_package
+          WHERE response_package.upload_session_id = request.response_upload_session_id
+            AND response_package.status <> 'superseded'
+          ORDER BY response_package.version DESC LIMIT 1) AS response_package_id,
+        (SELECT response_review.id FROM dossier_review_items response_review
+          JOIN dossier_document_packages response_package
+            ON response_package.id = response_review.target_id
+          WHERE response_package.upload_session_id = request.response_upload_session_id
+            AND response_review.target_kind = ?
+            AND response_review.status IN ('open','claimed')
+          ORDER BY response_package.version DESC LIMIT 1) AS response_review_id
+      FROM dossier_information_requests request
+      WHERE request.package_id = ? ORDER BY request.created_at, request.id`
+    ).bind(PACKAGE_REVIEW_TARGET_KIND, input.packageId).all<Record<string, unknown>>(),
   ]);
   const keyring = await dossierKeyring();
   return {
@@ -242,16 +256,39 @@ export async function readPackageReview(db: D1Database, input: {
         detail: detail.detail,
       };
     })),
-    requests: requests.results.map((row) => ({
-      id: row.id,
-      kind: row.request_kind,
-      status: row.status,
-      documentKey: row.document_key,
-      pageId: row.page_id,
-      responseUploadSessionId: row.response_upload_session_id,
-      dueOn: row.due_on,
-      createdAt: row.created_at,
-      answeredAt: row.answered_at,
+    requests: await Promise.all(requests.results.map(async (row) => {
+      const request = await decryptDossierJson<{ text?: string }>(
+        String(row.request_encrypted),
+        {
+          dossierId: input.dossierId,
+          kind: "support_request",
+          id: String(row.id),
+          version: 1,
+        },
+        keyring,
+      ).catch(() => ({ text: "" }));
+      return {
+        id: row.id,
+        kind: row.request_kind,
+        status: row.status,
+        text: request.text ?? "",
+        responseText: row.response_encrypted
+          ? await decryptDossierText(String(row.response_encrypted), {
+              dossierId: input.dossierId,
+              kind: "support_response",
+              id: String(row.id),
+              version: 1,
+            }, keyring)
+          : null,
+        documentKey: row.document_key,
+        pageId: row.page_id,
+        responseUploadSessionId: row.response_upload_session_id,
+        responsePackageId: row.response_package_id,
+        responseReviewId: row.response_review_id,
+        dueOn: row.due_on,
+        createdAt: row.created_at,
+        answeredAt: row.answered_at,
+      };
     })),
   };
 }
@@ -381,6 +418,10 @@ export async function correctDocumentPackage(context: PackageReviewContext) {
     supersedesPackageId: stored.id,
     mutationId: mutation,
   });
+  await context.db.prepare(`UPDATE dossier_review_claims SET status = 'released',
+      released_at = CURRENT_TIMESTAMP
+    WHERE review_item_id = ? AND staff_id = ? AND status = 'active'`
+  ).bind(context.review.id, context.principal.id).run();
   await auditPackage(context, {
     action: "document_package.corrected",
     targetId: created.packageId,
@@ -443,10 +484,11 @@ export async function approveDocumentPackage(context: PackageReviewContext) {
   const processingJobs: string[] = [];
   const createdDocuments: Array<{ id: string; versionId: string; documentKey: string }> = [];
   for (const document of current.documents) {
+    const currentDocumentKey = String(document.documentKey);
     const documentId = opaqueId("doc");
     const versionId = opaqueId("docv");
     const pageVersionIds = current.pages
-      .filter((page) => page.documentKey === document.documentKey)
+      .filter((page) => page.documentKey === currentDocumentKey)
       .sort((left, right) => Number(left.position) - Number(right.position))
       .map((page) => String(page.pageVersionId));
     if (!pageVersionIds.length) continue;
@@ -459,11 +501,11 @@ export async function approveDocumentPackage(context: PackageReviewContext) {
     const manifestJson = canonicalJson({
       packageId: stored.id,
       packageVersion: stored.version,
-      documentKey: document.documentKey,
+      documentKey: currentDocumentKey,
       pageVersionIds,
     });
     const normalizedPdfJobId = opaqueId("job");
-    const firstPage = current.pages.find((page) => page.documentKey === document.documentKey)!;
+    const firstPage = current.pages.find((page) => page.documentKey === currentDocumentKey)!;
     statements.push(
       context.db.prepare(`INSERT INTO dossier_documents
           (id, dossier_id, status, created_by_account_id)
@@ -503,7 +545,7 @@ export async function approveDocumentPackage(context: PackageReviewContext) {
       canonicalJson({ documentVersionId: versionId, pageVersionIds }), versionId,
     ));
     processingJobs.push(normalizedPdfJobId);
-    createdDocuments.push({ id: documentId, versionId, documentKey: document.documentKey });
+    createdDocuments.push({ id: documentId, versionId, documentKey: currentDocumentKey });
   }
   statements.push(
     context.db.prepare(`UPDATE dossier_review_items
@@ -603,6 +645,7 @@ export async function requestPackageMaterial(context: PackageReviewContext) {
     kind: requestKind === "question" ? "question" : "document",
     requestKind,
     text,
+    commentId: messageId,
   }, {
     dossierId: context.review.dossier_id,
     kind: "support_request",

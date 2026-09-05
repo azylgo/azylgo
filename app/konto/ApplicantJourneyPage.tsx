@@ -1,8 +1,8 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
-import { getIntakeDocumentState } from "../../db/intake-documents";
+import { getIntakeDocumentState, type IntakeDocumentState } from "../../db/intake-documents";
 import { getIntakeR1State } from "../../db/intake-r1";
-import { getLifeToLawState } from "../../db/life-to-law";
+import { getLifeToLawState, type LifeToLawState } from "../../db/life-to-law";
 import { ensureAccount, isIntakeR1SelfAccount } from "../../db/portal";
 import { getPortalUser } from "../../lib/portal-auth";
 import { isIntakeR1Enabled } from "../../lib/intake-r1-feature";
@@ -29,22 +29,12 @@ export default async function ApplicantJourneyPage({
     return <IntakeR1SituationCorrection initialLocale={locale} initialState={intake} />;
   }
 
+  let loaded: readonly [IntakeDocumentState, LifeToLawState] | null = null;
   try {
-    const [documents, lifeToLaw] = await Promise.all([
+    loaded = await Promise.all([
       getIntakeDocumentState(user, account),
       isLifeToLawEnabled() ? getLifeToLawState(user, account) : Promise.resolve({ sessions: [] }),
     ]);
-    return (
-      <AccountWorkspaceR2
-        initialLocale={locale}
-        initialIntakeState={intake}
-        initialDocumentState={documents}
-        initialLifeToLawState={lifeToLaw}
-        initialView={view}
-        intakeEnabled={isIntakeR1Enabled()}
-        lifeToLawEnabled={isLifeToLawEnabled()}
-      />
-    );
   } catch {
     console.error(JSON.stringify({ event: "account.journey_load_failed" }));
     const copy = accountStatusR1Messages(locale);
@@ -58,4 +48,16 @@ export default async function ApplicantJourneyPage({
       </section>
     );
   }
+  const [documents, lifeToLaw] = loaded;
+  return (
+    <AccountWorkspaceR2
+      initialLocale={locale}
+      initialIntakeState={intake}
+      initialDocumentState={documents}
+      initialLifeToLawState={lifeToLaw}
+      initialView={view}
+      intakeEnabled={isIntakeR1Enabled()}
+      lifeToLawEnabled={isLifeToLawEnabled()}
+    />
+  );
 }

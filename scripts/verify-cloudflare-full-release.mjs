@@ -26,12 +26,13 @@ export const DOSSIER_MIGRATION_FILES = Object.freeze([
   "0037_dossier_admin_exports_and_delivery.sql",
   "0038_dossier_document_assembly.sql",
   "0039_dossier_grounded_drafting.sql",
+  "0040_dossier_document_packages_and_translation.sql",
 ]);
 
 const INFRA_DIR = new URL("../infra/cloudflare/", import.meta.url);
 const REPOSITORY_ROOT = new URL("../", import.meta.url);
 const DRIZZLE_DIR = new URL("../drizzle/", import.meta.url);
-const EXPECTED_SCHEMA_VERSION = "0039";
+const EXPECTED_SCHEMA_VERSION = "0040";
 const PRIVATE_AI_WORKER = "azylgo-private-ai-eu";
 const EXPECTED_CONFIG_IDENTITIES = Object.freeze(new Map([
   ["audit.wrangler.jsonc", ["azylgo-audit-eu", "../../worker/audit-entry.ts"]],
@@ -84,7 +85,7 @@ export async function verifyDossierMigrationState() {
   assert.deepEqual(
     migrationFiles.filter((name) => Number.parseInt(name.slice(0, 4), 10) >= 27),
     DOSSIER_MIGRATION_FILES,
-    "dossier migration suffix must be the exact continuous 0027-0039 sequence",
+    "dossier migration suffix must be the exact continuous 0027-0040 sequence",
   );
   const journalTags = (journal.entries ?? [])
     .filter((entry) => Number(entry.idx) >= 27)
@@ -92,7 +93,7 @@ export async function verifyDossierMigrationState() {
   assert.deepEqual(
     journalTags,
     DOSSIER_MIGRATION_FILES,
-    "Drizzle journal must record the exact continuous 0027-0039 dossier suffix",
+    "Drizzle journal must record the exact continuous 0027-0040 dossier suffix",
   );
   return Object.freeze({
     schemaVersion: EXPECTED_SCHEMA_VERSION,

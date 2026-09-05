@@ -136,7 +136,7 @@ function exactResourceSummary(resources) {
     jurisdiction: "eu",
     readReplication: "disabled",
     idEnvironment: "AZYLGO_CORE_D1_ID",
-    schemaVersion: "0039",
+    schemaVersion: "0040",
     reviewedMigrations: [
       "0027_dossier_core_and_legacy_links.sql",
       "0028_dossier_documents_and_provenance.sql",
@@ -151,6 +151,7 @@ function exactResourceSummary(resources) {
       "0037_dossier_admin_exports_and_delivery.sql",
       "0038_dossier_document_assembly.sql",
       "0039_dossier_grounded_drafting.sql",
+      "0040_dossier_document_packages_and_translation.sql",
     ],
     authority: "existing-core-database",
   }), "Cloudflare application D1 release contract is invalid.");
@@ -386,8 +387,8 @@ export function assembleFullReleaseAttestation({
     r2PublicAccessDisabled: true,
     r2EuJurisdictionVerified: true,
     derivativesMultipartAbortLifecycleActive: true,
-    applicationSchemaVersion: "0039",
-    reviewedApplicationMigrations: { first: "0027", last: "0039", count: 13 },
+    applicationSchemaVersion: "0040",
+    reviewedApplicationMigrations: { first: "0027", last: "0040", count: 14 },
     auditObjectLockActive: true,
     emailSenderVerified: true,
     queuesAndDlqsCreated: true,

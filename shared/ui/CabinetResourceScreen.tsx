@@ -81,7 +81,6 @@ export default function CabinetResourceScreen({
 
   useEffect(() => {
     const controller = new AbortController();
-    setState({ kind: "loading" });
     cabinetGet<LoadedData>(endpoint, controller.signal)
       .then((response) => {
         if (!controller.signal.aborted) {
@@ -98,7 +97,10 @@ export default function CabinetResourceScreen({
     return () => controller.abort();
   }, [endpoint, attempt]);
 
-  const retry = useCallback(() => setAttempt((value) => value + 1), []);
+  const retry = useCallback(() => {
+    setState((current) => current.kind === "ready" ? current : { kind: "loading" });
+    setAttempt((value) => value + 1);
+  }, []);
   const items = useMemo(() => state.kind === "ready" ? collectionItems(state.data) : null, [state]);
   const commandVisible = state.kind === "ready" && command && (
     !command.whenStatus

@@ -92,11 +92,31 @@ export default function SupportConversationPanel({ locale, dossierId }: { locale
     {failed && <div className={styles.error} role="alert"><p>{common.common.errorTitle}</p><button type="button" onClick={() => void refresh().catch(() => setFailed(true))}>{common.common.retry}</button></div>}
     {!data && !failed && <p role="status">{common.common.loading}</p>}
     {data?.requests.map(request => <div className={styles.request} key={request.id}>
-      <strong>{request.kind === "document" ? copy.requestDocument : copy.requestAnswer}</strong><p>{request.text}</p>
-      {!staff && request.kind === "document" && <Link href="/konto/dokumenty/nowe">{common.actions.addDocuments}</Link>}
-      <button type="button" disabled={busy} onClick={() => staff ? void closeRequest(request.id) : (setAnswerRequestId(request.id), input.current?.focus())}>
-        {staff ? copy.closeRequest : copy.reply}
-      </button>
+      <strong>{request.kind === "document" ? copy.requestDocument : copy.requestAnswer}</strong>
+      <p>{request.text}</p>
+      {request.dueOn && <time dateTime={request.dueOn}>{request.dueOn}</time>}
+      {!staff && request.status === "answered_pending_review" && (
+        <p className={styles.notice} role="status">{common.actions.uploadComplete}</p>
+      )}
+      {staff && request.responseText && <blockquote dir="auto">{request.responseText}</blockquote>}
+      {staff && request.responseUploadSessionId && (
+        <p className={styles.responseReference}>{common.actions.uploadComplete}: <bdi>{request.responseUploadSessionId}</bdi></p>
+      )}
+      {!staff && request.kind === "document" && request.status === "open" && (
+        <Link href={`/konto/dokumenty/nowe?requestId=${encodeURIComponent(request.id)}`}>
+          {common.actions.addDocuments}
+        </Link>
+      )}
+      {!staff && request.kind === "question" && request.status === "open" && (
+        <button type="button" disabled={busy} onClick={() => { setAnswerRequestId(request.id); input.current?.focus(); }}>
+          {copy.reply}
+        </button>
+      )}
+      {staff && (
+        <button type="button" disabled={busy} onClick={() => void closeRequest(request.id)}>
+          {copy.closeRequest}
+        </button>
+      )}
     </div>)}
     {data?.nextCursor && <button type="button" onClick={() => void refresh(undefined, data.nextCursor ?? undefined).catch(() => setFailed(true))}>{copy.older}</button>}
     <ol className={styles.messages} aria-label={copy.team} aria-live="polite" aria-relevant="additions">

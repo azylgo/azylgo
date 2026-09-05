@@ -6,6 +6,7 @@ import { cabinetMessages } from "../../shared/i18n/cabinet";
 import { useCabinetLocale } from "../../shared/ui/CabinetLocaleContext";
 import CabinetResourceScreen from "../../shared/ui/CabinetResourceScreen";
 import DocumentViewerScreen from "../konto/documents/DocumentViewerScreen";
+import ProfessionalPackageReviewScreen from "./ProfessionalPackageReviewScreen";
 import ProfessionalReviewScreen from "./ProfessionalReviewScreen";
 
 type ProfessionalSpec = {
@@ -48,6 +49,9 @@ export default function ProfessionalRoute({ segments }: { segments: string[] }) 
   const locale = useCabinetLocale();
   if (segments.length === 1 && segments[0] === "przeglady") {
     return <ProfessionalReviewScreen locale={locale} />;
+  }
+  if (segments.length === 2 && segments[0] === "przeglady" && safeId(segments[1])) {
+    return <ProfessionalPackageReviewScreen locale={locale} reviewId={segments[1]} />;
   }
   const copy = cabinetMessages(locale);
   const spec = routeFor(segments);

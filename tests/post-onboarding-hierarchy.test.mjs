@@ -179,7 +179,7 @@ test("every locale preserves no and unknown as independent language", () => {
   }
 });
 
-test("account consumers use the policy and the API seed is blocked before both axes exist", async () => {
+test("account keeps the policy for routing but renders the document-first empty state", async () => {
   const [home, workspace, storage] = await Promise.all([
     read("../app/konto/AccountHomeR2.tsx"),
     read("../app/konto/AccountWorkspaceR2.tsx"),
@@ -189,10 +189,12 @@ test("account consumers use the policy and the API seed is blocked before both a
   assert.match(workspace, /resolvePostOnboardingPolicy\(intakeState\.input/);
   assert.match(workspace, /target === "detention"[\s\S]*\/sprawa\/detencja/);
   assert.match(workspace, /if \(!policy\)[\s\S]*\/onboarding/);
-  assert.match(home, /postOnboardingHierarchyMessages\(locale, policy\)/);
-  assert.match(home, /onOpenPrimary\(policy\.primaryTarget\)/);
-  assert.match(home, /data-priority=\{policy\.priority\}/);
-  assert.doesNotMatch(home, /const primary = \{ label: messages\.eventAction/);
+  assert.match(home, /activeDocumentCount\(documentState\) === 0/);
+  assert.match(home, /onOpenPrimary\("documents"\)/);
+  assert.match(home, /SupportAttention/);
+  assert.match(home, /href="\/konto\/wiadomosci"/);
+  assert.doesNotMatch(home, /postOnboardingHierarchyMessages|policy\.primaryTarget|data-priority/);
+  assert.doesNotMatch(home, /urgent detention branch[^\n]*button/);
   assert.match(storage, /getPostOnboardingState\(intake\.input\)[\s\S]*ONBOARDING_REQUIRED/);
   assert.match(storage, /intake\.status !== "documents"/);
   assert.match(storage, /ONBOARDING_REQUIRED[\s\S]*const seed = intakeSeed/);

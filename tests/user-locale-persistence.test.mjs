@@ -84,14 +84,16 @@ test("all 13 locales have equal chrome copy and the account selector reloads onl
 test("authenticated server surfaces use D1 locale and deletion notice uses an exact allowlist", async () => {
   const layout = await readFile(new URL("../app/layout.tsx", import.meta.url), "utf8");
   const landing = await readFile(new URL("../app/page.tsx", import.meta.url), "utf8");
-  const account = await readFile(new URL("../app/konto/page.tsx", import.meta.url), "utf8");
+  const account = await readFile(new URL("../app/konto/ApplicantJourneyPage.tsx", import.meta.url), "utf8");
+  const accountLayout = await readFile(new URL("../app/konto/layout.tsx", import.meta.url), "utf8");
   const form = await readFile(new URL("../app/components/AuthForm.tsx", import.meta.url), "utf8");
   assert.match(layout, /resolveAuthPageLocale\(undefined, user\)/);
   assert.match(layout, /\{chrome\.skipLink\}/);
   assert.match(account, /resolveAuthPageLocale\(undefined, user\)/);
-  assert.match(account, /const helperLocale = \(await resolveAuthPageLocale\(undefined, user\)\)\.locale/);
-  assert.match(account, /AccountLocaleSelect/);
-  assert.match(account, /supportsAzylGoCapability\("legacyWorkspace", locale\)/);
+  assert.match(account, /const locale = \(await resolveAuthPageLocale\(undefined, user\)\)\.locale/);
+  assert.match(accountLayout, /AccountLocaleSelect/);
+  assert.match(accountLayout, /resolveAuthPageLocale\(undefined, user\)/);
+  assert.match(account, /isLifeToLawEnabled\(\)/);
   assert.doesNotMatch(account, /locale === "pl"/);
   assert.match(landing, /params\.accountDeletion === "pending"/);
   assert.match(landing, /forcePicker \|\| language\.pickerRequired/);

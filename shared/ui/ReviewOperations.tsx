@@ -1,9 +1,11 @@
 "use client";
 
+import Link from "next/link";
 import { useState, type FormEvent } from "react";
 import type { AzylGoLocale } from "../../lib/azylgo-locale";
 import { staffAdminActionMessages } from "../../staff/i18n/admin-actions";
 import { cabinetMessages } from "../i18n/cabinet";
+import { documentPackageMessages } from "../i18n/document-package";
 import { reviewActionMessages } from "../i18n/review-actions";
 import type { CabinetVersion } from "../contracts/cabinet";
 import { CabinetApiError, cabinetCommand } from "./cabinet-api";
@@ -59,13 +61,16 @@ export default function ReviewOperations({
   locale,
   reviews,
   onChanged,
+  reviewBasePath = "/profesjonalista/przeglady",
 }: {
   locale: AzylGoLocale;
   reviews: readonly UnknownRecord[];
   onChanged: () => void;
+  reviewBasePath?: string;
 }) {
   const adminCopy = staffAdminActionMessages(locale);
   const common = cabinetMessages(locale).common;
+  const packageCopy = documentPackageMessages(locale);
   const copy = reviewActionMessages(locale);
   const [leases, setLeases] = useState<Record<string, Lease>>({});
   const [state, setState] = useState<MutationState>({ kind: "idle" });
@@ -154,6 +159,8 @@ export default function ReviewOperations({
           const lease = leases[reviewId];
           const busy = state.kind === "submitting" && state.reviewId === reviewId;
           const claimedBySelf = review.claimedBySelf === true || review.claimed_by_self === true;
+          const packageReview = text(review, "targetKind") === "document_package"
+            || text(review, "target_kind") === "document_package";
           return (
             <li className={styles.card} key={reviewId}>
               <div className={styles.cardHeader}>
@@ -171,7 +178,11 @@ export default function ReviewOperations({
                   {state.error.requestId ? ` · ${common.requestReference}: ${state.error.requestId}` : ""}
                 </p>
               )}
-              {!lease ? (
+              {packageReview ? (
+                <Link className={styles.openReview} href={`${reviewBasePath}/${encodeURIComponent(reviewId)}`}>
+                  {packageCopy.proposed}
+                </Link>
+              ) : !lease ? (
                 <button
                   className={styles.button}
                   type="button"

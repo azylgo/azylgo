@@ -129,7 +129,7 @@ async function main() {
     const existing = await query(targetId, "SELECT name FROM sqlite_master WHERE type = 'table' AND substr(name, 1, 7) != 'sqlite_' AND substr(name, 1, 4) != '_cf_'");
     const directory = new URL("../drizzle/", import.meta.url);
     const files = (await readdir(directory)).filter((name) => /^\d{4}_[a-z0-9_]+\.sql$/.test(name)).sort();
-    requireValue(files.length === 40 && files.every((name, index) => Number(name.slice(0, 4)) === index), "EXACT_0000_TO_0039_MIGRATIONS_REQUIRED");
+    requireValue(files.length === 41 && files.every((name, index) => Number(name.slice(0, 4)) === index), "EXACT_0000_TO_0040_MIGRATIONS_REQUIRED");
     if (process.env.D1_COPY_OPERATION === "initialize-clean") {
     requireValue(existing.length === 0, "CLEAN_INITIALIZATION_REFUSES_NONEMPTY_DATABASE");
     await query(targetId, "CREATE TABLE d1_migrations (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT UNIQUE NOT NULL, applied_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL)");
@@ -160,7 +160,7 @@ async function main() {
     const receipt = {
       schemaVersion: "azylgo.core-d1-eu-initialization.v1", result: "clean-eu-ready-not-cut-over",
       sourceId, sourcePreserved: true, sourceDataRead: false, oldAccountsCopied: false,
-      targetId, targetName, jurisdiction: "eu", readReplication: "disabled", schema: "0039",
+      targetId, targetName, jurisdiction: "eu", readReplication: "disabled", schema: "0040",
       migrationsApplied: files.length, quickCheck, foreignKeyCheck: "ok", workerBindingsChanged: false, dataRecorded: false,
     };
     await writeFile("core-d1-eu-copy.json", `${JSON.stringify(receipt, null, 2)}\n`, { flag: "wx", mode: 0o600 });

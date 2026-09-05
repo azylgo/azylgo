@@ -355,6 +355,11 @@ export async function completeD1Anonymization(
       (SELECT id FROM dossier_review_items WHERE dossier_id = ?)` ).bind(d),
     db.prepare("DELETE FROM dossier_information_requests WHERE dossier_id = ?").bind(d),
     db.prepare("DELETE FROM dossier_review_items WHERE dossier_id = ?").bind(d),
+    db.prepare("DELETE FROM dossier_document_package_warnings WHERE dossier_id = ?").bind(d),
+    db.prepare("DELETE FROM dossier_document_package_pages WHERE dossier_id = ?").bind(d),
+    db.prepare("DELETE FROM dossier_document_package_documents WHERE dossier_id = ?").bind(d),
+    db.prepare("DELETE FROM dossier_document_package_runs WHERE dossier_id = ?").bind(d),
+    db.prepare("DELETE FROM dossier_document_packages WHERE dossier_id = ?").bind(d),
     db.prepare(`DELETE FROM dossier_draft_citations WHERE draft_version_id IN
       (SELECT version.id FROM dossier_draft_versions version JOIN dossier_drafts draft
        ON draft.id = version.draft_id WHERE draft.dossier_id = ?)` ).bind(d),
@@ -428,6 +433,7 @@ export async function completeD1Anonymization(
     db.prepare("DELETE FROM dossier_queue_assignments WHERE dossier_id = ?").bind(d),
     db.prepare("DELETE FROM dossier_jit_access WHERE dossier_id = ?").bind(d),
     db.prepare("DELETE FROM dossier_consents WHERE dossier_id = ?").bind(d),
+    db.prepare("DELETE FROM dossier_comment_translations WHERE dossier_id = ?").bind(d),
     db.prepare("DELETE FROM dossier_comments WHERE dossier_id = ?").bind(d),
     db.prepare("DELETE FROM dossier_tasks WHERE dossier_id = ?").bind(d),
     db.prepare("DELETE FROM dossier_ownership_history WHERE dossier_id = ?").bind(d),

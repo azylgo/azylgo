@@ -2,7 +2,7 @@ name: Owner break-glass full-cabinet production deploy
 
 # Manual, exceptional path for the owner to deploy the seven auxiliary/staff
 # Cloudflare Workers (audit, processing, export, deletion, maintenance,
-# notifications, staff) plus the public apex Worker for schema 0039, when the
+# notifications, staff) plus the public apex Worker for schema 0040, when the
 # regular `deploy-cloudflare-production.yml` path cannot be used. It skips
 # the full unit/lint/E2E gates but keeps every production safety invariant:
 # exact-SHA main checkout, live control-plane and private-ai preflight, a
@@ -47,7 +47,7 @@ on:
       confirmation:
         description: >-
           Must exactly equal: I AM THE AZYLGO OWNER. DEPLOY THE FULL-CABINET
-          BREAK-GLASS RELEASE FOR SCHEMA 0039.
+          BREAK-GLASS RELEASE FOR SCHEMA 0040.
         required: true
         type: string
       candidate_sha:
@@ -95,7 +95,7 @@ jobs:
         env:
           CONFIRMATION: ${{ inputs.confirmation }}
         run: |
-          test "$CONFIRMATION" = 'I AM THE AZYLGO OWNER. DEPLOY THE FULL-CABINET BREAK-GLASS RELEASE FOR SCHEMA 0039.'
+          test "$CONFIRMATION" = 'I AM THE AZYLGO OWNER. DEPLOY THE FULL-CABINET BREAK-GLASS RELEASE FOR SCHEMA 0040.'
           test "$AZYLGO_BUILD_SHA" = "$GITHUB_SHA"
       - uses: actions/checkout@v6
         with:
@@ -160,7 +160,7 @@ jobs:
         env:
           CONFIRMATION: ${{ inputs.confirmation }}
         run: |
-          test "$CONFIRMATION" = 'I AM THE AZYLGO OWNER. DEPLOY THE FULL-CABINET BREAK-GLASS RELEASE FOR SCHEMA 0039.'
+          test "$CONFIRMATION" = 'I AM THE AZYLGO OWNER. DEPLOY THE FULL-CABINET BREAK-GLASS RELEASE FOR SCHEMA 0040.'
           test "$AZYLGO_BUILD_SHA" = "$GITHUB_SHA"
       - uses: actions/checkout@v6
         with:
@@ -224,13 +224,13 @@ jobs:
             assertOwnedWorkerVersion(version, {
               expectedVersionId: active.versionId,
               expectedBuildSha: source, expectedTag: 'v1',
-              expectedMessage: `AzylGo v1 package 1.0.0 schema 0039 ${source}`,
+              expectedMessage: `AzylGo v1 package 1.0.0 schema 0040 ${source}`,
             });
             console.log(JSON.stringify({ worker: 'azylgo-processing-eu', result: 'resuming-owned-partial-publication', versionId: active.versionId }));
           } else if (state.state !== 'absent') throw new Error('PROCESSOR_STATE_UNRESOLVED');
           await runWranglerCommand(['deploy', '--config', '.azylgo-rendered/cloudflare/processing.wrangler.jsonc',
             '--strict', '--tag', 'v1', '--message',
-            `AzylGo v1 package 1.0.0 schema 0039 ${process.env.GITHUB_SHA}`]);
+            `AzylGo v1 package 1.0.0 schema 0040 ${process.env.GITHUB_SHA}`]);
           const response = await fetch(`https://api.cloudflare.com/client/v4/accounts/${process.env.CLOUDFLARE_ACCOUNT_ID}/containers/applications?name=azylgo-intake-processor`, {
             method: 'GET', headers: { authorization: `Bearer ${process.env.CLOUDFLARE_API_TOKEN}` },
             redirect: 'error', signal: AbortSignal.timeout(30_000),
@@ -443,7 +443,7 @@ jobs:
       AZYLGO_PII_KEY_ID: "life_to_law_2026_08"
       AZYLGO_PRODUCT_VERSION: "v1"
       AZYLGO_PACKAGE_VERSION: "1.0.0"
-      AZYLGO_SCHEMA_VERSION: "0039"
+      AZYLGO_SCHEMA_VERSION: "0040"
       AZYLGO_BUILD_SHA: ${{ inputs.candidate_sha }}
       AZYLGO_CORE_D1_ID: ${{ vars.AZYLGO_CORE_D1_ID }}
       AZYLGO_AUTH_EMAIL_SENDER: "no-reply@auth.azylgo.pl"
@@ -459,7 +459,7 @@ jobs:
           CONFIRMATION: ${{ inputs.confirmation }}
         run: |
           set -euo pipefail
-          expected="I AM THE AZYLGO OWNER. DEPLOY THE FULL-CABINET BREAK-GLASS RELEASE FOR SCHEMA 0039."
+          expected="I AM THE AZYLGO OWNER. DEPLOY THE FULL-CABINET BREAK-GLASS RELEASE FOR SCHEMA 0040."
           if [[ "${CONFIRMATION}" != "${expected}" ]]; then
             echo "::error::The owner break-glass confirmation phrase does not match exactly."
             exit 1
@@ -783,7 +783,7 @@ jobs:
             --evidence "${evidence_dir}/full-release-attestation.json" \
             --expected-release "${AZYLGO_BUILD_SHA}"
 
-      # --- D1 migration gate (schema 0039, cabinet + apex share the EU core) ---
+      # --- D1 migration gate (schema 0040, cabinet + apex share the EU core) ---
 
       - name: Capture D1 Time Travel bookmark and pending migrations
         id: d1_preflight
@@ -840,6 +840,7 @@ jobs:
             "0037_dossier_admin_exports_and_delivery.sql",
             "0038_dossier_document_assembly.sql",
             "0039_dossier_grounded_drafting.sql",
+            "0040_dossier_document_packages_and_translation.sql",
           ];
           const outputPath = String(process.env.D1_PENDING_MIGRATIONS_PATH || "").trim();
           if (!outputPath) {
@@ -890,7 +891,7 @@ jobs:
             (name, index) => name === approvedMigrationSequence[suffixOffset + index],
           );
           if (!isApprovedSuffix) {
-            throw new Error("Pending D1 migrations are not the approved break-glass 0027-0039 suffix.");
+            throw new Error("Pending D1 migrations are not the approved break-glass 0027-0040 suffix.");
           }
           console.log(JSON.stringify({
             pendingMigrationGate: "approved",

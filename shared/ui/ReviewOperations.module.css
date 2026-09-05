@@ -105,6 +105,19 @@
   font-weight: 800;
 }
 
+.openReview {
+  min-block-size: 2.75rem;
+  inline-size: fit-content;
+  padding: .65rem .95rem;
+  display: inline-flex;
+  align-items: center;
+  border-radius: .65rem;
+  background: var(--route-blue, #3478f6);
+  color: #fff;
+  font-weight: 800;
+  text-decoration: none;
+}
+
 .buttonSecondary {
   background: var(--white, #fff);
   color: var(--route-blue, #3478f6);

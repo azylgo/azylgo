@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { AZYLGO_LOCALE_META } from "../../lib/azylgo-locale";
 import { staffMessages, type StaffMessages, type StaffRouteKey } from "../i18n/staff";
 import { CabinetApiError, isStaffBlocked, isStaffEndpointUnavailable, staffError, staffGet } from "../lib/api";
@@ -160,7 +160,6 @@ export function StaffScreen({ routeKey }: { routeKey: StaffRouteKey }) {
   useEffect(() => {
     if (!allowed) return;
     const controller = new AbortController();
-    setState((current) => current.kind === "ready" ? current : { kind: "loading" });
     Promise.all(route.endpoints.map((endpoint) => staffGet<unknown>(endpoint, controller.signal)))
       .then((responses) => {
         if (!controller.signal.aborted) {
@@ -180,7 +179,10 @@ export function StaffScreen({ routeKey }: { routeKey: StaffRouteKey }) {
     return () => controller.abort();
   }, [allowed, attempt, route.endpoints]);
 
-  const retry = useCallback(() => setAttempt((value) => value + 1), []);
+  const retry = () => {
+    setState((current) => current.kind === "ready" ? current : { kind: "loading" });
+    setAttempt((value) => value + 1);
+  };
 
   return (
     <div className={styles.page}>

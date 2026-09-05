@@ -76,9 +76,35 @@ export async function readSupport(context: Context, before: string | null = null
     commentIds: page.map(row => row.id),
     targetLanguageTag: readerLanguageTag,
   });
-  const requests = await db.prepare(`SELECT id, request_encrypted, created_at FROM dossier_information_requests
-    WHERE dossier_id = ? AND id LIKE 'supportreq_%' AND status = 'open' ORDER BY created_at LIMIT 30`)
-    .bind(dossier.id).all<{ id: string; request_encrypted: string; created_at: string }>();
+  const requests = await db.prepare(`SELECT id, request_encrypted, response_encrypted,
+      request_kind, status, package_id, document_key, page_id,
+      response_upload_session_id, due_on, created_at, answered_at
+    FROM dossier_information_requests
+    WHERE dossier_id = ? AND id LIKE 'supportreq_%'
+      AND status IN ('open','answered_pending_review')
+    ORDER BY created_at LIMIT 30`)
+    .bind(dossier.id).all<{
+      id: string; request_encrypted: string; response_encrypted: string | null;
+      request_kind: SupportRequest["requestKind"]; status: SupportRequest["status"];
+      package_id: string | null; document_key: string | null; page_id: string | null;
+      response_upload_session_id: string | null; due_on: string | null;
+      created_at: string; answered_at: string | null;
+    }>();
+  const decodedRequests = await Promise.all(requests.results.map(async row => ({
+    row,
+    payload: await decryptDossierJson<Pick<SupportRequest, "kind" | "text"> & {
+      requestKind?: SupportRequest["requestKind"];
+      commentId?: string;
+    }>(row.request_encrypted, target(dossier.id, "support_request", row.id)),
+  })));
+  const requestTranslations = await readCommentTranslations({
+    db,
+    dossierId: dossier.id,
+    commentIds: decodedRequests
+      .map(({ payload }) => payload.commentId ?? "")
+      .filter((value) => /^[A-Za-z0-9:_-]{8,180}$/.test(value)),
+    targetLanguageTag: readerLanguageTag,
+  });
   const state = await db.prepare(`SELECT
     (SELECT status FROM dossier_tasks WHERE id = ? AND dossier_id = ?) AS status,
     (SELECT COUNT(*) FROM dossier_notifications WHERE dossier_id = ? AND recipient_kind = 'account'
@@ -102,10 +128,32 @@ export async function readSupport(context: Context, before: string | null = null
       };
     })),
     readerLanguageTag,
-    requests: await Promise.all(requests.results.map(async row => ({
-      ...await decryptDossierJson<Pick<SupportRequest, "kind" | "text">>(row.request_encrypted, target(dossier.id, "support_request", row.id)),
-      id: row.id, createdAt: row.created_at,
-    }))),
+    requests: await Promise.all(decodedRequests.map(async ({ row, payload }) => {
+      const requestTranslation = payload.commentId
+        ? requestTranslations.get(payload.commentId)
+        : null;
+      return {
+        id: row.id,
+        kind: payload.kind,
+        requestKind: payload.requestKind ?? row.request_kind,
+        text: principal.kind === "account"
+          && requestTranslation?.status === "ready"
+          && requestTranslation.body
+          ? requestTranslation.body
+          : payload.text,
+        status: row.status,
+        packageId: row.package_id,
+        documentKey: row.document_key,
+        pageId: row.page_id,
+        responseUploadSessionId: row.response_upload_session_id,
+        responseText: row.response_encrypted
+          ? await decryptDossierText(row.response_encrypted, target(dossier.id, "support_response", row.id))
+          : null,
+        dueOn: row.due_on,
+        createdAt: row.created_at,
+        answeredAt: row.answered_at,
+      };
+    })),
     nextCursor: rows.results.length > 50 ? String(page[0].sequence) : null,
     waitingForOperator: state?.status === "open" || state?.status === "in_progress",
     unreadReplies: Number(state?.unread ?? 0),
@@ -116,7 +164,7 @@ export async function supportCommand(context: Command) {
   const { db, dossier, principal, body, key, requestId } = context;
   assertDossierMutable(dossier);
   if (principal.kind === "account" && dossier.owner_account_id !== principal.id) throw missing();
-  const action = requireString(body.action, "action", 32);
+  const action = requireString(body, "action", 32);
   if (principal.kind === "staff") requireCapability(principal, "operations.manage");
   const allowed = principal.kind === "account" ? ["message", "mark_read"] : ["claim", "reply", "request_document", "request_answer", "close_request"];
   if (!allowed.includes(action)) throw new DossierError("BAD_REQUEST", "Unknown conversation action.");
@@ -135,15 +183,15 @@ export async function supportCommand(context: Command) {
           .bind(principal.id, ticketId(dossier.id), dossier.id, TASK, principal.id, dossier.id).run();
         if (!claimed.meta.changes) throw new DossierError("CONFLICT", "Another operator has this conversation.", 409);
       } else if (action === "close_request") {
-        const id = requireString(body.requestId, "requestId", 160);
+        const id = requireString(body, "requestId", 160);
         await db.prepare(`UPDATE dossier_information_requests SET status = 'closed', revision = revision + 1,
           updated_at = CURRENT_TIMESTAMP WHERE id = ? AND dossier_id = ? AND id LIKE 'supportreq_%'
-          AND status IN ('open','answered')`).bind(id, dossier.id).run();
+          AND status IN ('open','answered','answered_pending_review')`).bind(id, dossier.id).run();
       } else {
-        const text = requireString(body.message, "message", 4000).trim();
+        const text = requireString(body, "message", 4000).trim();
         if (!text) throw new DossierError("BAD_REQUEST", "A message is required.");
         if (principal.kind === "account" && body.answerRequestId) {
-          const id = requireString(body.answerRequestId, "answerRequestId", 160);
+          const id = requireString(body, "answerRequestId", 160);
           const requested = await db.prepare(`SELECT id FROM dossier_information_requests WHERE id = ? AND dossier_id = ?
             AND id LIKE 'supportreq_%' AND status = 'open'`).bind(id, dossier.id).first();
           if (!requested) throw missing();
@@ -176,15 +224,22 @@ export async function supportCommand(context: Command) {
             .bind(opaqueId("notice"), dossier.id, dossier.owner_account_id, dossier.id, messageId));
           if (action === "request_document" || action === "request_answer") {
             const id = opaqueId("supportreq");
-            const requestEncrypted = await encryptDossierJson({ kind: action === "request_document" ? "document" : "question", text }, target(dossier.id, "support_request", id));
-            statements.push(db.prepare(`INSERT INTO dossier_information_requests (id, dossier_id, requested_by_staff_id, request_encrypted)
-              SELECT ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM dossier_comments WHERE id = ?)`)
-              .bind(id, dossier.id, principal.id, requestEncrypted, messageId));
+            const requestEncrypted = await encryptDossierJson({
+              kind: action === "request_document" ? "document" : "question",
+              requestKind: action === "request_document" ? "document" : "question",
+              text,
+              commentId: messageId,
+            }, target(dossier.id, "support_request", id));
+            const requestKind = action === "request_document" ? "document" : "question";
+            statements.push(db.prepare(`INSERT INTO dossier_information_requests
+                (id, dossier_id, requested_by_staff_id, request_encrypted, request_kind)
+              SELECT ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM dossier_comments WHERE id = ?)`)
+              .bind(id, dossier.id, principal.id, requestEncrypted, requestKind, messageId));
           }
         } else if (body.answerRequestId) {
-          const id = requireString(body.answerRequestId, "answerRequestId", 160);
+          const id = requireString(body, "answerRequestId", 160);
           const responseEncrypted = await encryptDossierText(text, target(dossier.id, "support_response", id));
-          statements.push(db.prepare(`UPDATE dossier_information_requests SET response_encrypted = ?, status = 'answered',
+          statements.push(db.prepare(`UPDATE dossier_information_requests SET response_encrypted = ?, status = 'answered_pending_review',
             answered_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP, revision = revision + 1
             WHERE id = ? AND dossier_id = ? AND id LIKE 'supportreq_%' AND status = 'open'
             AND EXISTS (SELECT 1 FROM dossier_comments WHERE id = ?)`)

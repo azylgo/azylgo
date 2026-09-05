@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import { intakeDocumentsR1Messages } from "../../content/intake-documents-r1";
 import type { AzylGoLocale } from "../../../lib/azylgo-locale";
@@ -124,6 +124,7 @@ function uploadPart(part: UploadPart, blob: Blob, onProgress: (loaded: number) =
 
 export default function DocumentUploadScreen({ locale }: { locale: AzylGoLocale }) {
   const router = useRouter();
+  const searchParams = useSearchParams();
   const copy = cabinetMessages(locale);
   const routeCopy = copy.applicantRoutes.upload;
   const documentsCopy = intakeDocumentsR1Messages(locale);
@@ -132,6 +133,10 @@ export default function DocumentUploadScreen({ locale }: { locale: AzylGoLocale 
   const [busy, setBusy] = useState(false);
   const [screenError, setScreenError] = useState<CabinetApiError | null>(null);
   const xhrRef = useRef<Set<XMLHttpRequest>>(new Set());
+  const requestId = useMemo(() => {
+    const value = searchParams.get("requestId");
+    return value && /^[A-Za-z0-9:_-]{8,180}$/.test(value) ? value : null;
+  }, [searchParams]);
 
   useEffect(() => () => {
     for (const xhr of xhrRef.current) xhr.abort();
@@ -222,6 +227,7 @@ export default function DocumentUploadScreen({ locale }: { locale: AzylGoLocale 
       await cabinetCommand(`/api/v2/me/dossier/upload-sessions/${encodeURIComponent(activeSession.value.session.id)}`, {
         action: "complete",
         intakeFileIds: fileIds,
+        ...(requestId ? { answerRequestId: requestId } : {}),
       }, { version: activeSession.version });
       router.push(`/konto/dokumenty/pakiet/${encodeURIComponent(activeSession.value.session.id)}`);
     } catch (error) {

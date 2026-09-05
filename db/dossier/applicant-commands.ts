@@ -213,6 +213,7 @@ async function existingImportedAssets(
 async function completeUploadSession(context: CommandContext, sessionId: string) {
   const operation = "upload_session.complete";
   const fileIds = stringArray(context.body.intakeFileIds, "intakeFileIds", 100);
+  const answerRequestId = optionalId(context.body.answerRequestId, "answerRequestId") ?? null;
   const session = await context.db.prepare(`SELECT id, status, expected_file_count,
       expected_total_bytes, revision, expires_at
     FROM dossier_upload_sessions WHERE id = ? AND dossier_id = ? AND created_by_account_id = ?`
@@ -227,6 +228,15 @@ async function completeUploadSession(context: CommandContext, sessionId: string)
   }
   if (session.expected_file_count && session.expected_file_count !== fileIds.length) {
     throw new DossierError("CONFLICT", "The completed file count does not match the reservation.", 409);
+  }
+  if (answerRequestId) {
+    const request = await context.db.prepare(`SELECT id FROM dossier_information_requests
+      WHERE id = ? AND dossier_id = ? AND status = 'open'
+        AND request_kind IN ('document','page','readable_copy')`
+    ).bind(answerRequestId, context.dossier.id).first<{ id: string }>();
+    if (!request) {
+      throw new DossierError("NOT_FOUND", "The open document request was not found.", 404);
+    }
   }
 
   const existing = await existingImportedAssets(context.db, context.dossier.id, fileIds);
@@ -253,6 +263,34 @@ async function completeUploadSession(context: CommandContext, sessionId: string)
         AND EXISTS (SELECT 1 FROM dossiers WHERE id = ? AND last_mutation_id = ?)`
     ).bind(sessionId, context.dossier.id, context.dossier.id, mutation),
   ];
+  const requestResultIndex = answerRequestId ? statements.length : null;
+  if (answerRequestId) {
+    statements.push(
+      context.db.prepare(`UPDATE dossier_information_requests SET
+          response_upload_session_id = ?, status = 'answered_pending_review',
+          answered_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP,
+          revision = revision + 1
+        WHERE id = ? AND dossier_id = ? AND status = 'open'
+          AND request_kind IN ('document','page','readable_copy')
+          AND EXISTS (SELECT 1 FROM dossiers WHERE id = ? AND last_mutation_id = ?)`
+      ).bind(
+        sessionId, answerRequestId, context.dossier.id,
+        context.dossier.id, mutation,
+      ),
+      context.db.prepare(`UPDATE dossier_tasks SET status = 'open',
+          assignee_kind = 'queue', assignee_id = 'applicant_support',
+          completed_at = NULL, revision = revision + 1,
+          updated_at = CURRENT_TIMESTAMP
+        WHERE id = ? AND dossier_id = ?
+          AND EXISTS (SELECT 1 FROM dossier_information_requests
+            WHERE id = ? AND response_upload_session_id = ?
+              AND status = 'answered_pending_review')`
+      ).bind(
+        `support_${context.dossier.id}`, context.dossier.id,
+        answerRequestId, sessionId,
+      ),
+    );
+  }
   const processingJobs: string[] = [];
   for (const asset of imports) {
     const processingJobId = opaqueId("job");
@@ -300,10 +338,14 @@ async function completeUploadSession(context: CommandContext, sessionId: string)
   if (!Number(results[1]?.meta.changes ?? 0)) {
     throw new DossierError("CONFLICT", "The upload session changed before completion.", 409);
   }
+  if (requestResultIndex !== null && !Number(results[requestResultIndex]?.meta.changes ?? 0)) {
+    throw new DossierError("CONFLICT", "The document request changed before the upload completed.", 409);
+  }
   const stored = await existingImportedAssets(context.db, context.dossier.id, fileIds);
   await auditSuccess(context, operation, "upload_session", sessionId, {
     file_count: stored.length,
     total_bytes: importedBytes,
+    answered_request: Boolean(answerRequestId),
   });
   return {
     session: {
@@ -321,6 +363,13 @@ async function completeUploadSession(context: CommandContext, sessionId: string)
       createdAt: row.created_at,
     })),
     processingJobs,
+    ...(answerRequestId ? {
+      request: {
+        id: answerRequestId,
+        status: "answered_pending_review",
+        responseUploadSessionId: sessionId,
+      },
+    } : {}),
     dossierRevision: context.expectedRevision + 1,
   };
 }

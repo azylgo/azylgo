@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import type { AzylGoLocale } from "../../lib/azylgo-locale";
 import { staffMessages } from "../../staff/i18n/staff";
 import { cabinetMessages } from "../../shared/i18n/cabinet";
@@ -41,11 +41,13 @@ export default function ProfessionalReviewScreen({ locale }: { locale: AzylGoLoc
     | { kind: "ready"; reviews: UnknownRecord[] }
     | { kind: "error"; error: CabinetApiError }
   >({ kind: "loading" });
-  const retry = useCallback(() => setAttempt((value) => value + 1), []);
+  const retry = () => {
+    setState((current) => current.kind === "ready" ? current : { kind: "loading" });
+    setAttempt((value) => value + 1);
+  };
 
   useEffect(() => {
     const controller = new AbortController();
-    setState((current) => current.kind === "ready" ? current : { kind: "loading" });
     cabinetGet<unknown>("/api/v2/work/reviews", controller.signal)
       .then((response) => {
         if (!controller.signal.aborted) setState({ kind: "ready", reviews: records(response.data) });

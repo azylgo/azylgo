@@ -61,12 +61,24 @@ test("public professional workspace remains a portal-role surface, not the staff
     read("../staff/app/layout.tsx"),
     read("../worker/staff-index.ts"),
   ]);
-  assert.match(professionalLayout, /getPortalUser/);
+  assert.match(professionalLayout, /getPortalSessionUser/);
+  assert.match(professionalLayout, /user\.emailVerified/);
   assert.match(professionalLayout, /EXTERNAL_PROFESSIONAL_ROLES/);
   assert.doesNotMatch(staffLayout, /getPortalUser|ensureAccount|portal-auth|EXTERNAL_PROFESSIONAL_ROLES/);
   assert.match(worker, /verifyStaffAccess/);
   assert.match(worker, /withTrustedStaffIdentity/);
   assert.match(worker, /staff\.azylgo\.pl/);
+});
+
+test("staff review queue opens the complete document-package review surface", async () => {
+  const [actions, page, preview] = await Promise.all([
+    read("../staff/components/StaffActions.tsx"),
+    read("../staff/app/reviews/[reviewId]/page.tsx"),
+    read("../staff/app/api/v2/work/reviews/[reviewId]/pages/[pageId]/preview/route.ts"),
+  ]);
+  assert.match(actions, /reviewBasePath="\/reviews"/);
+  assert.match(page, /StaffPackageReviewScreen/);
+  assert.match(preview, /app\/api\/v2\/work\/reviews\/\[reviewId\]\/pages\/\[pageId\]\/preview\/route/);
 });
 
 test("staff view model renders only bounded operational fields and does not expose raw metadata", () => {
