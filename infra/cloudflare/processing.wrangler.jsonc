@@ -31,7 +31,7 @@
       },
       "instance_type": "standard-3",
       "max_instances": 10,
-      "scheduling_policy": "regional",
+      "scheduling_policy": "default",
       "ssh": { "enabled": false },
       "constraints": { "jurisdiction": "eu", "regions": ["EEUR", "WEUR"] },
       "rollout_step_percentage": 25,
