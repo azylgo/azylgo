@@ -1175,7 +1175,7 @@ jobs:
               --live \
               --manifest infra/cloudflare/resource-manifest.json \
               --config-dir "${AZYLGO_FULL_RELEASE_CONFIG_DIR}" \
-              --apex-config dist/server/wrangler-deploy.json \
+              --apex-config dist/server/wrangler.json \
              | tee "${evidence_dir}/live-data-boundary.json"
 
       - name: Bootstrap the exact owner account as the first staff administrator
