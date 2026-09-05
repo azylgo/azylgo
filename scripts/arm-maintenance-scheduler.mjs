@@ -10,8 +10,7 @@
 // authenticated `wrangler dev --remote` preview with one service binding to
 // the already-deployed Worker. Only the exact ARM request with a fresh 256-bit
 // capability is accepted; the runner reaches the preview through loopback.
-// This avoids the confirmed local remote-binding proxy exception while the
-// scheduler's own EU-jurisdiction check and private service boundary remain.
+// The scheduler's own EU-jurisdiction check and private service boundary remain.
 
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
@@ -88,9 +87,16 @@ export default {
           method: "POST",
           headers: { "content-type": "application/json" },
           body: JSON.stringify({ schemaVersion: 1, command: "ARM" }),
-          redirect: "error",
+          // workerd's Request constructor supports follow/manual, not error.
+          redirect: "manual",
         },
       ));
+      if (response.status >= 300 && response.status < 400) {
+        if (response.body) await response.body.cancel();
+        return new Response(JSON.stringify({ upstreamStatus: response.status, failure: "upstream-redirect" }), {
+          status: 502, headers: { "content-type": "application/json", "cache-control": "no-store" },
+        });
+      }
       if (!response.headers.get("content-type")?.includes("application/json")) {
         if (response.body) await response.body.cancel();
         return new Response(JSON.stringify({ upstreamStatus: response.status, failure: "upstream-non-json" }), {
@@ -194,7 +200,7 @@ export async function armMaintenanceScheduler({
           const startup = runnerDiagnostic();
           process.stderr.write(JSON.stringify({ kind: "maintenance-arm-diagnostic", localStatus: response.status,
             upstreamStatus: Number.isInteger(detail.upstreamStatus) ? detail.upstreamStatus : null,
-            failure: ["upstream-non-json", "upstream-invalid-json", "connection-reset", "service-binding-exception"].includes(detail.failure)
+            failure: ["upstream-redirect", "upstream-non-json", "upstream-invalid-json", "connection-reset", "service-binding-exception"].includes(detail.failure)
               ? detail.failure : "local-response-rejected",
             runnerConnectionReset: /ConnectionReset|connection.*reset/i.test(startup.startupDiagnostic),
             runnerExited: startup.exitCode !== null, spawnFailed: startup.spawnFailed,
