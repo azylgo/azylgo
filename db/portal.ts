@@ -901,7 +901,13 @@ async function preparePortalSchema(db: D1Database) {
         'accounts', 'account_roles', 'representative_profiles',
         'intake_account_deletion_locks'
       )`).first<{ count: number }>();
-    if (Number(row?.count ?? 0) === 4) return;
+    if (Number(row?.count ?? 0) === 4) {
+      // Owner staff provisioning creates account_roles independently. Its
+      // presence therefore cannot prove that portal bootstrap added the
+      // authenticated-user link required by every account operation.
+      await db.prepare("SELECT auth_user_id FROM accounts LIMIT 0").all();
+      return;
+    }
   } catch {
     // A fresh database falls through to the idempotent bootstrap.
   }

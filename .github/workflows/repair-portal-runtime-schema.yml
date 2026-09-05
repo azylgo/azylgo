@@ -1,0 +1,48 @@
+name: Repair existing EU portal account schema without redeployment
+on:
+  workflow_dispatch:
+    inputs:
+      candidate_sha:
+        description: Exact current main SHA containing the reviewed additive repair
+        required: true
+        type: string
+      confirm_database_id:
+        description: Exact existing azylgo-portal-eu database ID; no other database is accepted
+        required: true
+        type: string
+permissions:
+  contents: read
+concurrency:
+  group: cloudflare-production
+  cancel-in-progress: false
+jobs:
+  repair:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: production
+    steps:
+      - name: Require the exact reviewed main candidate
+        env:
+          CANDIDATE_SHA: ${{ inputs.candidate_sha }}
+        run: test "$CANDIDATE_SHA" = "$GITHUB_SHA"
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.candidate_sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22.13.0
+      - name: Restore only missing portal schema using its existing initializer
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CONFIRM_DATABASE_ID: ${{ inputs.confirm_database_id }}
+          REPAIR_RECEIPT_PATH: ${{ runner.temp }}/portal-schema-repair.json
+        run: node scripts/repair-portal-runtime-schema.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: portal-schema-repair-${{ github.run_id }}
+          path: ${{ runner.temp }}/portal-schema-repair.json
+          if-no-files-found: warn
+          retention-days: 7
