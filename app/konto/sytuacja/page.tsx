@@ -1,5 +1,5 @@
-import ApplicantCabinetRoute from "../CabinetRoute";
+import ApplicantJourneyPage from "../ApplicantJourneyPage";
 
 export default function ApplicantSituationPage() {
-  return <ApplicantCabinetRoute segments={["sytuacja"]} />;
+  return <ApplicantJourneyPage view="situation" />;
 }

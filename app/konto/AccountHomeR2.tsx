@@ -12,6 +12,7 @@ import {
   postOnboardingHierarchyMessages,
 } from "../content/account-home-r2";
 import { intakeDocumentsR1Messages } from "../content/intake-documents-r1";
+import { cabinetMessages } from "../../shared/i18n/cabinet";
 import styles from "./AccountHomeR2.module.css";
 
 type AccountHomeR2Props = {
@@ -23,13 +24,14 @@ type AccountHomeR2Props = {
   onOpenSituation: () => void;
   onOpenDocuments: () => void;
   onOpenLifeToLaw: () => void;
+  onOpenDrafts?: () => void;
   activeWorkflowCount: number;
   intakeEnabled: boolean;
   lifeToLawAvailable: boolean;
 };
 
 function activeDocumentCount(state: IntakeDocumentState) {
-  const draftCount = state.draftPackage?.files.filter((file) => file.status !== "deleted").length ?? 0;
+  const draftCount = state.draftPackage?.files.filter((file) => file.status === "stored").length ?? 0;
   const submittedCount = state.submittedPackages.reduce(
     (total, item) => total + item.files.filter((file) => file.status === "stored").length,
     0,
@@ -46,6 +48,7 @@ export default function AccountHomeR2({
   onOpenSituation,
   onOpenDocuments,
   onOpenLifeToLaw,
+  onOpenDrafts,
   activeWorkflowCount,
   intakeEnabled,
   lifeToLawAvailable,
@@ -53,8 +56,10 @@ export default function AccountHomeR2({
   const messages = accountHomeR2Messages(locale);
   const hierarchy = postOnboardingHierarchyMessages(locale, policy);
   const documentMessages = intakeDocumentsR1Messages(locale);
+  const cabinet = cabinetMessages(locale);
   const localeMeta = AZYLGO_LOCALE_META[locale];
   const documentCount = activeDocumentCount(documentState);
+  const uploadFirst = documentCount === 0 && policy.priority !== "urgent";
   const intakeCompleted = intakeState.status === "documents";
   const intakeStarted = intakeCompleted
     || intakeState.version > 1
@@ -91,15 +96,15 @@ export default function AccountHomeR2({
         className={styles.primaryCard}
         type="button"
         data-priority={policy.priority}
-        onClick={() => onOpenPrimary(policy.primaryTarget)}
+        onClick={() => onOpenPrimary(uploadFirst ? "documents" : policy.primaryTarget)}
       >
-        <span className={styles.cardEyebrow}>{hierarchy.eyebrow}</span>
-        <span className={styles.primaryDetail}>{primaryDetail}</span>
-        <strong>{hierarchy.action}</strong>
+        <span className={styles.cardEyebrow}>{uploadFirst ? documentMessages.eyebrow : hierarchy.eyebrow}</span>
+        <strong>{uploadFirst ? documentMessages.collectingTitle : hierarchy.action}</strong>
+        <span className={styles.primaryDetail}>{uploadFirst ? documentMessages.collectingLead : primaryDetail}</span>
         <span className={styles.arrow} aria-hidden="true">→</span>
       </button>
 
-      {policy.primaryTarget !== "documents" && (
+      {!uploadFirst && policy.primaryTarget !== "documents" && (
         <button className={styles.situationCard} type="button" onClick={onOpenDocuments}>
           <span>
             <span className={styles.cardEyebrow}>{documentMessages.eyebrow}</span>
@@ -110,7 +115,7 @@ export default function AccountHomeR2({
         </button>
       )}
 
-      {lifeToLawAvailable && policy.primaryTarget !== "life-to-law" && (
+      {lifeToLawAvailable && (uploadFirst || policy.primaryTarget !== "life-to-law") && (
         <button className={styles.situationCard} type="button" onClick={onOpenLifeToLaw}>
           <span>
             <span className={styles.cardEyebrow}>{messages.eventEyebrow}</span>
@@ -119,6 +124,13 @@ export default function AccountHomeR2({
               ? messages.activeWorkflows.replace("{count}", String(activeWorkflowCount))
               : messages.eventLead}</small>
           </span>
+          <span className={styles.arrow} aria-hidden="true">→</span>
+        </button>
+      )}
+
+      {onOpenDrafts && (
+        <button className={styles.situationCard} type="button" onClick={onOpenDrafts}>
+          <span><strong>{cabinet.nav.drafts}</strong><small>{cabinet.drafting.notSubmitted}</small></span>
           <span className={styles.arrow} aria-hidden="true">→</span>
         </button>
       )}

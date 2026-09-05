@@ -10,6 +10,9 @@ import DocumentViewerScreen from "./documents/DocumentViewerScreen";
 import DraftCreationScreen from "./drafts/DraftCreationScreen";
 import DraftWorkbenchScreen from "./drafts/DraftWorkbenchScreen";
 import GrantInviteScreen from "./GrantInviteScreen";
+import AccountSettingsScreen from "./AccountSettingsScreen";
+import Link from "next/link";
+import { accountHomeR2Messages } from "../content/account-home-r2";
 
 type RouteSpec = {
   key: ApplicantRouteKey;
@@ -62,6 +65,7 @@ function routeFor(segments: string[]): RouteSpec | "upload" | "invite" | "draft-
 export default function ApplicantCabinetRoute({ segments }: { segments: string[] }) {
   const locale = useCabinetLocale();
   const copy = cabinetMessages(locale);
+  if (segments.length === 1 && segments[0] === "ustawienia") return <AccountSettingsScreen locale={locale} />;
   const spec = routeFor(segments);
   if (!spec) notFound();
   if (spec === "upload") return <DocumentUploadScreen locale={locale} />;
@@ -94,6 +98,10 @@ export default function ApplicantCabinetRoute({ segments }: { segments: string[]
           : undefined;
 
   return (
+    <>
+    {spec.key === "drafts" && (
+      <p><Link className="button button-secondary" href="/konto/pytania">{accountHomeR2Messages(locale).eventAction}</Link></p>
+    )}
     <CabinetResourceScreen
       locale={locale}
       endpoint={spec.endpoint}
@@ -102,5 +110,6 @@ export default function ApplicantCabinetRoute({ segments }: { segments: string[]
       itemHref={spec.itemBase ? (id) => `${spec.itemBase}/${encodeURIComponent(id)}` : undefined}
       command={command}
     />
+    </>
   );
 }

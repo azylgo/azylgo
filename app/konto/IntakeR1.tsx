@@ -675,7 +675,12 @@ export default function IntakeR1({
       }
       applyRemoteState(payload);
       setIssues([]);
-      if (completionHref) window.location.assign(completionHref);
+      if (completionHref) {
+        const target = completionHref === "/konto" && payload.input.location !== "detention"
+          ? "/konto/dokumenty/nowe"
+          : completionHref;
+        window.location.assign(target);
+      }
     } catch {
       setError(messages.saveFailed);
       window.requestAnimationFrame(() => errorRef.current?.focus());

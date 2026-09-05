@@ -3,7 +3,8 @@
 import Image from "next/image";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import type { ReactNode } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
+import { accountHomeR2Messages } from "../../app/content/account-home-r2";
 import type { AzylGoLocale } from "../../lib/azylgo-locale";
 import { AZYLGO_LOCALE_META } from "../../lib/azylgo-locale";
 import { staffMessages } from "../../staff/i18n/staff";
@@ -25,6 +26,7 @@ function navigation(mode: "applicant" | "professional", locale: AzylGoLocale): N
     { href: "/konto", label: copy.today },
     { href: "/konto/sytuacja", label: copy.situation },
     { href: "/konto/dokumenty", label: copy.documents },
+    { href: "/konto/pytania", label: accountHomeR2Messages(locale).eventAction },
     { href: "/konto/fakty", label: copy.facts },
     { href: "/konto/chronologia", label: copy.timeline },
     { href: "/konto/terminy", label: copy.deadlines },
@@ -41,14 +43,17 @@ function isCurrent(pathname: string, href: string) {
   return pathname === href || pathname.startsWith(`${href}/`);
 }
 
-function NavLinks({ items, pathname }: { items: NavItem[]; pathname: string }) {
+function NavLinks({ items, pathname, onNavigate }: { items: NavItem[]; pathname: string; onNavigate?: () => void }) {
   return (
     <ul className={styles.navList}>
       {items.map((item) => {
         const current = isCurrent(pathname, item.href);
         return (
           <li key={item.href}>
-            <Link className={current ? styles.current : undefined} href={item.href} aria-current={current ? "page" : undefined}>
+            <Link className={current ? styles.current : undefined} href={item.href} aria-current={current ? "page" : undefined}
+              onClick={(event) => {
+                if (event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) onNavigate?.();
+              }}>
               <span>{item.label}</span>
             </Link>
           </li>
@@ -74,6 +79,21 @@ export default function WorkspaceShell({
   const items = navigation(mode, locale);
   const title = mode === "applicant" ? copy.shell.applicantWorkspace : copy.shell.professionalWorkspace;
   const meta = AZYLGO_LOCALE_META[locale];
+  const mobileMenu = useRef<HTMLDetailsElement>(null);
+  const main = useRef<HTMLElement>(null);
+  const previousPath = useRef(pathname);
+
+  function closeMenu() {
+    if (mobileMenu.current) mobileMenu.current.open = false;
+  }
+
+  useEffect(() => {
+    if (previousPath.current === pathname) return;
+    previousPath.current = pathname;
+    closeMenu();
+    main.current?.focus({ preventScroll: true });
+    main.current?.scrollIntoView({ block: "start", behavior: "instant" });
+  }, [pathname]);
 
   return (
     <div className={styles.shell} lang={meta.htmlLang} dir={meta.direction}>
@@ -85,10 +105,17 @@ export default function WorkspaceShell({
         {utilities && <div className={styles.utilities} aria-label={copy.shell.account}>{utilities}</div>}
       </header>
 
-      <details className={styles.mobileNavigation}>
-        <summary>{copy.shell.openMenu}</summary>
+      <details ref={mobileMenu} className={styles.mobileNavigation}
+        onKeyDown={(event) => {
+          if (event.key === "Escape" && mobileMenu.current?.open) {
+            event.preventDefault();
+            closeMenu();
+            mobileMenu.current?.querySelector("summary")?.focus();
+          }
+        }}>
+        <summary><span className={styles.openLabel}>{copy.shell.openMenu}</span><span className={styles.closeLabel}>{copy.shell.closeMenu}</span></summary>
         <nav aria-label={copy.shell.navigation}>
-          <NavLinks items={items} pathname={pathname} />
+          <NavLinks items={items} pathname={pathname} onNavigate={() => { closeMenu(); main.current?.focus({ preventScroll: true }); }} />
         </nav>
       </details>
 
@@ -98,7 +125,7 @@ export default function WorkspaceShell({
             <NavLinks items={items} pathname={pathname} />
           </nav>
         </aside>
-        <main className={styles.main}>{children}</main>
+        <main ref={main} tabIndex={-1} className={styles.main}>{children}</main>
       </div>
     </div>
   );

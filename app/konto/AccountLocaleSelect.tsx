@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useId, useState } from "react";
 import {
   AZYLGO_LOCALE_META,
   AZYLGO_LOCALE_VALUES,
@@ -11,6 +11,7 @@ import styles from "./AccountLocaleSelect.module.css";
 
 export default function AccountLocaleSelect({ locale }: { locale: AzylGoLocale }) {
   const copy = accountChromeMessages(locale);
+  const statusId = useId();
   const [selected, setSelected] = useState(locale);
   const [state, setState] = useState<"idle" | "saving" | "failed">("idle");
 
@@ -47,7 +48,7 @@ export default function AccountLocaleSelect({ locale }: { locale: AzylGoLocale }
       <label>
         <span className="sr-only">{copy.languageLabel}</span>
         <select
-          aria-describedby={status ? "account-locale-status" : undefined}
+          aria-describedby={status ? statusId : undefined}
           disabled={state === "saving"}
           value={selected}
           onChange={(event) => void changeLocale(event.target.value as AzylGoLocale)}
@@ -60,7 +61,7 @@ export default function AccountLocaleSelect({ locale }: { locale: AzylGoLocale }
       {status && (
         <span
           className={state === "failed" ? styles.error : styles.status}
-          id="account-locale-status"
+          id={statusId}
           role={state === "failed" ? "alert" : "status"}
         >
           {status}

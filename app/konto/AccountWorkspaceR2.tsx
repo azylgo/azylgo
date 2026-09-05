@@ -1,6 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
+import { useRouter } from "next/navigation";
 import type { IntakeDocumentState } from "../../db/intake-documents";
 import type { IntakeR1State } from "../../lib/intake-r1";
 import type { LifeToLawState } from "../../db/life-to-law";
@@ -12,8 +13,6 @@ import {
 import { accountHomeR2Messages } from "../content/account-home-r2";
 import { isLifeToLawLocale } from "../content/life-to-law-language-boundary";
 import AccountHomeR2 from "./AccountHomeR2";
-import DetentionSessionGuard from "./DetentionSessionGuard";
-import IntakeDocumentsR1 from "./IntakeDocumentsR1";
 import LifeToLaw from "./LifeToLaw";
 import LifeToLawLanguageBoundary from "./LifeToLawLanguageBoundary";
 import styles from "./AccountHomeR2.module.css";
@@ -26,21 +25,26 @@ export default function AccountWorkspaceR2({
   initialDocumentState,
   initialLifeToLawState,
   intakeEnabled,
+  initialView = "home",
+  lifeToLawEnabled = true,
 }: {
   initialLocale: AzylGoLocale;
   initialIntakeState: IntakeR1State;
   initialDocumentState: IntakeDocumentState;
   initialLifeToLawState: LifeToLawState;
   intakeEnabled: boolean;
+  initialView?: "home" | "life-to-law";
+  lifeToLawEnabled?: boolean;
 }) {
-  const [view, setView] = useState<View>("home");
-  const [documentsReturnView, setDocumentsReturnView] = useState<View>("home");
+  const router = useRouter();
+  const view: View = initialView;
+  const setView = (target: View) => router.push(target === "life-to-law" ? "/konto/pytania" : target === "documents" ? "/konto/dokumenty/nowe" : "/konto");
   const intakeState = initialIntakeState;
-  const [documentState, setDocumentState] = useState(initialDocumentState);
+  const documentState = initialDocumentState;
   const [lifeToLawState, setLifeToLawState] = useState(initialLifeToLawState);
   const messages = accountHomeR2Messages(initialLocale);
   const localeMeta = AZYLGO_LOCALE_META[initialLocale];
-  const lifeToLawAvailable = isLifeToLawLocale(initialLocale);
+  const lifeToLawAvailable = lifeToLawEnabled && isLifeToLawLocale(initialLocale);
   const activeWorkflowCount = lifeToLawState.sessions.filter(
     (session) => session.status !== "complete",
   ).length;
@@ -79,10 +83,6 @@ export default function AccountWorkspaceR2({
 
   return (
     <>
-      {intakeState.input.location === "detention" && (
-        <DetentionSessionGuard locale={initialLocale} />
-      )}
-
       {view === "home" && (
         <AccountHomeR2
           locale={initialLocale}
@@ -91,8 +91,9 @@ export default function AccountWorkspaceR2({
           policy={policy}
           onOpenPrimary={handlePrimary}
           onOpenSituation={() => window.location.assign("/konto/sytuacja")}
-          onOpenDocuments={() => { setDocumentsReturnView("home"); setView("documents"); }}
+          onOpenDocuments={() => router.push("/konto/dokumenty")}
           onOpenLifeToLaw={() => setView("life-to-law")}
+          onOpenDrafts={() => router.push("/konto/pisma")}
           activeWorkflowCount={activeWorkflowCount}
           intakeEnabled={intakeEnabled}
           lifeToLawAvailable={lifeToLawAvailable}
@@ -102,7 +103,7 @@ export default function AccountWorkspaceR2({
       {view !== "home" && (
         <div className={styles.subview} lang={localeMeta.htmlLang} dir={localeMeta.direction}>
           <div className={styles.subviewBar}>
-            <button type="button" onClick={() => setView(view === "documents" ? documentsReturnView : "home")}>
+            <button type="button" onClick={() => setView("home")}>
               <span aria-hidden="true">←</span>{messages.backHome}
             </button>
           </div>
@@ -111,7 +112,7 @@ export default function AccountWorkspaceR2({
               locale={initialLocale}
               initialState={lifeToLawState}
               documentState={documentState}
-              onOpenDocuments={() => { setDocumentsReturnView("life-to-law"); setView("documents"); }}
+              onOpenDocuments={() => setView("documents")}
               onStateChange={setLifeToLawState}
             />
           )}
@@ -119,18 +120,8 @@ export default function AccountWorkspaceR2({
             <LifeToLawLanguageBoundary
               locale={initialLocale}
               onOpenDocuments={() => {
-                setDocumentsReturnView("life-to-law");
                 setView("documents");
               }}
-            />
-          )}
-          {view === "documents" && (
-            <IntakeDocumentsR1
-              initialState={documentState}
-              initialLocale={initialLocale}
-              onStateChange={setDocumentState}
-              submissionEnabled={intakeEnabled && intakeState.status === "documents"}
-              submissionLockedMessage={intakeEnabled ? messages.submissionLocked : messages.documentsStoredOnly}
             />
           )}
         </div>

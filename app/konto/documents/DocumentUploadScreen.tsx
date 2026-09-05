@@ -2,6 +2,8 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
+import Link from "next/link";
+import { intakeDocumentsR1Messages } from "../../content/intake-documents-r1";
 import type { AzylGoLocale } from "../../../lib/azylgo-locale";
 import {
   INTAKE_DOCUMENT_MAX_BYTES,
@@ -124,6 +126,7 @@ export default function DocumentUploadScreen({ locale }: { locale: AzylGoLocale 
   const router = useRouter();
   const copy = cabinetMessages(locale);
   const routeCopy = copy.applicantRoutes.upload;
+  const documentsCopy = intakeDocumentsR1Messages(locale);
   const [files, setFiles] = useState<LocalFile[]>([]);
   const [session, setSession] = useState<{ value: UploadSession; version: CabinetVersion | null } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -232,8 +235,10 @@ export default function DocumentUploadScreen({ locale }: { locale: AzylGoLocale 
     <div className={styles.page}>
       <header className={styles.intro}>
         <p>{routeCopy.eyebrow}</p>
-        <h1>{routeCopy.title}</h1>
-        <div>{routeCopy.lead}</div>
+        <h1>{documentsCopy.collectingTitle}</h1>
+        <div>{documentsCopy.collectingLead}</div>
+        <p>{documentsCopy.formats}</p>
+        <p>{copy.assembly.privacy}</p>
       </header>
 
       {screenError && <CabinetFailure copy={copy.common} error={screenError} onRetry={() => void upload()} />}
@@ -265,6 +270,7 @@ export default function DocumentUploadScreen({ locale }: { locale: AzylGoLocale 
         <button type="button" disabled={busy || files.length === 0 || files.some((item) => !item.contentType)} onClick={() => void upload()}>
           {busy ? copy.actions.uploadActive : copy.actions.uploadFiles}
         </button>
+        <Link href="/konto">{copy.common.back}</Link>
       </div>
     </div>
   );

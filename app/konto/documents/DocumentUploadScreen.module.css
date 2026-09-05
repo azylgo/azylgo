@@ -16,7 +16,7 @@
   margin: 0;
 }
 
-.intro > p {
+.intro > p:first-child {
   color: var(--route-blue, #3478f6);
   font-size: .78rem;
   font-weight: 850;
@@ -35,6 +35,12 @@
   max-inline-size: 66ch;
   margin-block-start: 1rem;
   line-height: 1.65;
+}
+
+.intro > p:not(:first-child) {
+  margin-block-start: .75rem;
+  max-inline-size: 66ch;
+  line-height: 1.55;
 }
 
 .picker,
@@ -77,6 +83,11 @@
   block-size: 1px;
   overflow: hidden;
   clip-path: inset(50%);
+}
+
+.choose:focus-within {
+  outline: 3px solid var(--route-blue);
+  outline-offset: 3px;
 }
 
 .files {
@@ -128,7 +139,15 @@
 
 .actionBar {
   display: flex;
-  justify-content: flex-end;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 1rem;
+}
+
+.actionBar a {
+  min-block-size: 2.75rem;
+  padding: .75rem 1rem;
+  text-decoration: underline;
 }
 
 .actionBar button {

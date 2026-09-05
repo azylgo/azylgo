@@ -104,9 +104,20 @@
   display: none;
 }
 
+.closeLabel,
+.mobileNavigation[open] .openLabel {
+  display: none;
+}
+
+.mobileNavigation[open] .closeLabel {
+  display: inline;
+}
+
 @media (max-width: 54rem) {
   .header {
     grid-template-columns: auto minmax(0, 1fr);
+    position: static;
+    padding-block-start: .75rem;
   }
 
   .workspaceName {
@@ -134,6 +145,8 @@
 
   .mobileNavigation nav {
     padding: 0 1rem 1rem;
+    max-block-size: 65svh;
+    overflow-y: auto;
   }
 
   .frame {
