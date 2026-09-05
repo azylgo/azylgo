@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
 import { spawn } from "node:child_process";
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { resolve } from "node:path";
@@ -201,7 +201,9 @@ async function bounded(response) {
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
-    if (request.method !== "GET" || url.hostname !== "127.0.0.1" || url.pathname !== "/ready" || url.search) {
+    if (request.method !== "GET" || url.pathname !== "/ready" || url.search
+      || !env.PRIVATE_AI_READINESS_NONCE
+      || request.headers.get("x-azylgo-ai-readiness") !== env.PRIVATE_AI_READINESS_NONCE) {
       return new Response(null, { status: 404 });
     }
     let phase = "service-fetch";
@@ -283,6 +285,8 @@ export async function verifyPrivateAiMainReadiness({
   if (!activeRelease) fail("PRIVATE_AI_READINESS_WORKER_TIMEOUT");
 
   const directory = resolve(tempDir);
+  const readinessNonce = randomBytes(32).toString("hex");
+  if (process.env.GITHUB_ACTIONS === "true") process.stdout.write(`::add-mask::${readinessNonce}\n`);
   await mkdir(directory, { recursive: false, mode: 0o700 });
   const configPath = resolve(directory, "wrangler.jsonc");
   const entryPath = resolve(directory, "smoke-entry.mjs");
@@ -294,19 +298,22 @@ export async function verifyPrivateAiMainReadiness({
       compatibility_date: "2026-08-06",
       workers_dev: false,
       preview_urls: false,
-      services: [{ binding: "PRIVATE_AI_SERVICE", service: PRIVATE_AI_WORKER_NAME, remote: true }],
+      vars: { PRIVATE_AI_READINESS_NONCE: readinessNonce },
+      services: [{ binding: "PRIVATE_AI_SERVICE", service: PRIVATE_AI_WORKER_NAME }],
     }, null, 2) + "\n", { encoding: "utf8", flag: "wx", mode: 0o600 }),
   ]);
 
   const port = await availableLoopbackPort();
   const child = spawnImpl(process.execPath, [
-    resolve(wranglerPath), "dev", "--config", configPath,
+    resolve(wranglerPath), "dev", "--remote", "--config", configPath,
     "--ip", "127.0.0.1", "--port", String(port),
     "--log-level", "error", "--show-interactive-dev-session=false",
   ], {
     cwd: directory,
     env: {
       ...process.env,
+      CI: "true",
+      WORKERS_CI: "1",
       CLOUDFLARE_API_TOKEN: token,
       WRANGLER_LOG_PATH: resolve(directory, "wrangler.log"),
       NO_COLOR: "1",
@@ -314,7 +321,11 @@ export async function verifyPrivateAiMainReadiness({
     stdio: ["ignore", "pipe", "pipe"],
     windowsHide: true,
   });
-  const runnerDiagnostic = observeWranglerRunner(child);
+  const observedRunner = observeWranglerRunner(child);
+  const runnerDiagnostic = () => {
+    const diagnostic = observedRunner();
+    return { ...diagnostic, startupDiagnostic: diagnostic.startupDiagnostic.split(readinessNonce).join("[one-time-capability]") };
+  };
   let ready = false;
   let capabilityEvidence = null;
   let lastFailure = "local-runner-not-reachable";
@@ -326,6 +337,7 @@ export async function verifyPrivateAiMainReadiness({
       }
       try {
         const response = await fetcher(`http://127.0.0.1:${port}/ready`, {
+          headers: { "x-azylgo-ai-readiness": readinessNonce },
           redirect: "error",
           signal: AbortSignal.timeout(30_000),
         });
@@ -372,6 +384,7 @@ export async function verifyPrivateAiMainReadiness({
     manifestDigest: capabilityEvidence.manifestDigest,
     deploymentDigest: capabilityEvidence.deploymentDigest,
     capabilityReady: true,
+    transport: "authenticated-temporary-preview",
     governance,
   };
   await writeFile(resolve(output), JSON.stringify(evidence, null, 2) + "\n", { encoding: "utf8", flag: "wx", mode: 0o600 });
