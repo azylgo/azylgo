@@ -8,7 +8,7 @@ on:
         required: true
         type: choice
         default: copy
-        options: [copy, inspect-failed-import, initialize-clean]
+        options: [copy, inspect-failed-import, initialize-clean, verify-clean]
       existing_target_id:
         description: Exact target ID from the earlier creation receipt for inspection or clean initialization.
         required: false

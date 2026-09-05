@@ -204,16 +204,19 @@ export default {
     if (request.method !== "GET" || url.hostname !== "127.0.0.1" || url.pathname !== "/ready" || url.search) {
       return new Response(null, { status: 404 });
     }
+    let phase = "service-fetch";
+    const rejected = (reason) => new Response(null, {status: 503, headers: {"x-azylgo-readiness-failure": reason}});
     try {
       const response = await env.PRIVATE_AI_SERVICE.fetch(new Request(
         "https://private-ai.internal/v1/capabilities",
         { method: "GET", headers: { "cache-control": "private, no-store, max-age=0" }, redirect: "error" },
       ));
       const workerVersion = response.headers.get("x-azylgo-worker-version");
+      phase = "capability-decode";
       const capability = await bounded(response);
-      if (response.status !== 200 || workerVersion !== expectedWorkerVersion || !valid(capability)) {
-        return new Response(null, { status: 503 });
-      }
+      if (response.status !== 200) return rejected("upstream-http-" + response.status);
+      if (workerVersion !== expectedWorkerVersion) return rejected("worker-version-mismatch");
+      if (!valid(capability)) return rejected("capability-contract-invalid");
       return new Response(null, {
         status: 204,
         headers: {
@@ -225,7 +228,7 @@ export default {
         },
       });
     } catch {
-      return new Response(null, { status: 503 });
+      return rejected(phase);
     }
   },
 };
@@ -311,6 +314,7 @@ export async function verifyPrivateAiMainReadiness({
   const runnerDiagnostic = observeWranglerRunner(child);
   let ready = false;
   let capabilityEvidence = null;
+  let lastFailure = "local-runner-not-reachable";
   try {
     while (Date.now() < deadline) {
       if (child.exitCode !== null) {
@@ -323,6 +327,8 @@ export async function verifyPrivateAiMainReadiness({
           signal: AbortSignal.timeout(30_000),
         });
         const header = response.headers.get("x-azylgo-readiness");
+        const diagnostic = response.headers.get("x-azylgo-readiness-failure");
+        if (/^[a-z0-9-]{1,80}$/.test(diagnostic ?? "")) lastFailure = diagnostic;
         const workerVersion = response.headers.get("x-azylgo-worker-version");
         const manifestDigest = response.headers.get("x-azylgo-manifest-digest");
         const deploymentDigest = response.headers.get("x-azylgo-deployment-digest");
@@ -341,7 +347,10 @@ export async function verifyPrivateAiMainReadiness({
       }
       await delay(2_000);
     }
-    if (!ready) fail("PRIVATE_AI_READINESS_CAPABILITY_TIMEOUT");
+    if (!ready) {
+      process.stderr.write(`${JSON.stringify({kind: "wrangler-readiness", lastFailure, ...runnerDiagnostic()})}\n`);
+      fail("PRIVATE_AI_READINESS_CAPABILITY_TIMEOUT");
+    }
   } finally {
     if (child.exitCode === null) child.kill("SIGTERM");
     await waitForExit(child, 5_000);

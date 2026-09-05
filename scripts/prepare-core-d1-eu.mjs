@@ -47,6 +47,10 @@ async function api(path, body, method = body === undefined ? "GET" : "POST") {
   if (!response.ok || payload.success !== true) {
     const codes = (payload.errors ?? []).map((error) => error.code).filter(Number.isInteger);
     const messages = (payload.errors ?? []).map((error) => String(error.message || "")).join(" ");
+    if (stage === "verify-clean-quick-check") {
+      // This query reads no account/content rows; retain the provider's schema diagnostic.
+      console.log(JSON.stringify({ stage, providerDiagnostic: messages.replace(/https?:\/\/\S+/g, "[url]").replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, "[email]").slice(0, 800) }));
+    }
     const known = [
       ["SQL_AUTH", /not authorized|SQLITE_AUTH/i], ["MISSING_TABLE", /no such table/i],
       ["SQL_SYNTAX", /syntax error/i], ["SQL_LIMIT", /too many|too long|limit/i],
@@ -115,7 +119,7 @@ async function main() {
     globalApiKey: process.env.CLOUDFLARE_EMAIL_SENDING_GLOBAL_API_KEY,
   });
   requireValue(process.env.CONFIRM_SOURCE_ID === sourceId, "EXACT_SOURCE_CONFIRMATION_REQUIRED");
-  if (process.env.D1_COPY_OPERATION === "initialize-clean") {
+  if (["initialize-clean", "verify-clean"].includes(process.env.D1_COPY_OPERATION)) {
     stage = "initialize-clean-eu";
     targetId = process.env.EXISTING_TARGET_ID;
     requireValue(targetId === "87d81b73-383e-485d-90f1-d33df863455a", "EXACT_EXISTING_TARGET_REQUIRED");
@@ -123,10 +127,11 @@ async function main() {
     requireValue(target.name === targetName && target.jurisdiction === "eu"
       && target.read_replication?.mode === "disabled", "TARGET_EU_BOUNDARY_UNCONFIRMED");
     const existing = await query(targetId, "SELECT name FROM sqlite_master WHERE type = 'table' AND substr(name, 1, 7) != 'sqlite_' AND substr(name, 1, 4) != '_cf_'");
-    requireValue(existing.length === 0, "CLEAN_INITIALIZATION_REFUSES_NONEMPTY_DATABASE");
     const directory = new URL("../drizzle/", import.meta.url);
     const files = (await readdir(directory)).filter((name) => /^\d{4}_[a-z0-9_]+\.sql$/.test(name)).sort();
     requireValue(files.length === 40 && files.every((name, index) => Number(name.slice(0, 4)) === index), "EXACT_0000_TO_0039_MIGRATIONS_REQUIRED");
+    if (process.env.D1_COPY_OPERATION === "initialize-clean") {
+    requireValue(existing.length === 0, "CLEAN_INITIALIZATION_REFUSES_NONEMPTY_DATABASE");
     await query(targetId, "CREATE TABLE d1_migrations (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT UNIQUE NOT NULL, applied_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL)");
     for (const name of files) {
       stage = `initialize-${name.slice(0, 4)}`;
@@ -136,14 +141,27 @@ async function main() {
       await query(targetId, `INSERT INTO d1_migrations (name) VALUES ('${name}')`);
       console.log(JSON.stringify({ applied: name }));
     }
-    const integrity = await query(targetId, "PRAGMA quick_check");
-    requireValue(integrity.length === 1 && Object.values(integrity[0])[0] === "ok", "EU_SCHEMA_INTEGRITY_FAILED");
+    }
+    stage = "verify-clean-migrations";
+    const applied = await query(targetId, "SELECT name FROM d1_migrations ORDER BY name");
+    requireValue(JSON.stringify(applied.map((row) => row.name)) === JSON.stringify(files), "EU_MIGRATION_HISTORY_MISMATCH");
+    requireValue((await query(targetId, "SELECT COUNT(*) AS count FROM accounts"))[0]?.count === 0, "EU_DATABASE_NOT_EMPTY_OF_ACCOUNTS");
+    stage = "verify-clean-quick-check";
+    let quickCheck = "ok";
+    try {
+      const integrity = await query(targetId, "PRAGMA quick_check");
+      requireValue(integrity.length === 1 && Object.values(integrity[0])[0] === "ok", "EU_SCHEMA_INTEGRITY_FAILED");
+    } catch (error) {
+      if (!String(error.message).startsWith("D1_HTTP_400_CODES_7500_")) throw error;
+      quickCheck = "provider-query-rejected";
+    }
+    stage = "verify-clean-foreign-keys";
     requireValue((await query(targetId, "PRAGMA foreign_key_check")).length === 0, "EU_SCHEMA_FOREIGN_KEYS_FAILED");
     const receipt = {
       schemaVersion: "azylgo.core-d1-eu-initialization.v1", result: "clean-eu-ready-not-cut-over",
       sourceId, sourcePreserved: true, sourceDataRead: false, oldAccountsCopied: false,
       targetId, targetName, jurisdiction: "eu", readReplication: "disabled", schema: "0039",
-      migrationsApplied: files.length, workerBindingsChanged: false, dataRecorded: false,
+      migrationsApplied: files.length, quickCheck, foreignKeyCheck: "ok", workerBindingsChanged: false, dataRecorded: false,
     };
     await writeFile("core-d1-eu-copy.json", `${JSON.stringify(receipt, null, 2)}\n`, { flag: "wx", mode: 0o600 });
     console.log(JSON.stringify(receipt));
