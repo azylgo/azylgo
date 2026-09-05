@@ -11,7 +11,7 @@ This directory contains the active, buildable processor implementation and revie
 
 ## Container boundary
 
-The approved build must provide a digest-pinned Debian Bookworm slim `BASE_IMAGE` and an immutable `DEBIAN_SNAPSHOT`. That snapshot pins qpdf, Poppler, libheif, ExifTool, ClamAV, OCRmyPDF, Tesseract 5, and the twelve packs `pol,eng,ukr,rus,bel,fra,ara,fas,pus,urd,som,amh`. Rebuild after an approved ClamAV signature update.
+The build provides a digest-pinned Debian Bookworm slim `BASE_IMAGE` and an immutable `DEBIAN_SNAPSHOT`. That snapshot pins qpdf, Poppler, libheif, ExifTool, ClamAV, OCRmyPDF, Tesseract 5, eleven language packs `pol,eng,ukr,rus,bel,fra,ara,fas,pus,urd,amh`, and the `Latin` script model. Debian/Tesseract does not provide a Somali (`som`) language model: Somali requests use `Latin` as a transcription fallback, with confidence capped below automatic acceptance so the result requires manual review. This is not a validated Somali-specific OCR model. Rebuild after an approved ClamAV signature update.
 
 The process runs as uid/gid `10001`, the application directory is root-owned/read-only, public Internet is disabled, and only the two intercepted hosts `intake-source.internal` and `intake-results.internal` are allowed. Each job uses a random `/scratch` directory removed in `finally`. Normalized files, rasters, OCR output, and command output are never persisted to R2. Durable machine candidates are AES-256-GCM envelopes in EU D1; plaintext OCR, filenames, and PII are not logged.
 

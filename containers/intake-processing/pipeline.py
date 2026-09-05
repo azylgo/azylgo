@@ -361,12 +361,19 @@ def _parse_tsv(output: bytes) -> tuple[str, int | None, list[dict[str, int]]]:
 
 
 def _ocr(image: Path, languages: list[str], work: Path, deadline: float, timeout: int) -> tuple[str, int | None, list[dict[str, int]]]:
+    # Debian/Tesseract has no Somali model; the Latin script model is a
+    # transcription fallback only. Its output must never auto-pass review.
+    script_fallback = "som" in languages
+    models = ["Latin" if language == "som" else language for language in languages]
     code, output = _run([
-        "tesseract", str(image), "stdout", "-l", "+".join(languages), "--psm", "6", "tsv",
+        "tesseract", str(image), "stdout", "-l", "+".join(models), "--psm", "6", "tsv",
     ], work, deadline, timeout, MAX_COMMAND_OUTPUT)
     if code != 0:
         return "", None, []
-    return _parse_tsv(output)
+    text, confidence, boxes = _parse_tsv(output)
+    if script_fallback and confidence is not None:
+        confidence = min(confidence, LOW_CONFIDENCE_BPS - 1)
+    return text, confidence, boxes
 
 
 def _page_payload(

@@ -33,12 +33,12 @@ RUN test -n "${DEBIAN_SNAPSHOT}" \
       tesseract-ocr-pol \
       tesseract-ocr-pus \
       tesseract-ocr-rus \
-      tesseract-ocr-som \
+      tesseract-ocr-script-latn \
       tesseract-ocr-ukr \
       tesseract-ocr-urd \
     && freshclam --stdout \
     && tesseract --list-langs 2>&1 | sort > /tmp/installed-languages \
-    && for lang in pol eng ukr rus bel fra ara fas pus urd som amh; do \
+    && for lang in pol eng ukr rus bel fra ara fas pus urd Latin amh; do \
       grep -qx "${lang}" /tmp/installed-languages; \
     done \
     && rm -rf /var/lib/apt/lists/* /tmp/installed-languages
