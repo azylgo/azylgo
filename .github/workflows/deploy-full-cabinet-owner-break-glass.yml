@@ -196,7 +196,8 @@ jobs:
           const base = 'https://api.cloudflare.com/client/v4/accounts/1838cabc3da8f0c0a3cc1df697d60ec3/workers/scripts';
           const token = process.env.CLOUDFLARE_API_TOKEN;
           if (!token) throw new Error('SCOPED_DEPLOY_CREDENTIAL_MISSING');
-          for (const worker of ['azylgo', 'azylgo-audit-eu', 'azylgo-processing-eu']) {
+          for (const worker of ['azylgo', 'azylgo-audit-eu', 'azylgo-processing-eu',
+            'azylgo-exports-eu', 'azylgo-deletions-eu', 'azylgo-maintenance-eu', 'azylgo-notifications-eu', 'azylgo-staff']) {
             for (const resource of ['settings', 'deployments', 'versions']) {
               const response = await fetch(`${base}/${worker}/${resource}`, {
                 method: 'GET', headers: { authorization: `Bearer ${token}` },
@@ -1040,6 +1041,17 @@ jobs:
           node scripts/select-cloudflare-deploy-credential.mjs run deploy --
           npx --no-install wrangler deploy --config dist/server/wrangler-deploy.json --dry-run --strict
 
+      - name: Generate the runner-private release smoke signing secret
+        run: |
+          node scripts/select-cloudflare-deploy-credential.mjs run none -- \
+            node --input-type=module <<'NODE'
+          import { randomBytes } from 'node:crypto';
+          import { appendFile } from 'node:fs/promises';
+          const releaseSmokeSecret = randomBytes(32).toString('base64url');
+          console.log('::add-mask::' + releaseSmokeSecret);
+          await appendFile(process.env.GITHUB_ENV, 'AZYLGO_RELEASE_SMOKE_SECRET=' + releaseSmokeSecret + '\n', 'utf8');
+          NODE
+
       - name: Deploy the apex public Worker
         id: apex_deploy
         timeout-minutes: 10
@@ -1048,11 +1060,11 @@ jobs:
           AZYLGO_PREVIOUS_WORKER_VERSION_ID: ${{ steps.apex_previous_deployment.outputs.version_id }}
         run: |
           set -euo pipefail
-          secrets_file="${RUNNER_TEMP}/azylgo-break-glass-private/worker-secrets.json"
-          mkdir -p "${RUNNER_TEMP}/azylgo-break-glass-private"
+          secrets_file="${RUNNER_TEMP}/azylgo-release-private/worker-secrets.json"
+          mkdir -p "${RUNNER_TEMP}/azylgo-release-private"
           evidence_dir="${RUNNER_TEMP}/azylgo-break-glass-evidence"
           trap 'rm -f -- "${secrets_file}"' EXIT
-          node scripts/select-cloudflare-deploy-credential.mjs run deploy -- \
+          node scripts/select-cloudflare-deploy-credential.mjs run deploy-release-smoke -- \
             node scripts/ensure-cloudflare-worker-secrets.mjs prepare
           node scripts/select-cloudflare-deploy-credential.mjs run deploy -- \
             npx --no-install wrangler deployments status \
@@ -1244,8 +1256,9 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          rm -f -- "${RUNNER_TEMP}/azylgo-break-glass-private/worker-secrets.json"
+          rm -f -- "${RUNNER_TEMP}/azylgo-release-private/worker-secrets.json"
           printf '%s\n' \
+            'AZYLGO_RELEASE_SMOKE_SECRET=' \
             'CLOUDFLARE_DEPLOY_API_TOKEN=' \
             'CLOUDFLARE_EMAIL_SENDING_API_TOKEN=' \
             'CLOUDFLARE_EMAIL_SENDING_API_EMAIL=' \
@@ -1254,6 +1267,7 @@ jobs:
             'CLOUDFLARE_ZONE_ID=' \
             >> "${GITHUB_ENV}"
           unset \
+            AZYLGO_RELEASE_SMOKE_SECRET \
             CLOUDFLARE_DEPLOY_API_TOKEN \
             CLOUDFLARE_EMAIL_SENDING_API_TOKEN \
             CLOUDFLARE_EMAIL_SENDING_API_EMAIL \
