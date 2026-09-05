@@ -1,9 +1,14 @@
 # The approved build must pass a digest-pinned Debian image and an immutable snapshot timestamp.
 ARG BASE_IMAGE
+FROM alpine:3.22@sha256:14358309a308569c32bdc37e2e0e9694be33a9d99e68afb0f5ff33cc1f695dce AS truststore
 FROM ${BASE_IMAGE}
 
+# Debian slim does not include a CA bundle. Bootstrap it from the pinned
+# official trust-store image, retaining TLS verification for every APT fetch.
+COPY --from=truststore /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
 ARG DEBIAN_SNAPSHOT
 RUN test -n "${DEBIAN_SNAPSHOT}" \
+    && rm -f /etc/apt/sources.list.d/debian.sources \
     && printf '%s\n' \
       "deb [check-valid-until=no] https://snapshot.debian.org/archive/debian/${DEBIAN_SNAPSHOT} bookworm main" \
       "deb [check-valid-until=no] https://snapshot.debian.org/archive/debian-security/${DEBIAN_SNAPSHOT} bookworm-security main" \

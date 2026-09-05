@@ -25,6 +25,10 @@
       "class_name": "IntakeProcessorContainer",
       "image": "../../containers/intake-processing/Dockerfile",
       "image_build_context": "../../containers/intake-processing",
+      "image_vars": {
+        "BASE_IMAGE": "debian:bookworm-slim@sha256:88200866dfff7ea7f5cbcb6ec7c8a701889efe6fe859fe64d6990e4b07ea4171",
+        "DEBIAN_SNAPSHOT": "20260904T000000Z"
+      },
       "instance_type": "standard-3",
       "max_instances": 10,
       "scheduling_policy": "regional",
