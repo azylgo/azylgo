@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
 
-// Exact installations confirmed by recovery snapshot33963897091. Retention
+// Exact installations confirmed by snapshots33963897091 and33964718571. Retention
 // never mutates these Workers and cannot be used for arbitrary older releases.
 const RETAINED = Object.freeze([
   Object.freeze({ worker: 'azylgo-audit-eu', config: 'audit.wrangler.jsonc',
@@ -9,6 +9,18 @@ const RETAINED = Object.freeze([
   Object.freeze({ worker: 'azylgo-processing-eu', config: 'processing.wrangler.jsonc',
     buildSha: '14a5f04505fb70cce7e9b95c6440423be55f1a60',
     versionId: 'bda6b448-21db-4690-8661-0a3e05dee271' }),
+  Object.freeze({ worker: 'azylgo-exports-eu', config: 'export.wrangler.jsonc',
+    buildSha: 'e856ae33f9aed86c808536380903544ef9cab144',
+    versionId: 'a7cd6292-2b70-4ba0-9c84-8db103929f2c' }),
+  Object.freeze({ worker: 'azylgo-deletions-eu', config: 'deletion.wrangler.jsonc',
+    buildSha: 'e856ae33f9aed86c808536380903544ef9cab144',
+    versionId: 'cf5e3503-5302-43c8-9e70-0b91e425da74' }),
+  Object.freeze({ worker: 'azylgo-maintenance-eu', config: 'maintenance.wrangler.jsonc',
+    buildSha: 'e856ae33f9aed86c808536380903544ef9cab144',
+    versionId: '82c3e812-160f-4219-9fb4-c141c2fdf780' }),
+  Object.freeze({ worker: 'azylgo-notifications-eu', config: 'notifications.wrangler.jsonc',
+    buildSha: 'e856ae33f9aed86c808536380903544ef9cab144',
+    versionId: '84dda463-3c2c-4f41-8ebe-ec0195812097' }),
 ]);
 
 const RELEASE_TOOLING_ONLY = new Set([

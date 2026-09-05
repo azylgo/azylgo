@@ -14,7 +14,7 @@ on:
   workflow_dispatch:
     inputs:
       resume_interrupted:
-        description: Retain the two exact installed source-equivalent Workers and publish the remaining cabinet
+        description: Retain the exact installed source-equivalent Workers and publish the remaining cabinet
         required: false
         type: boolean
         default: false
@@ -563,7 +563,7 @@ jobs:
             notifications.wrangler.jsonc \
             staff.wrangler.jsonc
           do
-            if [[ "${AZYLGO_RESUME_INTERRUPTED_CABINET}" == "true" && ( "$config" == "audit.wrangler.jsonc" || "$config" == "processing.wrangler.jsonc" ) ]]; then
+            if [[ "${AZYLGO_RESUME_INTERRUPTED_CABINET}" == "true" && "$config" != "staff.wrangler.jsonc" ]]; then
               continue # Exact source equivalence checked above; no repeated image build.
             fi
             node scripts/select-cloudflare-deploy-credential.mjs run none -- \
