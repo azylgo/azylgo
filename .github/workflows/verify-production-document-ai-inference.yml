@@ -17,7 +17,7 @@ concurrency:
 jobs:
   document_ai_inference:
     name: Upload a synthetic document and verify private AI end to end
-    if: ${{ github.ref == 'refs/heads/codex/production-ai-inference-check' && github.event.before == '0000000000000000000000000000000000000000' }}
+    if: ${{ github.ref == 'refs/heads/codex/production-ai-inference-check' && github.event.before == 'c301b883a71d8883fb6b0aba58612babe2772cce' }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     environment:
@@ -27,6 +27,7 @@ jobs:
       CI: "true"
       WORKERS_CI: "1"
       DEPLOYED_BUILD_SHA: "1ae011f7271cb032fb8c6dfc238a7824f26cb9f5"
+      AZYLGO_BUILD_SHA: "1ae011f7271cb032fb8c6dfc238a7824f26cb9f5"
       AZYLGO_EXPECTED_BUILD_SHA: "1ae011f7271cb032fb8c6dfc238a7824f26cb9f5"
       CLOUDFLARE_ACCOUNT_ID: "1838cabc3da8f0c0a3cc1df697d60ec3"
       CLOUDFLARE_D1_DATABASE_ID: ${{ vars.AZYLGO_CORE_D1_ID }}
@@ -38,14 +39,14 @@ jobs:
       - name: Check out the one-shot verifier
         uses: actions/checkout@v6
         with:
-          fetch-depth: 4
+          fetch-depth: 5
 
       - name: Bind this run to the deployed production source and one workflow-only commit
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD^^^)" = "${DEPLOYED_BUILD_SHA}"
-          test "$(git diff --name-only HEAD^^^ HEAD)" = ".github/workflows/verify-production-document-ai-inference.yml"
+          test "$(git rev-parse HEAD^^^^)" = "${DEPLOYED_BUILD_SHA}"
+          test "$(git diff --name-only HEAD^^^^ HEAD)" = ".github/workflows/verify-production-document-ai-inference.yml"
 
       - name: Use Node.js 22.13
         uses: actions/setup-node@v6
@@ -54,6 +55,10 @@ jobs:
 
       - name: Install the locked production verifier
         run: npm ci --no-audit --no-fund
+
+      - name: Build the local verifier configuration without deploying it
+        timeout-minutes: 6
+        run: npm run build
 
       - name: Require the exact deployed build before any test mutation
         shell: bash
