@@ -17,7 +17,7 @@ concurrency:
 jobs:
   document_ai_inference:
     name: Upload a synthetic document and verify private AI end to end
-    if: ${{ github.ref == 'refs/heads/codex/claude-document-flow' && github.event.before == '1ae011f7271cb032fb8c6dfc238a7824f26cb9f5' }}
+    if: ${{ github.ref == 'refs/heads/codex/claude-document-flow' && github.event.before == 'd70460bf71cc428bb1758f9cd178c918dbd8bb22' }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     environment:
@@ -44,8 +44,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD^)" = "${DEPLOYED_BUILD_SHA}"
-          test "$(git diff --name-only HEAD^ HEAD)" = ".github/workflows/verify-production-document-ai-inference.yml"
+          test "$(git rev-parse HEAD^^)" = "${DEPLOYED_BUILD_SHA}"
+          test "$(git diff --name-only HEAD^^ HEAD)" = ".github/workflows/verify-production-document-ai-inference.yml"
 
       - name: Use Node.js 22.13
         uses: actions/setup-node@v6
