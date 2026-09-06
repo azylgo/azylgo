@@ -24,6 +24,8 @@ const DEPLOY_CONFIRMATION = "DEPLOY_PRIVATE_AI_CLOUDFLARE_WORKER";
 const CLOUDFLARE_API = "https://api.cloudflare.com/client/v4";
 const MAX_API_PAGES = 100;
 const API_PAGE_SIZE = 50;
+export const PRIVATE_AI_COLD_START_SMOKE_TIMEOUT_MS = 8 * 60_000;
+export const PRIVATE_AI_SMOKE_REQUEST_TIMEOUT_MS = 95_000;
 const ACTIVATION_EVIDENCE_KEYS = Object.freeze([
   "licenseReviewDigest",
   "sbomDigest",
@@ -1122,7 +1124,7 @@ export async function runPrivateAiServiceSmoke({
   const runnerDiagnostic = observeWranglerRunner(child);
   let verified = false;
   try {
-    const deadline = Date.now() + 90_000;
+    const deadline = Date.now() + PRIVATE_AI_COLD_START_SMOKE_TIMEOUT_MS;
     while (Date.now() < deadline) {
       if (child.exitCode !== null) {
         process.stderr.write(`${JSON.stringify({ kind: "wrangler-startup", ...runnerDiagnostic() })}\n`);
@@ -1131,7 +1133,7 @@ export async function runPrivateAiServiceSmoke({
       try {
         const response = await fetcher(`http://127.0.0.1:${port}/release-smoke`, {
           redirect: "error",
-          signal: AbortSignal.timeout(5_000),
+          signal: AbortSignal.timeout(PRIVATE_AI_SMOKE_REQUEST_TIMEOUT_MS),
         });
         const version = response.headers.get("x-azylgo-worker-version");
         const result = response.headers.get("x-azylgo-smoke-result");

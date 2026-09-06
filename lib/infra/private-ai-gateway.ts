@@ -3,6 +3,7 @@ const ORIGIN_HOSTNAME = "private-ai-origin.azylgo.pl";
 const ORIGIN_HTTPS_PORT = "8443";
 const CAPABILITY_PATH = "/v1/capabilities";
 const CAPABILITY_RETRY_DELAYS_MS = [250, 1_000, 4_000] as const;
+export const PRIVATE_AI_SIGNED_REQUEST_TIMEOUT_MS = 20_000;
 const EMPTY_SHA256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
 const HEX_SHA256 = /^[a-f0-9]{64}$/;
 const GIT_SHA = /^[a-f0-9]{40}$/;
@@ -315,8 +316,10 @@ async function signedRuntimeRequest(input: {
   body: BodyInit | null | undefined;
   bodyDigest: string;
   headers: Headers;
+  timeoutMs: number;
 }): Promise<Response> {
-  const timestamp = String(Math.floor(Date.now() / 1_000));
+  const issuedAtMs = Date.now();
+  const timestamp = String(Math.floor(issuedAtMs / 1_000));
   if (!/^\d{10}$/.test(timestamp)) {
     throw new PrivateAiGatewayError("PRIVATE_AI_GATEWAY_MISCONFIGURED", 503);
   }
@@ -341,13 +344,19 @@ async function signedRuntimeRequest(input: {
     redirect: "manual",
   };
   if (input.body instanceof ReadableStream) init.duplex = "half";
+  const controller = new AbortController();
+  const remainingMs = Math.max(1, input.timeoutMs - (Date.now() - issuedAtMs));
+  const timeout = setTimeout(() => controller.abort("PRIVATE_AI_SIGNED_REQUEST_EXPIRED"), remainingMs);
   try {
     return await input.env.PRIVATE_AI_RUNTIME.fetch(
       new Request(`https://${input.host}:${input.port}${input.path}`, init),
+      { signal: controller.signal },
     );
   } catch (error) {
     if (error instanceof PrivateAiGatewayError) throw error;
     throw new PrivateAiGatewayError("PRIVATE_AI_RUNTIME_UNAVAILABLE", 503);
+  } finally {
+    clearTimeout(timeout);
   }
 }
 
@@ -356,6 +365,7 @@ async function requestPrivateAiRuntimeCapabilities(
   origin: { host: string; port: string },
   encodedSecret: string,
   sleepImpl: (milliseconds: number) => Promise<void>,
+  requestTimeoutMs: number,
 ): Promise<Response> {
   for (let attempt = 0; attempt <= CAPABILITY_RETRY_DELAYS_MS.length; attempt += 1) {
     try {
@@ -368,6 +378,7 @@ async function requestPrivateAiRuntimeCapabilities(
         body: undefined,
         bodyDigest: EMPTY_SHA256,
         headers: new Headers({ "cache-control": "private, no-store, max-age=0" }),
+        timeoutMs: requestTimeoutMs,
       });
       if (response.status !== 503 || attempt === CAPABILITY_RETRY_DELAYS_MS.length) return response;
       if (response.body) await response.body.cancel();
@@ -387,6 +398,7 @@ export async function proxyPrivateAiRequest(
   request: Request,
   env: PrivateAiGatewayEnv,
   sleepImpl: (milliseconds: number) => Promise<void> = sleep,
+  requestTimeoutMs = PRIVATE_AI_SIGNED_REQUEST_TIMEOUT_MS,
 ): Promise<Response> {
   const url = new URL(request.url);
   if (url.hostname !== "private-ai.internal" || url.port || url.username || url.password
@@ -403,6 +415,7 @@ export async function proxyPrivateAiRequest(
     origin,
     encodedSecret,
     sleepImpl,
+    requestTimeoutMs,
   );
   if (route.path === CAPABILITY_PATH) {
     return safeResponse(capabilityResponse, route.method === "HEAD", origin.versionId);
@@ -423,6 +436,7 @@ export async function proxyPrivateAiRequest(
     body,
     bodyDigest,
     headers,
+    timeoutMs: requestTimeoutMs,
   });
   return safeResponse(response, route.method === "HEAD", origin.versionId);
 }

@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import {
+  PRIVATE_AI_COLD_START_SMOKE_TIMEOUT_MS,
+  PRIVATE_AI_SMOKE_REQUEST_TIMEOUT_MS,
   buildPrivateAiServiceSmokeRunner,
   buildPrivateAiWorkerPlan,
   capturePrivateAiLiveState,
@@ -421,6 +423,9 @@ test("failed exact first deploy is bounded to deleting only its tagged Worker", 
 });
 
 test("service smoke runner is local-only and targets the exact production version through a remote binding", () => {
+  assert.equal(PRIVATE_AI_COLD_START_SMOKE_TIMEOUT_MS, 480_000);
+  assert.equal(PRIVATE_AI_SMOKE_REQUEST_TIMEOUT_MS, 95_000);
+  assert.ok(PRIVATE_AI_COLD_START_SMOKE_TIMEOUT_MS > 318_142);
   const runner = buildPrivateAiServiceSmokeRunner({
     versionId: NEW_VERSION_ID,
     manifestSha256: "9".repeat(64),

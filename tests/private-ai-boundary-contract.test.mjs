@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import test from "node:test";
 import {
+  PRIVATE_AI_SIGNED_REQUEST_TIMEOUT_MS,
   proxyPrivateAiRequest,
   signPrivateAiAuthenticatedRequest,
 } from "../lib/infra/private-ai-gateway.ts";
@@ -42,9 +43,9 @@ function gatewayEnv(capture, handler = async () => json({ available: true })) {
     },
     PRIVATE_AI_TUNNEL_HMAC_SECRET: { async get() { return encodedSecret; } },
     PRIVATE_AI_RUNTIME: {
-      async fetch(request) {
+      async fetch(request, options) {
         capture.push(request);
-        return await handler(request);
+        return await handler(request, options);
       },
     },
   };
@@ -113,6 +114,41 @@ test("capability readiness retries only binding failures and 503 with a fixed bu
     assert.equal(request.url, "https://private-ai-origin.azylgo.pl:8443/v1/capabilities");
     assertSigned(request, "GET", "/v1/capabilities", emptyDigest);
   }
+});
+
+test("a held VPC request is cancelled before the HMAC freshness window and every retry is re-signed", async () => {
+  assert.equal(PRIVATE_AI_SIGNED_REQUEST_TIMEOUT_MS, 20_000);
+  assert.ok(PRIVATE_AI_SIGNED_REQUEST_TIMEOUT_MS + 1_000 < 30_000);
+  assert.ok((4 * PRIVATE_AI_SIGNED_REQUEST_TIMEOUT_MS) + 250 + 1_000 + 4_000 < 300_000);
+  const captured = [];
+  const signals = [];
+  const env = gatewayEnv(captured, async (_request, options) => {
+    const signal = options?.signal;
+    assert.ok(signal instanceof AbortSignal);
+    signals.push(signal);
+    await new Promise((resolve, reject) => {
+      if (signal.aborted) {
+        reject(signal.reason);
+        return;
+      }
+      signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+    });
+    return json({ available: true });
+  });
+  await assert.rejects(
+    proxyPrivateAiRequest(
+      new Request("https://private-ai.internal/v1/capabilities"),
+      env,
+      async () => {},
+      5,
+    ),
+    (error) => error?.code === "PRIVATE_AI_RUNTIME_UNAVAILABLE" && error?.status === 503,
+  );
+  assert.equal(captured.length, 4);
+  assert.equal(signals.length, 4);
+  assert.ok(signals.every((signal) => signal.aborted));
+  assert.equal(new Set(captured.map((request) => request.headers.get("x-azylgo-auth-nonce"))).size, 4);
+  for (const request of captured) assertSigned(request, "GET", "/v1/capabilities", emptyDigest);
 });
 
 test("exhausted capability 503 never consumes or submits dossier bytes", async () => {
