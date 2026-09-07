@@ -1,0 +1,166 @@
+name: Diagnose production document AI workflow
+
+on:
+  push:
+    branches:
+      - codex/production-ai-inference-check
+    paths:
+      - ".github/workflows/diagnose-production-document-ai-workflow.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cloudflare-production
+  cancel-in-progress: false
+
+jobs:
+  diagnose:
+    name: Read the failed document AI workflow without a new inference
+    if: ${{ github.ref == 'refs/heads/codex/production-ai-inference-check' && github.event.before == '77584a040103eefb4559c70b35cadce45fb59fc8' }}
+    runs-on: [self-hosted, Windows, X64, azylgo-local-ephemeral]
+    timeout-minutes: 10
+    environment:
+      name: production
+      url: https://azylgo.pl
+    env:
+      CLOUDFLARE_ACCOUNT_ID: "1838cabc3da8f0c0a3cc1df697d60ec3"
+      CLOUDFLARE_WORKFLOW_NAME: "azylgo-private-ai-document-analysis"
+
+    steps:
+      - name: Check out the one-shot diagnostic
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 2
+
+      - name: Bind this run to the single diagnostic commit
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = "77584a040103eefb4559c70b35cadce45fb59fc8"
+          test "$(git diff --name-only HEAD^ HEAD)" = ".github/workflows/diagnose-production-document-ai-workflow.yml"
+
+      - name: Use Node.js 22.13
+        uses: actions/setup-node@v6
+        with:
+          node-version: 22.13.0
+
+      - name: Capture only content-free Workflow failure metadata
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          DIAGNOSTIC_PATH: ${{ runner.temp }}/azylgo-workflow-diagnostic/document-ai-workflow.json
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$(dirname "${DIAGNOSTIC_PATH}")"
+          node --input-type=module <<'NODE'
+          import { mkdir, writeFile } from "node:fs/promises";
+          import { dirname } from "node:path";
+
+          const accountId = String(process.env.CLOUDFLARE_ACCOUNT_ID || "");
+          const workflowName = String(process.env.CLOUDFLARE_WORKFLOW_NAME || "");
+          const token = String(process.env.CLOUDFLARE_API_TOKEN || "");
+          const outputPath = String(process.env.DIAGNOSTIC_PATH || "");
+          if (!/^[a-f0-9]{32}$/.test(accountId) || !/^[a-z0-9-]{1,64}$/.test(workflowName)) {
+            throw new Error("The Workflow diagnostic target is invalid.");
+          }
+          if (token.length < 20 || /[\r\n\0]/.test(token) || !outputPath) {
+            throw new Error("The scoped Workflow diagnostic credential is unavailable.");
+          }
+
+          const api = async (path) => {
+            const response = await fetch(`https://api.cloudflare.com/client/v4/accounts/${accountId}${path}`, {
+              redirect: "error",
+              headers: { accept: "application/json", authorization: `Bearer ${token}` },
+              signal: AbortSignal.timeout(30_000),
+            });
+            const body = await response.json();
+            if (!response.ok || body?.success !== true || !("result" in body)) {
+              throw new Error(`The Workflow diagnostic request failed with HTTP ${response.status}.`);
+            }
+            return body.result;
+          };
+
+          const safeError = (value) => {
+            if (!value) return null;
+            const name = String(value.name || "Error").replace(/[^A-Za-z0-9_.:-]/g, "").slice(0, 80);
+            const message = String(value.message || "")
+              .replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, "[email-redacted]")
+              .replace(/\bpai_[a-f0-9]{32}\b/gi, "[workflow-redacted]")
+              .replace(/\b[a-f0-9]{16,64}\b/gi, "[id-redacted]")
+              .replace(/\b[A-Za-z0-9_-]{40,}\b/g, "[opaque-redacted]")
+              .replace(/[\r\n\0]/g, " ")
+              .slice(0, 300);
+            return { name, message };
+          };
+
+          const start = "2026-09-07T11:00:00Z";
+          const end = "2026-09-07T11:12:00Z";
+          const query = new URLSearchParams({
+            status: "errored",
+            date_start: start,
+            date_end: end,
+            per_page: "20",
+            page: "1",
+          });
+          const listed = await api(`/workflows/${encodeURIComponent(workflowName)}/instances?${query}`);
+          const candidates = Array.isArray(listed) ? listed : [];
+          if (candidates.length !== 1 || !/^pai_[a-f0-9]{32}$/i.test(String(candidates[0]?.id || ""))) {
+            throw new Error(`Expected exactly one failed Workflow instance in the bounded release window; found ${candidates.length}.`);
+          }
+
+          const instance = await api(
+            `/workflows/${encodeURIComponent(workflowName)}/instances/${encodeURIComponent(candidates[0].id)}`,
+          );
+          const steps = Array.isArray(instance?.steps) ? instance.steps : [];
+          const timeline = steps.map((step) => ({
+            name: String(step?.name || step?.type || "unknown").replace(/[^A-Za-z0-9_.:-]/g, "-").slice(0, 160),
+            type: String(step?.type || "unknown").replace(/[^A-Za-z]/g, "").slice(0, 32),
+            success: typeof step?.success === "boolean" ? step.success : null,
+            start: typeof step?.start === "string" ? step.start : null,
+            end: typeof step?.end === "string" ? step.end : null,
+            attempts: Array.isArray(step?.attempts)
+              ? step.attempts.map((attempt) => ({
+                  success: typeof attempt?.success === "boolean" ? attempt.success : null,
+                  start: typeof attempt?.start === "string" ? attempt.start : null,
+                  end: typeof attempt?.end === "string" ? attempt.end : null,
+                  error: safeError(attempt?.error),
+                }))
+              : [],
+          }));
+          const evidence = {
+            schemaVersion: 1,
+            kind: "azylgo-production-document-ai-workflow-diagnostic",
+            result: "pass",
+            boundedWindow: { start, end },
+            candidateCount: candidates.length,
+            status: instance?.status || candidates[0].status || null,
+            success: typeof instance?.success === "boolean" ? instance.success : null,
+            start: instance?.start || candidates[0].created_on || null,
+            end: instance?.end || null,
+            error: safeError(instance?.error),
+            timeline,
+            sensitiveValuesRecorded: false,
+          };
+          if (evidence.status !== "errored" || evidence.success !== false || !evidence.error?.message) {
+            throw new Error("The failed Workflow diagnostic response is incomplete.");
+          }
+          await mkdir(dirname(outputPath), { recursive: true });
+          await writeFile(outputPath, `${JSON.stringify(evidence, null, 2)}\n`, { encoding: "utf8", mode: 0o600 });
+          console.log(JSON.stringify({
+            result: evidence.result,
+            status: evidence.status,
+            error: evidence.error,
+            failedStepCount: timeline.filter((step) => step.success === false).length,
+            sensitiveValuesRecorded: false,
+          }));
+          NODE
+
+      - name: Upload the content-free Workflow diagnostic
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: azylgo-production-document-ai-workflow-diagnostic-${{ github.run_id }}
+          path: ${{ runner.temp }}/azylgo-workflow-diagnostic
+          if-no-files-found: error
+          retention-days: 7
