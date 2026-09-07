@@ -12,6 +12,30 @@ Use this handoff to continue the release; do not begin by rediscovering old chec
 
 ## Current state
 
+### Active post-onboarding links/upload checkpoint — 2026-09-07
+
+- Requested outcome: post-onboarding actions remain clickable and open in a
+  separate tab; multi-file document upload no longer serializes every file and
+  part.
+- Checkout/branch: `azylgo-post-onboarding-upload-fix` on
+  `codex/post-onboarding-links-upload-speed`, based on `origin/main`
+  `81458008bebec9fd34cc45f84472491b07d17185`.
+- Candidate state: account-home, support-request and Life → Law actions are
+  semantic links with `target="_blank"` and `rel="noopener noreferrer"`.
+  Uploads use bounded concurrency of three files and three parts per file,
+  preserve selected-file order at session completion, retain successful files
+  when another fails, and unregister completed XHRs.
+- Verification already completed: 11 focused account/upload tests passed,
+  TypeScript passed after restoring the generated Cloudflare environment types,
+  focused ESLint passed, and `git diff --check` passed.
+- External-model review was not repeated: the recorded provider path remains
+  unavailable and there is no new evidence that would justify another paid or
+  unchanged attempt.
+- Remaining closure condition: inspect and commit the candidate, integrate it
+  through `origin/main`, run one production promotion, then verify the live
+  new-tab actions and a real multi-file upload. Until that evidence exists this
+  checkpoint is a verified local candidate, not a production completion claim.
+
 - Last recorded production promotion: [Deploy AzylGo production #33285598320](https://github.com/azylgo/azylgo/actions/runs/33285598320)
 - Conclusion: `success`
 - Deployed source SHA: `2d5dadc72d21ff01da825fad650715c1a932ecef`

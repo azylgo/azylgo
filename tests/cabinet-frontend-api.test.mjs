@@ -24,6 +24,12 @@ test("document upload uses the v2 session and the hardened EU R2 bridge", async 
   assert.match(source, /\.r2\\\.cloudflarestorage\\\.com/);
   assert.match(source, /UNSAFE_UPLOAD_TARGET/);
   assert.match(source, /If-Match|version: activeSession\.version/);
+  assert.match(source, /const PART_UPLOAD_CONCURRENCY = 3/);
+  assert.match(source, /const FILE_UPLOAD_CONCURRENCY = 3/);
+  assert.equal((source.match(/Promise\.all\(Array\.from\(/g) ?? []).length, 2);
+  assert.match(source, /const fileIds = new Array<string>\(files\.length\)/);
+  assert.match(source, /fileIds\[index\] = await sendFile/);
+  assert.match(source, /xhrRef\.current\.delete\(xhr\)/);
   assert.doesNotMatch(source, /fetch\([^\n]*https?:\/\//);
 });
 

@@ -8,7 +8,6 @@ import type { LifeToLawState } from "../../db/life-to-law";
 import { AZYLGO_LOCALE_META, type AzylGoLocale } from "../../lib/azylgo-locale";
 import {
   resolvePostOnboardingPolicy,
-  type PostOnboardingPrimaryTarget,
 } from "../../lib/post-onboarding-hierarchy";
 import { accountHomeR2Messages } from "../content/account-home-r2";
 import { isLifeToLawLocale } from "../content/life-to-law-language-boundary";
@@ -24,7 +23,6 @@ export default function AccountWorkspaceR2({
   initialIntakeState,
   initialDocumentState,
   initialLifeToLawState,
-  intakeEnabled,
   initialView = "home",
   lifeToLawEnabled = true,
 }: {
@@ -73,14 +71,6 @@ export default function AccountWorkspaceR2({
     );
   }
 
-  function handlePrimary(target: PostOnboardingPrimaryTarget) {
-    if (target === "detention") {
-      window.location.assign("/sprawa/detencja");
-      return;
-    }
-    setView(target);
-  }
-
   return (
     <>
       {view === "home" && (
@@ -88,14 +78,7 @@ export default function AccountWorkspaceR2({
           locale={initialLocale}
           intakeState={intakeState}
           documentState={documentState}
-          policy={policy}
-          onOpenPrimary={handlePrimary}
-          onOpenSituation={() => window.location.assign("/konto/sytuacja")}
-          onOpenDocuments={() => router.push("/konto/dokumenty")}
-          onOpenLifeToLaw={() => setView("life-to-law")}
-          onOpenDrafts={() => router.push("/konto/pisma")}
           activeWorkflowCount={activeWorkflowCount}
-          intakeEnabled={intakeEnabled}
           lifeToLawAvailable={lifeToLawAvailable}
         />
       )}

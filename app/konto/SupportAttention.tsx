@@ -23,9 +23,9 @@ export default function SupportAttention({ locale }: { locale: AzylGoLocale }) {
     read(); window.addEventListener("focus", read);
     return () => { controller.abort(); window.removeEventListener("focus", read); };
   }, []);
-  if (failed) return <p role="status"><Link href="/konto/wiadomosci">{copy.team}</Link>: {cabinetMessages(locale).common.errorTitle}</p>;
+  if (failed) return <p role="status"><Link href="/konto/wiadomosci" target="_blank" rel="noopener noreferrer">{copy.team}</Link>: {cabinetMessages(locale).common.errorTitle}</p>;
   if (!data) return null;
-  return <>{data.requests.map(request => <Link key={request.id} href="/konto/wiadomosci" className={styles.attentionCard}>
-    <strong>{request.kind === "document" ? copy.requestDocument : copy.requestAnswer}</strong><span>{request.text}</span><span>{copy.reply} →</span>
-  </Link>)}{data.unreadReplies > 0 && <Link href="/konto/wiadomosci" className={styles.replyCard}><strong>{copy.newReply}</strong><span>{copy.team} →</span></Link>}</>;
+  return <>{data.requests.map(request => <Link key={request.id} href="/konto/wiadomosci" target="_blank" rel="noopener noreferrer" className={styles.attentionCard}>
+    <strong>{request.kind === "document" ? copy.requestDocument : copy.requestAnswer}</strong><span>{request.text}</span><span>{copy.reply} ↗</span>
+  </Link>)}{data.unreadReplies > 0 && <Link href="/konto/wiadomosci" target="_blank" rel="noopener noreferrer" className={styles.replyCard}><strong>{copy.newReply}</strong><span>{copy.team} ↗</span></Link>}</>;
 }

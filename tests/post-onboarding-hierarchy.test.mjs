@@ -179,20 +179,25 @@ test("every locale preserves no and unknown as independent language", () => {
   }
 });
 
-test("account keeps the policy for routing but renders the document-first empty state", async () => {
-  const [home, workspace, storage] = await Promise.all([
+test("account requires completed onboarding and renders resilient new-tab actions", async () => {
+  const [home, workspace, attention, lifeToLaw, storage] = await Promise.all([
     read("../app/konto/AccountHomeR2.tsx"),
     read("../app/konto/AccountWorkspaceR2.tsx"),
+    read("../app/konto/SupportAttention.tsx"),
+    read("../app/konto/LifeToLaw.tsx"),
     read("../db/life-to-law.ts"),
   ]);
 
   assert.match(workspace, /resolvePostOnboardingPolicy\(intakeState\.input/);
-  assert.match(workspace, /target === "detention"[\s\S]*\/sprawa\/detencja/);
   assert.match(workspace, /if \(!policy\)[\s\S]*\/onboarding/);
   assert.match(home, /activeDocumentCount\(documentState\) === 0/);
-  assert.match(home, /onOpenPrimary\("documents"\)/);
   assert.match(home, /SupportAttention/);
-  assert.match(home, /href="\/konto\/wiadomosci"/);
+  for (const href of ["/konto/dokumenty/nowe", "/konto/pytania", "/konto/wiadomosci", "/konto/dokumenty"]) {
+    assert.match(home, new RegExp(`href="${href.replaceAll("/", "\\/")}" target="_blank" rel="noopener noreferrer"`));
+  }
+  assert.match(attention, /href="\/konto\/wiadomosci" target="_blank" rel="noopener noreferrer"/);
+  assert.match(lifeToLaw, /target="_blank" rel="noopener noreferrer"/);
+  assert.doesNotMatch(home, /onClick=|onOpenPrimary/);
   assert.doesNotMatch(home, /postOnboardingHierarchyMessages|policy\.primaryTarget|data-priority/);
   assert.doesNotMatch(home, /urgent detention branch[^\n]*button/);
   assert.match(storage, /getPostOnboardingState\(intake\.input\)[\s\S]*ONBOARDING_REQUIRED/);

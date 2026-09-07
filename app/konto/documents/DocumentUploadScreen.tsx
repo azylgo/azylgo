@@ -19,6 +19,8 @@ import { CabinetFailure } from "../../../shared/ui/CabinetState";
 import styles from "./DocumentUploadScreen.module.css";
 
 const ACCEPT = ".pdf,.jpg,.jpeg,.png,.webp,.heic,.heif,application/pdf,image/jpeg,image/png,image/webp,image/heic,image/heif";
+const PART_UPLOAD_CONCURRENCY = 3;
+const FILE_UPLOAD_CONCURRENCY = 3;
 
 type UploadSession = {
   session: { id: string; status: "open"; revision: number; expiresAt: string };
@@ -88,37 +90,60 @@ function safeUploadTarget(raw: string) {
   return { target, sameOrigin };
 }
 
-function uploadPart(part: UploadPart, blob: Blob, onProgress: (loaded: number) => void, register: (xhr: XMLHttpRequest) => void) {
+function uploadPart(
+  part: UploadPart,
+  blob: Blob,
+  onProgress: (loaded: number) => void,
+  register: (xhr: XMLHttpRequest) => void,
+  unregister: (xhr: XMLHttpRequest) => void,
+) {
   return new Promise<string>((resolve, reject) => {
     const { target, sameOrigin } = safeUploadTarget(part.url);
     const xhr = new XMLHttpRequest();
     register(xhr);
-    xhr.open(part.method, target.toString(), true);
-    xhr.withCredentials = sameOrigin;
-    for (const [name, value] of Object.entries(part.headers)) {
-      if (/^(authorization|cookie|host|content-length)$/i.test(name)) {
-        reject(localError("UNSAFE_UPLOAD_HEADER"));
-        return;
-      }
-      xhr.setRequestHeader(name, value);
-    }
-    xhr.upload.onprogress = (event) => onProgress(event.lengthComputable ? Math.min(event.loaded, blob.size) : 0);
-    xhr.onload = () => {
-      if (xhr.status < 200 || xhr.status >= 300) {
-        reject(new CabinetApiError({ status: xhr.status, code: "STORAGE_UNAVAILABLE", messageKey: "cabinet.upload.storageUnavailable", retryable: true, requestId: null, currentVersion: null, fieldErrors: [] }));
-        return;
-      }
-      const etag = xhr.getResponseHeader("etag")?.trim();
-      if (!etag || etag.length > 256) {
-        reject(new CabinetApiError({ status: xhr.status, code: "INVALID_STORAGE_RESPONSE", messageKey: "cabinet.upload.invalidResponse", retryable: true, requestId: null, currentVersion: null, fieldErrors: [] }));
-        return;
-      }
-      onProgress(blob.size);
-      resolve(etag);
+
+    let settled = false;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      unregister(xhr);
     };
-    xhr.onerror = () => reject(new CabinetApiError({ status: 0, code: "NETWORK_UNAVAILABLE", messageKey: "cabinet.network.unavailable", retryable: true, requestId: null, currentVersion: null, fieldErrors: [] }));
-    xhr.onabort = () => reject(new CabinetApiError({ status: 0, code: "UPLOAD_ABORTED", messageKey: "cabinet.upload.aborted", retryable: true, requestId: null, currentVersion: null, fieldErrors: [] }));
-    xhr.send(blob);
+    const fail = (error: CabinetApiError) => {
+      finish();
+      reject(error);
+    };
+
+    try {
+      xhr.open(part.method, target.toString(), true);
+      xhr.withCredentials = sameOrigin;
+      for (const [name, value] of Object.entries(part.headers)) {
+        if (/^(authorization|cookie|host|content-length)$/i.test(name)) {
+          fail(localError("UNSAFE_UPLOAD_HEADER"));
+          return;
+        }
+        xhr.setRequestHeader(name, value);
+      }
+      xhr.upload.onprogress = (event) => onProgress(event.lengthComputable ? Math.min(event.loaded, blob.size) : 0);
+      xhr.onload = () => {
+        if (xhr.status < 200 || xhr.status >= 300) {
+          fail(new CabinetApiError({ status: xhr.status, code: "STORAGE_UNAVAILABLE", messageKey: "cabinet.upload.storageUnavailable", retryable: true, requestId: null, currentVersion: null, fieldErrors: [] }));
+          return;
+        }
+        const etag = xhr.getResponseHeader("etag")?.trim();
+        if (!etag || etag.length > 256) {
+          fail(new CabinetApiError({ status: xhr.status, code: "INVALID_STORAGE_RESPONSE", messageKey: "cabinet.upload.invalidResponse", retryable: true, requestId: null, currentVersion: null, fieldErrors: [] }));
+          return;
+        }
+        onProgress(blob.size);
+        finish();
+        resolve(etag);
+      };
+      xhr.onerror = () => fail(new CabinetApiError({ status: 0, code: "NETWORK_UNAVAILABLE", messageKey: "cabinet.network.unavailable", retryable: true, requestId: null, currentVersion: null, fieldErrors: [] }));
+      xhr.onabort = () => fail(new CabinetApiError({ status: 0, code: "UPLOAD_ABORTED", messageKey: "cabinet.upload.aborted", retryable: true, requestId: null, currentVersion: null, fieldErrors: [] }));
+      xhr.send(blob);
+    } catch {
+      fail(localError("UPLOAD_FAILED"));
+    }
   });
 }
 
@@ -195,19 +220,57 @@ export default function DocumentUploadScreen({ locale }: { locale: AzylGoLocale 
       }),
     });
     const plan = created.upload;
-    let completedBytes = 0;
-    for (const part of plan.parts) {
-      const start = (part.partNumber - 1) * plan.partSizeBytes;
-      const blob = item.file.slice(start, start + part.sizeBytes);
-      if (blob.size !== part.sizeBytes) throw localError("UPLOAD_INCOMPLETE");
-      const etag = await uploadPart(part, blob, (loaded) => update(item.id, { progress: Math.min(1, (completedBytes + loaded) / item.file.size) }), (xhr) => xhrRef.current.add(xhr));
-      completedBytes += blob.size;
-      await legacyJson<unknown>(`/api/portal/intake/documents/uploads/${encodeURIComponent(plan.fileId)}/parts/${part.partNumber}`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ etag, sizeBytes: part.sizeBytes }),
-      });
+    const progressByPart = new Map<number, number>();
+    for (const partNumber of plan.uploadedParts) {
+      const start = (partNumber - 1) * plan.partSizeBytes;
+      progressByPart.set(partNumber, Math.max(0, Math.min(plan.partSizeBytes, item.file.size - start)));
     }
+
+    const updatePartProgress = (partNumber: number, loaded: number) => {
+      progressByPart.set(partNumber, loaded);
+      const total = [...progressByPart.values()].reduce((sum, value) => sum + value, 0);
+      update(item.id, { progress: Math.min(1, total / item.file.size) });
+    };
+    const resumedBytes = [...progressByPart.values()].reduce((sum, value) => sum + value, 0);
+    update(item.id, { progress: Math.min(1, resumedBytes / item.file.size) });
+
+    let cursor = 0;
+    const firstPartError = { value: null as unknown };
+    const parts = [...plan.parts];
+
+    async function worker() {
+      while (firstPartError.value === null) {
+        const part = parts[cursor];
+        cursor += 1;
+        if (!part) return;
+        try {
+          const start = (part.partNumber - 1) * plan.partSizeBytes;
+          const blob = item.file.slice(start, start + part.sizeBytes);
+          if (blob.size !== part.sizeBytes) throw localError("UPLOAD_INCOMPLETE");
+          const etag = await uploadPart(
+            part,
+            blob,
+            (loaded) => updatePartProgress(part.partNumber, loaded),
+            (xhr) => xhrRef.current.add(xhr),
+            (xhr) => xhrRef.current.delete(xhr),
+          );
+          await legacyJson<unknown>(`/api/portal/intake/documents/uploads/${encodeURIComponent(plan.fileId)}/parts/${part.partNumber}`, {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ etag, sizeBytes: part.sizeBytes }),
+          });
+        } catch (error) {
+          if (firstPartError.value === null) firstPartError.value = error;
+        }
+      }
+    }
+
+    await Promise.all(Array.from(
+      { length: Math.min(PART_UPLOAD_CONCURRENCY, Math.max(1, parts.length)) },
+      () => worker(),
+    ));
+    if (firstPartError.value !== null) throw firstPartError.value;
+
     await legacyJson<unknown>(`/api/portal/intake/documents/uploads/${encodeURIComponent(plan.fileId)}/complete`, { method: "POST" });
     update(item.id, { status: "stored", progress: 1, fileId: plan.fileId });
     return plan.fileId;
@@ -219,11 +282,37 @@ export default function DocumentUploadScreen({ locale }: { locale: AzylGoLocale 
     setScreenError(null);
     try {
       const activeSession = await createSession();
-      const fileIds: string[] = [];
-      for (const item of files) {
-        if (item.status === "stored" && item.fileId) fileIds.push(item.fileId);
-        else fileIds.push(await sendFile(item, activeSession.value));
+      const fileIds = new Array<string>(files.length);
+      let cursor = 0;
+      const firstFileError = { value: null as CabinetApiError | null };
+
+      async function worker() {
+        while (cursor < files.length) {
+          const index = cursor;
+          cursor += 1;
+          const item = files[index];
+          if (!item) continue;
+          if (item.status === "stored" && item.fileId) {
+            fileIds[index] = item.fileId;
+            continue;
+          }
+          try {
+            fileIds[index] = await sendFile(item, activeSession.value);
+          } catch (error) {
+            const safeError = error instanceof CabinetApiError ? error : localError("UPLOAD_FAILED");
+            update(item.id, { status: "error", error: safeError });
+            if (firstFileError.value === null) firstFileError.value = safeError;
+          }
+        }
       }
+
+      await Promise.all(Array.from(
+        { length: Math.min(FILE_UPLOAD_CONCURRENCY, Math.max(1, files.length)) },
+        () => worker(),
+      ));
+      if (firstFileError.value) throw firstFileError.value;
+      if (fileIds.some((fileId) => !fileId)) throw localError("UPLOAD_INCOMPLETE");
+
       await cabinetCommand(`/api/v2/me/dossier/upload-sessions/${encodeURIComponent(activeSession.value.session.id)}`, {
         action: "complete",
         intakeFileIds: fileIds,

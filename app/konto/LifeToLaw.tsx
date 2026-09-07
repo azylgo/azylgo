@@ -314,10 +314,10 @@ export default function LifeToLaw({
             <h4>{m.submitTitle}</h4>
             <dl className={styles.submission}><div><dt>{m.recipient}</dt><dd>{procedure.recipient}</dd></div><div><dt>{m.channels}</dt><dd><ul>{procedure.channels.map((channel) => <li key={channel}>{channel}</li>)}</ul></dd></div></dl>
             <p className={styles.preparedBoundary}>{m.preparedBoundary}</p>
-            <a className={styles.download} href={`/api/portal/life-to-law/document/${active.id}`}>{m.downloadPrepared} ↓</a>
-            {procedure.officialFiles.length > 0 && <div className={styles.files}>{procedure.officialFiles.map((file) => <a key={file.href} href={file.href} download>{file.label} ↓</a>)}</div>}
+            <a className={styles.download} href={`/api/portal/life-to-law/document/${active.id}`} target="_blank" rel="noopener noreferrer">{m.downloadPrepared} ↗</a>
+            {procedure.officialFiles.length > 0 && <div className={styles.files}>{procedure.officialFiles.map((file) => <a key={file.href} href={file.href} target="_blank" rel="noopener noreferrer">{file.label} ↗</a>)}</div>}
             <p className={styles.sourceMeta}>{m.checkedAt}: <time dateTime={procedure.verifiedAt}>{new Intl.DateTimeFormat(localeMeta.htmlLang, { dateStyle: "long", timeZone: "UTC" }).format(new Date(`${procedure.verifiedAt}T00:00:00Z`))}</time></p>
-            <a className={styles.source} href={procedure.sourceUrl} target="_blank" rel="noreferrer">{m.source} ↗</a>
+            <a className={styles.source} href={procedure.sourceUrl} target="_blank" rel="noopener noreferrer">{m.source} ↗</a>
             <ol className={styles.stageList}>
               {[m.reviewTitle, m.signed, m.readyToSend, m.sent, m.waiting, m.complete].map((label, index) => <li key={label} data-active={statusIndex(active.status) >= index + 1}>{label}</li>)}
             </ol>
