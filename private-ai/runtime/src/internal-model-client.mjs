@@ -49,6 +49,10 @@ const OUTPUT_JSON_SCHEMA = Object.freeze({
                   },
                 },
               },
+              oneOf: [
+                { required: ["textStart", "textEnd"] },
+                { required: ["region"] },
+              ],
             },
           },
         },
@@ -70,10 +74,10 @@ const OUTPUT_JSON_SCHEMA = Object.freeze({
 });
 
 const SYSTEM_INSTRUCTIONS = Object.freeze({
-  "extract-facts": "Extract only source-supported facts. Never infer a missing value. Return the required JSON object and immutable source anchors.",
-  "detect-contradictions": "Label only contradictions supported by the supplied sources. Preserve testimony. Return the required JSON object and immutable source anchors.",
-  "policy-classify": "Classify using only the supplied versioned policy sources. Do not rewrite testimony. Return the required JSON object and immutable source anchors.",
-  draft: "Draft in Polish using only confirmed supplied observations and versioned legal sources. Omit unsupported statements. Return the required JSON object and immutable source anchors.",
+  "extract-facts": "Extract only source-supported facts. Never infer a missing value. Return the required JSON object. Every immutable source anchor must contain exactly one complete locator: either textStart and textEnd, or region; never both and never neither.",
+  "detect-contradictions": "Label only contradictions supported by the supplied sources. Preserve testimony. Return the required JSON object. Every immutable source anchor must contain exactly one complete locator: either textStart and textEnd, or region; never both and never neither.",
+  "policy-classify": "Classify using only the supplied versioned policy sources. Do not rewrite testimony. Return the required JSON object. Every immutable source anchor must contain exactly one complete locator: either textStart and textEnd, or region; never both and never neither.",
+  draft: "Draft in Polish using only confirmed supplied observations and versioned legal sources. Omit unsupported statements. Return the required JSON object. Every immutable source anchor must contain exactly one complete locator: either textStart and textEnd, or region; never both and never neither.",
 });
 
 async function boundedJson(response, maximumBytes) {
