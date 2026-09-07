@@ -17,7 +17,7 @@ concurrency:
 jobs:
   diagnose:
     name: Read the failed document AI workflow without a new inference
-    if: ${{ github.ref == 'refs/heads/codex/production-ai-inference-check' && github.event.before == '77584a040103eefb4559c70b35cadce45fb59fc8' }}
+    if: ${{ github.ref == 'refs/heads/codex/production-ai-inference-check' && github.event.before == 'd5963f2057cdd484a2af464ad7398f4ec9e2a84f' }}
     runs-on: [self-hosted, Windows, X64, azylgo-local-ephemeral]
     timeout-minutes: 10
     environment:
@@ -37,7 +37,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD^)" = "77584a040103eefb4559c70b35cadce45fb59fc8"
+          test "$(git rev-parse HEAD^)" = "d5963f2057cdd484a2af464ad7398f4ec9e2a84f"
           test "$(git diff --name-only HEAD^ HEAD)" = ".github/workflows/diagnose-production-document-ai-workflow.yml"
 
       - name: Use Node.js 22.13
@@ -84,14 +84,16 @@ jobs:
           const safeError = (value) => {
             if (!value) return null;
             const name = String(value.name || "Error").replace(/[^A-Za-z0-9_.:-]/g, "").slice(0, 80);
-            const message = String(value.message || "")
+            const rawMessage = String(value.message || "");
+            const code = rawMessage.match(/\bPRIVATE_AI_[A-Z0-9_]{1,160}\b/)?.[0] || null;
+            const message = (code ? `NonRetryableError: ${code}` : rawMessage)
               .replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, "[email-redacted]")
               .replace(/\bpai_[a-f0-9]{32}\b/gi, "[workflow-redacted]")
               .replace(/\b[a-f0-9]{16,64}\b/gi, "[id-redacted]")
               .replace(/\b[A-Za-z0-9_-]{40,}\b/g, "[opaque-redacted]")
               .replace(/[\r\n\0]/g, " ")
               .slice(0, 300);
-            return { name, message };
+            return { name, code, message };
           };
 
           const start = "2026-09-07T11:00:00Z";
@@ -142,7 +144,11 @@ jobs:
             timeline,
             sensitiveValuesRecorded: false,
           };
-          if (evidence.status !== "errored" || evidence.success !== false || !evidence.error?.message) {
+          if (
+            evidence.status !== "errored"
+            || evidence.success !== false
+            || !/^PRIVATE_AI_[A-Z0-9_]{1,160}$/.test(evidence.error?.code || "")
+          ) {
             throw new Error("The failed Workflow diagnostic response is incomplete.");
           }
           await mkdir(dirname(outputPath), { recursive: true });
