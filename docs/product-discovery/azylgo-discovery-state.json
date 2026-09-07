@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 1,
+  "project": "AzylGo product discovery",
+  "updatedAt": "2026-08-21",
+  "repository": "azylgo/azylgo",
+  "sourceConversation": "https://chatgpt.com/c/6a7b474a-e398-83eb-ac2b-803c5bcd8bc1",
+  "mode": "offline-checkpoint",
+  "productionCodeChanged": false,
+  "completedBlocks": [
+    "missing-social-assistance-payment",
+    "address-model",
+    "tztc"
+  ],
+  "currentBlock": "incoming-letter",
+  "currentBlockStatus": "six-owner-decisions-remaining",
+  "routingRule": {
+    "allDocumentsVisibleInCabinet": true,
+    "highRiskDraftPreparedUnderHood": true,
+    "automaticSubmissionForbidden": true,
+    "assignedLawyerFirst": true,
+    "fallbackQueue": "general-admin",
+    "personMessage": "Документы приняты. Специалист проверит их и свяжется с вами."
+  },
+  "unresolvedQuestions": [
+    "Does the person see an approved procedural draft or only the lawyer/general administrator?",
+    "Who may mark a draft ready for signature/sending: lawyer only or general administrator too?",
+    "Does an interview summons create structured interview preparation and lawyer/psychologist support?",
+    "Does wezwanie do uzupełnienia braków use the same under-hood draft and routing rule?",
+    "If a deadline is already missed, prepare restoration/explanation draft with maximum urgency?",
+    "If only awizo is available, require immediate pickup before automatic letter analysis?"
+  ],
+  "nextBlocks": [
+    "work-after-six-months",
+    "school-supplies-and-textbooks",
+    "additional-interview-and-witness",
+    "eurodac-access-and-correction",
+    "negative-decision-rada-wsa",
+    "return-detention-release-deportation",
+    "health-vulnerability-crisis-housing"
+  ],
+  "conversationRule": "Ask every question for one thematic block in one batch. Do not repeat closed blocks. Verify official rules and forms independently.",
+  "resumeFile": "docs/product-discovery/AZYLGO_DISCOVERY_CHECKPOINT_RU.md"
+}
