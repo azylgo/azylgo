@@ -17,8 +17,8 @@ concurrency:
 jobs:
   document_ai_inference:
     name: Upload a synthetic document and verify private AI end to end
-    if: ${{ github.ref == 'refs/heads/codex/production-ai-final-check' && github.event.before == 'ab0294b8d106fb94f9be35be0e7ae241a6253848' }}
-    runs-on: ubuntu-latest
+    if: ${{ github.ref == 'refs/heads/codex/production-ai-final-check' && github.event.before == '810a1300a8113089d5bf7f182188d7f8ec9f6dab' }}
+    runs-on: [self-hosted, Windows, X64, azylgo-local-ephemeral]
     timeout-minutes: 60
     environment:
       name: production
@@ -41,12 +41,13 @@ jobs:
         with:
           fetch-depth: 5
 
-      - name: Bind this run to the deployed production source and one workflow-only commit
+      - name: Bind this run to the deployed production source and verifier-only commits
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD^^)" = "81458008bebec9fd34cc45f84472491b07d17185"
-          test "$(git diff --name-only HEAD^^ HEAD^)" = $'scripts/cloudflare-r2-object-rest.mjs\nscripts/verify-production-document-analysis-e2e.mjs\nscripts/verify-production-live-auth-flow.mjs\ntests/cloudflare-r2-object-rest.test.mjs'
+          test "$(git rev-parse HEAD^^^)" = "81458008bebec9fd34cc45f84472491b07d17185"
+          test "$(git diff --name-only HEAD^^^ HEAD^^)" = $'scripts/cloudflare-r2-object-rest.mjs\nscripts/verify-production-document-analysis-e2e.mjs\nscripts/verify-production-live-auth-flow.mjs\ntests/cloudflare-r2-object-rest.test.mjs'
+          test "$(git diff --name-only HEAD^^ HEAD^)" = ".github/workflows/verify-production-document-ai-inference.yml"
           test "$(git diff --name-only HEAD^ HEAD)" = ".github/workflows/verify-production-document-ai-inference.yml"
 
       - name: Use Node.js 22.13
