@@ -17,7 +17,7 @@ concurrency:
 jobs:
   document_ai_inference:
     name: Upload a synthetic document and verify private AI end to end
-    if: ${{ github.ref == 'refs/heads/codex/production-ai-inference-check' && github.event.before == '514c8f0ca64172981f5e50823d8438f50d5d88e5' }}
+    if: ${{ github.ref == 'refs/heads/codex/production-ai-inference-check' && github.event.before == '1f1c6fc9122c193605ad0f4a21592e51e091d7ec' }}
     runs-on: [self-hosted, Windows, X64, azylgo-local-ephemeral]
     timeout-minutes: 60
     environment:
@@ -39,14 +39,15 @@ jobs:
       - name: Check out the one-shot verifier
         uses: actions/checkout@v6
         with:
-          fetch-depth: 5
+          fetch-depth: 10
 
       - name: Bind this run to the deployed production source and one workflow-only commit
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD^)" = "514c8f0ca64172981f5e50823d8438f50d5d88e5"
-          test "$(git rev-parse HEAD^1^1^1^2)" = "6c237ded1c205cda578fe814e819f114f19ec91e"
+          test "$(git rev-parse HEAD^)" = "1f1c6fc9122c193605ad0f4a21592e51e091d7ec"
+          test "$(git merge-base HEAD 6c237ded1c205cda578fe814e819f114f19ec91e)" = "6c237ded1c205cda578fe814e819f114f19ec91e"
+          test "$(git diff --name-only 6c237ded1c205cda578fe814e819f114f19ec91e..HEAD^)" = $'.github/workflows/verify-production-document-ai-inference.yml\nscripts/cloudflare-r2-object-rest.mjs\nscripts/verify-production-document-analysis-e2e.mjs\nscripts/verify-production-live-auth-flow.mjs\ntests/cloudflare-r2-object-rest.test.mjs'
           test "$(git diff --name-only HEAD^ HEAD)" = ".github/workflows/verify-production-document-ai-inference.yml"
 
       - name: Use Node.js 22.13
@@ -56,6 +57,15 @@ jobs:
 
       - name: Install the locked production verifier
         run: npm ci --no-audit --no-fund
+
+      - name: Check the affected production verifier paths
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --experimental-loader ./scripts/cloudflare-test-loader.mjs --test \
+            tests/cloudflare-r2-object-rest.test.mjs \
+            tests/production-live-auth-flow.test.mjs \
+            tests/production-document-analysis-e2e.test.mjs
 
       - name: Build the local verifier configuration without deploying it
         timeout-minutes: 6
