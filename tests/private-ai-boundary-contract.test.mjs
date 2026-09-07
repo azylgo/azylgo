@@ -293,6 +293,44 @@ test("sealed ciphertext is streamed only after capability readiness", async () =
   assert.equal(outbound.headers.get("x-azylgo-ciphertext-sha256"), null);
 });
 
+test("existing job routes stay reachable while model capability readiness is unavailable", async () => {
+  const jobId = "job_12345678901234567890";
+  const cases = [
+    {
+      request: new Request(`https://private-ai.internal/v1/jobs/${jobId}`),
+      path: `/v1/jobs/${jobId}`,
+    },
+    {
+      request: new Request(`https://private-ai.internal/v1/jobs/${jobId}/result`),
+      path: `/v1/jobs/${jobId}/result`,
+    },
+    {
+      request: new Request(`https://private-ai.internal/v1/jobs/${jobId}/result-ack`, {
+        method: "POST",
+        headers: { "content-type": "application/json; charset=utf-8" },
+        body: JSON.stringify({ resultDigest: "sha256:" + "a".repeat(64) }),
+      }),
+      path: `/v1/jobs/${jobId}/result-ack`,
+    },
+  ];
+
+  for (const current of cases) {
+    const captured = [];
+    const response = await proxyPrivateAiRequest(
+      current.request,
+      gatewayEnv(captured, async (outbound) => {
+        const path = new URL(outbound.url).pathname;
+        if (path === "/v1/capabilities") return json({ code: "MODEL_RUNTIME_NOT_READY" }, 503);
+        return json({ reachable: true });
+      }),
+    );
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), { reachable: true });
+    assert.equal(captured.length, 1);
+    assert.equal(new URL(captured[0].url).pathname, current.path);
+  }
+});
+
 test("malformed requests are rejected before any VPC access", async () => {
   const captured = [];
   const env = gatewayEnv(captured);

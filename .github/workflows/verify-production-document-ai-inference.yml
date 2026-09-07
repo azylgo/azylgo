@@ -17,7 +17,7 @@ concurrency:
 jobs:
   document_ai_inference:
     name: Upload a synthetic document and verify private AI end to end
-    if: ${{ github.ref == 'refs/heads/codex/production-ai-inference-check' && github.event.before == '44f4cfbb527a6c07b13d600301fe0baea18570a4' }}
+    if: ${{ github.ref == 'refs/heads/codex/production-ai-inference-check' && github.event.before == '528448e611cc97254f5c70da2c35ca48dc2d7045' }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     environment:
@@ -45,8 +45,9 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD^)" = "44f4cfbb527a6c07b13d600301fe0baea18570a4"
-          test "$(git diff --name-only HEAD^ HEAD)" = ".github/workflows/verify-production-document-ai-inference.yml"
+          test "$(git rev-parse HEAD^1)" = "528448e611cc97254f5c70da2c35ca48dc2d7045"
+          test "$(git rev-parse HEAD^2)" = "6c237ded1c205cda578fe814e819f114f19ec91e"
+          test "$(git diff --name-only HEAD^2 HEAD)" = ".github/workflows/verify-production-document-ai-inference.yml"
 
       - name: Use Node.js 22.13
         uses: actions/setup-node@v6

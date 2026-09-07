@@ -59,6 +59,12 @@ function privateRoute(method: string, path: string): Route | null {
   return null;
 }
 
+function requiresCapabilityReadiness(route: Route): boolean {
+  return route.path === CAPABILITY_PATH
+    || route.path === "/v1/jobs"
+    || route.body === "sealed";
+}
+
 function bytesFromBase64Url(value: string): Uint8Array<ArrayBuffer> {
   if (!BASE64URL_SECRET.test(value)) {
     throw new PrivateAiGatewayError("PRIVATE_AI_GATEWAY_MISCONFIGURED", 503);
@@ -410,22 +416,24 @@ export async function proxyPrivateAiRequest(
   const origin = releaseIdentity(env);
   const metadata = outboundMetadata(request, route, env);
   const encodedSecret = await env.PRIVATE_AI_TUNNEL_HMAC_SECRET.get();
-  const capabilityResponse = await requestPrivateAiRuntimeCapabilities(
-    env,
-    origin,
-    encodedSecret,
-    sleepImpl,
-    requestTimeoutMs,
-  );
-  if (route.path === CAPABILITY_PATH) {
-    return safeResponse(capabilityResponse, route.method === "HEAD", origin.versionId);
+  if (requiresCapabilityReadiness(route)) {
+    const capabilityResponse = await requestPrivateAiRuntimeCapabilities(
+      env,
+      origin,
+      encodedSecret,
+      sleepImpl,
+      requestTimeoutMs,
+    );
+    if (route.path === CAPABILITY_PATH) {
+      return safeResponse(capabilityResponse, route.method === "HEAD", origin.versionId);
+    }
+    if (capabilityResponse.status !== 200) return safeResponse(capabilityResponse, false, origin.versionId);
+    if (capabilityResponse.body) await capabilityResponse.body.cancel();
   }
-  if (capabilityResponse.status !== 200) return safeResponse(capabilityResponse, false, origin.versionId);
-  if (capabilityResponse.body) await capabilityResponse.body.cancel();
 
-  // Dossier bytes remain untouched until the exact signed VPC capability
-  // request reports ready. Queue redelivery retains ownership while the
-  // private scale-to-zero runtime starts.
+  // New dossier bytes remain untouched until the exact signed VPC capability
+  // request reports ready. Existing job status, result, and acknowledgement
+  // routes must remain reachable while a model endpoint is busy or starting.
   const { body, bodyDigest, headers } = await outboundBody(request, route, metadata, env);
   const response = await signedRuntimeRequest({
     env,
