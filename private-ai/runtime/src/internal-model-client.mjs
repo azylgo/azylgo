@@ -30,11 +30,9 @@ const OUTPUT_JSON_SCHEMA = Object.freeze({
             items: {
               type: "object",
               additionalProperties: false,
-              required: ["documentVersionId", "page", "sourceDigest"],
+              required: ["sourceIndex"],
               properties: {
-                documentVersionId: { type: "string" },
-                page: { type: "integer", minimum: 1 },
-                sourceDigest: { type: "string" },
+                sourceIndex: { type: "integer", minimum: 0 },
                 textStart: { type: "integer", minimum: 0 },
                 textEnd: { type: "integer", minimum: 1 },
                 region: {
@@ -74,11 +72,42 @@ const OUTPUT_JSON_SCHEMA = Object.freeze({
 });
 
 const SYSTEM_INSTRUCTIONS = Object.freeze({
-  "extract-facts": "Extract only source-supported facts. Never infer a missing value. Return the required JSON object. Every immutable source anchor must contain exactly one complete locator: either textStart and textEnd, or region; never both and never neither.",
-  "detect-contradictions": "Label only contradictions supported by the supplied sources. Preserve testimony. Return the required JSON object. Every immutable source anchor must contain exactly one complete locator: either textStart and textEnd, or region; never both and never neither.",
-  "policy-classify": "Classify using only the supplied versioned policy sources. Do not rewrite testimony. Return the required JSON object. Every immutable source anchor must contain exactly one complete locator: either textStart and textEnd, or region; never both and never neither.",
-  draft: "Draft in Polish using only confirmed supplied observations and versioned legal sources. Omit unsupported statements. Return the required JSON object. Every immutable source anchor must contain exactly one complete locator: either textStart and textEnd, or region; never both and never neither.",
+  "extract-facts": "Extract only source-supported facts. Never infer a missing value. Return the required JSON object. In every source anchor, sourceIndex is the zero-based index of the cited item in input.sources. Include exactly one complete locator: either textStart and textEnd, or region; never both and never neither.",
+  "detect-contradictions": "Label only contradictions supported by the supplied sources. Preserve testimony. Return the required JSON object. In every source anchor, sourceIndex is the zero-based index of the cited item in input.sources. Include exactly one complete locator: either textStart and textEnd, or region; never both and never neither.",
+  "policy-classify": "Classify using only the supplied versioned policy sources. Do not rewrite testimony. Return the required JSON object. In every source anchor, sourceIndex is the zero-based index of the cited item in input.sources. Include exactly one complete locator: either textStart and textEnd, or region; never both and never neither.",
+  draft: "Draft in Polish using only confirmed supplied observations and versioned legal sources. Omit unsupported statements. Return the required JSON object. In every source anchor, sourceIndex is the zero-based index of the cited item in input.sources. Include exactly one complete locator: either textStart and textEnd, or region; never both and never neither.",
 });
+
+function outputSchemaForBundle(bundle) {
+  const schema = structuredClone(OUTPUT_JSON_SCHEMA);
+  schema.properties.claims.items.properties.sourceAnchors.items.properties.sourceIndex.maximum = bundle.sources.length - 1;
+  return schema;
+}
+
+export function bindModelSourceAnchors(output, bundle) {
+  if (!output || typeof output !== "object" || !Array.isArray(output.claims)) return output;
+  return {
+    ...output,
+    claims: output.claims.map((claim) => {
+      if (!claim || typeof claim !== "object" || !Array.isArray(claim.sourceAnchors)) return claim;
+      return {
+        ...claim,
+        sourceAnchors: claim.sourceAnchors.map((anchor) => {
+          if (!anchor || typeof anchor !== "object" || Array.isArray(anchor)) return anchor;
+          const { sourceIndex, ...locator } = anchor;
+          const source = Number.isSafeInteger(sourceIndex) ? bundle.sources[sourceIndex] : undefined;
+          if (!source) return locator;
+          return {
+            documentVersionId: source.documentVersionId,
+            page: source.page,
+            sourceDigest: source.sourceDigest,
+            ...locator,
+          };
+        }),
+      };
+    }),
+  };
+}
 
 async function boundedJson(response, maximumBytes) {
   const declared = Number(response.headers.get("content-length"));
@@ -511,14 +540,14 @@ export class InternalModelClient {
       max_tokens: this.config.maxModelTokens,
       response_format: {
         type: "json_schema",
-        json_schema: { name: "azylgo_grounded_output", strict: true, schema: OUTPUT_JSON_SCHEMA },
+        json_schema: { name: "azylgo_grounded_output", strict: true, schema: outputSchemaForBundle(bundle) },
       },
     }, execution);
     if (response?.model !== model.modelId || !Array.isArray(response.choices) || response.choices.length !== 1
       || typeof response.choices[0]?.message?.content !== "string") {
       throw new RuntimeError("MODEL_IDENTITY_MISMATCH", 502);
     }
-    try { return JSON.parse(response.choices[0].message.content); }
+    try { return bindModelSourceAnchors(JSON.parse(response.choices[0].message.content), bundle); }
     catch (error) { throw new RuntimeError("MODEL_OUTPUT_INVALID_JSON", 502, { cause: error }); }
   }
 

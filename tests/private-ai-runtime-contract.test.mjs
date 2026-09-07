@@ -9,7 +9,7 @@ import {
 import test from "node:test";
 import { canonicalJson, sha256Digest } from "../private-ai/runtime/src/canonical.mjs";
 import { safeLogRecord } from "../private-ai/runtime/src/content-free-log.mjs";
-import { internalModelOutputSchema } from "../private-ai/runtime/src/internal-model-client.mjs";
+import { bindModelSourceAnchors, internalModelOutputSchema } from "../private-ai/runtime/src/internal-model-client.mjs";
 import { decryptSealedInput, sealedInputAad, sealedInputContract } from "../private-ai/runtime/src/sealed-input.mjs";
 import {
   buildGroundedResult,
@@ -49,13 +49,31 @@ const request = {
   sourceLanguage: "pl",
 };
 
-test("internal structured output requires exactly one complete source anchor locator", () => {
+test("internal structured output selects a source index and the gateway binds its immutable identity", () => {
   const anchorSchema = internalModelOutputSchema.properties.claims.items.properties.sourceAnchors.items;
+  assert.deepEqual(anchorSchema.required, ["sourceIndex"]);
   assert.deepEqual(anchorSchema.oneOf, [
     { required: ["textStart", "textEnd"] },
     { required: ["region"] },
   ]);
   assert.equal(anchorSchema.additionalProperties, false);
+  const bound = bindModelSourceAnchors({
+    claims: [{
+      claimId: "filing-date",
+      value: "2 maja",
+      certainty: "observed",
+      sourceAnchors: [{ sourceIndex: 0, textStart: 18, textEnd: 24 }],
+    }],
+    unknowns: [],
+  }, bundle);
+  assert.deepEqual(bound.claims[0].sourceAnchors[0], {
+    documentVersionId: bundle.sources[0].documentVersionId,
+    page: bundle.sources[0].page,
+    sourceDigest: bundle.sources[0].sourceDigest,
+    textStart: 18,
+    textEnd: 24,
+  });
+  assert.equal(Object.hasOwn(bound.claims[0].sourceAnchors[0], "sourceIndex"), false);
 });
 
 test("opaque jobs reject inline content and require a strong idempotency key", () => {
