@@ -1,5 +1,4 @@
 import { createHash, randomBytes } from "node:crypto";
-import { spawn } from "node:child_process";
 import { appendFile, chmod, mkdir, readFile, rename, stat, unlink, writeFile } from "node:fs/promises";
 import { isIP } from "node:net";
 import { dirname, isAbsolute, resolve, sep } from "node:path";
@@ -11,6 +10,7 @@ import {
   openReleaseSmokeAction,
   verifyReleaseSmokeIdentity,
 } from "../lib/release-smoke-protocol.ts";
+import { createCloudflareR2ObjectRestClient } from "./cloudflare-r2-object-rest.mjs";
 
 export const LIVE_AUTH_ORIGIN = "https://azylgo.pl";
 export const LIVE_AUTH_CALLBACK = "/potwierdz-email?lang=pl&returnTo=%2Fonboarding&verified=1";
@@ -40,7 +40,6 @@ const TIMEOUT_MS = 25_000;
 const RELEASE_SMOKE_TTL_SECONDS = 5 * 60;
 const LATE_WRITE_CLOCK_SKEW_MS = 60_000;
 const LATE_WRITE_HANDLER_DRAIN_MS = 30_000;
-const CHILD_TIMEOUT_MS = 60_000;
 const INITIAL_CAPTURE_ATTEMPTS = 15;
 const RETRIED_CAPTURE_ATTEMPTS = 45;
 const INITIAL_DELIVERY_WINDOW_MS = 120_000;
@@ -725,78 +724,6 @@ export function r2ChildEnvironment(environment = process.env) {
   return childEnvironment;
 }
 
-function runChild(command, args, maxBytes = 16_384, environment = process.env) {
-  return new Promise((resolvePromise, rejectPromise) => {
-    const child = spawn(command, args, {
-      cwd: process.cwd(),
-      env: environment,
-      windowsHide: true,
-      stdio: ["ignore", "pipe", "pipe"],
-    });
-    let bytes = 0;
-    let timedOut = false;
-    const chunks = [];
-    const collect = (chunk) => {
-      bytes += chunk.byteLength;
-      if (bytes <= maxBytes) chunks.push(chunk);
-    };
-    const timer = setTimeout(() => {
-      timedOut = true;
-      child.kill("SIGKILL");
-    }, CHILD_TIMEOUT_MS);
-    child.stdout.on("data", collect);
-    child.stderr.on("data", collect);
-    child.once("error", (error) => {
-      clearTimeout(timer);
-      rejectPromise(error);
-    });
-    child.once("close", (code) => {
-      clearTimeout(timer);
-      if (timedOut) {
-        rejectPromise(new Error("The Cloudflare R2 command timed out."));
-        return;
-      }
-      resolvePromise({
-        code: Number(code),
-        oversized: bytes > maxBytes,
-        output: Buffer.concat(chunks).toString("utf8"),
-      });
-    });
-  });
-}
-
-function npxCommand() {
-  return process.platform === "win32" ? "npx.cmd" : "npx";
-}
-
-function bucketName(environment) {
-  const value = String(environment.CLOUDFLARE_R2_BUCKET_NAME || "").trim();
-  invariant(/^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/.test(value), "The release R2 bucket is invalid.");
-  return value;
-}
-
-function captureFile(state, environment) {
-  const suffix = state.evidenceKey.split("/").at(-1);
-  invariant(/^[a-f0-9]{64}\.json$/.test(suffix), "The release capture key is invalid.");
-  return insideRunnerTemp(
-    `${environment.RUNNER_TEMP}/azylgo-release-private/${suffix}`,
-    environment,
-    "The release capture file",
-  );
-}
-
-async function r2Command(action, objectPath, environment, file) {
-  const args = [
-    "--no-install", "wrangler", "r2", "object", action, objectPath,
-    "--remote", "--jurisdiction", "eu",
-    "--config", "dist/server/wrangler.json",
-  ];
-  if (file && action === "get") args.push("--file", file);
-  if (file && action === "put") args.push("--file", file);
-  if (action === "delete") args.push("--force");
-  return runChild(npxCommand(), args, 16_384, r2ChildEnvironment(environment));
-}
-
 export function r2ObjectIsMissing(result) {
   if (result.code === 0 || result.oversized) return false;
   const lines = String(result.output || "")
@@ -808,22 +735,7 @@ export function r2ObjectIsMissing(result) {
 }
 
 async function getRemoteObject(objectKey, environment = process.env) {
-  const privateFile = captureFile({ evidenceKey: objectKey }, environment);
-  await mkdir(dirname(privateFile), { recursive: true, mode: 0o700 });
-  await unlink(privateFile).catch((error) => {
-    if (error?.code !== "ENOENT") throw error;
-  });
-  const result = await r2Command("get", `${bucketName(environment)}/${objectKey}`, environment, privateFile);
-  if (r2ObjectIsMissing(result)) {
-    await unlink(privateFile).catch(() => {});
-    return null;
-  }
-  invariant(result.code === 0 && !result.oversized, "The release capture object could not be read.");
-  const information = await stat(privateFile);
-  invariant(information.size > 0 && information.size <= 16_384, "The release capture object is invalid.");
-  const value = await readFile(privateFile);
-  await unlink(privateFile);
-  return value;
+  return createCloudflareR2ObjectRestClient(environment).get(objectKey, { maxBytes: 16_384 });
 }
 
 export async function readRemoteCaptureWithRetry(state, {
@@ -851,41 +763,32 @@ export async function readRemoteCaptureWithRetry(state, {
 }
 
 async function deleteRemoteCapture(state, environment = process.env) {
-  const objectPath = `${bucketName(environment)}/${state.evidenceKey}`;
-  const deleted = await r2Command("delete", objectPath, environment);
-  invariant(deleted.code === 0 && !deleted.oversized, "The release capture could not be deleted.");
-  invariant(await getRemoteObject(state.evidenceKey, environment) === null, "The release capture still exists after cleanup.");
+  const r2 = createCloudflareR2ObjectRestClient(environment);
+  await r2.delete(state.evidenceKey);
+  invariant(await r2.get(state.evidenceKey, { maxBytes: 16_384 }) === null, "The release capture still exists after cleanup.");
 }
 
 async function preflightR2Cleanup(state, environment = process.env) {
+  const r2 = createCloudflareR2ObjectRestClient(environment);
+  const preflightPrefix = "internal/release-smoke-preflight/v1/";
+  const staleKeys = await r2.list(preflightPrefix);
+  for (const staleKey of staleKeys) await r2.delete(staleKey);
+  invariant((await r2.list(preflightPrefix)).length === 0, "The R2 cleanup preflight could not remove stale probes.");
   const key = `internal/release-smoke-preflight/v1/${state.oauthMarker}.json`;
   invariant(key !== state.evidenceKey, "The R2 cleanup preflight key collided with the capture.");
-  const file = insideRunnerTemp(
-    `${environment.RUNNER_TEMP}/azylgo-release-private/r2-preflight-${state.oauthMarker}.json`,
-    environment,
-    "The R2 cleanup preflight file",
-  );
-  await mkdir(dirname(file), { recursive: true, mode: 0o700 });
   const payload = Buffer.from('{"kind":"azylgo-release-smoke-cleanup-preflight"}');
-  await writeFile(file, payload, { mode: 0o600, flag: "wx" });
   let primaryFailure = null;
   try {
-    const objectPath = `${bucketName(environment)}/${key}`;
-    const put = await r2Command("put", objectPath, environment, file);
-    invariant(put.code === 0 && !put.oversized, "The R2 cleanup write preflight failed.");
-    const read = await getRemoteObject(key, environment);
+    await r2.put(key, payload);
+    const read = await r2.get(key, { maxBytes: 16_384 });
     invariant(read?.equals(payload), "The R2 cleanup read preflight failed.");
   } catch (error) {
     primaryFailure = error;
-  } finally {
-    await unlink(file).catch(() => {});
   }
   let cleanupFailure = null;
   try {
-    const objectPath = `${bucketName(environment)}/${key}`;
-    const deleted = await r2Command("delete", objectPath, environment);
-    invariant(deleted.code === 0 && !deleted.oversized, "The R2 cleanup delete preflight failed.");
-    invariant(await getRemoteObject(key, environment) === null, "The R2 cleanup preflight left an object behind.");
+    await r2.delete(key);
+    invariant(await r2.get(key, { maxBytes: 16_384 }) === null, "The R2 cleanup preflight left an object behind.");
   } catch (error) {
     cleanupFailure = error;
   }

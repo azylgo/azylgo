@@ -1,11 +1,11 @@
 #!/usr/bin/env node
 
 import { createHash, randomBytes } from "node:crypto";
-import { spawn } from "node:child_process";
 import { mkdir, readFile, rename, stat, unlink, writeFile } from "node:fs/promises";
 import { dirname, isAbsolute, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 import { deflateSync } from "node:zlib";
+import { createCloudflareR2ObjectRestClient } from "./cloudflare-r2-object-rest.mjs";
 
 export const DOCUMENT_E2E_ORIGIN = "https://azylgo.pl";
 export const DOCUMENT_E2E_STATE_KIND = "azylgo-production-document-analysis-private-state";
@@ -39,7 +39,6 @@ const MAX_JSON_BYTES = 2 * 1024 * 1024;
 const MAX_DOCUMENT_BYTES = 4 * 1024 * 1024;
 const MAX_EXTRACTED_BYTES = 300_000;
 const REQUEST_TIMEOUT_MS = 60_000;
-const CHILD_TIMEOUT_MS = 45_000;
 const DEFAULT_E2E_TIMEOUT_MS = 20 * 60_000;
 const DEFAULT_CLEANUP_TIMEOUT_MS = 3 * 60_000;
 const DEFAULT_POLL_INTERVAL_MS = 5_000;
@@ -892,44 +891,6 @@ export function documentE2eR2ChildEnvironment(environment = process.env) {
   return child;
 }
 
-function runChild(command, args, environment, maxBytes = 16_384) {
-  return new Promise((resolvePromise, rejectPromise) => {
-    const child = spawn(command, args, { cwd: process.cwd(), env: environment, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
-    let bytes = 0;
-    let timedOut = false;
-    const chunks = [];
-    const collect = (chunk) => {
-      bytes += chunk.byteLength;
-      if (bytes <= maxBytes) chunks.push(chunk);
-    };
-    const timer = setTimeout(() => {
-      timedOut = true;
-      child.kill("SIGKILL");
-    }, CHILD_TIMEOUT_MS);
-    child.stdout.on("data", collect);
-    child.stderr.on("data", collect);
-    child.once("error", (error) => {
-      clearTimeout(timer);
-      rejectPromise(error);
-    });
-    child.once("close", (code) => {
-      clearTimeout(timer);
-      if (timedOut) return rejectPromise(new Error("The document-analysis R2 command timed out."));
-      resolvePromise({ code: Number(code), oversized: bytes > maxBytes, output: Buffer.concat(chunks).toString("utf8") });
-    });
-  });
-}
-
-function r2Missing(result) {
-  if (result.code === 0 || result.oversized) return false;
-  return String(result.output || "")
-    .replace(/\u001B\[[0-?]*[ -\/]*[@-~]/g, "")
-    .split(/\r?\n/)
-    .map((line) => line.trim())
-    .filter(Boolean)
-    .some((line) => /^(?:[x✘]\s*)?(?:\[ERROR\]\s*)?The specified key does not exist\.$/i.test(line));
-}
-
 function validateR2Key(key) {
   invariant(
     typeof key === "string"
@@ -943,36 +904,19 @@ function validateR2Key(key) {
   return key;
 }
 
-function createR2Operations(environment = process.env) {
+function createR2Operations(environment = process.env, fetchImpl = fetch) {
   const bucket = String(environment.CLOUDFLARE_R2_BUCKET_NAME || "").trim();
   invariant(bucket === "azylgo-documents", "The document-analysis R2 bucket is invalid.");
-  const npx = process.platform === "win32" ? "npx.cmd" : "npx";
-  const childEnvironment = documentE2eR2ChildEnvironment(environment);
-  const command = async (action, key, file) => {
-    validateR2Key(key);
-    const args = ["--no-install", "wrangler", "r2", "object", action, `${bucket}/${key}`, "--remote", "--jurisdiction", "eu", "--config", "dist/server/wrangler.json"];
-    if (file && action === "get") args.push("--file", file);
-    if (action === "delete") args.push("--force");
-    return runChild(npx, args, childEnvironment);
-  };
+  const r2 = createCloudflareR2ObjectRestClient(environment, fetchImpl);
   return {
     get: async (key) => {
-      const suffix = createHash("sha256").update(key).digest("hex").slice(0, 24);
-      const file = insideRunnerTemp(`${environment.RUNNER_TEMP}/azylgo-release-private/r2-document-${suffix}`, environment, "The document-analysis R2 download path");
-      await mkdir(dirname(file), { recursive: true, mode: 0o700 });
-      await unlink(file).catch((error) => { if (error?.code !== "ENOENT") throw error; });
-      const result = await command("get", key, file);
-      if (r2Missing(result)) return null;
-      invariant(result.code === 0 && !result.oversized, "The document-analysis R2 object could not be read.");
-      const information = await stat(file);
-      invariant(information.isFile() && information.size > 0 && information.size <= MAX_DOCUMENT_BYTES, "The document-analysis R2 object is invalid.");
-      const bytes = await readFile(file);
-      await unlink(file);
+      const bytes = await r2.get(validateR2Key(key), { maxBytes: MAX_DOCUMENT_BYTES });
+      if (bytes === null) return null;
+      invariant(bytes.length > 0, "The document-analysis R2 object is invalid.");
       return bytes;
     },
     delete: async (key) => {
-      const result = await command("delete", key);
-      invariant((result.code === 0 || r2Missing(result)) && !result.oversized, "The document-analysis R2 object could not be deleted.");
+      await r2.delete(validateR2Key(key));
     },
   };
 }
